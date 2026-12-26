@@ -65,9 +65,7 @@ import { ShortWhen, When } from "../ui/when.tsx";
 
 export type Undo = {
   done: string;
-  task: { identifier: string };
-  archiveId?: NotificationId;
-  restoreFocus?: false;
+  task?: { identifier: string };
   paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
@@ -145,36 +143,31 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `Archived ${task.identifier}`,
         task,
-        archiveId: id,
         paths: ["/inbox"],
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
       }),
     readAll: (body: NotificationsUpTo) =>
       send(() => api.request(readAllNotificationsRoute, { body })),
-    archiveRead: (body: NotificationsUpTo, read: Notification[]) => {
-      const current = queryClient.getQueryData(inboxQuery.queryKey);
-      const target = read.find(
-        ({ id }) =>
-          current?.some((item) => item.id === id) &&
-          !notice?.steps.some(
-            (step) => step.archiveId === id && step.waiting === "pending",
-          ),
-      );
-      send(
-        () => api.request(archiveReadNotificationsRoute, { body }),
-        target && {
+    archiveRead: (body: NotificationsUpTo) => {
+      send(async () => {
+        const id = await api.request(archiveReadNotificationsRoute, {
+          body,
+          query: { returnId: "true" },
+        });
+        if (!id) return;
+        const undo = {
           done: "Archived read notifications",
-          task: target.task,
-          restoreFocus: false,
           paths: ["/inbox"],
           request: () =>
             api.request(restoreNotificationRoute, {
-              params: { id: target.id },
+              params: { id },
               query: { archivedTogether: "true" },
             }),
-        },
-      );
+        };
+        notice?.steps.push(undo);
+        notice?.show(undo);
+      });
     },
   };
 }
@@ -320,7 +313,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       inbox.archive(focused.item);
     },
     archiveRead: () => {
-      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab }, read);
+      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab });
     },
   };
 
@@ -685,7 +678,7 @@ export function useInboxUndo(
           ? next
           : value,
       );
-      if (step.restoreFocus === false) return;
+      if (step.task === undefined) return;
       const active = document.activeElement ?? document.body;
       if (
         location.pathname !== "/inbox" &&

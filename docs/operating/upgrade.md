@@ -26,6 +26,8 @@ Stop them as well before a workspace owner connects the server to GitHub. A page
 
 Stop every replica older than 0.8.0 before a workspace owner connects the server to GitHub, or before 0.8.0 starts if the server is connected already. `GET /api/v1/events` and a webhook delivery that meet a [`pull_request.updated`](../webhooks.md#pull-request-updates) event fail on an older replica. The Inbox of a server, and the SDK, MCP server, and CLI, of version 0.7.0 or earlier do not know the new notification types either, so update them together with the server.
 
+Stop every replica older than 0.9.0 before 0.9.0 starts. The upgrade fills the times that tasks entered their status and got their current holder. Those times stay wrong on tasks that an older replica creates or changes after the upgrade.
+
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).
 
 From 0.8.0, linked pull requests also [change the status of their tasks](../integrations/github.md#status-changes). The upgrade itself moves no task whose open pull requests the server has read, and merges from before it count for nothing. To keep the statuses of a team as they are, set all four stages to **No change** under **Pull requests** in its settings.

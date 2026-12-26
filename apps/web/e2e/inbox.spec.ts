@@ -1,4 +1,5 @@
 import {
+  archiveNotificationRoute,
   type CommentId,
   createAgentRoute,
   createCommentRoute,
@@ -1194,6 +1195,45 @@ for (const width of [1280, 390]) {
 test.describe("while the test can hold the archive request", () => {
   test.use({ serviceWorkers: "block" });
 
+  for (const previouslyArchived of [1, 2]) {
+    const archived =
+      previouslyArchived === 1 ? "one notification" : "both notifications";
+    test(`Archive read offers Undo for its own changes after another tab archives ${archived}`, async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      await assign("Review the quote");
+      await assign("Confirm the booking");
+      await untilInbox(reader, [
+        { title: "Confirm the booking", type: "taskAssignedToYou" },
+        { title: "Review the quote", type: "taskAssignedToYou" },
+      ]);
+      const notifications = await inboxOf(reader);
+      for (const { id } of notifications)
+        await reader.api.request(updateNotificationRoute, {
+          params: { id },
+          body: { read: true },
+        });
+      await stopFollowingChanges(page);
+      const row = await openInbox(page, reader);
+      await expect(row("Confirm the booking")).toBeVisible();
+      await expect(row("Review the quote")).toBeVisible();
+      await page.getByRole("button", { name: "Inbox actions" }).click();
+      for (const { id } of notifications.slice(0, previouslyArchived))
+        await reader.api.request(archiveNotificationRoute, { params: { id } });
+      await page.getByRole("menuitem", { name: "Archive read" }).click();
+      await expect(row("Review the quote")).toHaveCount(0);
+      const undo = page.getByRole("button", { name: "Undo", exact: true });
+      if (previouslyArchived === 2) {
+        await expect(undo).toHaveCount(0);
+      } else {
+        await undo.click();
+        await expect(row("Review the quote")).toBeVisible();
+      }
+      await expect(row("Confirm the booking")).toHaveCount(0);
+    });
+  }
+
   test("Shift+Delete queues behind Delete and each Ctrl+Z restores its own archive", async ({
     page,
   }) => {
@@ -1221,17 +1261,20 @@ test.describe("while the test can hold the archive request", () => {
       await release.promise;
       await route.fulfill({ response: archived });
     });
-    await page.route("**/api/v1/notifications/archive-read", async (route) => {
-      const archived = await route.fetch();
-      await api.request(createCommentRoute, {
-        params: { ref: task.identifier },
-        body: { body: "A newer comment" },
-      });
-      await untilInbox(reader, [
-        { title: "Sign the contract", type: "taskNewComment" },
-      ]);
-      await route.fulfill({ response: archived });
-    });
+    await page.route(
+      "**/api/v1/notifications/archive-read?*",
+      async (route) => {
+        const archived = await route.fetch();
+        await api.request(createCommentRoute, {
+          params: { ref: task.identifier },
+          body: { body: "A newer comment" },
+        });
+        await untilInbox(reader, [
+          { title: "Sign the contract", type: "taskNewComment" },
+        ]);
+        await route.fulfill({ response: archived });
+      },
+    );
     try {
       await row("File the expense report").focus();
       await page.keyboard.press("Delete");
@@ -1272,7 +1315,7 @@ test.describe("while the test can hold the archive request", () => {
       body: { read: true },
     });
     const row = await openInbox(page, reader);
-    await page.route("**/api/v1/notifications/archive-read", (route) =>
+    await page.route("**/api/v1/notifications/archive-read?*", (route) =>
       route.fulfill({ status: 403, json: {} }),
     );
     await page.keyboard.press("Shift+Backspace");

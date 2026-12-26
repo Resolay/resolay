@@ -1765,10 +1765,11 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
       workspace,
       ada.credentials,
       "POST",
-      "/api/v1/notifications/archive-read",
+      "/api/v1/notifications/archive-read?returnId=true",
       { upToId: loaded.id },
     );
-    expect(sent.status).toBe(204);
+    expect(sent.status).toBe(200);
+    expect(sent.body).toBe(loaded.id);
     expect(
       (await rowsOf(workspace, ada.id)).map((row) => row.archived_at !== null),
     ).toEqual([true, false]);
