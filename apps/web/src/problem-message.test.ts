@@ -48,6 +48,27 @@ test("a refused chat test message says that there were too many requests", () =>
   ).toBe("Too many requests");
 });
 
+test("a workspace label name collision uses plain wording instead of the API field name", () => {
+  const message = problemMessage(
+    new ProblemError({
+      type: problemType("name-taken"),
+      ...problemCatalog["name-taken"],
+      detail:
+        "Project labels use this name. Sending `replaceProjectLabels: true` converts them into this workspace-wide label.",
+    }),
+  );
+  expect(message).toBe("A team already uses this label name.");
+  expect(message).not.toContain("replaceProjectLabels");
+  expect(
+    problemMessage(
+      new ProblemError({
+        type: problemType("name-taken"),
+        ...problemCatalog["name-taken"],
+      }),
+    ),
+  ).toBe("Name already in use here");
+});
+
 test("other errors keep their original message", () => {
   expect(problemMessage(new Error("Offline"))).toBe("Offline");
   expect(
