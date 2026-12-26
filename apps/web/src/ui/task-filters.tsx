@@ -69,7 +69,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
-  const narrow = open && window.matchMedia("(max-width: 767px)").matches;
+  const narrow =
+    open &&
+    window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isFilterKey(e, singleKeyShortcutsOn)) return;
@@ -139,7 +141,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
               <DropdownMenu.SubContent
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
-                className={`${menuSurface} max-w-[calc(100vw-1rem)] max-md:min-w-0 max-md:max-w-(--radix-dropdown-menu-content-available-width)`}
+                className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)`}
               >
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem

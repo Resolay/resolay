@@ -537,7 +537,11 @@ test("selected assignee with no remaining team task stays in the Assignee menu s
 });
 
 test.describe("at 390 pixels by touch", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
 
   test("filters tasks and clears without horizontal scroll", async ({
     page,
@@ -545,6 +549,9 @@ test.describe("at 390 pixels by touch", () => {
     const { project, reader } = await seedTeam();
     await signIn(page, reader.credentials);
     await open(page, `/teams/${project.key}`);
+    expect(
+      await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
+    ).toBe(true);
 
     await page.getByRole("button", { name: "Filter", exact: true }).tap();
     await page.getByRole("menuitem", { name: "Priority" }).tap();
@@ -590,6 +597,9 @@ test.describe("at 390 pixels by touch", () => {
 
     await signIn(page, reader.credentials);
     await open(page, `/teams/${project.key}`);
+    expect(
+      await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
+    ).toBe(true);
 
     await page.getByRole("button", { name: "Filter", exact: true }).tap();
     await page.getByRole("menuitem", { name: "Assignee" }).tap();
@@ -604,6 +614,78 @@ test.describe("at 390 pixels by touch", () => {
     await page.keyboard.press("Escape");
     await expect(activeFilters(page)).toContainText(`Assignee is ${longName}`);
     await expectNoHorizontalScroll(page);
+  });
+});
+
+test.describe("at 390 pixels with a mouse", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("hover and click in the middle of Assignee open the submenu inside the viewport", async ({
+    page,
+  }) => {
+    const { project, reader } = await seedTeam();
+    await signIn(page, reader.credentials);
+    await open(page, `/teams/${project.key}`);
+    expect(
+      await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
+    ).toBe(false);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    const assignee = page.getByRole("menuitem", { name: "Assignee" });
+    await assignee.hover();
+    const sub = page.getByRole("menu", { name: "Assignee" });
+    await expect(sub).toBeVisible();
+    await assignee.click();
+    await expect(sub).toBeVisible();
+    const box = await sub.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+
+    await sub
+      .getByRole("menuitemcheckbox", { name: reader.user.displayName })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(activeFilters(page)).toContainText(
+      `Assignee is ${reader.user.displayName}`,
+    );
+  });
+});
+
+test.describe("at 768 pixels with a mouse", () => {
+  test.use({ viewport: { width: 768, height: 844 } });
+
+  test("Assignee submenu with a 60-letter name stays inside the viewport", async ({
+    page,
+  }) => {
+    const { project, reader } = await seedTeam();
+    const { api } = await workspace();
+    const suffix = randomBytes(3).toString("hex");
+    const longName =
+      "AlexandriaBartholomewConstellationMontgomeryVanderbiltABCDEF";
+    const member = await joinByInvite(api, {
+      email: `wide-${suffix}@example.test`,
+      handle: `wide-${suffix}`,
+      displayName: longName,
+      password: passphrases.reader,
+      role: "member",
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: member.id },
+      body: { role: "member" },
+    });
+
+    await signIn(page, reader.credentials);
+    await open(page, `/teams/${project.key}`);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Assignee" }).hover();
+    const sub = page.getByRole("menu", { name: "Assignee" });
+    await expect(sub).toBeVisible();
+    const box = await sub.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(768);
   });
 });
 
