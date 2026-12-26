@@ -245,6 +245,10 @@ export const inventory = {
     actions: ["addLabel", "send", "readLatest", "retry"],
     invariants: ["laterLabelsStay"],
   },
+  "archive-undo": {
+    actions: ["changeByOther", "send", "retry", "undo"],
+    invariants: ["othersChangesStay"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -709,6 +713,10 @@ export const checks = {
   },
   "formal/label-undo.tla.ts": {
     inventory: inventory["label-undo"],
+    minimumStates: 15,
+  },
+  "formal/archive-undo.tla.ts": {
+    inventory: inventory["archive-undo"],
     minimumStates: 15,
   },
   "formal/visibility.tla.ts": {
@@ -1379,6 +1387,12 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/archive-undo-no-version.tla.ts": mutant(
+    "archive-undo",
+    "othersChangesStay",
+    "send(*) changeByOther(*) undo",
+    valueIs("changeLost", true),
   ),
   "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
     "label-undo",

@@ -406,6 +406,10 @@ export const accessContract = defineAccessContract({
   updateTask: operation("patch /api/v1/tasks/{ref}", writeTasks),
   archiveTask: operation("post /api/v1/tasks/{ref}/archive", writeTasks),
   restoreTask: operation("post /api/v1/tasks/{ref}/restore", writeTasks),
+  setTaskArchiveState: operation(
+    "post /api/v1/tasks/{ref}/archive-state",
+    writeTasks,
+  ),
   createDependency: operation(
     "post /api/v1/tasks/{ref}/dependencies",
     writeTasks,
@@ -906,6 +910,10 @@ async function seedAccessResources(
     projectId: project.id,
     title: "Task to archive",
   });
+  const untouched = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Untouched task",
+  });
   const taskToUnsubscribe = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Task to unsubscribe",
@@ -1220,6 +1228,7 @@ async function seedAccessResources(
     archivedOutcome,
     task,
     taskToArchive,
+    untouched,
     taskToUnsubscribe,
     archived,
     blocker,
@@ -1700,6 +1709,11 @@ function requestFixtures(
     },
     archiveTask: { params: { ref: r.taskToArchive.id }, headers: {} },
     restoreTask: { params: { ref: r.archived.id }, headers: {} },
+    setTaskArchiveState: {
+      params: { ref: r.untouched.id },
+      headers: { "idempotency-key": "archive-state", "if-match": '"1"' },
+      body: { archived: false },
+    },
     createDependency: {
       params: { ref },
       headers: {},

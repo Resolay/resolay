@@ -15,6 +15,7 @@ import {
   StatusId,
   StatusType,
   Task,
+  type TaskArchiveState,
   type TaskChange,
   TaskChangeId,
   TaskId,
@@ -1359,6 +1360,24 @@ export async function setTaskArchived(
   ref: TaskRef,
   archived: boolean,
 ): Promise<Refusable<Task, { problem: "not-found" }>> {
+  const set = await setTaskArchiveState(tx, authenticated, ref, archived, null);
+  if ("refusal" in set) return { refusal: { problem: "not-found" } };
+  return { result: set.result.task, events: set.events };
+}
+
+export async function setTaskArchiveState(
+  tx: Transaction,
+  authenticated: Reader,
+  ref: TaskRef,
+  archived: boolean,
+  expectedVersion: number | null,
+): Promise<
+  Refusable<
+    TaskArchiveState,
+    | { problem: "not-found" }
+    | { problem: "precondition-failed"; version: number }
+  >
+> {
   const by = authenticated.actor;
   const located = await locateTask(tx, authenticated, ref);
   if (!located) return { refusal: { problem: "not-found" } };
@@ -1368,9 +1387,14 @@ export async function setTaskArchived(
   if (!held) return { refusal: { problem: "not-found" } };
   await lockTaskRows(tx, [located.id], "update");
   const confirmed = await locateTask(tx, caller, located.id);
-  if (confirmed?.projectId !== located.projectId)
-    return { refusal: { problem: "not-found" } };
+  if (!confirmed) return { refusal: { problem: "not-found" } };
   const before = await loadTask(tx, located.id);
+  const { version } = before.task;
+  if (
+    confirmed.projectId !== located.projectId ||
+    (expectedVersion !== null && expectedVersion !== version)
+  )
+    return { refusal: { problem: "precondition-failed", version } };
   const { at, change: changeId } = await newRowIds(tx);
   const {
     task: after,
@@ -1388,7 +1412,8 @@ export async function setTaskArchived(
       .where(eq(task.id, after.id));
     await insertTaskChanges(tx, [change]);
   }
-  return { result: withTimes(after, before.standing), events };
+  const shown = withTimes(after, before.standing);
+  return { result: { task: shown, changed: change !== null }, events };
 }
 
 export function delegatesNotJoined(tx: Transaction, team: SQL) {
