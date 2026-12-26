@@ -48,16 +48,19 @@ export function DetailDisclosure({
 export function Property({
   label,
   underTitle = null,
+  time,
   children,
 }: {
   label: string;
   underTitle?: HTMLElement | null;
+  time?: ReactNode;
   children: ReactNode;
 }) {
   if (underTitle)
     return createPortal(
-      <div data-property={label} className="min-w-0 scroll-my-16">
-        {children}
+      <div data-property={label} className="flex min-w-0 scroll-my-16">
+        <div className="min-w-0">{children}</div>
+        {time}
       </div>,
       underTitle,
     );
@@ -67,7 +70,10 @@ export function Property({
       className="scroll-my-16 grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2"
     >
       <span className="text-[13px] text-ink-muted">{label}</span>
-      <div className="min-w-0">{children}</div>
+      <div className="flex min-w-0">
+        <div className="min-w-0 flex-1">{children}</div>
+        {time}
+      </div>
     </div>
   );
 }

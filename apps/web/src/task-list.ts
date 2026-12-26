@@ -11,7 +11,7 @@ import type {
   TeamVisibility,
   UpdateTask,
 } from "@resolay/schema";
-import type { Grouping } from "./display-options.ts";
+import type { Display, Grouping } from "./display-options.ts";
 import { duplicateNames } from "./team-actors.ts";
 import { priorities } from "./ui/priority.tsx";
 
@@ -31,7 +31,7 @@ type SortKey = (task: ListedTask) => number | string;
 const updatedAt: SortKey = (task) => task.updatedAt;
 const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
-const statusSince: SortKey = (task) => task.statusSince ?? "";
+const statusSince: SortKey = (task) => task.statusSince ?? "~";
 const holderSince: SortKey = (task) => task.holderSince ?? "";
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
@@ -68,6 +68,11 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 ): Listed[] {
   return uniqueById(lists.flat()).sort(inSortOrder(sort));
 }
+
+export const inDisplayOrder = (
+  tasks: readonly ListedTask[],
+  { orderByTimeInStatus }: Pick<Display, "orderByTimeInStatus">,
+) => (orderByTimeInStatus ? mergeInSortOrder([tasks], "statusSince") : tasks);
 
 export type GroupHeading =
   | { kind: "status"; status: Status }

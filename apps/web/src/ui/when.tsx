@@ -27,7 +27,7 @@ export function When({
 const renewals = new Set<() => void>();
 setInterval(() => renewals.forEach((renew) => void renew()), 10_000);
 
-function everyTenSeconds(renew: () => void) {
+export function everyTenSeconds(renew: () => void) {
   renewals.add(renew);
   return () => void renewals.delete(renew);
 }

@@ -14,6 +14,7 @@ import {
   cardDropWrite,
   groupRows,
   identifierWidth,
+  inDisplayOrder,
   inTeamView,
   mergeInSortOrder,
   type TaskGroup,
@@ -58,6 +59,7 @@ function task(
     myActivityAt?: string;
     updatedAt?: string;
     holderSince?: string;
+    statusSince?: string;
   } = {},
 ): ListedTask {
   return ListedTask.parse({
@@ -328,6 +330,23 @@ test("lists merged by the time with the holder put the longest first, as the ser
 
   expect(order("holderSince")).toEqual(["ENG-2", "ENG-3", "ENG-1"]);
   expect(order("-holderSince")).toEqual(["ENG-1", "ENG-3", "ENG-2"]);
+});
+
+test("time in status puts the longest first and a task without the time last, and the other orderings stay as loaded", () => {
+  const since = (day: number) => ({
+    statusSince: `2026-12-0${day}T10:00:00.000Z`,
+  });
+  const tasks = [
+    task(1, todo, mine),
+    task(2, todo, mine, since(3)),
+    task(3, todo, mine, since(1)),
+  ];
+  const order = (orderByTimeInStatus: boolean) =>
+    inDisplayOrder(tasks, { orderByTimeInStatus }).map(
+      ({ identifier }) => identifier,
+    );
+  expect(order(true)).toEqual(["ENG-3", "ENG-2", "ENG-1"]);
+  expect(order(false)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
 });
 
 test("a task listed twice across pages is kept once, where it first appeared", () => {
