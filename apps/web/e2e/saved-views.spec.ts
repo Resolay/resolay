@@ -11,6 +11,7 @@ import {
   deleteViewRoute,
   type Label,
   listStatusesRoute,
+  listViewsRoute,
   problemType,
   type SavedView,
   setProjectMemberRoute,
@@ -25,7 +26,11 @@ import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { type Browser, expect, type Page, type Route, test } from "./test.ts";
 
-test.use({ serviceWorkers: "block", locale: "en-US" });
+test.use({
+  serviceWorkers: "block",
+  locale: "en-US",
+  permissions: ["clipboard-read", "clipboard-write"],
+});
 
 const farEast = "Pacific/Kiritimati";
 const farWest = "Pacific/Pago_Pago";
@@ -87,6 +92,21 @@ const display: CreateView["display"] = {
   showEmptyGroupsList: false,
   showEmptyGroupsBoard: true,
 };
+
+async function newVisitor(api: Reader["api"]) {
+  const suffix = randomBytes(4).toString("hex");
+  const credentials = {
+    email: `visitor-${suffix}@example.test`,
+    password: passphrases.reader,
+  };
+  await joinByInvite(api, {
+    ...credentials,
+    handle: `visitor-${suffix}`,
+    displayName: `Visitor ${suffix}`,
+    role: "member",
+  });
+  return credentials;
+}
 
 const main = (page: Page) => page.getByRole("main");
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -335,6 +355,13 @@ for (const [look, viewport] of [
     await expect(page.getByRole("link", { name })).toBeVisible();
     await expect(main(page)).toContainText(`Labels is ${long.name}`);
     await expectWholeText(page);
+    for (const action of ["Rename", "Delete…"]) {
+      await choose(page, name, action);
+      await expect(page.getByRole("dialog")).toContainText(name);
+      await expectWholeText(page);
+      await page.keyboard.press("Escape");
+      await expect(actions(page, name)).toBeFocused();
+    }
     await page.goto(`/teams/${key}/views/${id}`);
     await expect(heading(page)).toHaveText(name);
     await expect(conditions(page)).toContainText(`Labels is ${long.name}`);
@@ -441,18 +468,7 @@ test("someone who has not joined a public team opens its shared views", async ({
   const shown = await task("Pier", { labelIds: [bug.id] });
   await view(ada, "Bugs", { filter: bugs(bug.id) });
   await view(ada, "Ada alone", { shared: false });
-  const suffix = randomBytes(4).toString("hex");
-  const visitor = {
-    email: `visitor-${suffix}@example.test`,
-    password: passphrases.reader,
-  };
-  await joinByInvite(api, {
-    ...visitor,
-    handle: `visitor-${suffix}`,
-    displayName: `Visitor ${suffix}`,
-    role: "member",
-  });
-  await signIn(page, visitor);
+  await signIn(page, await newVisitor(api));
   await page.goto(`/teams/${team.key}/views`);
   const rows = main(page).getByRole("listitem");
   await expect(rows).toHaveCount(1);
@@ -683,4 +699,381 @@ test("the command menu opens a view of a joined team, with the focus on its head
   await page.keyboard.press("Enter");
   await expect(heading(page)).toHaveText(name);
   await expect(heading(page)).toBeFocused();
+});
+
+const actions = (page: Page, name: string) =>
+  main(page).getByRole("button", { name: `${name} actions` });
+const listed = (page: Page, section: string) =>
+  page.getByRole("region", { name: section }).getByRole("link");
+
+async function choose(page: Page, name: string, action: string) {
+  await actions(page, name).focus();
+  await page.keyboard.press("Enter");
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toBeFocused();
+  const at = (await items.allTextContents()).indexOf(action);
+  expect(at).toBeGreaterThanOrEqual(0);
+  for (let next = 1; next <= at; next += 1) {
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(next)).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+}
+
+for (const width of widths)
+  test(`a filtered board is saved, opened by a second person elsewhere, renamed, made personal, shared and deleted by keyboard at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, bug, status, task } = await seed();
+    const shown = await task("Rust on the crane", {
+      labelIds: [bug.id],
+      assigneeId: ben.user.id,
+      dueOn: dayIn(farEast, -1),
+    });
+    const adas = await task("Loose bollard", {
+      labelIds: [bug.id],
+      assigneeId: ada.user.id,
+      dueOn: dayIn(farEast, -1),
+    });
+    const viewport = { width, height: 800 };
+    const page = await openAs(
+      browser,
+      ada,
+      `/teams/${key}/active?view=board&label=${bug.id}&assignee=me&due=overdue&status=!${status("Done")}`,
+      { viewport, timezoneId: farEast },
+    );
+    await taskLink(page, adas).focus();
+    const saves: Json[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().endsWith("/api/v1/views")
+      )
+        saves.push(request.postDataJSON() as Json);
+    });
+    await page.keyboard.press("Alt+KeyV");
+    const dialog = page.getByRole("dialog", { name: "Save view" });
+    await expect(dialog.getByLabel("Name")).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("save.png") });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(taskLink(page, adas)).toBeFocused();
+    await page.keyboard.press("Alt+KeyV");
+    await page.keyboard.type("Late");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("Everyone");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText("Late");
+    await expect(heading(page)).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await expect(taskLink(page, adas)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Board", exact: true }),
+    ).toBeVisible();
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      name: "Late",
+      shared: true,
+      viewType: "activeTasks",
+      timeZone: farEast,
+      display: { layout: "board" },
+      filter: [
+        { field: "status", operator: "isNot", values: [status("Done")] },
+        { field: "assignee", operator: "is", values: ["me"] },
+        { field: "label", operator: "is", values: [bug.id] },
+        { field: "due", operator: "is", values: ["overdue"] },
+      ],
+    });
+    const address = page.url();
+    const other = await openAs(browser, ben, address, {
+      viewport,
+      timezoneId: farWest,
+    });
+    await expect(taskLink(other, shown)).toBeVisible();
+    await expect(taskLink(other, adas)).toHaveCount(0);
+
+    await page.goto(`/teams/${key}/views`);
+    await choose(page, "Late", "Rename");
+    const name = page.getByRole("dialog").getByLabel("Name");
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("Late");
+    await name.fill("Overdue bugs");
+    await page.keyboard.press("Enter");
+    await expect(listed(page, "Shared")).toHaveText(["Overdue bugs"]);
+    await expect(actions(page, "Overdue bugs")).toBeFocused();
+    await choose(page, "Overdue bugs", "Make personal");
+    await expect(listed(page, "Personal")).toHaveText(["Overdue bugs"]);
+    await expect(actions(page, "Overdue bugs")).toBeFocused();
+    await choose(page, "Overdue bugs", "Share with the team");
+    await expect(listed(page, "Shared")).toHaveText(["Overdue bugs"]);
+    await expect(actions(page, "Overdue bugs")).toBeFocused();
+    await choose(page, "Overdue bugs", "Copy link");
+    await expect(page.getByText("Link copied")).toBeVisible();
+    expect(await page.evaluate("navigator.clipboard.readText()")).toBe(address);
+    await page.screenshot({ path: testInfo.outputPath("row.png") });
+    await choose(page, "Overdue bugs", "Delete…");
+    const asks = page.getByRole("dialog", { name: "Delete Overdue bugs?" });
+    await expect(asks).toContainText(
+      "The view goes away for everyone. Its tasks stay.",
+    );
+    await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("delete.png") });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("No views yet.")).toBeVisible();
+    await expect(heading(page)).toBeFocused();
+    await page.context().close();
+    await other.context().close();
+  });
+
+test("the menu of a view offers what a member, a team admin, its owner and someone who has not joined may do", async ({
+  browser,
+}) => {
+  const { api, key, ada, ben, team, view } = await seed();
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "public" },
+  });
+  const cleo = await newReader(api, team, `Cleo ${key}`);
+  await api.request(setProjectMemberRoute, {
+    params: { key, actorId: cleo.user.id },
+    body: { role: "admin" },
+  });
+  const visitor = await newVisitor(api);
+  await view(ada, "Shared by Ada");
+  const everything = ["Rename", "Make personal", "Copy link", "Delete…"];
+  const at = `/teams/${key}/views`;
+  const offered = async (page: Page, name: string) => {
+    await actions(page, name).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
+    const items = await page.getByRole("menuitem").allTextContents();
+    await page.keyboard.press("Escape");
+    await expect(actions(page, name)).toBeFocused();
+    return items;
+  };
+
+  const owner = await openAs(browser, ada, at);
+  expect(await offered(owner, "Shared by Ada")).toEqual(everything);
+  await owner.context().close();
+
+  const member = await openAs(browser, ben, at);
+  expect(await offered(member, "Shared by Ada")).toEqual([
+    "Rename",
+    "Copy link",
+  ]);
+  await choose(member, "Shared by Ada", "Rename");
+  await member.getByRole("dialog").getByLabel("Name").fill("Renamed by Ben");
+  await member.keyboard.press("Enter");
+  await expect(listed(member, "Shared")).toHaveText(["Renamed by Ben"]);
+  await expect(main(member).getByRole("listitem")).toContainText(
+    ben.user.displayName,
+  );
+  await member.context().close();
+
+  const outside = await browser.newContext({ serviceWorkers: "block" });
+  const page = await outside.newPage();
+  await signIn(page, visitor);
+  await page.goto(at);
+  expect(await offered(page, "Renamed by Ben")).toEqual(["Copy link"]);
+  await page.goto(`/teams/${key}?priority=1`);
+  await main(page).getByRole("button", { name: "Save view" }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await page.keyboard.type("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent");
+  await tab(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(listed(page, "Personal")).toHaveText(["Urgent"]);
+  expect(await offered(page, "Urgent")).toEqual([
+    "Rename",
+    "Copy link",
+    "Delete…",
+  ]);
+  await choose(page, "Urgent", "Delete…");
+  await expect(page.getByRole("dialog")).toContainText("Its tasks stay.");
+  await expect(page.getByRole("dialog")).not.toContainText("everyone");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(listed(page, "Personal")).toHaveCount(0);
+  await expect(listed(page, "Shared")).toHaveText(["Renamed by Ben"]);
+  await outside.close();
+
+  const admin = await openAs(browser, cleo, at);
+  expect(await offered(admin, "Renamed by Ben")).toEqual([
+    "Rename",
+    "Copy link",
+    "Delete…",
+  ]);
+  await choose(admin, "Renamed by Ben", "Delete…");
+  await admin.keyboard.press("Tab");
+  await admin.keyboard.press("Enter");
+  await expect(admin.getByText("No views yet.")).toBeVisible();
+  await admin.context().close();
+});
+
+test("a change of a view that someone else changed or deleted is refused, and the list shows the present view", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "First");
+  await signIn(page, ada.credentials);
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}/views`);
+  const rename = (name: string) =>
+    ben.api.request(updateViewRoute, { params: { id }, body: { name } });
+  await choose(page, "First", "Rename");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Mine");
+  await rename("Second");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "“First” changed in the meantime, so your change was not saved. The list now shows the view as it is.",
+  );
+  await expect(dialog).toHaveAccessibleName("Rename Second");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Mine");
+  await page.keyboard.press("Enter");
+  await expect(listed(page, "Shared")).toHaveText(["Mine"]);
+
+  await rename("Third");
+  await choose(page, "Mine", "Make personal");
+  await expect(main(page).getByRole("alert")).toContainText(
+    "“Mine” changed in the meantime, so your change was not saved.",
+  );
+  await expect(listed(page, "Shared")).toHaveText(["Third"]);
+  await expect(actions(page, "Third")).toBeFocused();
+
+  await choose(page, "Third", "Rename");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await ada.api.request(deleteViewRoute, { params: { id } });
+  await page.keyboard.press("Enter");
+  await expect(main(page).getByRole("alert")).toHaveText(notFound);
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await expect(heading(page)).toBeFocused();
+});
+
+test("a failed save keeps the name and says why, and sending again makes one view", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  const names = async () => {
+    const { data } = await ada.api.request(listViewsRoute, {
+      query: { team: key },
+    });
+    return data.map(({ name }) => name).toSorted();
+  };
+  const views = /\/api\/v1\/views$/;
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  for (const [name, second] of [
+    ["Kept", "Kept"],
+    ["Lost", "Changed"],
+  ] as const) {
+    await page.goto(`/teams/${key}?priority=1`);
+    await page.route(
+      views,
+      async (route) => {
+        await route.fetch();
+        await route.fulfill({
+          status: 500,
+          contentType: "application/problem+json",
+          json: { type: "about:blank", title: "Try later", status: 500 },
+        });
+      },
+      { times: 1 },
+    );
+    await main(page).getByRole("button", { name: "Save view" }).focus();
+    await page.keyboard.press("Alt+KeyV");
+    await page.keyboard.type(name);
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("alert")).toHaveText("Try later");
+    await expect(dialog.getByLabel("Name")).toHaveValue(name);
+    await dialog.getByLabel("Name").fill(second);
+    await page.keyboard.press("Enter");
+    if (name === second) await expect(heading(page)).toHaveText(name);
+    else
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "This view was saved the first time. You find it under Views.",
+      );
+  }
+  expect(await names()).toEqual(["Kept", "Lost"]);
+  await page.keyboard.press("Escape");
+  await expect(
+    main(page).getByRole("button", { name: "Save view" }),
+  ).toBeFocused();
+});
+
+test("a filter with a deleted label is not saved until the label is out of it, and the dialog names it", async ({
+  page,
+}) => {
+  const { api, key, ada, bug } = await seed();
+  await api.request(deleteLabelRoute, { params: { id: bug.id } });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}?priority=1&label=none,${bug.id}`);
+  await expect(main(page)).toContainText("No label, Unknown label");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  const save = dialog.getByRole("button", { name: "Save view" });
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Part of this filter no longer exists. Remove it first: Labels: Unknown label.",
+  );
+  await expect(save).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await main(page)
+    .getByRole("button", { name: "Remove Labels filter" })
+    .focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await page.keyboard.type("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent");
+});
+
+test("the command menu saves a view and copies the link of an open one, and Alt+V needs a filter and no open field", async ({
+  page,
+}) => {
+  const { key, ada, task } = await seed();
+  const urgent = await task("Pump", { priority: 1 });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}`);
+  await expect(taskLink(page, urgent)).toBeVisible();
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  const command = async (name: string) => {
+    await page.keyboard.press("Control+k");
+    await menu.getByRole("combobox").fill(name);
+  };
+  await page.keyboard.press("Alt+KeyV");
+  await command("Save view");
+  await expect(menu.getByRole("combobox")).toBeFocused();
+  await expect(menu.getByRole("option", { name: "Save view" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await page.goto(`/teams/${key}?priority=1`);
+  await expect(taskLink(page, urgent)).toBeVisible();
+  await command("Save view");
+  await expect(menu.getByRole("option", { name: "Save view" })).toBeVisible();
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Urgent");
+  await expect(heading(page)).toBeFocused();
+  await command("Copy view link");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await page.evaluate("navigator.clipboard.readText()")).toBe(
+    page.url(),
+  );
 });

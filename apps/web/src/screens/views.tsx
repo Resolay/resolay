@@ -1,13 +1,26 @@
-import type { Project, ProjectId, SavedView } from "@resolay/schema";
+import {
+  deleteViewRoute,
+  type Project,
+  type ProjectId,
+  type SavedView,
+  type UpdateView,
+  updateViewRoute,
+  type ViewId,
+} from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   type UseQueryResult,
+  useMutation,
   useQuery,
+  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
+  api,
+  managesProject,
+  meQuery,
   projectById,
   projectsQuery,
   ReloadNeeded,
@@ -18,12 +31,18 @@ import {
 } from "../api.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
+import { problemMessage } from "../problem-message.ts";
 import { displayOf, filtersOfView } from "../saved-view.ts";
+import { focusPageHeading, usePageCommands } from "../shell/command-host.tsx";
 import { teamViews } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import { ViewForm } from "../ui/save-view.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { useFilterWords } from "../ui/task-filters.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -45,6 +64,8 @@ export function ViewsScreen({
     <ViewList key={project.id} project={project} />
   );
 }
+
+const absent = "This view does not exist, or you cannot open it.";
 
 const stops = (error: unknown) =>
   error instanceof ReloadNeeded || isProblem(error, "view-filter-unsupported");
@@ -86,7 +107,7 @@ function NotShown({
         <LoadError error={error} onRetry={() => void refetch()} />
       ) : (
         <EmptyState
-          title="This view does not exist, or you cannot open it."
+          title={absent}
           action={
             <Link
               to="/teams/$key/views/{-$id}"
@@ -115,16 +136,94 @@ function useViewWords(project: Project) {
   };
 }
 
+function useLinkCopy({ key }: Project) {
+  const [said, setSaid] = useState("");
+  const copyLink = async (id: ViewId) => {
+    const link = `${location.origin}/teams/${key}/views/${id}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setSaid("Link copied");
+    } catch {
+      setSaid(`The link could not be copied: ${link}`);
+    }
+  };
+  return { said, copyLink };
+}
+
+function focusView(id: ViewId) {
+  const actions = document.querySelector<HTMLElement>(`[data-view="${id}"]`);
+  if (actions) actions.focus();
+  else focusPageHeading();
+}
+
 function ViewList({ project }: { project: Project }) {
+  const queryClient = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { copyLink, said } = useLinkCopy(project);
+  const [asked, setAsked] = useState<{ id: ViewId; renames: boolean }>();
+  const close = () => setAsked(undefined);
+  const change = useMutation({
+    mutationFn: ({ view, body }: { view: SavedView; body?: UpdateView }) => {
+      const params = { id: view.id };
+      const headers = { "if-match": `"${view.version}"` };
+      return body
+        ? api.request(updateViewRoute, { params, headers, body })
+        : api.request(deleteViewRoute, { params });
+    },
+    onSettled: async (_, error) => {
+      await queryClient.invalidateQueries({ queryKey: ["views"] });
+      if (!error) close();
+    },
+  });
+  const { error, isPending, variables } = change;
+  const changed = change.isSuccess && variables?.view.id;
+  useEffect(() => {
+    if (changed && document.activeElement === document.body) focusView(changed);
+  }, [changed]);
   const views = useQuery(viewsQuery(project.key));
   const wordsOf = useViewWords(project);
   const actorName = useActorNames();
   const today = calendarDay(new Date());
   const { key } = project;
+  const joined = project.myRole !== null || me.workspaceRole === "owner";
+  const ask = (id: ViewId, renames: boolean) => () => {
+    change.reset();
+    setAsked({ id, renames });
+  };
   if (!views.data || stops(views.error)) {
     const reload = "Reload to see these views.";
     return <NotShown project={project} query={views} reload={reload} />;
   }
+  const actionsOf = (view: SavedView) => {
+    const { id, name, shared } = view;
+    const own = view.ownerId === me.id;
+    const share = () => change.mutate({ view, body: { shared: !shared } });
+    return (
+      <Menu>
+        <MenuTrigger
+          data-view={id}
+          className="min-h-7 w-6 shrink-0 rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+          aria-label={`${name} actions`}
+        >
+          ⋯
+        </MenuTrigger>
+        <MenuContent align="end">
+          {(joined || !shared) && (
+            <MenuItem onSelect={ask(id, true)}>Rename</MenuItem>
+          )}
+          {own && joined && (
+            <MenuItem onSelect={share}>
+              {shared ? "Make personal" : "Share with the team"}
+            </MenuItem>
+          )}
+          <MenuItem onSelect={() => void copyLink(id)}>Copy link</MenuItem>
+          {(own ? joined || !shared : managesProject(project, me)) && (
+            <MenuItem onSelect={ask(id, false)}>Delete…</MenuItem>
+          )}
+        </MenuContent>
+      </Menu>
+    );
+  };
   const rowOf = (view: SavedView) => (
     <li key={view.id} className={`${row} wrap-anywhere`}>
       <div className="grid min-w-0 flex-1 gap-x-4 md:grid-cols-[1fr_2fr]">
@@ -139,15 +238,28 @@ function ViewList({ project }: { project: Project }) {
       </div>
       {view.shared && (
         <span className="max-w-48 text-ink-muted max-md:hidden">
-          {actorName(view.ownerId)},{" "}
+          {actorName(view.updatedById)},{" "}
           {shortDay(calendarDay(new Date(view.updatedAt)), today)}
         </span>
       )}
+      {actionsOf(view)}
     </li>
   );
+  const target = views.data.find(({ id }) => id === asked?.id);
+  const action = asked?.renames ? "Rename" : "Delete";
+  const description = target?.shared
+    ? "The view goes away for everyone. Its tasks stay."
+    : "Its tasks stay.";
+  const alert = isProblem(error, "precondition-failed")
+    ? `“${variables?.view.name}” changed in the meantime, so your change was not saved. The list now shows the view as it is.`
+    : isProblem(error, "not-found")
+      ? absent
+      : error && problemMessage(error);
   const byName = views.data.toSorted((a, b) => a.name.localeCompare(b.name));
   return (
     <ViewsPage project={project}>
+      <output className="wrap-anywhere empty:absolute">{said}</output>
+      {!target && alert && <FormAlert>{alert}</FormAlert>}
       {byName.length === 0 && (
         <EmptyState
           title="No views yet."
@@ -172,6 +284,21 @@ function ViewList({ project }: { project: Project }) {
           </Section>
         );
       })}
+      <Dialog open={!!target} onOpenChange={() => isPending || close()}>
+        {target && (
+          <ViewForm
+            title={`${action} ${target.name}${asked?.renames ? "" : "?"}`}
+            action={action}
+            {...(asked?.renames ? { name: target.name } : { description })}
+            alert={alert}
+            onSubmit={({ name }) => {
+              const body = asked?.renames && { body: { name } };
+              if (!isPending) change.mutate({ view: target, ...body });
+            }}
+            onCloseAutoFocus={() => focusView(target.id)}
+          />
+        )}
+      </Dialog>
     </ViewsPage>
   );
 }
@@ -188,6 +315,9 @@ function OpenView({ project, id }: { project: Project; id: string }) {
 function ViewTasks({ project, view }: { project: Project; view: SavedView }) {
   const wordsOf = useViewWords(project);
   const tasks = useQuery(viewTasksQuery(view));
+  const { copyLink, said } = useLinkCopy(project);
+  const copy = { id: "copy-view-link", label: "Copy view link" };
+  usePageCommands("View", () => [{ ...copy, run: () => copyLink(view.id) }]);
   const filters = filtersOfView(view.filter);
   if (filters === null) throw new ReloadNeeded();
   if (stops(tasks.error) || isProblem(tasks.error, "not-found"))
@@ -213,6 +343,7 @@ function ViewTasks({ project, view }: { project: Project; view: SavedView }) {
           {view.missing.length > 0 && (
             <span>Part of this filter no longer exists.</span>
           )}
+          <output className="empty:absolute">{said}</output>
         </section>
       )}
     />
