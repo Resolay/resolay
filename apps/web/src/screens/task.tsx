@@ -1175,12 +1175,10 @@ type HandoffProps = {
     }
 );
 
-function Handoff(
-  props: HandoffProps & { task: TaskDetail; dialog: OpenState },
-) {
-  const { dialog, task } = props;
-  const write = useTaskWrite(task, undefined, false);
-  const slot: DraftSlot = `${task.id}/${"candidates" in props ? "to" : "back"}`;
+type TaskHandoffProps = HandoffProps & { task: TaskDetail; dialog: OpenState };
+
+function Handoff(props: TaskHandoffProps) {
+  const { dialog } = props;
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
@@ -1188,30 +1186,36 @@ function Handoff(
           {props.title}
         </Button>
       </DialogTrigger>
-      {dialog.open ? (
-        <HandoffForm
-          {...props}
-          slot={slot}
-          write={write}
-          onSend={async (b) =>
-            Boolean(await write.mutateAsync(() => b).catch(() => null))
-          }
-          onDone={() => dialog.onOpenChange(false)}
-        />
-      ) : null}
+      {dialog.open && <TaskHandoffForm {...props} />}
     </Dialog>
+  );
+}
+
+function TaskHandoffForm({ task, dialog, ...props }: TaskHandoffProps) {
+  const write = useTaskWrite(task, undefined, false);
+  return (
+    <HandoffForm
+      {...props}
+      slot={`${task.id}/${"candidates" in props ? "to" : "back"}`}
+      write={write}
+      onSend={async (b) =>
+        Boolean(await write.mutateAsync(() => b).catch(() => null))
+      }
+      onDone={() => dialog.onOpenChange(false)}
+    />
   );
 }
 
 export function HandoffForm(
   props: HandoffProps & {
-    slot: DraftSlot;
+    slot: DraftSlot | undefined;
+    initialDraft?: UpdateTask | undefined;
     write?: { isPending: boolean; error: Error | null };
     onSend: (change: UpdateTask) => Promise<boolean>;
     onDone: () => void;
   },
 ) {
-  const { slot, write = { isPending: false, error: null } } = props;
+  const { slot, initialDraft: draft, write } = props;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
@@ -1223,11 +1227,15 @@ export function HandoffForm(
   const empty = candidates !== null && all.length === 0;
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames(all);
-  const [selectedId, setSelectedId] = useState(keptDetail(me.id, slot));
+  const [selectedId, setSelectedId] = useState(
+    slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),
+  );
+  const note = slot ? keptCommentDraft(me.id, slot) : draft?.handoffNote;
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
   useEffect(() => {
+    if (!slot) return;
     keepCommentDraft(me.id, slot, [keptCommentDraft(me.id, slot), selectedId]);
   }, [me.id, slot, selectedId]);
   const option = (actor: (typeof all)[number]) => {
@@ -1278,10 +1286,10 @@ export function HandoffForm(
           const delegateId = candidates === null ? null : (chosenId as ActorId);
           const sent = (saved: boolean) => {
             if (!saved) return;
-            const sameRecipient = keptDetail(me.id, slot) === chosenId;
+            const sameRecipient = slot && keptDetail(me.id, slot) === chosenId;
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
-            props.onDone();
+            if (formRef.current) props.onDone();
           };
           const change = note === "" ? {} : { handoffNote: note };
           void props.onSend({ delegateId, ...change }).then(sent);
@@ -1313,16 +1321,18 @@ export function HandoffForm(
         )}
         <MarkdownField
           onSubmit={() => {
-            if (!write.isPending && !empty) formRef.current?.requestSubmit();
+            if (!write?.isPending && !empty) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
           name="note"
-          defaultValue={keptCommentDraft(me.id, slot)}
-          onChange={(note) => keepCommentDraft(me.id, slot, [note, chosenId])}
+          defaultValue={note ?? ""}
+          onChange={(note) => {
+            if (slot) keepCommentDraft(me.id, slot, [note, chosenId]);
+          }}
           placeholder="What they need to know. Optional."
           mentions={props.mentions}
         />
-        <ErrorAlert error={write.error} />
+        <ErrorAlert error={write?.error ?? null} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={props.onDone}>
             Cancel
@@ -1330,7 +1340,7 @@ export function HandoffForm(
           <Button
             type="submit"
             variant="primary"
-            disabled={write.isPending || empty}
+            disabled={write?.isPending || empty}
           >
             {candidates === null ? "Hand back" : "Delegate"}
           </Button>

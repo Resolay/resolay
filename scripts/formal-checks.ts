@@ -1426,7 +1426,7 @@ export const checks = {
   "formal/mutants/delegate-many-no-version.tla.ts": mutant(
     "delegate-many",
     "concurrentHandoffsStay",
-    "send(false) changeByOther(*) undo",
+    'send(false) changeByOther(*) changeByOther("redelegate") undo',
     valueIs("changeLost", true),
   ),
   "formal/mutants/label-undo-replace-labels.tla.ts": mutant(

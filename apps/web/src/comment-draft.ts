@@ -2,7 +2,6 @@ import type { ActorId, CommentId, TaskId } from "@resolay/schema";
 
 export type DraftSlot =
   | TaskId
-  | "selected/to"
   | `${TaskId}/${CommentId | `${CommentId}/edit` | "to" | "back"}`;
 
 type Draft = string | [text: string, detail: string];

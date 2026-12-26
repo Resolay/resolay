@@ -1,4 +1,4 @@
-import type { ActorId, Label, LabelId } from "@resolay/schema";
+import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
@@ -21,7 +21,6 @@ import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog } from "./dialog.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
-import type { MentionSource } from "./markdown.tsx";
 import {
   Menu,
   MenuContent,
@@ -47,6 +46,8 @@ type Opened = {
   row?: TaskRowData;
   anchor: Element | null;
   from?: Element | null;
+  closed?: boolean;
+  draft?: UpdateTask | undefined;
 };
 
 type Props = {
@@ -95,9 +96,13 @@ function DueChoices({
 export function TaskKeyMenu({ groups, write, selection }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
-  const [closed, setClosed] = useState<Opened | null>(null);
-  const open = opened !== closed;
-  const close = () => setClosed(opened);
+  const retry = useRef(new WeakMap<ReadonlySet<string>, UpdateTask>());
+  const key = opened?.closed ? undefined : opened?.key;
+  const open = key !== undefined;
+  const close = () =>
+    setOpened((now) =>
+      now && now === opened ? { ...now, closed: true, draft: undefined } : now,
+    );
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {
@@ -126,8 +131,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     ),
   );
   const oneTeam = teams.length === 1;
-  const openForSelected = (key: Choice, from = document.activeElement) =>
-    setOpened({ key, anchor: bar.current, from });
+  const openForSelected = (key: Choice, from = document.activeElement) => {
+    const ids = key === "delegate" ? selection.ids : null;
+    const draft = ids ? retry.current.get(ids) : undefined;
+    if (ids) retry.current.delete(ids);
+    setOpened({ key, anchor: bar.current, from, draft });
+  };
   const actions = (
     [
       ["status", "Status", oneTeam],
@@ -177,19 +186,15 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     if (canTake && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
-  const key = open ? opened?.key : undefined;
+  const assignable = key === "assignee" || key === "delegate" ? teams : [];
   const members = useQueries({
-    queries: teams.map((team) => ({
-      ...membersQuery(team.key),
-      enabled: count > 0 || key === "assignee" || key === "delegate",
-    })),
+    queries: assignable.map((team) => membersQuery(team.key)),
   });
   const labels = useQuery({
     ...labelsQuery(teams[0]?.key ?? ("" as never)),
     enabled: key === "labels",
   });
   const actors = useQuery(actorsQuery);
-  const assignable = key === "assignee" || key === "delegate" ? teams : [];
   const eligible = assignable.map(({ visibility }, index) => {
     const team = members[index]?.data?.map(({ actor }) => actor) ?? [];
     return eligibleActors(visibility, team, actors.data ?? [], me.id);
@@ -198,7 +203,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     eligible.every((team) =>
       [...team.members, ...team.others].some((actor) => actor.id === id),
     );
-  const isPublic = teams.some((t) => t.visibility === "public");
+  const isPublic = assignable.some((t) => t.visibility === "public");
   const delegable = eligibleActors(
     isPublic ? "public" : "private",
     eligible.flatMap((team) => team.members),
@@ -206,23 +211,17 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     me.id,
   );
   const canDelegate = ({ id }: { id: ActorId }) =>
-    rows.some(
-      ({ task: t }) =>
-        id !== t.assigneeId && (rows.length > 1 || id !== t.delegateId),
+    eligible.some(
+      ({ members, others }, index) =>
+        [...members, ...others].some((actor) => actor.id === id) &&
+        rows.some(
+          ({ task: t }) =>
+            t.projectId === assignable[index]?.id &&
+            id !== t.assigneeId &&
+            id !== t.delegateId,
+        ),
     );
   const peopleReady = Boolean(actors.data && members.every(({ data }) => data));
-  const mentions: MentionSource = {
-    people: [...delegable.members, ...delegable.others].map((a) => ({
-      handle: a.handle,
-      name: a.displayName,
-    })),
-    tasks: all.map((r) => r.task),
-    projectKeys: projects.map((p) => p.key),
-    personName: (h) => {
-      const found = actors.data?.find((a) => a.handle === h.toLowerCase());
-      return found && shownName(found);
-    },
-  };
   const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
     ids.includes(label.id) === on
       ? ids
@@ -239,12 +238,18 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     rows.every((row) => row.task[field] === task?.[field]);
   const choose = async (body: TaskChange) => {
     if (typeof body !== "function") close();
-    const saved =
+    const refused =
       one && task
-        ? (await write.change([task], body)).size > 0
+        ? (await write.change([task], body)).size === 0
         : await selection.change(write, body);
-    if (!saved) close();
-    return saved;
+    if (refused) close();
+    if (
+      refused instanceof Set &&
+      typeof body === "object" &&
+      "delegateId" in body
+    )
+      retry.current.set(refused, body);
+    return !refused;
   };
   const chooseLabel = async (label: Label) => {
     const ids = new Set<string>(rows.map(({ task }) => task.id));
@@ -357,14 +362,28 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         {key === "delegate" && peopleReady ? (
           <HandoffForm
             title="Delegate to…"
-            slot={one && task ? `${task.id}/to` : "selected/to"}
+            slot={one && task ? `${task.id}/to` : undefined}
+            initialDraft={opened?.draft}
             many={rows.length > 1}
             candidates={{
               members: delegable.members.filter(canDelegate),
               others: delegable.others.filter(canDelegate),
             }}
             isPublic={isPublic}
-            mentions={mentions}
+            mentions={{
+              people: [...delegable.members, ...delegable.others].map((a) => ({
+                handle: a.handle,
+                name: a.displayName,
+              })),
+              tasks: all.map((r) => r.task),
+              projectKeys: projects.map((p) => p.key),
+              personName: (h) => {
+                const found = actors.data?.find(
+                  (a) => a.handle === h.toLowerCase(),
+                );
+                return found && shownName(found);
+              },
+            }}
             onSend={choose}
             onDone={close}
             onCloseAutoFocus={returnFocus}

@@ -21,14 +21,20 @@ let receipt = 0;
 let step: "send" | "retry" | "done" = "send";
 let changeLost = false;
 
-export const changeByOther = (kind: "handBack" | "reassign" | "edit") => {
+export const changeByOther = (
+  kind: "handBack" | "redelegate" | "reassign" | "edit",
+) => {
   if (others === 2) return;
   if (kind === "handBack" && holder !== "agent") return;
+  if (kind === "redelegate" && holder === "agent") return;
   if (kind === "reassign" && holder === "other") return;
   others += 1;
   version += 1;
   if (kind === "handBack") {
     holder = "me";
+    changedSince = true;
+  } else if (kind === "redelegate") {
+    holder = "agent";
     changedSince = true;
   } else if (kind === "reassign") {
     holder = "other";
@@ -69,8 +75,9 @@ export const undo = () => {
   if (!receipt) return;
   const expected = receipt;
   receipt = 0;
-  const same = version === expected || holder === "agent";
-  if (!same && options.matchVersion) return;
+  const same =
+    version === expected || (!options.matchVersion && holder === "agent");
+  if (!same) return;
   changeLost ||= changedSince;
   holder = "me";
   version += 1;

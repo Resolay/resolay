@@ -190,14 +190,22 @@ test("undo of a delegation gives each task back to its earlier delegate without 
   const moved = changed(taskOf(4, { assigneeId: ada, delegateId: null }), {
     delegateId: agent,
   });
+  const redelegated = changed(
+    taskOf(5, { assigneeId: ada, delegateId: null }),
+    { delegateId: agent },
+  );
   const undo = await steps(
     { delegateId: agent, handoffNote: "Run the checks" },
-    [fromNone, fromBo, already, moved],
+    [fromNone, fromBo, already, moved, redelegated],
   );
-  expect(undo.done).toBe("Changed delegate of 3 tasks");
+  expect(undo.done).toBe("Changed delegate of 4 tasks");
   stored.set(
     "ENG-4",
     taskOf(4, { assigneeId: ada, delegateId: cy, version: 3 }),
+  );
+  stored.set(
+    "ENG-5",
+    taskOf(5, { assigneeId: ada, delegateId: agent, version: 4 }),
   );
   await undo.request();
   expect(writes).toEqual([
@@ -205,7 +213,7 @@ test("undo of a delegation gives each task back to its earlier delegate without 
     ["ENG-2", { delegateId: bo }],
   ]);
   expect(undo.problem).toBe(
-    "1 of 3 tasks not changed (ENG-4). Someone changed it in the meantime.",
+    "2 of 4 tasks not changed (ENG-4, ENG-5). Someone changed it in the meantime.",
   );
 });
 

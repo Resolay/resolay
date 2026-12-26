@@ -1,4 +1,5 @@
 import {
+  ActorId,
   OutcomeId,
   problemCatalog,
   problemMediaType,
@@ -667,19 +668,38 @@ describe("saveChange", () => {
     vi.stubGlobal("navigator", { onLine: true });
     vi.stubGlobal("location", { href: "https://resolay.example.test/" });
     const keys: (string | null)[] = [];
+    const versions: (string | null)[] = [];
+    const replayed = new Map<string, object>();
+    let current = { ...seen };
     let fails = 2;
     vi.stubGlobal("fetch", async (request: Request) => {
       if (new URL(request.url).pathname.endsWith("/me"))
         return Response.json({});
-      keys.push(request.headers.get("idempotency-key"));
+      if (request.method === "GET") return Response.json(current);
+      const key = request.headers.get("idempotency-key");
+      const match = request.headers.get("if-match");
+      keys.push(key);
+      versions.push(match);
+      const saved = (key && replayed.get(key)) ?? null;
+      if (!saved) {
+        if (match !== `"${current.version}"`)
+          return Response.json(refused, {
+            status: 412,
+            headers: { "content-type": problemMediaType },
+          });
+        const body = UpdateTask.parse(await request.json());
+        current = {
+          ...current,
+          delegateId: body.delegateId ?? null,
+          version: current.version + 1,
+        };
+        if (key) replayed.set(key, { task: current, change: null });
+      }
       if (fails > 0) {
         fails -= 1;
         throw new TypeError("Failed to fetch");
       }
-      return Response.json({
-        task: { ...seen, delegateId: id(9), version: 8 },
-        change: null,
-      });
+      return Response.json(saved ?? { task: current, change: null });
     });
     const body = { delegateId: id(9), handoffNote: "Check logs" };
     await expect(change(body)).rejects.toThrow(
@@ -688,14 +708,26 @@ describe("saveChange", () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBe(keys[0]);
+    expect(versions).toEqual(['"7"', '"7"']);
 
     await apiFetch("/api/v1/me");
-    await expect(change(body)).resolves.toMatchObject({ repeated: false });
+    await expect(change(body)).resolves.toMatchObject({
+      repeated: false,
+      task: { version: 8 },
+    });
     expect(keys).toHaveLength(3);
     expect(keys[2]).toBe(keys[0]);
+    expect(versions[2]).toBe('"7"');
 
-    await expect(change(body)).resolves.toMatchObject({ repeated: false });
+    const delegateId = ActorId.parse(id(8));
+    await expect(
+      saveChange(current, { delegateId, handoffNote: "Next step" }),
+    ).resolves.toMatchObject({
+      repeated: false,
+      task: { version: 9, delegateId },
+    });
     expect(keys).toHaveLength(4);
     expect(keys[3]).not.toBe(keys[0]);
+    expect(versions[3]).toBe('"8"');
   });
 });
