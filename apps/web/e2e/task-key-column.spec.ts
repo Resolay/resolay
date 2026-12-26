@@ -169,10 +169,17 @@ test("task identifiers fit across list groups and board widths while narrow rows
     body: { key, name: `Long ${key}` },
   });
   const reader = await newReader(api, short);
-  await api.request(setProjectMemberRoute, {
-    params: { key: long.key, actorId: reader.user.id },
-    body: { role: "member" },
-  });
+  const delegate = await newReader(
+    api,
+    short,
+    `Bartholomew Featherstonehaugh the Younger ${key}`,
+  );
+  for (const { user } of [reader, delegate]) {
+    await api.request(setProjectMemberRoute, {
+      params: { key: long.key, actorId: user.id },
+      body: { role: "member" },
+    });
+  }
   const status = await api.request(createStatusRoute, {
     params: { key: long.key },
     body: {
@@ -186,6 +193,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
       projectId: short.id,
       title: "Short task with a descriptive title",
       assigneeId: reader.user.id,
+      delegateId: delegate.user.id,
     },
   });
   const { task: blocker } = await api.request(createTaskRoute, {
@@ -196,6 +204,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
       projectId: long.id,
       title: "A long task title with several visible words",
       assigneeId: reader.user.id,
+      delegateId: delegate.user.id,
       statusId: status.id,
       blockedBy: [blocker.id],
     },
@@ -218,6 +227,9 @@ test("task identifiers fit across list groups and board widths while narrow rows
   });
   await signIn(page, reader.credentials);
   await expect(page.getByRole("link", { name: longIdentifier })).toBeVisible();
+  await expect(
+    page.getByText(`Delegated to ${delegate.user.displayName}`),
+  ).toHaveCount(2);
   for (const width of [1280, 768, 390, 320]) {
     await resize(page, width, "main li:has([data-row])");
     await checkRows(page, [shortIdentifier, longIdentifier], false);
@@ -243,10 +255,10 @@ test("task identifiers fit across list groups and board widths while narrow rows
     projectRow.getByText("A very long synthetic status label for this task", {
       exact: true,
     }),
-  ).toBeVisible();
+  ).toHaveCount(1);
   await expect(projectRow.getByText("Blocked", { exact: true })).toBeVisible();
   await expect(
-    projectRow.getByText(reader.user.displayName, { exact: true }),
+    projectRow.getByText(`Delegated to ${delegate.user.displayName}`),
   ).toBeVisible();
   await expect(async () => {
     const result = await projectRow.evaluate((row) => {
@@ -323,7 +335,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
       expect(result.cardRight).toBeLessThanOrEqual(result.laneRight);
       expect(result.laneScroll).toBeLessThanOrEqual(result.laneWidth);
       expect(result.cardScroll).toBeLessThanOrEqual(result.cardWidth);
-      await expect(card.getByText(reader.user.displayName)).toBeVisible();
+      await expect(card.getByText(delegate.user.displayName)).toBeVisible();
     }).toPass();
   }
 });

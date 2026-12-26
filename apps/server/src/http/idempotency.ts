@@ -38,13 +38,15 @@ export function idempotencyRequest(
   actorId: string,
   key: string | undefined,
   body: unknown,
+  ifMatch?: string,
 ): IdempotencyRequest | null {
   if (key === undefined) return null;
+  const precondition = ifMatch === undefined ? "" : `\nIf-Match: ${ifMatch}`;
   return {
     actorId,
     key,
     fingerprint: sha256(
-      `${c.req.method} ${c.req.path}\n${JSON.stringify(body ?? null)}`,
+      `${c.req.method} ${c.req.path}\n${JSON.stringify(body ?? null)}${precondition}`,
     ),
   };
 }

@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { fromYearOne, Instant } from "./dates.ts";
 import { LabelId } from "./labels.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -50,7 +51,9 @@ export const Priority = z.int().min(0).max(4).openapi("Priority", {
 });
 export type Priority = z.infer<typeof Priority>;
 
-export const DueOn = z.iso.date().openapi("DueOn", { example: "2026-12-31" });
+export const DueOn = fromYearOne(z.iso.date()).openapi("DueOn", {
+  example: "2026-12-31",
+});
 
 export const ActorRef = ActorSummary.pick({
   id: true,
@@ -201,6 +204,10 @@ export const Task = z
         description:
           "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out.",
       }),
+    pullRequestDraft: z.boolean().optional().openapi({
+      description:
+        "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out.",
+    }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -309,10 +316,17 @@ export const TaskChanges = z
       description:
         "The tasks that wait for this task, before and after a dependency was added or removed.",
     }),
-    pullRequest: fieldChange(z.nullable(z.string())).openapi({
-      description:
-        "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status.",
-    }),
+    pullRequest: z
+      .object({
+        from: z.nullable(z.string()),
+        to: z.nullable(z.string()),
+        stage: z.enum(["draft", "opened", "review", "merged"]).optional(),
+      })
+      .optional()
+      .openapi({
+        description:
+          "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status, and `stage` is where the pull request then stood.",
+      }),
   })
   .openapi("TaskChanges", {
     description:
@@ -327,6 +341,10 @@ export const TaskChange = z
     actorId: ActorId,
     createdAt: z.iso.datetime(),
     changes: TaskChanges,
+    byServer: z.boolean().optional().openapi({
+      description:
+        "True in a task's history when the server made the change itself, and absent otherwise.",
+    }),
     relay: z.boolean().openapi({
       description:
         "True when the write changed `assigneeId` or `delegateId`, which makes it an entry of the relay trail.",
@@ -553,13 +571,14 @@ export const taskSorts = [
   "-createdAt",
   "priority",
   "-priority",
+  "priorityDueOn",
   "myActivityAt",
   "-myActivityAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -584,7 +603,7 @@ export const TaskListQuery = PageQuery.extend({
   delegate: ActorFilter.optional(),
   holder: ActorFilter.optional().openapi({
     description:
-      "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list.",
+      "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now.",
   }),
   subscriber: ActorFilter.optional().openapi({
     description:
@@ -626,7 +645,7 @@ export const TaskListQuery = PageQuery.extend({
     description: "Keeps the tasks whose `pullRequestState` has this value.",
   }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
-  updatedAfter: z.iso.datetime({ offset: true }).optional().openapi({
+  updatedAfter: Instant.optional().openapi({
     description:
       "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
   }),
@@ -753,7 +772,9 @@ export const TaskReadQuery = z.object({
   include: z
     .string()
     .optional()
-    .transform((value) => (value ? [...new Set(value.split(","))] : []))
+    .transform((value) =>
+      value ? [...new Set(value.split(",").map((s) => s.trim()))] : [],
+    )
     .pipe(z.array(TaskInclude))
     .openapi({
       type: "string",
@@ -778,6 +799,10 @@ export const TaskDetail = Task.extend({
     .openapi({
       description: `With \`include=comments\`: the latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
     }),
+  hasOlderComments: z.boolean().optional().openapi({
+    description:
+      "With `include=comments`: true when the task has discussion comments older than those in `comments`.",
+  }),
   pullRequests: z.array(PullRequestLink).optional().openapi({
     description:
       "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",

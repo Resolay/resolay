@@ -286,6 +286,7 @@ export const TaskUpdatedEvent = z
         outcomeId: true,
         pullRequestCount: true,
         pullRequestState: true,
+        pullRequestDraft: true,
       })
         .partial()
         .extend({
@@ -413,6 +414,10 @@ export const ContextBundle = z
     graph: ContextGraph,
     comments: z.array(DiscussionComment).openapi({
       description: `The latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
+    }),
+    hasOlderComments: z.boolean().optional().openapi({
+      description:
+        "True when the task has discussion comments older than those in `comments`.",
     }),
     guidance: z
       .object({
@@ -568,10 +573,21 @@ export const EventsQuery = z.object({
       example: "actor.*,webhook.disabled",
     }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  changesOnly: z.enum(["true", "false"]).default("false").openapi({
+    description:
+      "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
+  }),
 });
 
 export const EventsPage = z
-  .object({ data: z.array(Event), lastSeq: z.number().int().min(0) })
+  .object({
+    data: z.array(Event),
+    lastSeq: z.number().int().min(0),
+    changed: z.boolean().optional().openapi({
+      description:
+        "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it.",
+    }),
+  })
   .openapi("EventsPage");
 export type EventsPage = z.infer<typeof EventsPage>;
 

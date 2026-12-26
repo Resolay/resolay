@@ -36,6 +36,12 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
+### Safe task updates and retries
+
+To update a task without overwriting a concurrent change, read its `version` with `get_task` and pass it as `ifMatch` to `save_task` along with `id`. If the task stays visible and another write changed it before the version check, `save_task` returns a `412` tool error carrying the current `version`; read the task again before retrying with the new `version`.
+
+To repeat a write after a lost answer without creating a duplicate, pass the same `idempotencyKey` on retries of `save_task` or a new `save_comment`. For an identical retry (same tool, target, body, and `ifMatch`) within 24 hours, the server replays the stored result; a different request with the same key is refused with `422`. A repeat while the first call is still running gets `409` and can be sent again a little later. A repeat after losing access to the task or Team gets the same `404` as any other call. A refused write is not stored.
+
 Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token that lacks the required scope, the tool answers with the API's `forbidden` problem, except that `/mcp` refuses `mark_notification` with `403` before it runs, as it does every tool that writes (see [Answers](#answers)). If the token has the scope, the tool answers with `humans-only`.

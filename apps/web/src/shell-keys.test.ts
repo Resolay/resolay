@@ -34,6 +34,12 @@ describe("shellKeyOf", () => {
     ["K", { ctrlKey: true }, "commandMenu"],
     ["c", {}, "createTask"],
     ["C", {}, "createTask"],
+    ["s", {}, "status"],
+    ["p", {}, "priority"],
+    ["a", {}, "assignee"],
+    ["l", {}, "labels"],
+    ["I", {}, "take"],
+    ["x", {}, "select"],
   ])("%s with %o opens %s", (key, modifiers, action) => {
     expect(shellKeyOf(press(key, modifiers), on)).toBe(action);
   });

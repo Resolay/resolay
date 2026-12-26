@@ -3,6 +3,8 @@ import type { QueryFunctionContext, QueryKey } from "@tanstack/react-query";
 
 const queues = new Map<string, Promise<unknown>>();
 
+export const taskWritesUnderWay = () => queues.size > 0;
+
 export function inTurn<Result>(
   taskId: string,
   write: () => Promise<Result>,
@@ -14,6 +16,18 @@ export function inTurn<Result>(
     if (queues.get(taskId) === settled) queues.delete(taskId);
   });
   return written;
+}
+
+const sending = new Set<Promise<unknown>>();
+
+export async function withASlot<Result>(send: () => Promise<Result>) {
+  while (sending.size === 4) await Promise.race(sending);
+  const sent = send();
+  const done: Promise<unknown> = sent
+    .catch(() => undefined)
+    .then(() => sending.delete(done));
+  sending.add(done);
+  return sent;
 }
 
 export function withNewerVersions<Row extends object>(
