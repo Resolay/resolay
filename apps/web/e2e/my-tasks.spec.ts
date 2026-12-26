@@ -496,11 +496,10 @@ for (const width of [1280, 390])
     await choose("Done");
     await expect(group).toHaveCount(0);
     await expect(row(newer)).toHaveCount(0);
-    await expect(row(backlog)).toBeFocused();
-    await row(oldest).focus();
+    await expect(row(oldest)).toBeFocused();
     await choose("Done");
     await expect(row(oldest)).toHaveCount(0);
-    await expect(row(backlog)).toBeFocused();
+    await expect(row(blocked)).toBeFocused();
   });
 
 test("a task that somebody hands over shows in Waiting for you within one reading, also when the list of changes names nothing", async ({
