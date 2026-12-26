@@ -17,6 +17,7 @@ import { locateCurrentTask } from "../../db/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
 import {
+  expectedTag,
   idempotencyRequest,
   replayHeaders,
   transactIdempotently,
@@ -79,11 +80,18 @@ export function registerCommentRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const { body } = c.req.valid("json");
+    const expected = expectedTag(c.req.valid("header")["if-match"]);
     const done = await transactRefusable(db, (tx) =>
-      reviseComment(tx, auth.caller, id, body),
+      reviseComment(tx, auth.caller, id, body, expected),
     );
-    if ("refusal" in done) return problem(c, done.refusal.problem);
-    return c.json(done.result.comment, 200);
+    if ("result" in done) return c.json(done.result.comment, 200);
+    const { refusal } = done;
+    if (refusal.problem === "precondition-failed")
+      return problem(c, refusal.problem, {
+        title: "The comment changed since the edit in If-Match",
+        comment: refusal.comment,
+      });
+    return problem(c, refusal.problem);
   });
 
   app.openapi(deleteCommentRoute, async (c) => {

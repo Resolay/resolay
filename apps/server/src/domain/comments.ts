@@ -18,6 +18,8 @@ export type CommentChangeRefusal =
   | { problem: "forbidden" }
   | { problem: "comment-deleted" };
 
+export type StaleComment = { problem: "precondition-failed"; comment: Comment };
+
 export type CommentWrite = { comment: Comment; events: NewEvent[] };
 
 export type CommentTask = { id: TaskId; projectId: ProjectId };
@@ -27,6 +29,9 @@ export type CommentDraft = {
   at: string;
   mentions: readonly ActorId[];
 };
+
+export const lastWrittenAt = ({ createdAt, editedAt }: Comment) =>
+  editedAt ?? createdAt;
 
 export function shownComment(comment: Comment): Comment {
   return comment.deletedAt === null ? comment : { ...comment, body: "" };
@@ -79,12 +84,18 @@ export function editComment(
   projectId: ProjectId,
   by: Writer,
   body: string,
+  expected: string | null,
   { at, mentions }: Omit<CommentDraft, "id">,
-): CommentWrite | CommentChangeRefusal {
+): CommentWrite | CommentChangeRefusal | StaleComment {
   if (stored.authorId !== by.id) return { problem: "forbidden" };
   if (stored.deletedAt !== null) return { problem: "comment-deleted" };
   if (stored.body === body) return { comment: stored, events: [] };
-  const comment: Comment = { ...stored, body, editedAt: at };
+  const before = lastWrittenAt(stored);
+  if (expected !== null && expected !== before)
+    return { problem: "precondition-failed", comment: stored };
+  const later = Math.max(Date.parse(at), Date.parse(before) + 1);
+  const editedAt = new Date(later).toISOString();
+  const comment: Comment = { ...stored, body, editedAt };
   return {
     comment,
     events: [
