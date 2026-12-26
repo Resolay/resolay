@@ -103,6 +103,7 @@ import {
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { HolderTime, StatusTime, TimeInStatus } from "../ui/elapsed.tsx";
+import { FavoriteButton } from "../ui/favorite-button.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
@@ -423,6 +424,7 @@ function TaskHeader({
         >
           Write a comment
         </button>
+        <FavoriteButton type="task" id={task.id} />
         <TaskActions
           key={task.id}
           task={task}

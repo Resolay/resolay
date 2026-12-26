@@ -32,6 +32,7 @@ import {
 } from "../api.ts";
 import { type Display, sortOf, viewDisplay } from "../display-options.ts";
 import { calendarDay, shortDay } from "../due.ts";
+import { favoritesQuery } from "../favorites.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import {
@@ -193,7 +194,11 @@ function useViewChange() {
     onSuccess: (view) =>
       view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
     onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["views"] }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["views"] }),
+        queryClient.invalidateQueries(favoritesQuery),
+      ]),
   });
 }
 
@@ -467,7 +472,7 @@ function ViewTasks({ project, view, draft }: At) {
     <TeamTasks
       project={project}
       viewType={view.viewType}
-      title={view.name}
+      savedView={view}
       tasks={tasks}
       filters={(updating && filtersOfView(view.filter)) || filters}
       display={display}

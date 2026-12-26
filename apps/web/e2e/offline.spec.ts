@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   createCommentRoute,
+  createFavoriteRoute,
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
@@ -597,6 +598,41 @@ test("a comment written offline fails with the offline message, and nothing is s
     { params: { ref: task.identifier } },
   );
   expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+});
+
+test("favorites open offline from the saved list, and signing out removes them", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const title = `Mend the kite ${randomBytes(4).toString("hex")}`;
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const task = await newTask(title);
+  await reader.api.request(createFavoriteRoute, {
+    body: { type: "task", id: task.id },
+  });
+  const favorites = page.getByRole("list", { name: "Favorites" });
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(favorites.getByRole("link", { name: title })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(expect.arrayContaining(["/api/v1/favorites", "/api/v1/projects"]));
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(favorites.getByRole("link", { name: title })).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(offlineBanner(page)).toBeHidden();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(["/api/v1/instance"]);
 });
 
 async function signOutLeavingNothingOfThePersonSaved(page: Page) {

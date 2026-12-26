@@ -2,6 +2,7 @@ import {
   type ListedTask,
   type Project,
   type ProjectId,
+  type SavedView,
   type Status,
   TeamViewType,
 } from "@resolay/schema";
@@ -56,6 +57,7 @@ import {
 import { Button } from "../ui/button.tsx";
 import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { FavoriteButton } from "../ui/favorite-button.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SaveView } from "../ui/save-view.tsx";
@@ -201,7 +203,7 @@ type Results = {
 };
 
 export function TeamTasks({
-  title,
+  savedView,
   tasks,
   filters,
   start = {},
@@ -210,7 +212,7 @@ export function TeamTasks({
   ...results
 }: TeamView &
   Results & {
-    title?: string;
+    savedView?: SavedView;
     tasks: UseQueryResult<ListedTask[]>;
     filters: TaskFilters;
     start?: ComposeStart;
@@ -242,7 +244,7 @@ export function TeamTasks({
     <div className="px-4 py-6">
       <ProjectTaskHeader
         project={project}
-        title={title}
+        savedView={savedView}
         count={count}
         controls={controls?.(shown.statuses)}
         newTask={newTask}
@@ -318,13 +320,13 @@ function TeamViewTabs({ project }: { project: Project }) {
 
 export function ProjectTaskHeader({
   project,
-  title = project.name,
+  savedView,
   count,
   newTask = { projectId: project.id },
   controls,
 }: {
   project: Project;
-  title?: string | undefined;
+  savedView?: SavedView | undefined;
   count?: number | undefined;
   newTask?: ComposeContext;
   controls?: ReactNode;
@@ -333,12 +335,16 @@ export function ProjectTaskHeader({
   return (
     <div className="mx-auto max-w-248">
       <ListHeader
-        title={title}
+        title={savedView?.name ?? project.name}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
         note={count}
         newTask={newTask}
         controls={
           <>
+            <FavoriteButton
+              type={savedView ? "view" : "team"}
+              id={savedView?.id ?? project.id}
+            />
             {project.myRole === null ? <JoinTeam team={project} /> : null}
             {controls}
           </>

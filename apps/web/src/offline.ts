@@ -26,7 +26,7 @@ const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
   { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
   {
-    path: /^\/api\/v1\/(?:projects|notifications|actors|labels)$/,
+    path: /^\/api\/v1\/(?:projects|favorites|notifications|actors|labels)$/,
     ruleOf: () => personal,
   },
   {

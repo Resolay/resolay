@@ -59,6 +59,7 @@ import {
   pickerTrigger,
 } from "../ui/detail-properties.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
+import { FavoriteButton } from "../ui/favorite-button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
@@ -357,6 +358,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               }}
             />
           </h1>
+          <FavoriteButton type="outcome" id={outcome.id} />
           {outcome.leadTeamId ? (
             <Menu>
               <MenuTrigger asChild>
