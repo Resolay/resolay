@@ -299,6 +299,7 @@ test("a file that a check runs or reads selects that check", () => {
     "docker/e2e.Dockerfile",
     "docker/e2e.Dockerfile.dockerignore",
     "scripts/clean-run.ts",
+    "scripts/clean-run-direct.ts",
     ".dockerignore",
     "apps/web/scripts/failure-artifacts.ts",
   ]) {

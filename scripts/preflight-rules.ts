@@ -47,7 +47,7 @@ const migrationFiles = "apps/server/drizzle/**";
 const browserRun = [
   "scripts/e2e.sh",
   "docker/e2e.*",
-  "scripts/clean-run.ts",
+  "scripts/clean-run*.ts",
   ".dockerignore",
   "apps/web/scripts/failure-artifacts.ts",
 ];

@@ -1,10 +1,17 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -124,3 +131,169 @@ test.concurrent.for<Case>([
     expect(run.seconds).toBeGreaterThanOrEqual(atLeastSeconds);
   },
 );
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const memoryFolder = "/dev/shm";
+const printsFolder = "console.log(os.tmpdir());";
+const untilInputEnds = `${printsFolder} process.stdin.resume();`;
+
+function machine() {
+  const home = mkdtempSync(join(tmpdir(), "clean-run-home-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const { CI: _, TMPDIR: __, ...inherited } = process.env;
+  const start = (args: string[], changes: NodeJS.ProcessEnv = {}) => {
+    const run = spawn(process.execPath, args, {
+      cwd: root,
+      env: { ...inherited, HOME: home, RESOLAY_RUN_PLACES: "1", ...changes },
+    });
+    onTestFinished(() => void run.kill());
+    run.stdin.on("error", () => {});
+    let output = "";
+    let errors = "";
+    run.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    run.stderr.on("data", (chunk) => {
+      errors += chunk;
+    });
+    return {
+      run,
+      printed: once(run.stdout, "data").then(([chunk]) => String(chunk).trim()),
+      complained: once(run.stderr, "data").then(([chunk]) => String(chunk)),
+      closed: once(run, "close").then(([code]) => ({ code, output, errors })),
+    };
+  };
+  return { home, folders: join(home, ".cache", "resolay"), start };
+}
+
+const cleaned = (code: string, cleaner = script) => [
+  cleaner,
+  process.execPath,
+  "-e",
+  code,
+];
+
+const temporaryFolders = [
+  { set: "unset", TMPDIR: undefined },
+  ...(existsSync(memoryFolder)
+    ? [{ set: "in memory", TMPDIR: memoryFolder }]
+    : []),
+];
+
+test.for(temporaryFolders)(
+  "with TMPDIR $set a run writes to a folder on disk",
+  async ({ TMPDIR }) => {
+    const { folders, start } = machine();
+    const { code, output } = await start(cleaned(printsFolder), { TMPDIR })
+      .closed;
+    expect(code).toBe(0);
+    expect(dirname(output.trim())).toBe(folders);
+    expect(existsSync(output.trim())).toBe(false);
+  },
+);
+
+test.for(temporaryFolders)(
+  "with TMPDIR $set a directly started vitest file keeps its database on disk",
+  { timeout: 60_000 },
+  async ({ TMPDIR }) => {
+    const { folders, start } = machine();
+    const vitest = join(root, "node_modules/vitest/vitest.mjs");
+    const file = "test/run-folder.test.ts";
+    const { code, output, errors } = await start(
+      [vitest, "run", "--root", "apps/server", file],
+      { TMPDIR, EXPECTED_RUN_FOLDERS: folders },
+    ).closed;
+    expect(code, output + errors).toBe(0);
+    expect(readdirSync(folders)).toEqual(["place-0"]);
+  },
+);
+
+test("a TMPDIR on disk is respected", async () => {
+  const { home, start } = machine();
+  const { output } = await start(cleaned(printsFolder), { TMPDIR: home })
+    .closed;
+  expect(dirname(output.trim())).toBe(home);
+});
+
+test("the folder stays short enough for sockets in a checkout with a long path", async () => {
+  const { home, folders, start } = machine();
+  const checkout = join(home, "long".repeat(30));
+  mkdirSync(checkout);
+  const copy = join(checkout, "clean-run.ts");
+  copyFileSync(script, copy);
+  const { output } = await start(cleaned(printsFolder, copy)).closed;
+  expect(dirname(output.trim())).toBe(folders);
+  expect(output.trim().length - home.length).toBeLessThanOrEqual(40);
+});
+
+test("a second run waits until the first has ended", async () => {
+  const { start } = machine();
+  const first = start(cleaned(untilInputEnds));
+  await first.printed;
+  const second = start(cleaned(printsFolder));
+  expect(await second.complained).toMatch(/waiting for one of 1 places/);
+  first.run.stdin.end();
+  await first.closed;
+  expect(await second.closed).toMatchObject({
+    code: 0,
+    output: expect.stringMatching(/./),
+    errors: expect.stringMatching(/^[^\n]+\n$/),
+  });
+});
+
+test("a run killed with SIGKILL frees its place, and its folder goes once nothing uses it", async () => {
+  const { start } = machine();
+  const first = start(
+    cleaned(`console.log(process.pid + " " + os.tmpdir()); ${staysAlive}`),
+  );
+  const [pid, folder = ""] = (await first.printed).split(" ");
+  const second = start(cleaned(untilInputEnds));
+  await second.complained;
+  first.run.kill("SIGKILL");
+  await second.printed;
+  expect(existsSync(folder)).toBe(true);
+  process.kill(Number(pid), "SIGKILL");
+  await first.closed;
+  second.run.stdin.end();
+  await second.closed;
+  expect((await start(cleaned(printsFolder)).closed).code).toBe(0);
+  expect(existsSync(folder)).toBe(false);
+});
+
+test("a run inside a run does not wait", async () => {
+  const { start } = machine();
+  const inner = JSON.stringify(cleaned(printsFolder));
+  const nested = `child_process.spawnSync(process.execPath, ${inner}, { stdio: "inherit" });`;
+  const { code, output, errors } = await start(cleaned(nested)).closed;
+  expect({ code, errors }).toEqual({ code: 0, errors: "" });
+  expect(output).toMatch(/./);
+});
+
+test.for([{ CI: "true" }, { RESOLAY_RUN_PLACES: "0" }])(
+  "%o does not wait",
+  async (environment) => {
+    const { start } = machine();
+    const first = start(cleaned(untilInputEnds));
+    await first.printed;
+    const second = start(cleaned(printsFolder), environment);
+    expect(await second.closed).toMatchObject({ code: 0, errors: "" });
+  },
+);
+
+test("a run that may finish is told of every signal and is not killed", async () => {
+  const { start } = machine();
+  const [cleaner = "", ...command] = cleaned(
+    `let told = 0; process.on("SIGINT", () => { told += 1; console.log("told"); if (told === 2) process.exit(); }); ${untilInputEnds}`,
+  );
+  const { run, printed, closed } = start([cleaner, "--let-finish", ...command]);
+  await printed;
+  for (const _ of [1, 2]) {
+    const heard = once(run.stdout, "data");
+    run.kill("SIGINT");
+    await heard;
+  }
+  expect(await closed).toMatchObject({
+    code: 130,
+    output: expect.stringMatching(/\ntold\ntold\n$/),
+  });
+});
