@@ -9,7 +9,14 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { createContext, Suspense, useContext } from "react";
+import {
+  createContext,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   meQuery,
   myTasksQuery,
@@ -76,12 +83,32 @@ export async function loadMyTasks(
 
 const DisplayContext = createContext<Display | null>(null);
 
+function MyTasksDisplay({
+  viewType,
+  controls,
+  children,
+}: {
+  viewType: (typeof myTasksViews)[MyTasksView]["viewType"];
+  controls: HTMLElement | null;
+  children: ReactNode;
+}) {
+  const options = useDisplayOptions({ viewType });
+  return (
+    <>
+      {controls && createPortal(<DisplayMenu options={options} />, controls)}
+      <DisplayContext value={options.display}>{children}</DisplayContext>
+    </>
+  );
+}
+
 export function MyTasksLayout() {
   const { pathname } = useLocation();
-  const current = myTasksTabs.find((tab) => tab.path === pathname);
+  const normalized = pathname.replace(/\/+$/, "");
+  const current = myTasksTabs.find((tab) => tab.path === normalized);
+  const [controls, setControls] = useState<HTMLElement | null>(null);
   const view =
     !current || current.tab === "assigned" ? "assigneeOrDelegate" : current.tab;
-  const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
+  const { viewType } = myTasksViews[view];
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -95,7 +122,7 @@ export function MyTasksLayout() {
             {current?.label}
           </>
         }
-        controls={<DisplayMenu options={options} />}
+        controls={<div ref={setControls} className="contents" />}
         links={myTasksTabs.map(({ tab, label, path }) => (
           <Link
             key={tab}
@@ -107,9 +134,11 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
-      <DisplayContext value={options.display}>
-        <Outlet />
-      </DisplayContext>
+      <Suspense fallback={<LoadingRows />}>
+        <MyTasksDisplay key={viewType} viewType={viewType} controls={controls}>
+          <Outlet />
+        </MyTasksDisplay>
+      </Suspense>
     </div>
   );
 }

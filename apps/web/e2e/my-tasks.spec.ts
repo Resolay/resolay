@@ -546,26 +546,33 @@ test("setting a task to a finished status by key focuses the next row, or the on
     page.getByRole("main").getByRole("link", { name: id });
   await expect(linkOf(first.identifier)).toBeVisible();
 
-  const finish = async () => {
-    await page.keyboard.press("s");
-    await page
-      .getByRole("menuitem", { name: "Done", exact: true })
-      .press("Enter");
+  let hold: PromiseWithResolvers<void> | null = null;
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    if (hold) await hold.promise;
+    await route.continue();
+  });
+
+  const finish = async (gone: string, next: string) => {
+    hold = Promise.withResolvers<void>();
+    try {
+      await page.keyboard.press("s");
+      await page
+        .getByRole("menuitem", { name: "Done", exact: true })
+        .press("Enter");
+      await expect(linkOf(gone)).toHaveCount(0);
+      await expect(linkOf(next)).toBeFocused();
+    } finally {
+      hold.resolve();
+      hold = null;
+    }
+    await expect(linkOf(next)).toBeFocused();
   };
 
   await linkOf(first.identifier).focus();
-  await finish();
-  await expect(linkOf(first.identifier)).toHaveCount(0);
-  await expect(linkOf(second.identifier)).toBeFocused();
-
-  await finish();
-  await expect(linkOf(second.identifier)).toHaveCount(0);
-  await expect(linkOf(third.identifier)).toBeFocused();
-
+  await finish(first.identifier, second.identifier);
+  await finish(second.identifier, third.identifier);
   await linkOf(fourth.identifier).focus();
-  await finish();
-  await expect(linkOf(fourth.identifier)).toHaveCount(0);
-  await expect(linkOf(third.identifier)).toBeFocused();
+  await finish(fourth.identifier, third.identifier);
 });
 
 test("an open Display menu stays open with its focus when a tab finishes loading", async ({
@@ -597,9 +604,47 @@ test("an open Display menu stays open with its focus when a tab finishes loading
   }
 
   await expectTab(page, "Created", "/my-tasks/created");
+  await expect(page.getByText("No tasks you created")).toBeVisible();
   await expect(
     page
       .getByRole("group", { name: "Grouping" })
       .getByRole("menuitemradio", { name: "Priority" }),
   ).toBeFocused();
+});
+
+test("a trailing slash on a My tasks tab still selects that tab and uses its Display options", async ({
+  page,
+}) => {
+  const { reader } = await ownTeam();
+  await reader.api.request(createViewPreferencesRoute, {
+    body: {
+      type: "user",
+      viewType: "myTasksCreatedByMe",
+      preferences: { taskGrouping: "priority" },
+    },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto("/my-tasks/created/");
+  await expect(
+    tabs(page).getByRole("link", { name: "Created" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(breadcrumb(page)).toHaveText("My tasks›Created");
+  await page.getByRole("button", { name: "Display options" }).click();
+  await expect(
+    page
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority" }),
+  ).toBeChecked();
+  const saved = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().includes("/api/v1/view-preferences"),
+  );
+  await page
+    .getByRole("group", { name: "Grouping" })
+    .getByRole("menuitemradio", { name: "Status" })
+    .click();
+  expect((await saved).postDataJSON()).toMatchObject({
+    viewType: "myTasksCreatedByMe",
+  });
 });

@@ -4,7 +4,7 @@ import {
   type ViewPreferences,
   type ViewPreferencesType,
 } from "@resolay/schema";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, viewPreferencesQuery } from "../api.ts";
 import {
@@ -37,28 +37,22 @@ export function useDisplayOptions(
 ): DisplayOptions {
   const queryClient = useQueryClient();
   const query = viewPreferencesQuery(view);
-  const { data: records = [] } = useQuery(query);
-  const key = JSON.stringify(query.queryKey);
-  const [state, setState] = useState({ key, local: untouched, saved: true });
-  const local = state.key === key ? state.local : untouched;
-  const saved = state.key === key ? state.saved : true;
-  const latest = useRef({ key, local: untouched });
-  if (latest.current.key !== key) latest.current = { key, local: untouched };
+  const { data: records } = useSuspenseQuery(query);
+  const [local, setLocal] = useState(untouched);
+  const [saved, setSaved] = useState(true);
+  const latest = useRef(local);
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSave = useRef<{ key: string; run: () => void } | null>(null);
   const queue = useRef(Promise.resolve());
 
   const stored = () =>
     storedDisplay(queryClient.getQueryData(query.queryKey) ?? []);
 
   function update(next: LocalDisplay) {
-    latest.current = { key, local: next };
-    setState((current) => ({ ...current, key, local: next }));
+    latest.current = next;
+    setLocal(next);
   }
 
   function enqueue(work: () => Promise<void>) {
-    const setSaved = (ok: boolean) =>
-      setState((c) => (c.key === key ? { ...c, saved: ok } : c));
     queue.current = queue.current.then(work).then(
       () => {
         setSaved(true);
@@ -89,15 +83,14 @@ export function useDisplayOptions(
     );
   }
 
-  const flush = useRef(() => {
+  const flush = useRef(() => {});
+  flush.current = () => {
     if (pending.current === null) return;
     cancelPending();
-    pendingSave.current?.run();
-    pendingSave.current = null;
-  });
-  useEffect(() => {
-    if (pendingSave.current && pendingSave.current.key !== key) flush.current();
-  }, [key]);
+    enqueue(() =>
+      save("user", personalSave(view.viewType, stored(), latest.current)),
+    );
+  };
   useEffect(() => () => flush.current(), []);
 
   const current = storedDisplay(records);
@@ -114,17 +107,11 @@ export function useDisplayOptions(
       Object.keys(local.changes).length > 0,
     saved,
     change(changes) {
-      const next = {
-        ...latest.current.local,
-        changes: { ...latest.current.local.changes, ...changes },
-      };
-      update(next);
+      update({
+        ...latest.current,
+        changes: { ...latest.current.changes, ...changes },
+      });
       cancelPending();
-      const run = () =>
-        enqueue(() =>
-          save("user", personalSave(view.viewType, stored(), next)),
-        );
-      pendingSave.current = { key, run };
       pending.current = setTimeout(() => flush.current(), saveDelay);
     },
     setAsDefault() {
@@ -146,7 +133,7 @@ export function useDisplayOptions(
           (records: ViewPreferences[] = []) =>
             records.filter((record) => record.type !== "user"),
         );
-        update({ ...latest.current.local, base: "personal" });
+        update({ ...latest.current, base: "personal" });
       });
     },
   };

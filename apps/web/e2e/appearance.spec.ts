@@ -276,3 +276,34 @@ test("a task opened from the inbox renders without failing when browser storage 
   ).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("when storage refuses a choice, another stored key or a system scheme change does not revert it", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await store(page, "dark");
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+  });
+  await page.goto(settings);
+  await expectLook(page, "dark");
+  await appearance(page).selectOption("light");
+  await expectLook(page, "light");
+
+  await page.evaluate(() => {
+    dispatchEvent(
+      new StorageEvent("storage", {
+        key: "resolay.single-key-shortcuts.off",
+        newValue: null,
+      }),
+    );
+  });
+  await expect(appearance(page)).toHaveValue("light");
+  await expectLook(page, "light");
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(appearance(page)).toHaveValue("light");
+  await expectLook(page, "light");
+});

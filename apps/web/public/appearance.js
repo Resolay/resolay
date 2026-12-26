@@ -1,8 +1,10 @@
 {
   const apply = (event) => {
+    if (event && event.key !== null && event.key !== "resolay.appearance")
+      return;
     let choice = "system";
-    let stored = event?.key === "resolay.appearance" ? event.newValue : null;
-    if (stored === null) {
+    let stored = event ? event.newValue : null;
+    if (!event) {
       try {
         stored = localStorage.getItem("resolay.appearance");
       } catch {}
