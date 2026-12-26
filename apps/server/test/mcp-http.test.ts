@@ -180,6 +180,7 @@ const fieldsGeneratedPerTask = [
   "/task/number",
   "/task/createdAt",
   "/task/updatedAt",
+  "/task/statusSince",
   "/change/change/id",
   "/change/change/taskId",
   "/change/change/createdAt",

@@ -168,6 +168,12 @@ test("a move lands the task in the target with a target status chosen by name, t
         {
           kind: "update",
           task: before,
+          standing: {
+            statusType: drafted.status.type,
+            statusSince: before.createdAt,
+            holderSince: before.holderId && before.createdAt,
+            awaitsHolder: false,
+          },
           destination: {
             projectId: target,
             number: 9,
