@@ -2,7 +2,7 @@ import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { composing } from "../shell-keys.ts";
 import { duplicateNames } from "../team-actors.ts";
-import { MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
+import { focusMenuStart, MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
 
 type Listed = { id: ActorId; displayName: string; handle: string };
 const limit = 50;
@@ -31,23 +31,16 @@ export function ActorChoices({
   const gone = current && !all.some(({ id }) => id === current);
   const searchable = query !== "" || gone || all.length > limit;
   const duplicates = duplicateNames([...actors, ...others]);
-  useEffect(() => {
-    if (searchable) return inputRef.current?.focus();
-    startRef.current?.focus({ preventScroll: true });
-    const frame = requestAnimationFrame(() =>
-      startRef.current?.scrollIntoView({ block: "nearest" }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [searchable]);
+  useEffect(
+    () => focusMenuStart(searchable ? inputRef.current : startRef.current),
+    [searchable],
+  );
   const q = query.trim().toLowerCase();
   const hit = (a: Listed) =>
     !q || `${a.displayName} ${a.handle}`.toLowerCase().includes(q);
   const shown = actors.filter(hit).slice(0, limit);
   const extra = others.filter(hit).slice(0, limit - shown.length);
   const firstId = q ? (shown[0]?.id ?? extra[0]?.id) : undefined;
-  const listed = [...shown, ...extra];
-  const start =
-    current === null ? listed[0] : listed.find(({ id }) => id === current);
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
       e.preventDefault();
@@ -59,7 +52,7 @@ export function ActorChoices({
       <MenuItem
         key={id}
         current={id === current}
-        ref={id === start?.id ? startRef : undefined}
+        ref={id === current ? startRef : undefined}
         onSelect={() => onChoose(id)}
         onKeyDown={id === firstId ? up : undefined}
       >
@@ -103,6 +96,7 @@ export function ActorChoices({
       {!q && (
         <MenuItem
           current={current === null}
+          ref={current === null ? startRef : undefined}
           onSelect={() => onChoose(null)}
           onKeyDown={up}
         >

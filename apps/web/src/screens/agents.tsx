@@ -244,6 +244,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
 function ClientId({ agent }: { agent: Agent }) {
   const [confirming, setConfirming] = useState(false);
+  const { data: webhook } = useSuspenseQuery(agentWebhookQuery(agent.id));
   const rotate = useInvalidatingWrite(
     [agentTokensQuery(agent.id).queryKey],
     () => api.request(rotateAgentSecretRoute, { params: { id: agent.id } }),
@@ -255,9 +256,11 @@ function ClientId({ agent }: { agent: Agent }) {
           {agent.clientId}
         </code>
         <Dialog open={confirming} onOpenChange={setConfirming}>
-          <DialogTrigger asChild>
-            <Button>Rotate secret</Button>
-          </DialogTrigger>
+          {webhook === "owner-only" ? null : (
+            <DialogTrigger asChild>
+              <Button>Rotate secret</Button>
+            </DialogTrigger>
+          )}
           {confirming ? (
             <DialogContent
               title="Rotate secret"
@@ -281,6 +284,12 @@ function ClientId({ agent }: { agent: Agent }) {
           ) : null}
         </Dialog>
       </div>
+      {webhook === "owner-only" ? (
+        <p className="text-[13px] text-ink-muted">
+          Only a workspace owner, or an admin who has joined every private team
+          of this agent, can rotate its secret.
+        </p>
+      ) : null}
       {rotate.data === undefined ? null : (
         <ClientSecretShownOnce credentials={rotate.data} />
       )}
@@ -494,6 +503,16 @@ function Webhook({ agent }: { agent: Agent }) {
   const remove = useInvalidatingWrite([webhookKey], () =>
     api.request(deleteAgentWebhookRoute, { params: { id: agent.id } }),
   );
+  if (webhook === "owner-only") {
+    return (
+      <Section title="Webhook">
+        <p className="text-[13px] text-ink-muted">
+          Only a workspace owner, or an admin who has joined every private team
+          of this agent, can see or change its webhook.
+        </p>
+      </Section>
+    );
+  }
   return (
     <Section title="Webhook">
       <p className="-mt-1 text-[13px] text-ink-muted">

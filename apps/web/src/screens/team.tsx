@@ -36,8 +36,10 @@ import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
   filtersFromSearch,
   filterTasks,
+  forReader,
   hasFilters,
   searchWithFilters,
+  startOf,
   type TaskFilters,
   type TeamSearch,
 } from "../task-filters.ts";
@@ -114,9 +116,12 @@ export function ProjectScreen({
 function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
-  useComposeProject(project.id);
   const layout = search.view;
+  const { data: me } = useSuspenseQuery(meQuery);
   const filters = filtersFromSearch(search);
+  const resolved = forReader(filters, me.id);
+  const start = startOf(resolved);
+  useComposeProject(project.id, start);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
     layout === undefined ? {} : { layout },
@@ -151,14 +156,16 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
+  const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
   const newTask: ComposeContext = {
     projectId: project.id,
-    ...(status && { statusId: status.id }),
+    ...(status && !filterHasStatus && { statusId: status.id }),
+    start,
   };
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
   const filtered = filterTasks(
     shown.tasks,
-    filters,
+    resolved,
     statuses,
     calendarDay(new Date()),
   );
@@ -183,6 +190,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
         projectKey={project.key}
         filters={filters}
         statuses={statuses}
+        count={tasks.data && filtered.length}
         onChange={setFilters}
       />
       {tasks.data !== undefined ? (

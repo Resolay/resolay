@@ -22,9 +22,11 @@ import {
   Suspense,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   actorsQuery,
   api,
@@ -47,9 +49,9 @@ import {
   createBody,
   defaultStatusOf,
   eligibleOutcomeId,
+  emptyDraft,
   firstProblem,
   forgetComposeDraft,
-  hasContent,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -95,20 +97,21 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const typed = hasContent(kept);
-  const last = typed ? kept.projectId : lastTeam(userId);
+  const isKept = kept !== emptyDraft;
+  const last = isKept ? kept.projectId : lastTeam(userId);
   const wanted = context?.projectId ?? last;
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find((a) => !typed && a.myRole && a.visibility === "public");
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(
+  const draft = inProject(
     kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
+  return isKept ? draft : { ...draft, start: context?.start };
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -128,14 +131,17 @@ export function TaskComposeDialog({
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const [session] = useState(() => captureSession(queryClient));
-  const [draft, setDraft] = useState(() =>
+  const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
+  const draft = { ...ownDraft, ...ownDraft.start };
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const [edited, setEdited] = useState(false);
   const [partDate, setPartDate] = useState(false);
+  const [queued, setQueued] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -201,8 +207,9 @@ export function TaskComposeDialog({
       : undefined;
 
   useEffect(() => {
-    if (session?.isCurrent()) keepComposeDraft(session.userId, draft);
-  }, [draft, session]);
+    if (edited && session?.isCurrent())
+      keepComposeDraft(session.userId, ownDraft);
+  }, [edited, ownDraft, session]);
 
   useEffect(() => {
     if (
@@ -269,14 +276,21 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if (create.isPending) return;
+    setQueued(false);
+    setEdited(true);
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
-    setDraft((current) => ({ ...current, ...patch }));
+    setDraft(({ start = {}, ...current }) => {
+      const left = Object.entries(start).filter(([name]) => !(name in patch));
+      return { ...current, ...patch, start: Object.fromEntries(left) };
+    });
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
+    setQueued(false);
+    setEdited(true);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
@@ -330,19 +344,29 @@ export function TaskComposeDialog({
     checkingOutcomes ||
     checkingAssignee ||
     actorsFailed ||
+    teamLabels?.isPending ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
       checkingActors ||
+      teamLabels?.isPending ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
 
+  const lookupFailed =
+    actorsFailed ||
+    [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
+  useLayoutEffect(() => {
+    if (!queued || (loadingTeamOptions && !lookupFailed)) return;
+    setQueued(false);
+    if (!lookupFailed) formRef.current?.requestSubmit();
+  }, [queued, loadingTeamOptions, lookupFailed]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending || !session?.isCurrent() || submissionPending) return;
+    if (create.isPending || !session?.isCurrent()) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -352,6 +376,8 @@ export function TaskComposeDialog({
       formRef.current?.querySelector<HTMLInputElement>("[type=date]");
     setPartDate(date?.validity.badInput === true);
     if (date?.validity.badInput) return date.focus();
+    if (submissionPending)
+      return setQueued(Boolean(loadingTeamOptions && !lookupFailed));
     setProblems({});
     create.mutate(
       createBody(
@@ -371,6 +397,7 @@ export function TaskComposeDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
+        if (event.key === "Escape") setQueued(false);
         const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
         if (!event.ctrlKey && !event.metaKey) return;
@@ -515,7 +542,10 @@ export function TaskComposeDialog({
                 }
               />
             </PropertyChip>
-            <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
+            <label
+              data-field="dueOn"
+              className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
+            >
               Due date
               <input
                 type="date"
@@ -526,9 +556,9 @@ export function TaskComposeDialog({
                 }
               />
             </label>
-            {partDate && draft.dueOn === null && (
+            {(problems.dueOn || (partDate && draft.dueOn === null)) && (
               <p role="alert" className="basis-full text-xs text-danger">
-                The due date is not complete.
+                {problems.dueOn ?? "The due date is not complete."}
               </p>
             )}
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
@@ -576,11 +606,13 @@ export function TaskComposeDialog({
         </div>
         {loadingTeamOptions ? (
           <p id={loadingMessageId} role="status" className="px-4 text-xs">
-            Loading team options. Create is available when they finish.
+            {queued
+              ? "Loading team options. Your task will be created when they finish."
+              : "Loading team options. Create is available when they finish."}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">
-          {hasContent(draft) ? (
+          {edited || keptComposeDraft(me.id) !== emptyDraft ? (
             <Button
               variant="ghost"
               disabled={create.isPending}
@@ -762,7 +794,7 @@ function PropertyRow({
   );
 }
 
-function PropertyChip({
+export function PropertyChip({
   field,
   label,
   icon,
@@ -777,19 +809,26 @@ function PropertyChip({
   icon?: ReactNode;
   value: string;
   disabled?: boolean;
-  problem: string | undefined;
+  problem?: string | undefined;
   retry?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const messageId = useId();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const changeOpen = (next: boolean) => {
+    flushSync(() => setOpen(next));
+    if (!next) trigger.current?.focus();
+  };
   const message = problem ?? (retry ? "Couldn't load options." : undefined);
   return (
     <div
       data-field={field}
       className="flex max-w-56 flex-col items-start gap-1"
     >
-      <Menu>
+      <Menu open={open} onOpenChange={changeOpen}>
         <MenuTrigger
+          ref={trigger}
           disabled={disabled}
           aria-label={label === value ? label : `${label}: ${value}`}
           title={value}
@@ -803,6 +842,7 @@ function PropertyChip({
         <MenuContent
           align="start"
           collisionPadding={8}
+          onCloseAutoFocus={(event) => event.preventDefault()}
           className="max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
         >
           {children}

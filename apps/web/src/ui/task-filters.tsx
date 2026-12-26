@@ -1,12 +1,14 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
+  clearFilter,
   type FilterKey,
   filtersFromSearch,
+  flipFilter,
   hasFilters,
   isFilterKey,
   type TaskFilters,
@@ -67,10 +69,17 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
+  const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
+  const narrow =
+    open &&
+    window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isFilterKey(e, singleKeyShortcutsOn)) return;
       e.preventDefault();
+      const from = document.activeElement as HTMLElement;
+      place.current = { from, y: scrollY, at: location.href };
+      focusFilterButton();
       setOpen(true);
     };
     window.addEventListener("keydown", onKey);
@@ -85,7 +94,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       me.id,
       ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
       ...tasks.flatMap((t) => (t.assigneeId ? [t.assigneeId] : [])),
-      ...(filters.assignee.filter((id) => id !== "none") as ActorId[]),
+      ...(filters.assignee.filter(
+        (id) => id !== "me" && id !== "none",
+      ) as ActorId[]),
     ]),
   ];
   const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
@@ -94,6 +105,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
     assignee: [
+      ["me", "Me"],
       ["none", "No assignee"],
       ...ids.map((id): [string, string] => [
         id,
@@ -125,17 +137,32 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         </svg>
         <span className="max-lg:hidden">Filter</span>
       </MenuTrigger>
-      <MenuContent align="end" className="w-48">
+      <MenuContent
+        align="end"
+        className="w-48"
+        onInteractOutside={() => {
+          place.current = null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const back = place.current;
+          place.current = null;
+          if (back?.at !== location.href || !back.from.isConnected) return;
+          event.preventDefault();
+          back.from.focus({ preventScroll: true });
+          scrollTo(0, back.y);
+        }}
+      >
         {fields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
-              {label}
+              {filters.not.includes(k) ? `${label} is not` : label}
               <Chevron className="ml-auto -rotate-90" />
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
+                sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
-                className={`${menuSurface} max-w-[calc(100vw-1rem)]`}
+                className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
               >
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem
@@ -157,8 +184,8 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   );
 }
 
-export function TaskFilterChips(p: Props) {
-  const { projectKey, filters, statuses, onChange } = p;
+export function TaskFilterChips(p: Props & { count: number | undefined }) {
+  const { projectKey, filters, statuses, count, onChange } = p;
   const labels = useLabels(projectKey);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   if (!hasFilters(filters)) return null;
@@ -166,12 +193,14 @@ export function TaskFilterChips(p: Props) {
   const nameOf: Record<FilterKey, (v: string) => string> = {
     status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
     assignee: (v) =>
-      v === "none"
-        ? "No assignee"
-        : actorLabel(
-            actors.find((x) => x.id === v),
-            dupes,
-          ),
+      v === "me"
+        ? "Me"
+        : v === "none"
+          ? "No assignee"
+          : actorLabel(
+              actors.find((x) => x.id === v),
+              dupes,
+            ),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>
       v === "none"
@@ -185,6 +214,7 @@ export function TaskFilterChips(p: Props) {
     onChange(next);
     focusFilterButton();
   };
+  const isNot = (k: FilterKey) => filters.not.includes(k);
   return (
     <section
       aria-label="Active filters"
@@ -195,16 +225,24 @@ export function TaskFilterChips(p: Props) {
         .map(([k, label]) => (
           <span
             key={k}
-            className="inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
           >
-            <span className="truncate">
-              <span className="text-ink-muted">{label}:</span>{" "}
+            <span className="shrink-0 text-ink-muted">{label}</span>{" "}
+            <button
+              type="button"
+              aria-label={`${label} ${isNot(k) ? "is not" : "is"}, switch to ${isNot(k) ? "is" : "is not"}`}
+              onClick={() => onChange(flipFilter(filters, k))}
+              className="h-5 shrink-0 rounded px-1 font-medium text-ink-muted hover:bg-hover hover:text-ink"
+            >
+              {isNot(k) ? "is not" : "is"}
+            </button>{" "}
+            <span className="min-w-0 truncate">
               {filters[k].map(nameOf[k]).join(", ")}
             </span>
             <button
               type="button"
               aria-label={`Remove ${label} filter`}
-              onClick={() => update({ ...filters, [k]: [] })}
+              onClick={() => update(clearFilter(filters, k))}
               className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
             >
               ×
@@ -218,6 +256,11 @@ export function TaskFilterChips(p: Props) {
       >
         Clear filters
       </Button>
+      {count === undefined ? null : (
+        <span role="status" className="sr-only">
+          {`${count} ${count === 1 ? "task" : "tasks"}`}
+        </span>
+      )}
     </section>
   );
 }

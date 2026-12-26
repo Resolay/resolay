@@ -24,12 +24,15 @@ export type ComposeDraft = {
   assigneeId: ActorId | null;
   labelIds: LabelId[];
   dueOn: string | null;
+  start?: ComposeStart | undefined;
 };
 
+export type ComposeStart = Partial<ComposeDraft>;
 export type ComposeContext = {
   projectId: ProjectId;
   statusId?: StatusId;
   assigneeId?: ActorId | null;
+  start?: ComposeStart | undefined;
 };
 
 export const emptyDraft: ComposeDraft = {
@@ -59,13 +62,6 @@ export function forgetComposeDraft(): void {
   keptDraft = undefined;
 }
 
-export function hasContent(draft: ComposeDraft): boolean {
-  return (
-    draft.labelIds.length > 0 ||
-    `${draft.title}${draft.description}${draft.dueOn ?? ""}`.trim() !== ""
-  );
-}
-
 export function inProject(
   draft: ComposeDraft,
   projectId: ProjectId | null,
@@ -74,6 +70,7 @@ export function inProject(
   if (projectId === draft.projectId) return draft;
   return {
     ...draft,
+    start: undefined,
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,
@@ -104,6 +101,7 @@ export const fieldOrder = [
   "priority",
   "assigneeId",
   "labelIds",
+  "dueOn",
 ] as const;
 
 export type ComposeField = (typeof fieldOrder)[number];

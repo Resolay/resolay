@@ -1,11 +1,69 @@
 import { DropdownMenu } from "radix-ui";
-import type { ComponentProps } from "react";
+import type { ComponentProps, KeyboardEvent } from "react";
 
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
+export function focusMenuStart(item: HTMLElement | null) {
+  const menu = item?.closest<HTMLElement>('[role="menu"]');
+  if (!item || !menu) return;
+  const focus = () => item.focus({ preventScroll: true });
+  focus();
+  if (document.activeElement !== item)
+    menu.addEventListener(
+      "focusin",
+      (event) => {
+        event.stopPropagation();
+        focus();
+      },
+      { once: true },
+    );
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement === item)
+      menu.scrollTop =
+        item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+  });
+  observer.observe(menu);
+  return () => observer.disconnect();
+}
+
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
+
+let typed = { menu: null as Element | null, text: "", at: 0 };
+
+function entryNamed(text: string, items: HTMLElement[], at: number) {
+  const name = (/^(.)\1+$/.test(text) ? text.slice(0, 1) : text).toLowerCase();
+  const start = Math.max(name.length === 1 ? at + 1 : at, 0);
+  return [...items.slice(start), ...items.slice(0, start)].find((item) =>
+    item.textContent.trim().toLowerCase().startsWith(name),
+  );
+}
+
+function moveAtOnce(event: KeyboardEvent) {
+  const { key, timeStamp } = event;
+  const from = event.target as HTMLElement;
+  const menu = from.closest('[role="menu"]');
+  if (!menu || event.ctrlKey || event.metaKey || event.altKey) return;
+  const entries = '[role^="menuitem"]:not([data-disabled])';
+  const items = [...menu.querySelectorAll<HTMLElement>(entries)];
+  const at = items.indexOf(from);
+  if (at < 0 && from !== menu) return;
+  const typing = typed.menu === menu && timeStamp - typed.at < 1000;
+  let to: HTMLElement | undefined;
+  if (key.length === 1 && (key !== " " || typing)) {
+    event.preventDefault();
+    typed = { menu, text: (typing ? typed.text : "") + key, at: timeStamp };
+    to = entryNamed(typed.text, items, at);
+  } else if (at >= 0 && !event.shiftKey) {
+    const [up, down] = [items[at - 1], items[at + 1]];
+    const moves = { ArrowUp: up, ArrowDown: down, Home: items[0] };
+    to = { ...moves, End: items.at(-1) }[key];
+  }
+  if (!to) return;
+  event.preventDefault();
+  to.focus();
+}
 
 export function MenuContent({
   className = "",
@@ -16,6 +74,7 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
+        onKeyDownCapture={moveAtOnce}
         {...props}
       />
     </DropdownMenu.Portal>
@@ -59,15 +118,21 @@ export function MenuCheckboxItem({
 export function MenuItemCheck() {
   return (
     <span className="grid size-4 shrink-0 place-items-center">
-      <DropdownMenu.ItemIndicator>
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+      <DropdownMenu.ItemIndicator className="group">
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden
+          className="size-3.5 fill-none stroke-current stroke-[1.75]"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <path
             d="m3.5 8.5 3 3 6-7"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+            className="group-data-[state=indeterminate]:hidden"
+          />
+          <path
+            d="M4 8h8"
+            className="hidden group-data-[state=indeterminate]:inline"
           />
         </svg>
       </DropdownMenu.ItemIndicator>

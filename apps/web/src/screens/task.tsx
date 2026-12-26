@@ -37,6 +37,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useContext,
   useEffect,
   useEffectEvent,
   useRef,
@@ -72,11 +73,12 @@ import {
   type DraftSlot,
   keepCommentDraft,
   keptCommentDraft,
+  keptRecipient,
   keptTaskDrafts,
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
-import { textOf } from "../forms.ts";
+import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
@@ -116,7 +118,7 @@ import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
-import { OpenedNotification } from "./inbox.tsx";
+import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
@@ -240,7 +242,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const body = change(seen);
         try {
-          const written = await saveChange(seen, body);
+          const written = { ...(await saveChange(seen, body)), seen };
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -312,7 +314,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <TaskRelations task={task} />
+        <TaskRelations task={task} project={project} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties
@@ -374,6 +376,15 @@ function TaskHeader({
             </li>
           </ol>
         </nav>
+        <button
+          type="button"
+          onClick={() =>
+            document.querySelector<HTMLElement>("[data-new-comment]")?.focus()
+          }
+          className="inline-flex h-8 items-center text-[13px] text-ink-muted underline any-pointer-coarse:h-11 lg:hidden"
+        >
+          Write a comment
+        </button>
         <TaskActions
           key={task.id}
           task={task}
@@ -444,7 +455,17 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const take = () => titled.mutate(() => ({ assigneeId: me.id }));
+  const notice = useContext(UndoNotice);
+  const set = (change: UpdateTask) => {
+    const sent = titled
+      .mutateAsync(() => change)
+      .then(
+        ({ seen, task: saved }) => [{ before: seen, saved }],
+        () => [],
+      );
+    notice?.record(change, sent);
+  };
+  const take = () => set({ assigneeId: me.id });
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
@@ -478,6 +499,7 @@ function Properties({
     else if (canTake) take();
   });
   const actorText = useActorText();
+  const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
   return (
@@ -500,7 +522,7 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => titled.mutate(() => ({ statusId }))}
+              onChoose={(statusId) => set({ statusId })}
             />
           </MenuContent>
         </Menu>
@@ -517,7 +539,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => titled.mutate(() => ({ priority }))}
+              onChoose={(priority) => set({ priority })}
             />
           </MenuContent>
         </Menu>
@@ -535,6 +557,7 @@ function Properties({
             })
           }
         />
+        {dueProblem && <p className="text-xs text-danger">{dueProblem}</p>}
       </Property>
       <Property label="Assignee" underTitle={underTitle}>
         <Menu {...pickerState("assignee")}>
@@ -560,7 +583,7 @@ function Properties({
               current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => titled.mutate(() => ({ assigneeId }))}
+              onChoose={(assigneeId) => set({ assigneeId })}
             />
           </MenuContent>
         </Menu>
@@ -568,8 +591,8 @@ function Properties({
       {underTitle &&
         createPortal(<ErrorAlert error={above.error} />, underTitle)}
       <Property label="Delegate">
-        <div className="flex items-center gap-1">
-          <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="min-w-0 grow px-2 text-[13px] [overflow-wrap:anywhere]">
             {task.delegateId === null ? (
               "None"
             ) : (
@@ -865,6 +888,8 @@ function TaskActions({
   const { copied, copies } = branchCopy;
   const relations = useRelations(task, () => trigger.current?.focus());
   const items = [...relations.commands, ...copies, archive];
+  const move = { id: "move", label: "Move to team…", run: () => setOpen(true) };
+  usePageCommands(task.identifier, () => (targets.length ? [move] : []));
   return (
     <>
       <span role="status" className="text-xs text-ink-muted">
@@ -1101,13 +1126,13 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const all = candidates ? [...candidates.members, ...candidates.others] : [];
   const empty = candidates !== null && all.length === 0;
   const duplicates = duplicateNames(all);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(keptRecipient(me.id, slot));
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
   useEffect(() => {
-    if (selectedId !== "" && chosenId === "") setSelectedId("");
-  }, [selectedId, chosenId]);
+    keepCommentDraft(me.id, slot, [keptCommentDraft(me.id, slot), selectedId]);
+  }, [me.id, slot, selectedId]);
   const optionLabel = (actor: { displayName: string; handle: string }) =>
     duplicates.has(actor.displayName)
       ? `${actor.displayName} (@${actor.handle})`
@@ -1129,7 +1154,8 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           const note = textOf(form, "note").trim();
           const delegateId = candidates === null ? null : (chosenId as ActorId);
           const sent = () => {
-            if (keptCommentDraft(me.id, slot).trim() === note)
+            const sameRecipient = keptRecipient(me.id, slot) === chosenId;
+            if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
             props.onDone();
           };
@@ -1178,7 +1204,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           label="Hand-off note"
           name="note"
           defaultValue={keptCommentDraft(me.id, slot)}
-          onChange={(note) => keepCommentDraft(me.id, slot, note)}
+          onChange={(note) => keepCommentDraft(me.id, slot, [note, chosenId])}
           placeholder="What they need to know. Optional."
           mentions={props.mentions}
         />
@@ -1764,6 +1790,7 @@ export function CommentForm({
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
   const editor = useRef<MarkdownEditorHandle>(null);
+  const [jump, setJump] = useState(false);
   const [initial] = useState(() => keptCommentDraft(me.id, slot));
   const typed = useRef(initial);
   const [body, setBody] = useState(initial);
@@ -1839,6 +1866,14 @@ export function CommentForm({
   return (
     <form
       ref={form}
+      data-new-comment={reply ? undefined : ""}
+      tabIndex={reply ? undefined : -1}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (editor.current) editor.current.focus();
+        else setJump(true);
+      }}
+      onBlur={() => setJump(false)}
       className={reply ? "grid gap-2" : "mt-6 grid gap-2"}
       onSubmit={(event) => {
         event.preventDefault();
@@ -1848,7 +1883,7 @@ export function CommentForm({
       <MarkdownField
         ref={editor}
         label={reply ? `Reply to ${reply.name}` : "Comment"}
-        focusOnMount={reply?.focusOnMount ?? false}
+        focusOnMount={reply?.focusOnMount ?? jump}
         defaultValue={initial}
         onChange={edit}
         onSubmit={send}

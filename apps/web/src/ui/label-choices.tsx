@@ -1,6 +1,7 @@
 import type { Label, LabelId } from "@resolay/schema";
+import { useState } from "react";
 import { CheckChoice } from "./display-menu.tsx";
-import { MenuItem } from "./menu.tsx";
+import { focusMenuStart, MenuItem } from "./menu.tsx";
 
 export function toggledLabel(
   ids: readonly LabelId[],
@@ -18,19 +19,29 @@ export function toggledLabel(
 export function LabelChoices({
   labels,
   selected,
+  mixed = [],
   onToggle,
 }: {
   labels: readonly Label[];
   selected: readonly LabelId[];
+  mixed?: readonly LabelId[];
   onToggle: (label: Label) => void;
 }) {
+  const [start] = useState(() =>
+    labels.find(({ id }) => selected.includes(id)),
+  );
   return labels.length === 0 ? (
     <MenuItem disabled>No labels in this team</MenuItem>
   ) : (
     labels.map((label) => (
       <CheckChoice
         key={label.id}
-        checked={selected.includes(label.id)}
+        ref={label.id === start?.id ? focusMenuStart : undefined}
+        checked={
+          mixed.includes(label.id)
+            ? "indeterminate"
+            : selected.includes(label.id)
+        }
         onChange={() => onToggle(label)}
         label={
           <>

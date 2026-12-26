@@ -35,6 +35,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
   listTeamsRoute,
+  listViewsRoute,
   meRoute,
   OutcomeListQuery,
   OutcomeState,
@@ -87,7 +88,11 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   }
 }
 
-const strictReadTools = new Set<ToolName>(["list_outcomes", "get_outcome"]);
+const strictReadTools = new Set<ToolName>([
+  "list_outcomes",
+  "get_outcome",
+  "list_views",
+]);
 
 const fieldNotes = new Map(
   Object.entries({
@@ -100,6 +105,7 @@ const fieldNotes = new Map(
     "A person or agent ID from list_users, or me.":
       "assignee delegate holder subscriber creator",
     "A label ID from list_task_labels.": "label",
+    "A view ID from list_views.": "view",
     "Label IDs from list_task_labels.": "labelIds",
     "A team ID from list_teams.": "projectId teamId leadTeamId",
     "Team IDs from list_teams.": "teamIds",
@@ -194,6 +200,7 @@ const toolScopes = {
   list_outcomes: "read",
   get_outcome: "read",
   save_outcome: "tasks:write",
+  list_views: "read",
   list_task_statuses: "read",
   get_task_status: "read",
   list_task_labels: "read",
@@ -556,6 +563,16 @@ export function createMcpServer(
         }),
       );
     },
+  );
+
+  register(
+    "list_views",
+    {
+      description:
+        "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
+      inputSchema: listViewsRoute.request.query.strict(),
+    },
+    (query) => answer(() => client.request(listViewsRoute, { query })),
   );
 
   const teamKey = listStatusesRoute.request.params.shape.key;

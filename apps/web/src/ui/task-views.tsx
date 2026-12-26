@@ -4,28 +4,35 @@ import type {
   ListedTask,
   Status,
   StatusId,
+  Task,
   UpdateTask,
 } from "@resolay/schema";
+import { archiveTaskRoute } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Checkbox } from "radix-ui";
 import {
   type CSSProperties,
   type DragEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { captureSession, saveChange, showSavedTask } from "../api.ts";
+import { api, captureSession, saveChange, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
+import { currentSession } from "../session-tabs.ts";
+import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
 import type {
   CardDrop,
   GroupHeading,
@@ -33,6 +40,8 @@ import type {
   TaskRowData,
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
+import type { Written } from "../task-undo.ts";
+import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
@@ -44,6 +53,7 @@ import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
+import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 
 export type TaskPresentation = {
   fields: Pick<Display, "fieldPriority" | "fieldAssignee" | "fieldLabels">;
@@ -51,11 +61,17 @@ export type TaskPresentation = {
   holder: "name" | "role";
 };
 
+export type TaskChange =
+  | UpdateTask
+  | ((seen: ListedTask) => UpdateTask | null)
+  | "archive";
+
 export type TaskWrite = {
   available: boolean;
-  change: (task: ListedTask, body: UpdateTask) => Promise<void>;
+  change: (tasks: ListedTask[], body: TaskChange) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
+  movedByKey: (task: ListedTask) => boolean;
 };
 
 function focusIsLost(): boolean {
@@ -75,13 +91,14 @@ function focusTheTask(container: HTMLElement, task: ListedTask) {
 function focusAfterTheListMoves(
   region: RefObject<HTMLElement | null>,
   task: ListedTask,
+  heading: Element | null,
 ): MutationObserver | null {
   const container = region.current;
-  if (container === null) return null;
-  if (focusIsLost()) {
-    focusTheTask(container, task);
+  if (container === null) {
+    if (heading?.isConnected && focusIsLost()) focusPageHeading();
     return null;
   }
+  if (focusIsLost()) focusTheTask(container, task);
   const focusedAtSettle = document.activeElement;
   const listUpdated = new MutationObserver(() => {
     if (focusIsLost()) {
@@ -96,6 +113,7 @@ function focusAfterTheListMoves(
 }
 
 function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+  useRestoredRow(region);
   useLayoutEffect(() => {
     const container = region.current;
     return () => {
@@ -110,55 +128,102 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
     region.current?.contains(row) &&
     row?.querySelector("a[data-row]")?.getAttribute("href");
   useLayoutEffect(() => {
-    if (focused && focusIsLost())
-      region.current
-        ?.querySelector<HTMLElement>(`a[href="${focused}"]`)
-        ?.focus({ preventScroll: true });
+    if (!focused || !focusIsLost()) return;
+    const same = `a[href="${focused}"]`;
+    const link = region.current?.querySelector<HTMLElement>(same);
+    link?.focus({ preventScroll: true });
+    if (link?.matches("[data-moved-by-key]")) showRow(link);
   });
+}
+
+async function send(
+  seen: ListedTask,
+  body: UpdateTask | "archive",
+  change: TaskChange,
+): Promise<Task> {
+  if (body === "archive")
+    return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+  const changeOf = typeof change === "function" ? change : undefined;
+  return (await saveChange(seen, body, changeOf)).task;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const available = useOnline();
+  const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
+  const written = useRef(
+    new Map<string, Partial<Task> & { version: number }>(),
+  );
+  const pressed = useRef(false);
+  const keyed = useRef(new Map<string, number>());
+  useEffect(() => {
+    const ended = new AbortController();
+    const options = { capture: true, passive: true, signal: ended.signal };
+    const note = (event: Event) => {
+      const key = event instanceof KeyboardEvent ? event.key : "";
+      pressed.current = key !== "";
+      if (/^($|Page|Home|End|Arrow| )/.test(key)) keyed.current = new Map();
+    };
+    for (const type of ["keydown", "pointerdown", "touchmove", "wheel"])
+      document.addEventListener(type, note, options);
+    return () => ended.abort();
+  }, []);
+  const movedByKey = (t: ListedTask) => keyed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
-  const followFocus = (task: ListedTask) => {
+  const followFocus = (task: ListedTask, heading = pageHeading()) => {
     followingFocus.current?.disconnect();
-    followingFocus.current = focusAfterTheListMoves(region, task);
+    followingFocus.current = focusAfterTheListMoves(region, task, heading);
   };
-  const write = useMutation({
-    onMutate: () => captureSession(queryClient),
-    mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
-      saveChange(task, body),
-    onSuccess: ({ task: saved }, { task }, session) => {
-      if (!session?.isCurrent()) return;
+  const change = async (tasks: ListedTask[], body: TaskChange) => {
+    const session = captureSession(queryClient);
+    const signedIn = currentSession();
+    const heading = pageHeading();
+    const byKey = pressed.current ? keyed.current : null;
+    const changed = new Set<string>();
+    const reasons = new Set<string>();
+    const done: Written[] = [];
+    setProblem(null);
+    const sendOne = async (task: ListedTask) => {
+      if (signedIn.ended || !session?.isCurrent())
+        throw new Error("Your session ended before this change was sent.");
+      const last = written.current.get(task.id);
+      const own = last && last.version > task.version ? last : null;
+      if (!own) written.current.delete(task.id);
+      const seen = { ...task, ...own, version: task.version };
+      const now = typeof body === "function" ? body(seen) : body;
+      if (now === null) return void changed.add(task.id);
+      const fields = (now === "archive" ? {} : now) as Partial<Task>;
+      const saved = await send(seen, now, body);
+      const cleared = fields.assigneeId === seen.delegateId;
+      const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
+      written.current.set(task.id, { ...kept, version: saved.version });
+      byKey?.set(task.id, saved.version);
+      changed.add(task.id);
+      done.push({ before: seen, saved });
       showSavedTask(queryClient, saved, session, task);
-      followFocus(task);
-      setProblem(null);
-    },
-    onError: (error, { task }, session) => {
-      if (!session?.isCurrent()) return;
-      setProblem(
-        isProblem(error, "precondition-failed")
-          ? `${task.identifier} changed since the list loaded, so your change was not saved. The list now shows the latest.`
-          : problemMessage(error),
+    };
+    const changeOne = (task: ListedTask) =>
+      inTurn(task.id, () => withASlot(() => sendOne(task))).catch(
+        (error: Error) =>
+          reasons.add(
+            isProblem(error, "precondition-failed")
+              ? `${tasks.length === 1 ? task.identifier : "A task"} changed since the list loaded, so your change was not saved. The list now shows the latest.`
+              : problemMessage(error),
+          ),
       );
-    },
-    onSettled: async (_, __, { task }, session) => {
-      if (!session?.isCurrent()) return;
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      if (!session.isCurrent()) return;
-      followFocus(task);
-    },
-  });
-  return {
-    available,
-    change: async (task, body) => {
-      await write.mutateAsync({ task, body }).catch(() => {});
-    },
-    problem,
-    followFocus,
+    const writing = Promise.all(tasks.map(changeOne)).then(() => done);
+    if (typeof body === "object")
+      notice?.record(body, writing, tasks.length > 1);
+    await writing;
+    if (!session?.isCurrent()) return changed;
+    const refused = notChanged(tasks, changed, reasons);
+    if (refused) setProblem(refused);
+    await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    if (tasks[0] && session.isCurrent()) followFocus(tasks[0], heading);
+    return changed;
   };
+  return { available, change, problem, followFocus, movedByKey };
 }
 
 const pickerTrigger =
@@ -193,7 +258,7 @@ function StatusPicker({
             current={task.statusId}
             onChoose={(statusId) => {
               if (statusId !== task.statusId) {
-                write.change(task, { statusId });
+                write.change([task], { statusId });
               }
             }}
           />
@@ -230,7 +295,7 @@ function PriorityPicker({
             current={task.priority}
             onChoose={(priority) => {
               if (priority !== task.priority) {
-                write.change(task, { priority });
+                write.change([task], { priority });
               }
             }}
           />
@@ -250,6 +315,7 @@ function useRowIds() {
     summary: `${base}summary`,
     holder: `${base}holder`,
     labels: `${base}labels`,
+    selected: `${base}selected`,
   };
 }
 
@@ -263,6 +329,7 @@ function describedBy(
   const holderShown =
     fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
   return [
+    ids.selected,
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
@@ -353,7 +420,7 @@ function Holder({
 }) {
   const actorName = useActorNames();
   if (!fields.fieldAssignee) return null;
-  if (holder === "name") {
+  if (holder === "name" && task.delegateId === null) {
     return (
       <span
         id={id}
@@ -363,19 +430,26 @@ function Holder({
       </span>
     );
   }
-  return task.delegateId === null ? null : (
+  if (task.delegateId === null) return null;
+  const name = delegatedToMe
+    ? "you"
+    : actorName(task.delegateId, "a former member");
+  return (
     <span
       id={id}
-      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? "max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48" : ""}`}
+      title={`Delegated to ${name}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
-      Delegated to{" "}
-      {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
+      <span className="order-1 grow basis-16 overflow-hidden whitespace-pre">
+        Delegated to{" "}
+      </span>
+      <span className="max-w-full truncate">{name}</span>
     </span>
   );
 }
 
 const stretchedLink =
-  "outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
+  "outline-none in-data-selecting:scroll-mb-28 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
 
 type ItemProps = {
   row: TaskRowData;
@@ -383,7 +457,17 @@ type ItemProps = {
   presentation: TaskPresentation;
   write: TaskWrite;
   onOpen: ReturnType<typeof useReturnFocus>;
+  selection: TaskSelection;
 };
+
+function openOrSelect({ row: { task }, onOpen, selection }: ItemProps) {
+  return (click: MouseEvent) => {
+    if (!click.shiftKey) return onOpen(task.identifier, click);
+    click.preventDefault();
+    getSelection()?.removeAllRanges();
+    selection.toggle(task.id);
+  };
+}
 
 function taskLabels(id: string, item: ItemProps, inRow = false) {
   const { row, labels, presentation } = item;
@@ -426,11 +510,30 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
 }
 
 function TaskRow(item: ItemProps) {
-  const { row, presentation, write, onOpen } = item;
+  const { row, presentation, write, selection } = item;
+  const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
   return (
-    <li className="relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b px-3 py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover">
+    <li
+      data-selected={selected || undefined}
+      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+    >
+      {task.archivedAt === null && (
+        <Checkbox.Root
+          checked={selected}
+          onCheckedChange={() => selection.toggle(task.id)}
+          aria-label={`Select ${task.identifier}`}
+          className="absolute top-1 left-0 z-10 grid h-6 w-5 place-items-center md:top-0 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
+        >
+          <span className="grid size-3.5 place-items-center rounded border border-field-boundary bg-surface text-xs leading-none">
+            <Checkbox.Indicator>✓</Checkbox.Indicator>
+          </span>
+        </Checkbox.Root>
+      )}
+      <span id={ids.selected} hidden>
+        {selected && "Selected"}
+      </span>
       {presentation.fields.fieldPriority ? (
         <PriorityPicker id={ids.priority} task={task} write={write} />
       ) : null}
@@ -445,9 +548,10 @@ function TaskRow(item: ItemProps) {
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row
+        data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
-        onClick={(click) => onOpen(task.identifier, click)}
+        onClick={openOrSelect(item)}
         className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
@@ -481,13 +585,15 @@ function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
 function TaskCard(
   props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
 ) {
-  const { row, presentation, write, onOpen, active, onDrag } = props;
+  const { row, presentation, write, selection, active, onDrag } = props;
+  const selected = selection.ids?.has(row.task.id);
   const { task } = row;
   const ids = useRowIds();
   return (
     <li
       draggable={write.available}
       data-dragging={active ? "" : undefined}
+      data-selected={selected || undefined}
       onDragStart={(e) => {
         const src = e.target;
         if (!write.available || !(src instanceof Element)) return;
@@ -501,8 +607,11 @@ function TaskCard(
         onDrag(true);
       }}
       onDragEnd={() => onDrag(false)}
-      className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40"
+      className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint"
     >
+      <span id={ids.selected} hidden>
+        {selected && "Selected"}
+      </span>
       <div className="flex min-w-0 items-center gap-2">
         <span
           id={ids.identifier}
@@ -516,9 +625,10 @@ function TaskCard(
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row
+        data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
-        onClick={(click) => onOpen(task.identifier, click)}
+        onClick={openOrSelect(props)}
         className={stretchedLink}
       >
         <span id={ids.title} className="line-clamp-2">
@@ -617,7 +727,7 @@ function NewTaskIn({ name, onClick }: { name: string; onClick: () => void }) {
   );
 }
 
-function WriteProblem({ write }: { write: TaskWrite }) {
+export function WriteProblem({ write }: { write: TaskWrite }) {
   return write.problem === null ? null : <FormAlert>{write.problem}</FormAlert>;
 }
 
@@ -629,7 +739,8 @@ type ViewProps = {
 
 export function TaskList({ groups, presentation, empty }: ViewProps) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
-  const listRef = useRowNavigation<HTMLDivElement>();
+  const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
   useFocusOnTheMovedRow(listRef);
@@ -644,6 +755,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
           presentation={presentation}
           write={write}
           onOpen={onOpen}
+          selection={selection}
         />
       ))}
     </ul>
@@ -651,6 +763,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   return (
     <div
       ref={listRef}
+      data-selecting={selection.rows.length > 0 || undefined}
       className="mt-4 grid grid-cols-1 gap-6"
       style={
         {
@@ -658,8 +771,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
         } as CSSProperties
       }
     >
-      <WriteProblem write={write} />
-      <TaskKeyMenu groups={groups} write={write} />
+      {selection.rows.length === 0 && <WriteProblem write={write} />}
       {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
@@ -671,6 +783,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
           </section>
         ),
       )}
+      <TaskKeyMenu groups={groups} write={write} selection={selection} />
     </div>
   );
 }
@@ -685,7 +798,8 @@ export function TaskBoard({
 }) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
-  const boardRef = useRowNavigation<HTMLElement>("column");
+  const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
   const write = useTaskWrite(boardRef);
@@ -749,9 +863,11 @@ export function TaskBoard({
     };
   }, [boardRef]);
   return (
-    <div className="mt-4 grid grid-cols-1 gap-3">
-      <WriteProblem write={write} />
-      <TaskKeyMenu groups={groups} write={write} />
+    <div
+      data-selecting={selection.rows.length > 0 || undefined}
+      className="mt-4 grid grid-cols-1 gap-3"
+    >
+      {selection.rows.length === 0 && <WriteProblem write={write} />}
       {groups.length === 0 ? empty : null}
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
@@ -802,7 +918,7 @@ export function TaskBoard({
                     setDrag(null);
                     setMoves((m) => ({ ...m, [task.id]: group.key }));
                     void write
-                      .change(task, drop)
+                      .change([task], drop)
                       .finally(() => setMoves(({ [task.id]: _, ...r }) => r));
                   }}
                   className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2 data-[drop-state=accept]:bg-tint data-[drop-state=accept]:outline-2 data-[drop-state=accept]:outline-dashed data-[drop-state=accept]:outline-focus data-[drop-state=accept]:-outline-offset-2 data-[drop-state=refused]:opacity-50 data-[drop-state=refused-over]:bg-danger-surface/60 data-[drop-state=refused-over]:opacity-60 data-[drop-state=refused-over]:outline-2 data-[drop-state=refused-over]:outline-dotted data-[drop-state=refused-over]:outline-danger data-[drop-state=refused-over]:-outline-offset-2"
@@ -830,6 +946,7 @@ export function TaskBoard({
                         presentation={presentation}
                         write={row.task.id in moves ? lockedWrite : write}
                         onOpen={onOpen}
+                        selection={selection}
                         active={dragging?.task.id === row.task.id}
                         onDrag={onCardDrag(row.task.id, group.key)}
                       />
@@ -858,6 +975,7 @@ export function TaskBoard({
           ) : null}
         </div>
       </div>
+      <TaskKeyMenu groups={groups} write={write} selection={selection} />
     </div>
   );
 }

@@ -100,7 +100,7 @@ async function commandsOf(page: Page, group: string) {
   return names;
 }
 
-test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on the first person", async ({
+test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on No assignee", async ({
   page,
 }) => {
   const { me, other, newTask, stored, assign } = await team();
@@ -121,9 +121,13 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   await open(page, `/tasks/${free.identifier}`);
   await property(page, "Assignee").focus();
   await page.keyboard.press("Enter");
-  await expect(focusedItem(page)).toHaveText(me.user.displayName);
+  await expect(focusedItem(page)).toHaveText("No assignee");
   await page.keyboard.press("Enter");
-  await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(await stored(free)).toMatchObject({
+    assigneeId: null,
+    version: free.version,
+  });
 });
 
 test("at 200% zoom the assignee menu shows a present assignee from far down the list, also when the key opens it from the top of a long page", async ({
@@ -385,20 +389,20 @@ for (const layout of ["list", "board"] as const)
     await page.keyboard.press("j");
     await expect(link).toBeFocused();
 
-    await page.keyboard.press("l");
-    await expect(page.getByRole("menu")).toHaveCount(0);
     await page.keyboard.press("p");
-    await expect(focusedItem(page)).toHaveText("Urgent");
+    await expect(focusedItem(page)).toHaveText("No priority");
     await page.keyboard.press("Escape");
     await expect(link).toBeFocused();
     await page.keyboard.press("p");
+    await expect(focusedItem(page)).toHaveText("No priority");
+    await page.keyboard.press("Home");
     await expect(focusedItem(page)).toHaveText("Urgent");
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await stored(task)).priority).toBe(1);
     await expect(link).toBeFocused();
 
     await page.keyboard.press("a");
-    await expect(focusedItem(page)).toHaveText(me.user.displayName);
+    await expect(focusedItem(page)).toHaveText("No assignee");
     await page.keyboard.type(other.user.displayName);
     await expect(focusedItem(page)).toHaveText(other.user.displayName);
     await page.keyboard.press("Enter");
@@ -425,6 +429,45 @@ for (const layout of ["list", "board"] as const)
         name: task.identifier,
       }),
     ).toBeFocused();
+  });
+
+for (const layout of ["list", "board"] as const)
+  test(`L on a focused task of a ${layout} marks its labels, adds and removes them while the menu stays open, and leaves the other task as it is`, async ({
+    page,
+  }) => {
+    const { api, project, me, newTask, stored } = await team();
+    const label = (name: string) =>
+      api.request(createLabelRoute, {
+        body: { name, color: "#aa5500", projectId: project.id },
+      });
+    const rust = await label("Rust");
+    const tar = await label("Tar");
+    const task = await newTask("Scrape the hull");
+    const other = await newTask("Dry the dock");
+    await api.request(updateTaskRoute, {
+      params: { ref: task.id },
+      body: { labelIds: [rust.id] },
+    });
+    await signIn(page, me.credentials);
+    await open(page, `/teams/${project.key}?view=${layout}`);
+    const link = page.getByRole("link", { name: task.identifier });
+    await link.focus();
+    await page.keyboard.press("l");
+    const choice = (name: string) =>
+      page.getByRole("menuitemcheckbox", { name });
+    await expect(choice("Rust")).toBeChecked();
+    await expect(choice("Tar")).not.toBeChecked();
+    await choice("Tar").click();
+    await expect(choice("Tar")).toBeChecked();
+    const labelsOf = async () => [...(await stored(task)).labelIds].sort();
+    await expect.poll(labelsOf).toEqual([rust.id, tar.id].sort());
+    await choice("Rust").click();
+    await expect(choice("Rust")).not.toBeChecked();
+    await expect.poll(labelsOf).toEqual([tar.id]);
+    expect((await stored(other)).labelIds).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(link).toBeFocused();
   });
 
 test("on an archived task the keys do nothing, on its page and in a row, and its menus still open by mouse", async ({
