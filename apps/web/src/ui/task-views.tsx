@@ -390,7 +390,7 @@ const dueLooks = {
   later: { words: "due", color: "text-ink-muted" },
 };
 
-function DueDate({
+export function DueDate({
   dueOn,
   status,
   timeZone,
