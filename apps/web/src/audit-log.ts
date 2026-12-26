@@ -167,11 +167,12 @@ export function outcomeOf(
   return auditOutcomes.find((outcome) => outcome === metadata.outcome) ?? null;
 }
 
-const keysNamingSomeone = new Set([
+const keysHoldingNamedIds = new Set([
   "userId",
   "providerId",
   "agentId",
   "approvedBy",
+  "teamId",
 ]);
 
 function shownValueOf(value: unknown): string {
@@ -189,7 +190,7 @@ export function metadataFieldsOf(
     .map(([key, value]) => ({
       key,
       value:
-        keysNamingSomeone.has(key) && typeof value === "string"
+        keysHoldingNamedIds.has(key) && typeof value === "string"
           ? (names.get(value) ?? value)
           : shownValueOf(value),
     }));
