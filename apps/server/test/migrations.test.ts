@@ -84,7 +84,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(githubRepositoryTable);
   await previous.pool.query(pullRequestDetailColumns);
   await previous.pool.query(
-    "ALTER TABLE task ADD COLUMN outcome_id uuid, ADD COLUMN pull_request_stage text",
+    "ALTER TABLE task ADD COLUMN outcome_id uuid, ADD COLUMN pull_request_stage text, ADD COLUMN status_since timestamptz NOT NULL DEFAULT now(), ADD COLUMN holder_since timestamptz, ADD COLUMN awaits_holder boolean NOT NULL DEFAULT false",
   );
   await previous.pool.query(
     "CREATE TABLE team_pull_request_status (project_id uuid, stage text, status_id uuid)",
@@ -116,7 +116,7 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("DROP TABLE github_repository, github_app");
   await pool.query(
-    "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage",
+    "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage, DROP COLUMN status_since, DROP COLUMN holder_since, DROP COLUMN awaits_holder",
   );
   await pool.query("DROP TABLE team_pull_request_status");
   await pool.query(
@@ -1434,7 +1434,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const added: Record<string, string> = {
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
-    task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
+    task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'status_since', t.created_at, 'holder_since', (SELECT created_at FROM task_change WHERE task_id = t.id AND changes ? 'assigneeId'), 'awaits_holder', t.holder_id IS NOT NULL, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
     web_session:
       "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
     project: `'{"visibility":"private"}'::jsonb`,
@@ -2603,5 +2603,70 @@ test("migration 0059 populates search_text for existing tasks and keeps inserts 
     { number: 1, search_text: "ｶｰﾄ確認 ａｂｃ１２３\nカート確認 abc123" },
     { number: 2, search_text: "ｶﾞｲﾄﾞ \nガイド " },
     { number: 3, search_text: "plain task " },
+  ]);
+});
+
+test("migration 0061 fills since when each existing task has its status and its holder, takes the creation of a task without history, and changes nothing else", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0060_saved_view") });
+  const { rows: people } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada'), ('human', 'bo', 'Bo') RETURNING id",
+  );
+  const [ada = "", bo = ""] = people.map(({ id }) => id);
+  const {
+    rows: [team],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 3)",
+    [team?.id],
+  );
+  const {
+    rows: [status],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Todo', 'unstarted', '#82868e', 0) RETURNING id",
+    [team?.id],
+  );
+  const { rows: places } = await pool.query<{ id: string }>(
+    "INSERT INTO task_alias (project_id, number, task_id) VALUES ($1, 1, uuidv7()), ($1, 2, uuidv7()) RETURNING task_id AS id",
+    [team?.id],
+  );
+  const created = "2026-12-01T00:00:00.000Z";
+  for (const [index, { id }] of places.entries())
+    await pool.query(
+      "INSERT INTO task (id, project_id, number, title, status_id, creator_id, assignee_id, version, created_at, updated_at) VALUES ($1, $2, $3, 'Work', $4, $5, $6, 7, $7, $7)",
+      [id, team?.id, index + 1, status?.id, bo, ada, created],
+    );
+  const entry = (at: string, changes: object) =>
+    pool.query(
+      "INSERT INTO task_change (task_id, actor_id, changes, created_at) VALUES ($1, $2, $3, $4)",
+      [places[0]?.id, bo, JSON.stringify(changes), at],
+    );
+  const statusId = { from: null, to: status?.id };
+  await entry(created, { statusId, assigneeId: { from: null, to: bo } });
+  const handedOver = "2026-12-03T00:00:00.000Z";
+  await entry(handedOver, { assigneeId: { from: bo, to: ada } });
+  const stored = async () =>
+    (await pool.query("SELECT * FROM task ORDER BY number")).rows;
+  const before = await stored();
+
+  await migrate(db, { migrationsFolder });
+
+  const at = (iso: string) => new Date(iso);
+  expect(await stored()).toEqual([
+    {
+      ...before[0],
+      status_since: at(created),
+      holder_since: at(handedOver),
+      awaits_holder: true,
+    },
+    {
+      ...before[1],
+      status_since: at(created),
+      holder_since: at(created),
+      awaits_holder: false,
+    },
   ]);
 });
