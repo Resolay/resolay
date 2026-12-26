@@ -855,7 +855,7 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
   await keys.expectFocusOn(list.locator("a[data-row]").first());
 });
 
-test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
+test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Preferences, Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
@@ -871,6 +871,11 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
   await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
+    {
+      name: "Preferences",
+      url: "/settings/account/preferences",
+      heading: "Preferences",
+    },
     {
       name: "Security & access",
       url: "/settings/account/security",
@@ -900,6 +905,7 @@ for (const id of [
   "project-list",
   "project-board",
   "task-detail",
+  "settings-preferences",
   "settings-security-and-access",
   "settings-api-keys",
 ]) {

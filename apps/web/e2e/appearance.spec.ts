@@ -3,7 +3,7 @@ import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
-const settings = "/settings/account/notifications";
+const settings = "/settings/account/preferences";
 const systems = ["light", "dark"] as const;
 const [lightMark, darkMark] = authMarkThemes;
 
