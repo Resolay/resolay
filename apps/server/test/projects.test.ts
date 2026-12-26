@@ -13,6 +13,7 @@ import {
   addUser,
   agentToken,
   createProject,
+  oauthToken,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -556,6 +557,83 @@ describe("the actor directory", () => {
       ["coder", "agent", mia.id],
     ]);
     expect(coder.ownerId).toBe(mia.id);
+  });
+
+  test("includeDeactivated adds deactivated humans and agents, with the same answer as the read by ID, for a member, an admin, an agent and an app connection, and changes nothing when it is absent or false", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    const coder = await addAgentCreatedBy(workspace, mia, "coder");
+    const retired = await addAgentCreatedBy(workspace, mia, "retired");
+    for (const path of [`users/${noah.id}`, `agents/${retired.id}`]) {
+      const sent = await send(workspace.app, "PATCH", `/api/v1/${path}`, {
+        as: workspace.admin,
+        body: { deactivated: true },
+      });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    }
+    type Caller = NonNullable<Parameters<typeof send>[3]>;
+    const list = async (caller: Caller, query: string) => {
+      const sent = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/actors${query}`,
+        caller,
+      );
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      return (sent.body as { data: unknown[] }).data.map((row) =>
+        ActorSummary.parse(row),
+      );
+    };
+    const connection = await oauthToken(workspace, mia.id);
+    const callers: Caller[] = [
+      { as: mia.credentials },
+      { as: workspace.admin },
+      { as: await agentToken(workspace, coder) },
+      { as: connection, mcpEndpoint: "/mcp" },
+    ];
+    for (const caller of callers) {
+      const everyone = await list(caller, "?includeDeactivated=true");
+      expect(
+        everyone.map((actor) => [actor.handle, actor.deactivatedAt === null]),
+      ).toEqual([
+        ["root", true],
+        ["mia", true],
+        ["noah", false],
+        ["coder", true],
+        ["retired", false],
+      ]);
+      for (const actor of everyone) {
+        const one = await send(
+          workspace.app,
+          "GET",
+          `/api/v1/actors/${actor.id}`,
+          caller,
+        );
+        expect(one.body).toEqual(actor);
+      }
+      const active = everyone.filter((actor) => actor.deactivatedAt === null);
+      expect(await list(caller, "")).toEqual(active);
+      expect(await list(caller, "?includeDeactivated=false")).toEqual(active);
+    }
+    const unscoped = await personalToken(workspace, workspace.admin, [
+      "webhooks:manage",
+    ]);
+    for (const path of [
+      "actors",
+      "actors?includeDeactivated=true",
+      `actors/${noah.id}`,
+    ]) {
+      for (const [as, status] of [
+        [unscoped, 403],
+        [connection, 401],
+      ] as const) {
+        const refused = await send(workspace.app, "GET", `/api/v1/${path}`, {
+          as,
+        });
+        expect(refused.status).toBe(status);
+      }
+    }
   });
 
   test("reads one human or agent by ID, deactivated or not, for any caller with read", async () => {

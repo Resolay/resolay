@@ -111,6 +111,37 @@ describe("activity sentences", () => {
     ).toEqual(["unlinked acme/web#128", " on"]);
   });
 
+  test("an assignee and a delegate that the feed leaves unnamed get the name of the actor list, or stay former members", () => {
+    const gone = ActorId.parse("018f0000-0000-7000-8000-000000000002");
+    const entry = {
+      ...base,
+      kind: "change" as const,
+      handoff: null,
+      changes: {
+        assigneeId: { from: null, to: gone },
+        delegateId: { from: null, to: gone },
+      },
+      assignee: { from: null, to: null },
+      delegate: { from: null, to: null },
+    };
+    expect(
+      activitySentence(entry, (id, name) =>
+        id === gone ? "Tom (suspended)" : name,
+      ),
+    ).toEqual([
+      "assigned Tom (suspended)",
+      ", ",
+      "delegated to Tom (suspended)",
+      " on",
+    ]);
+    expect(activitySentence(entry)).toEqual([
+      "assigned a former member",
+      ", ",
+      "delegated to a former member",
+      " on",
+    ]);
+  });
+
   test("assignment, delegation, title and priority each contribute once to a multi-field change", () => {
     expect(
       activitySentence({

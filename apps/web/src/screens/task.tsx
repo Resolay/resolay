@@ -1404,9 +1404,12 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
   const agents = useQuery({ ...agentsQuery, enabled: open });
   const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...(users.data ?? []), ...(agents.data ?? [])].find(
-      (actor) => actor.id === id,
-    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
+    names.actor(
+      id,
+      [...(users.data ?? []), ...(agents.data ?? [])].find(
+        (actor) => actor.id === id,
+      )?.displayName ?? (bothRead ? undefined : id),
+    );
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);

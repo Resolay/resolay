@@ -97,7 +97,9 @@ const toolFields = {
     "teamId",
     ...fieldsOf(UpdateLabel.omit({ replaceProjectLabels: true })),
   ],
-  list_users: fieldsOf(listActorsRoute.request.query),
+  list_users: fieldsOf(
+    listActorsRoute.request.query.omit({ includeDeactivated: true }),
+  ),
   get_user: ["query"],
   whoami: [],
   get_workspace: [],

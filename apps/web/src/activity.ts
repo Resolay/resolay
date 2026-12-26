@@ -55,7 +55,10 @@ const changedField: Partial<Record<keyof TaskChanges, string>> = {
   blockingIds: "changed dependencies",
 };
 
-export function activitySentence(entry: ActivityEntry): SentencePart[] {
+export function activitySentence(
+  entry: ActivityEntry,
+  nameOf = (_id: ActorId, name: string) => name,
+): SentencePart[] {
   if (entry.kind === "created") return ["created"];
   if (entry.kind === "comment") {
     return [
@@ -78,14 +81,14 @@ export function activitySentence(entry: ActivityEntry): SentencePart[] {
     actions.push([
       changes.assigneeId.to === null
         ? "removed the assignee"
-        : `assigned ${assignee?.to?.name ?? "a former member"}`,
+        : `assigned ${nameOf(changes.assigneeId.to, assignee?.to?.name ?? "a former member")}`,
     ]);
   }
   if (changes.delegateId) {
     actions.push([
       changes.delegateId.to === null
         ? "handed back to the assignee"
-        : `delegated to ${delegate?.to?.name ?? "a former member"}`,
+        : `delegated to ${nameOf(changes.delegateId.to, delegate?.to?.name ?? "a former member")}`,
     ]);
   }
   for (const [field, text] of Object.entries(changedField)) {

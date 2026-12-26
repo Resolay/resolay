@@ -20379,6 +20379,20 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set."
+            },
+            "required": false,
+            "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+            "name": "includeDeactivated",
+            "in": "query"
           }
         ],
         "responses": {

@@ -40,7 +40,7 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
     "/api/v1/notifications?includeSnoozed=true&limit=200",
     "/api/v1/notifications?unreadOnly=true&limit=200",
-    "/api/v1/actors?limit=200",
+    "/api/v1/actors?limit=200&includeDeactivated=true",
     "/api/v1/projects/ENG/members?limit=200",
     "/api/v1/projects/ENG/statuses",
     "/api/v1/labels?project=ENG&limit=200",

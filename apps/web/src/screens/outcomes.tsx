@@ -2,6 +2,7 @@ import { type Outcome, OutcomeState, ProjectKey } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { actorsQuery, meQuery, outcomesQuery, projectsQuery } from "../api.ts";
+import { useActorNames } from "../names.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
@@ -207,8 +208,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   );
 }
 function OutcomeRow({ outcome }: { outcome: Outcome }) {
-  const { data: actors } = useSuspenseQuery(actorsQuery);
-  const lead = actors.find((actor) => actor.id === outcome.leadId);
+  const actorName = useActorNames();
   const icons: Record<OutcomeState, string> = {
     backlog: "○",
     planned: "◌",
@@ -240,7 +240,7 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
               aria-hidden
               className="grid size-6 place-items-center rounded-full bg-tint text-xs"
             >
-              {lead?.displayName.slice(0, 1).toUpperCase() ?? "?"}
+              {actorName(outcome.leadId, "?").slice(0, 1).toUpperCase()}
             </span>
             <ActorName id={outcome.leadId} />
           </span>

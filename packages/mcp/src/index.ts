@@ -683,7 +683,9 @@ export function createMcpServer(
     "list_users",
     {
       description: "List active people and agents.",
-      inputSchema: listActorsRoute.request.query,
+      inputSchema: listActorsRoute.request.query.omit({
+        includeDeactivated: true,
+      }),
     },
     (query) => answer(() => client.request(listActorsRoute, { query })),
   );

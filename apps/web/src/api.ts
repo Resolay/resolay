@@ -676,10 +676,18 @@ export function taskSubscribersQuery(identifier: string) {
   });
 }
 
-export const actorsQuery = queryOptions({
+export const everyActorQuery = queryOptions({
   queryKey: ["actors"],
   queryFn: ({ signal }) =>
-    api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
+    api.requestAll(listActorsRoute, {
+      query: { limit: 200, includeDeactivated: "true" },
+      signal,
+    }),
+});
+
+export const actorsQuery = queryOptions({
+  ...everyActorQuery,
+  select: (everyone) => everyone.filter((actor) => !actor.deactivatedAt),
 });
 
 export const agentsQuery = queryOptions({

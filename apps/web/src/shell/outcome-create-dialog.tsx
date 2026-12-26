@@ -57,6 +57,7 @@ export function OutcomeCreateDialog({
     ...new Map(
       members
         .flatMap((result) => result.data ?? [])
+        .filter(({ actor }) => !actor.deactivatedAt)
         .map(({ actor }) => [actor.id, actor]),
     ).values(),
   ];

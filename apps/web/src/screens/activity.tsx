@@ -22,6 +22,7 @@ import {
 } from "../activity.ts";
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
 import { serverName } from "../inbox.ts";
+import { useLoadedActorNames } from "../names.ts";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
@@ -214,10 +215,8 @@ function ActorFilter({
     isError,
     refetch,
   } = useQuery(actorsQuery);
-  const selected = actors.find(({ id }) => id === actorId);
-  const label = actorId
-    ? (selected?.displayName ?? "Selected actor")
-    : "Everyone";
+  const nameOf = useLoadedActorNames();
+  const label = actorId ? nameOf(actorId, "Selected actor") : "Everyone";
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -338,7 +337,9 @@ function TeamFilter({
 
 function ActivityRow({ entry }: { entry: ActivityEntry }) {
   const { actor, task } = entry;
-  const actorName = actor.kind === "system" ? serverName : actor.name;
+  const nameOf = useLoadedActorNames();
+  const actorName =
+    actor.kind === "system" ? serverName : nameOf(actor.id, actor.name);
   const note = entry.kind === "comment" ? undefined : entry.handoff?.excerpt;
   const params = { identifier: task.identifier };
   return (
@@ -360,7 +361,7 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
                 </span>{" "}
               </>
             )}
-            {activitySentence(entry).map((part) => {
+            {activitySentence(entry, nameOf).map((part) => {
               if (typeof part === "string") return part;
               if (part.status === null) return "a status in another team";
               return (

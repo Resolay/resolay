@@ -11,6 +11,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
+  everyActorQuery,
   managesProject,
   membersQuery,
   meQuery,
@@ -321,7 +322,7 @@ function ProjectTaskResults({
   onClearFilters: (() => void) | undefined;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: actors } = useSuspenseQuery(everyActorQuery);
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();

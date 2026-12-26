@@ -827,14 +827,14 @@ test("an agent's page lists the app connections that act as the agent with their
   await page.route(agentsList, (route) => route.fulfill({ status: 500 }));
   await changes.getByText("App connections").click();
   await expect(changes.getByRole("listitem")).toContainText(
-    `Release helper as ${agent.id}, approved by ${approver} (ended)`,
+    `Release helper as ${agent.displayName} (suspended), approved by ${approver} (ended)`,
   );
   await expect(changes.getByRole("alert")).toBeVisible();
   await page.unroute(agentsList);
   await page.reload();
   await changes.getByText("App connections").click();
   await expect(changes.getByRole("listitem")).toContainText(
-    `Release helper as ${agent.displayName}, approved by ${approver} (ended)`,
+    `Release helper as ${agent.displayName} (suspended), approved by ${approver} (ended)`,
   );
   await page.goto("/settings/admin/audit-log?type=oauthRevoke");
   await expect(page.getByRole("table")).toContainText(

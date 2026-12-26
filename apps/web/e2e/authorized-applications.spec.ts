@@ -499,7 +499,7 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   await list.getByText("App connections").click();
   const entry = list.getByRole("listitem");
   await expect(entry).toHaveCount(1);
-  const name = reader.user.displayName;
+  const name = `${reader.user.displayName} (suspended)`;
   await expect(entry).toContainText(`${name} comment.created`);
   await expect(entry).toContainText(`Test client, approved by ${name} (ended)`);
   await expect(entry).toContainText(client.clientId);
@@ -526,9 +526,9 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   });
   await openTask(asAdmin);
   await list.getByText("App connections").click();
-  const unresolved = `Test client, approved by ${reader.user.id} (ended)`;
-  await expect(entry.filter({ hasText: unresolved })).toHaveCount(1);
+  const approved = `Test client, approved by ${name} (ended)`;
+  await expect(entry.filter({ hasText: approved })).toHaveCount(1);
   held.resolve();
   await expect(list.getByRole("alert")).toBeVisible();
-  await expect(entry.filter({ hasText: unresolved })).toHaveCount(1);
+  await expect(entry.filter({ hasText: approved })).toHaveCount(1);
 });
