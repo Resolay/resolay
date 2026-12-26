@@ -274,8 +274,10 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   'rm -r -- "$RESULTS"',
   "rmdir test-results 2>/dev/null || true",
-  `test "\${{ needs.check-parts.result }}" = success`,
-  `test "\${{ needs.e2e-chromium.result }}" = success`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 5"`,
+  `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"`,
+  `echo "part-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,

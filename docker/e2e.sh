@@ -6,11 +6,11 @@ kept=/home/pwuser/results
 output=${CI:+test-results}
 output=${output:-$kept}
 shards=${E2E_SHARDS-1}
-if ! [[ $shards =~ ^[1-9][0-9]*$ ]]; then
-  echo "E2E_SHARDS must be a positive integer." >&2
+if ! [[ $shards =~ ^[1-9][0-9]?$ ]]; then
+  echo "E2E_SHARDS must be a number from 1 to 99." >&2
   exit 2
 fi
-if ! [[ ${E2E_PART-1/1} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+if ! [[ ${E2E_PART-1/1} =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
   echo "E2E_PART must be a part and the number of parts, such as 2/4." >&2
   exit 2
 fi
