@@ -36,6 +36,7 @@ export async function lockTaskGraph(tx: Transaction): Promise<void> {
 }
 
 export async function lockChatClaims(tx: Transaction): Promise<void> {
+  await tx.execute(sql`SET LOCAL idle_in_transaction_session_timeout = '3s'`);
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(${lockSpace.chatClaims}::integer, 0)`,
   );

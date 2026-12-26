@@ -1,4 +1,5 @@
 import { ChatIntegration } from "@resolay/schema";
+import type pg from "pg";
 import { describe, expect, test } from "vitest";
 import {
   chatMaxAttempts,
@@ -17,6 +18,7 @@ import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import {
   heldTransaction,
+  holdQuery,
   raceOfThisTest,
   settledBeforeTeardown,
   untilWaitingOnALock,
@@ -305,6 +307,63 @@ describe("a chat channel gets its messages in order", () => {
       expect(lines(receiver)).toEqual([sent]);
     },
   );
+
+  test("a holder that stops inside its chat claim is ended so another dispatcher sends and the next pass recovers", async () => {
+    const { workspace, channel, create } = await team();
+    const receiver = await startReceiver();
+    await channel(receiver.url);
+    await create("Task 1");
+
+    const frozenPool = createTestPool(workspace.url, { max: 1 });
+    frozenPool.on("error", () => {});
+    let firstClient: pg.PoolClient | undefined;
+    const pids: number[] = [];
+    const removed = Promise.withResolvers<pg.Client>();
+    frozenPool.on("remove", (client) => removed.resolve(client));
+    frozenPool.on("connect", (client) => {
+      client.on("error", () => {});
+      firstClient ??= client;
+      pids.push((client as unknown as { processID: number }).processID);
+    });
+
+    const frozen = dispatcherFor({ pool: frozenPool });
+    await fanOut(frozen.db);
+    if (!firstClient) throw new Error("Expected connected client");
+    const held = holdQuery(
+      workspace,
+      (sql) => sql.includes('UPDATE "chat_delivery"'),
+      firstClient,
+    );
+    const frozenPass = sendDue(frozen);
+    settledBeforeTeardown(frozenPass);
+    await held.queried;
+
+    const otherPool = createTestPool(workspace.url, { max: 4 });
+    const stopOther = await startDispatcher(
+      otherPool,
+      dispatcherFor({ pool: otherPool }),
+    );
+    try {
+      await untilWaitingOnALock(workspace, {
+        waiters: [frozenPass],
+        blockedBy: pids[0] ?? null,
+      });
+      await receiver.waitFor(1, 10_000);
+      expect(lines(receiver)).toEqual(["Task 1"]);
+    } finally {
+      held.resume();
+      await stopOther();
+    }
+
+    await expect(frozenPass).rejects.toThrow();
+    expect(await removed.promise).toBe(firstClient);
+
+    await create("Task 2");
+    await dispatchOnce(frozen);
+    expect(lines(receiver)).toEqual(["Task 1", "Task 2"]);
+    expect(pids).toHaveLength(2);
+    expect(pids[1]).not.toBe(pids[0]);
+  }, 20_000);
 
   test("two running dispatchers under load deliver every message to each channel once and in order", async () => {
     const workspace = await setUpWorkspace();
