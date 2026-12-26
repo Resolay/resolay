@@ -1,0 +1,61 @@
+import type {
+  ActorId,
+  ActorSummary,
+  Project,
+  ProjectMember,
+  TeamVisibility,
+} from "@resolay/schema";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { actorsQuery, meQuery } from "./api.ts";
+
+export type EligibleActor = Pick<
+  ActorSummary,
+  "id" | "kind" | "handle" | "displayName" | "deactivatedAt"
+>;
+
+export function duplicateNames(
+  actors: readonly Pick<EligibleActor, "displayName">[],
+): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { displayName } of actors) {
+    if (seen.has(displayName)) duplicates.add(displayName);
+    else seen.add(displayName);
+  }
+  return duplicates;
+}
+
+export function eligibleActors<A extends EligibleActor>(
+  visibility: TeamVisibility,
+  members: readonly A[],
+  actors: readonly A[],
+  meId?: ActorId,
+) {
+  const activeMembers = members.filter((a) => !a.deactivatedAt);
+  const memberIds = new Set(activeMembers.map((a) => a.id));
+  const byName = (a: A, b: A) =>
+    a.id === meId
+      ? -1
+      : b.id === meId
+        ? 1
+        : a.displayName.localeCompare(b.displayName) ||
+          a.handle.localeCompare(b.handle);
+  const unique = (list: A[]) =>
+    [...new Map(list.map((a) => [a.id, a])).values()].sort(byName);
+  const other = (a: A) =>
+    !a.deactivatedAt && a.kind === "human" && !memberIds.has(a.id);
+  return {
+    members: unique(activeMembers),
+    others: visibility === "public" ? unique(actors.filter(other)) : [],
+  };
+}
+
+export function useTeamActors(
+  project: Project | null,
+  members: readonly ProjectMember[],
+) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: actors = [] } = useQuery(actorsQuery);
+  const team = members.map((m) => m.actor);
+  return eligibleActors(project?.visibility ?? "private", team, actors, me.id);
+}

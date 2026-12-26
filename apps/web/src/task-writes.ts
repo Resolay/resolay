@@ -3,6 +3,8 @@ import type { QueryFunctionContext, QueryKey } from "@tanstack/react-query";
 
 const queues = new Map<string, Promise<unknown>>();
 
+export const taskWritesUnderWay = () => queues.size > 0;
+
 export function inTurn<Result>(
   taskId: string,
   write: () => Promise<Result>,

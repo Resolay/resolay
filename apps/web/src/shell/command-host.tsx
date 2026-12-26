@@ -88,6 +88,17 @@ export function focusPageHeading() {
   heading.focus();
 }
 
+export function focusTeam(key: string, fallback?: HTMLElement | null) {
+  setTimeout(() => {
+    const name = document.querySelector<HTMLElement>(
+      `main [data-team="${key}"]`,
+    );
+    if (name) name.focus();
+    else if (fallback?.isConnected) fallback.focus();
+    else focusPageHeading();
+  });
+}
+
 function focusAfterDismissal(invoker: HTMLElement | null) {
   if (invoker === null) return;
   if (invoker.isConnected) invoker.focus();
@@ -216,6 +227,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       icon: <Chevron className="-rotate-90" />,
       run: () => closeAndNavigate(() => navigate({ to })),
     });
+    const last = ({ label }: CommandGroup) => Number(label === "Relations");
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
@@ -225,7 +237,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
-    );
+    ).sort((a, b) => last(a) - last(b));
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,

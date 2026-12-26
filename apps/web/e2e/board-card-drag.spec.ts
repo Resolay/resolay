@@ -13,6 +13,7 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -638,6 +639,7 @@ test.describe("with server refusal", () => {
     await expect(cardIn(page, todoCol, task)).toBeVisible();
     await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
 
+    await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },
       body: { priority: 2 },

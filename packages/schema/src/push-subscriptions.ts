@@ -6,6 +6,7 @@ import {
   sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { NotificationChannel, NotificationId } from "./notifications.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
@@ -14,10 +15,7 @@ import {
   validationResponse,
 } from "./problem.ts";
 
-export const PushSubscriptionId = z
-  .uuid()
-  .brand<"PushSubscriptionId">()
-  .openapi("PushSubscriptionId");
+export const PushSubscriptionId = brandedId("PushSubscriptionId");
 export type PushSubscriptionId = z.infer<typeof PushSubscriptionId>;
 
 export const PushChannel = NotificationChannel.extract([
@@ -128,7 +126,7 @@ export const createPushSubscriptionRoute = createRoute({
       "`vapid-key-changed`: `vapidPublicKey` is not the instance's current key, or push is off. Nothing is stored. Subscribe again with the instance's `vapidPublicKey`.",
     ),
     422: problemResponse(
-      "`egress-blocked`: the endpoint is not https or not an allowed destination.",
+      "`egress-blocked`: the endpoint is not https or not a public address. `RESOLAY_EGRESS_ALLOW` does not apply to it.",
     ),
   },
 });

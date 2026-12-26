@@ -30,6 +30,7 @@ import {
 import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
+import { lineExcerpt } from "../domain/excerpt.ts";
 import {
   asksForEmail,
   categoriesGainingEmail,
@@ -133,7 +134,7 @@ export async function skipEmailNotYetSent(
   );
 }
 
-export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
+export const archivedNow = { archivedAt: sql`now()` };
 
 export type InboxFilter = {
   unreadOnly: boolean;
@@ -190,6 +191,8 @@ export async function inboxGroups(
   );
 }
 
+const noExcerpt = { excerpt: "", text: "" };
+
 export async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
@@ -221,9 +224,14 @@ export async function shownNotifications(
           .where(and(inArray(comment.id, commentIds), visibleTo(reader))),
   ]);
   const excerpts = new Map(
-    comments.map((each) => [
-      each.id,
-      each.deletedAt ? "" : each.body.slice(0, commentExcerptLength),
+    comments.map(({ id, body, deletedAt }) => [
+      id,
+      deletedAt
+        ? noExcerpt
+        : {
+            excerpt: body.slice(0, commentExcerptLength),
+            text: lineExcerpt(body),
+          },
     ]),
   );
   return rows.map((row) => {
@@ -242,7 +250,10 @@ export async function shownNotifications(
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
       task,
       comment: row.comment_id
-        ? { id: row.comment_id, excerpt: excerpts.get(row.comment_id) ?? "" }
+        ? {
+            id: row.comment_id,
+            ...(excerpts.get(row.comment_id) ?? noExcerpt),
+          }
         : null,
       pullRequest: row.pull_request_url
         ? (({ owner, name, number }) => ({
@@ -329,6 +340,21 @@ export async function archiveGroup(
   named: NamedNotification,
 ): Promise<void> {
   await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
+}
+
+export async function restoreGroup(
+  db: Queryable,
+  reader: Actor,
+  id: NotificationId,
+): Promise<void> {
+  await updateInIdOrder(
+    db,
+    and(
+      eq(notification.userId, reader.id as ActorId),
+      sql`(${notification.taskId}, ${notification.archivedAt}) = (SELECT named.task_id, named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
+    ),
+    { archivedAt: null },
+  );
 }
 
 function inTab(tab: InboxTab, eventSeq: number): SQL {

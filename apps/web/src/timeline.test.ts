@@ -7,7 +7,11 @@ const person = "0190f6a0-0000-7000-8000-00000000000a";
 const taskId = "0190f6a0-0000-7000-8000-000000000801";
 let next = 0;
 
-function comment(type: "comment" | "agent_progress", body: string) {
+function comment(
+  type: "comment" | "agent_progress",
+  body: string,
+  answered?: TimelineItem | string,
+) {
   next += 1;
   return TimelineItem.parse({
     kind: "comment",
@@ -15,7 +19,10 @@ function comment(type: "comment" | "agent_progress", body: string) {
       id: `0190f6a0-0000-7000-8000-${String(next).padStart(12, "0")}`,
       taskId,
       authorId: type === "agent_progress" ? agent : person,
-      parentId: null,
+      parentId:
+        typeof answered === "object" && answered.kind === "comment"
+          ? answered.comment.id
+          : (answered ?? null),
       type,
       changeId: null,
       body,
@@ -59,4 +66,53 @@ test("a comment between progress comments splits them into two rows, and a lone 
       comment("agent_progress", "Two."),
     ]),
   ).toEqual([["One."], "Question?", ["Two."]]);
+});
+
+const threads = (items: TimelineItem[]) =>
+  rowsOf(items).map((row) =>
+    row.kind === "comment"
+      ? [row.comment.body, ...row.replies.map((each) => each.body)]
+      : row.kind,
+  );
+
+test("replies stand under their first comment in time order, and a reply to a reply joins the same thread", () => {
+  const first = comment("comment", "First.");
+  const second = comment("comment", "Second.");
+  const reply = comment("comment", "Reply.", first);
+  const other = comment("comment", "Other thread.", second);
+  const nested = comment("comment", "Reply to the reply.", reply);
+  expect(threads([first, second, reply, other, nested])).toEqual([
+    ["First.", "Reply.", "Reply to the reply."],
+    ["Second.", "Other thread."],
+  ]);
+});
+
+test("a reply never joins a run of progress updates, whether it answers one or is one", () => {
+  const update = comment("agent_progress", "One.");
+  const question = comment("comment", "Why?");
+  expect(
+    threads([
+      question,
+      update,
+      comment("agent_progress", "Two."),
+      comment("agent_progress", "Because.", question),
+      comment("comment", "About one.", update),
+      comment("agent_progress", "Three."),
+      comment("agent_progress", "More on one.", update),
+    ]),
+  ).toEqual([
+    ["Why?", "Because."],
+    "progress",
+    ["About one."],
+    "progress",
+    ["More on one."],
+  ]);
+});
+
+test("a reply whose first comment is not in the list starts a row of its own that takes its replies", () => {
+  const missing = "0190f6a0-0000-7000-8000-00000000ffff";
+  const reply = comment("comment", "Alone.", missing);
+  expect(threads([reply, comment("comment", "Joined.", reply)])).toEqual([
+    ["Alone.", "Joined."],
+  ]);
 });
