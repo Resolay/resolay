@@ -34,6 +34,7 @@ import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
+import { ShortcutHelpDialog } from "../ui/shortcut-help.tsx";
 import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
 import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 import { TeamCreateDialog } from "./team-create-dialog.tsx";
@@ -41,6 +42,7 @@ import { TeamCreateDialog } from "./team-create-dialog.tsx";
 type Overlay =
   | { kind: "closed" }
   | { kind: "commandMenu" }
+  | { kind: "shortcutHelp" }
   | { kind: "outcomeCreate"; teamId: ProjectId | undefined }
   | { kind: "teamCreate" }
   | { kind: "composer"; context: ComposeContext | null };
@@ -62,6 +64,7 @@ type Host = {
   canCreate: boolean;
   canCreateTeam: boolean;
   openCommandMenu: () => void;
+  openShortcutHelp: (opener?: HTMLElement | null) => void;
   openOutcomeCreate: (teamId?: ProjectId) => void;
   openTeamCreate: () => void;
   openComposer: (context?: ComposeContext) => void;
@@ -171,9 +174,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const canCreate = projects.length > 0;
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
-  function show(next: Overlay) {
+  function show(next: Overlay, opener?: HTMLElement | null) {
     if (current.current.kind === "closed") {
-      const focused = document.activeElement;
+      const focused = opener === undefined ? document.activeElement : opener;
       if (focused instanceof HTMLElement && focused !== document.body)
         invoker.current = focused;
       else if (closing.current === null) invoker.current = null;
@@ -234,6 +237,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
     openCommandMenu: () => show({ kind: "commandMenu" }),
+    openShortcutHelp: (opener) => show({ kind: "shortcutHelp" }, opener),
     openOutcomeCreate: (teamId) =>
       show({
         kind: "outcomeCreate",
@@ -256,10 +260,16 @@ export function CommandHost({ children }: { children: ReactNode }) {
     function onKeyDown(event: KeyboardEvent) {
       if (current.current.kind !== "closed") return;
       const key = shellKeyOf(event, singleKeyShortcutsOn);
-      if (key !== "commandMenu" && key !== "createTask") return;
+      if (
+        key !== "commandMenu" &&
+        key !== "createTask" &&
+        key !== "shortcutHelp"
+      )
+        return;
       if (key === "createTask" && !canCreate) return;
       event.preventDefault();
       if (key === "commandMenu") host.openCommandMenu();
+      else if (key === "shortcutHelp") host.openShortcutHelp();
       else host.openComposer();
     }
     window.addEventListener("keydown", onKeyDown);
@@ -363,6 +373,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
         label: "Shortcuts",
         commands: [
           {
+            id: "keyboard-shortcuts",
+            label: "Keyboard shortcuts",
+            icon: <MenuIcon />,
+            ...(shortcutsOn ? { shortcut: "?" } : {}),
+            run: () => host.openShortcutHelp(),
+          },
+          {
             id: "single-key-shortcuts",
             label: shortcutsOn
               ? "Turn off single-key shortcuts"
@@ -453,6 +470,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
             }
             onCloseAutoFocus={settleFocus}
           />
+        ) : overlay.kind === "shortcutHelp" ? (
+          <ShortcutHelpDialog onCloseAutoFocus={settleFocus} />
         ) : overlay.kind === "outcomeCreate" ? (
           <OutcomeCreateDialog
             initialTeamId={overlay.teamId}
