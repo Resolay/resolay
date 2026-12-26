@@ -1,5 +1,10 @@
 export type TaskKey = "status" | "priority" | "assignee" | "labels" | "take";
-export type ShellKey = "commandMenu" | "createTask" | "select" | TaskKey;
+export type ShellKey =
+  | "commandMenu"
+  | "createTask"
+  | "select"
+  | "peek"
+  | TaskKey;
 
 const singleKeyActions: Partial<Record<string, ShellKey>> = {
   c: "createTask",
@@ -9,6 +14,7 @@ const singleKeyActions: Partial<Record<string, ShellKey>> = {
   l: "labels",
   i: "take",
   x: "select",
+  " ": "peek",
 };
 
 export type KeyPress = Pick<
