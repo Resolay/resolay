@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
@@ -105,6 +106,8 @@ for (const layout of ["list", "board"] as const)
     await expectSelected(page, [shown[0]]);
     await linkOf(page, shown[3]).click({ modifiers: ["Shift"] });
     await expect(page).toHaveURL(new RegExp(`view=${layout}$`));
+    expect(page.context().pages()).toHaveLength(1);
+    expect(await page.evaluate<string>("String(getSelection())")).toBe("");
     await expectSelected(page, [shown[0], shown[3]]);
     if (layout === "list") {
       const box = page.getByRole("checkbox", {
@@ -359,3 +362,151 @@ for (const width of [1280, 390])
       ),
     ).toBe(false);
   });
+
+async function holdPatches(page: Page) {
+  const held: (() => void)[] = [];
+  let holding = true;
+  await page.route("**/api/v1/events?*", (route) => route.abort());
+  await page.route("**/api/v1/tasks/*", async (route) => {
+    if (holding && route.request().method() === "PATCH")
+      await new Promise<void>((resolve) => held.push(resolve));
+    await route.fallback();
+  });
+  const release = () => {
+    holding = false;
+    for (const each of held.splice(0)) each();
+  };
+  return { held, release };
+}
+
+const priorityOf = (page: Page, task: Task | undefined) =>
+  page
+    .getByRole("listitem")
+    .filter({ has: linkOf(page, task) })
+    .getByRole("button", { name: /^Priority: / });
+
+async function choosePriority(page: Page, task: Task | undefined, to: string) {
+  await priorityOf(page, task).click();
+  await page.getByRole("menuitem", { name: to }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+test("a choice that waits for an earlier one on the same task does not replace what someone else changed in between, and two quick choices of one field both count", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks, stored } = await team();
+  const [near, far] = await newTasks(2);
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 2);
+  const { held, release } = await holdPatches(page);
+  await linkOf(page, near).focus();
+  await page.keyboard.press("s");
+  await page.getByRole("menuitem", { name: "Todo" }).click();
+  await expect.poll(() => held.length).toBe(1);
+  await api.request(updateTaskRoute, {
+    params: { ref: near?.id ?? "" },
+    body: { priority: 2 },
+  });
+  await choosePriority(page, near, "Low");
+  await choosePriority(page, far, "High");
+  await choosePriority(page, far, "Low");
+  release();
+  await expect(page.getByRole("alert")).toContainText(
+    `${near?.identifier} changed since the list loaded`,
+  );
+  await expect(priorityOf(page, near)).toHaveAccessibleName("Priority: High");
+  await expect(priorityOf(page, far)).toHaveAccessibleName("Priority: Low");
+  const [first, second] = await stored([near, far] as Task[]);
+  expect([first?.priority, second?.priority]).toEqual([2, 4]);
+  expect(first?.statusId).not.toBe(near?.statusId);
+});
+
+test("a later choice for one task is kept when an earlier change of many has not reached it yet", async ({
+  page,
+}) => {
+  const { project, me, newTasks, stored } = await team();
+  const tasks = await newTasks(6);
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 6);
+  const { held, release } = await holdPatches(page);
+  await selectAll(page);
+  await page.keyboard.press("p");
+  await page.getByRole("menuitem", { name: "High" }).click();
+  await expect.poll(() => held.length).toBe(4);
+  await choosePriority(page, tasks[5], "Low");
+  release();
+  await expect(
+    page.getByRole("button", { name: "Priority: High" }),
+  ).toHaveCount(5);
+  await expect(priorityOf(page, tasks[5])).toHaveAccessibleName(
+    "Priority: Low",
+  );
+  expect((await stored(tasks)).map(({ priority }) => priority)).toEqual([
+    2, 2, 2, 2, 2, 4,
+  ]);
+});
+
+test("when the session ends during a change of many tasks, the ones that wait are not sent and stay selected", async ({
+  page,
+}) => {
+  const { project, me, newTasks } = await team();
+  const tasks = await newTasks(8);
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 8);
+  await selectAll(page);
+  await page.context().clearCookies();
+  const sent = patchesOf(page);
+  await page.keyboard.press("p");
+  await page.getByRole("menuitem", { name: "High" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Sign in again" }),
+  ).toBeVisible();
+  await expect(page.getByText(/^8 of 8 tasks not changed\. /)).toBeAttached();
+  expect(sent).toHaveLength(4);
+  await expect(page.locator("main li[data-selected]")).toHaveCount(
+    tasks.length,
+  );
+});
+
+test("at 390 pixels the bar does not cover the last row when the selection starts there", async ({
+  page,
+}) => {
+  const { project, me, newTasks } = await team();
+  await newTasks(20);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 20);
+  await links(page).last().focus();
+  await page.evaluate("scrollTo(0, document.documentElement.scrollHeight)");
+  await page.keyboard.press("x");
+  await expect(bar(page)).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => {
+      const row = await page.locator("li:has(a[data-row]:focus)").boundingBox();
+      const over = await bar(page).boundingBox();
+      return (over?.y ?? 0) - (row?.y ?? 0) - (row?.height ?? 0);
+    })
+    .toBeGreaterThanOrEqual(0);
+});
+
+test("Ctrl+A on an archived row selects the tasks that can be selected and no text", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks } = await team();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Harbor ${project.key}`,
+      leadTeamId: project.id,
+      teamIds: [project.id],
+    },
+  });
+  const tasks = await newTasks(3, { outcomeId: outcome.id });
+  const params = { ref: tasks[0]?.identifier ?? "" };
+  await api.request(archiveTaskRoute, { params });
+  await signIn(page, me.credentials);
+  await openTeam(page, `/project/${outcome.id}?tasksTeam=${project.key}`, 3);
+  await linkOf(page, tasks[0]).focus();
+  await page.keyboard.press("Control+a");
+  await expectSelected(page, tasks.slice(1));
+  expect(await page.evaluate<string>("String(getSelection())")).toBe("");
+});

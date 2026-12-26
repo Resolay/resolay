@@ -23,9 +23,8 @@ export function useTaskSelection(
   followFocus: (task: ListedTask) => void,
 ) {
   const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
-  const shown = groups
-    .flatMap(({ rows }) => rows)
-    .filter(({ task }) => task.archivedAt === null);
+  const every = groups.flatMap((group) => group.rows);
+  const shown = every.filter(({ task }) => task.archivedAt === null);
   const rows = shown.filter(({ task }) => ids?.has(task.id));
   if (ids && rows.length < ids.size) setIds(idsOf(rows));
   const toggle = (id: string) =>
@@ -53,7 +52,7 @@ export function useTaskSelection(
       event.metaKey !== event.ctrlKey &&
       !(event.shiftKey || event.altKey);
     if (event.key === "Escape" && rows.length > 0) clear();
-    else if (row && all) setIds(idsOf(shown));
+    else if (all && rowAt(event.target, every)) setIds(idsOf(shown));
     else if (row && shellKeyOf(event, singleKeyShortcutsOn) === "select")
       toggle(row.task.id);
     else return;
