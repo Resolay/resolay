@@ -36,6 +36,7 @@ import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
   filtersFromSearch,
   filterTasks,
+  forReader,
   hasFilters,
   searchWithFilters,
   startOf,
@@ -116,8 +117,10 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
   const layout = search.view;
+  const { data: me } = useSuspenseQuery(meQuery);
   const filters = filtersFromSearch(search);
-  const start = startOf(filters);
+  const resolved = forReader(filters, me.id);
+  const start = startOf(resolved);
   useComposeProject(project.id, start);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
@@ -161,7 +164,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
   const filtered = filterTasks(
     shown.tasks,
-    filters,
+    resolved,
     statuses,
     calendarDay(new Date()),
   );
