@@ -33,6 +33,7 @@ import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
+import { registerFavoriteRoutes } from "./routes/favorites.ts";
 import { registerGitHubRoutes } from "./routes/github.ts";
 import { registerGitHubWebhook } from "./routes/github-webhook.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
@@ -172,6 +173,7 @@ export function createApp(dependencies: AppDependencies) {
   registerPushSubscriptionRoutes(app, dependencies);
   registerViewPreferencesRoutes(app, dependencies);
   registerViewRoutes(app, dependencies);
+  registerFavoriteRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerSamlRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);

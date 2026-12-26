@@ -12,6 +12,7 @@ import {
   type DependencyId,
   DisabledReason,
   type Email,
+  type FavoriteId,
   type LabelGroupId,
   type LabelId,
   type McpEndpoint,
@@ -1699,6 +1700,37 @@ export const savedView = pgTable(
     ),
     index("saved_view_project").on(table.projectId),
     index("saved_view_owner").on(table.ownerId),
+  ],
+);
+
+export const favorite = pgTable(
+  "favorite",
+  {
+    id: uuidv7().primaryKey().$type<FavoriteId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    teamId: uuid().references(() => project.id, { onDelete: "cascade" }),
+    viewId: uuid().references(() => savedView.id, { onDelete: "cascade" }),
+    outcomeId: uuid().references(() => outcome.id, { onDelete: "cascade" }),
+    taskId: uuid().references(() => task.id, { onDelete: "cascade" }),
+    position: integer().notNull(),
+  },
+  (table) => [
+    check(
+      "favorite_one_target",
+      sql`num_nonnulls(${table.teamId}, ${table.viewId}, ${table.outcomeId}, ${table.taskId}) = 1`,
+    ),
+    unique("favorite_once")
+      .on(
+        table.userId,
+        table.teamId,
+        table.viewId,
+        table.outcomeId,
+        table.taskId,
+      )
+      .nullsNotDistinct(),
+    index("favorite_view").on(table.viewId),
   ],
 );
 

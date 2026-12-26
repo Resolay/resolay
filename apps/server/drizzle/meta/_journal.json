@@ -442,6 +442,13 @@
       "when": 1798318581138,
       "tag": "0062_task_status_milliseconds",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798327754739,
+      "tag": "0063_favorite",
+      "breakpoints": true
     }
   ]
 }
