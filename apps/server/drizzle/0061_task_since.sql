@@ -34,8 +34,8 @@ WITH "entry" AS (
 	ORDER BY "task_id", "id" DESC
 )
 UPDATE "task" SET
-	"status_since" = coalesce("times"."status_since", "task"."created_at"),
-	"holder_since" = CASE WHEN "task"."holder_id" IS NOT NULL THEN coalesce("times"."holder_since", "task"."created_at") END,
+	"status_since" = date_trunc('milliseconds', coalesce("times"."status_since", "task"."created_at")),
+	"holder_since" = CASE WHEN "task"."holder_id" IS NOT NULL THEN date_trunc('milliseconds', coalesce("times"."holder_since", "task"."created_at")) END,
 	"awaits_holder" = coalesce("given"."actor_id" <> "task"."holder_id" AND NOT EXISTS (
 		SELECT 1 FROM "task_change" AS "later"
 		WHERE "later"."task_id" = "task"."id" AND "later"."id" > "given"."id"
