@@ -477,7 +477,7 @@ function ViewTasks({ project, view, draft }: At) {
       controls={(shown) => (
         <>
           <LayoutSwitch options={options} />
-          <TaskFilterMenu {...props} statuses={shown} tasks={found} />
+          <TaskFilterMenu {...props} statuses={shown} tasks={found} saved />
           <DisplayMenu options={options} />
         </>
       )}
