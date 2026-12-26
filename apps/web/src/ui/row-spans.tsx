@@ -27,7 +27,7 @@ const looks: Record<SpanKind, string> = {
   waits:
     "text-ink bg-[repeating-linear-gradient(135deg,currentColor_0_2px,transparent_2px_6px)]",
   nobody:
-    "text-ink-muted bg-[linear-gradient(90deg,currentColor_2px,transparent_2px)] bg-size-[6px_2px] bg-repeat-x bg-center",
+    "text-ink-muted bg-[linear-gradient(90deg,currentColor_2px,transparent_2px)] bg-size-[6px_2px] bg-repeat-x bg-left",
 };
 const legend = [
   ["agent", "With an agent"],
@@ -69,7 +69,7 @@ export function AxisMarks({
         {daysOnAxis(days, useNow()).map(({ at, left, isMajor }) => (
           <span
             key={at.getTime()}
-            className={`absolute -translate-x-full whitespace-nowrap border-line border-r pr-1 ${isMajor ? "" : "@max-[22rem]/axis:hidden"}`}
+            className={`absolute -translate-x-full whitespace-nowrap border-line border-r pr-0.5 ${isMajor ? "" : "@max-[22rem]/axis:hidden"}`}
             style={{ left: `${left * 100}%` }}
           >
             {dayFormats[days].format(at)}

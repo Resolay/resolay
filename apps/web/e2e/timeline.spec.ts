@@ -12,6 +12,7 @@ import {
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
+  updateUserRoute,
   updateViewRoute,
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
@@ -136,7 +137,7 @@ const longRow = ({ mira, agent }: Seed): Holding[] => [
   [2, mira.user.id, { waiting: true }],
 ];
 
-test("each kind of span has its own pattern with 3:1 against the row in both appearances, says who had the task, and the bars are hidden from screen readers", async ({
+test("each kind of span has its own pattern with 3:1 against the row in both appearances and in forced colors, says who had the task, and the bars are hidden from screen readers", async ({
   page,
 }) => {
   const seeded = await seed();
@@ -181,8 +182,13 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
     "With nobody, or closed",
   ])
     await expect(main(page).getByText(name, { exact: true })).toBeVisible();
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
+  for (const [colorScheme, forcedColors] of [
+    ["light", "none"],
+    ["dark", "none"],
+    ["light", "active"],
+    ["dark", "active"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme, forcedColors });
     const looks = await bars(page, row).evaluateAll((all) =>
       all.slice(0, 4).map((bar) => {
         const context = document.createElement("canvas").getContext("2d");
@@ -248,6 +254,157 @@ test("at 390 px words for the two newest spans take the place of the bars, and s
   await expectNoHorizontalScroll(page);
 });
 
+test("a row with one span says its holder and time once at 390 px and to screen readers", async ({
+  page,
+}) => {
+  const seeded = await seed();
+  const { key, mira, status, task } = seeded;
+  const held = await task("Prune the pear trees", { assigneeId: mira.user.id });
+  const free = await task("Paint the gate");
+  const closed = await task("Sweep the barn", {
+    assigneeId: mira.user.id,
+    statusId: status("Done"),
+  });
+  const done = { statusType: "completed" };
+  await answerSpans(page, [
+    { task: held, holdings: [[45 * 24, mira.user.id]] },
+    { task: free, holdings: [[45 * 24, null]] },
+    { task: closed, holdings: [[45 * 24, mira.user.id, done]] },
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, mira.credentials);
+  await showTimeline(page, key);
+  const lasting = "for more than 7 days";
+  for (const [row, words, others] of [
+    [held, `With Mira Vane ${lasting}`, []],
+    [free, `With nobody ${lasting}`, []],
+    [closed, `Closed ${lasting}`, ["Mira Vane"]],
+  ] as const) {
+    await expect(item(page, row).getByText(words).last()).toBeVisible();
+    const visible = item(page, row).getByText(/Mira Vane|Unassigned|days/);
+    await expect(
+      visible.filter({ visible: true }).filter({ hasNotText: row.title }),
+    ).toHaveText([...others, words, words].slice(-others.length - 2));
+    await expect(link(page, row)).toHaveAccessibleDescription(
+      new RegExp(`${[words, ...others].join(" ")}$`),
+    );
+  }
+});
+
+test("from 768 px on, the columns at the right are at least as wide as in the list, and at least two days stand on the axis besides Now", async ({
+  page,
+}) => {
+  const { api, key, team, mira, agent, task } = await seed();
+  const long = await newReader(api, team, "Alexandria Bartholomew Stone");
+  const blocker = await task("Order new rope");
+  const title =
+    "Repair the long ladder behind the old cider press before anybody climbs it again";
+  const all = [
+    await task(title, {
+      assigneeId: mira.user.id,
+      delegateId: agent.id,
+      dueOn: `${new Date().getUTCFullYear() + 1}-12-31`,
+      blockedBy: [blocker.id],
+    }),
+    await task(title, { assigneeId: long.user.id, dueOn: "2020-12-31" }),
+  ];
+  await api.request(updateUserRoute, {
+    params: { id: long.user.id },
+    body: { deactivated: true },
+  });
+  await signIn(page, mira.credentials);
+  const columns = (row: Task) =>
+    item(page, row).evaluate((li) => {
+      const { right } = li.getBoundingClientRect();
+      const parts = li.querySelectorAll(
+        "[id$=holder], [id$=held], time, [title=Blocked]",
+      );
+      return [...parts].map((part) => {
+        const box = part.getBoundingClientRect();
+        return box.right > right ? -1 : Math.round(box.width);
+      });
+    });
+  for (const width of [768, 1024, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/teams/${key}?view=list`);
+    await expect(item(page, all[1] as Task)).toContainText("(suspended)");
+    const listed = await Promise.all(all.map(columns));
+    await layout(page, "Timeline").click();
+    await expect(bars(page, all[0] as Task)).toHaveCount(1);
+    const shown = await Promise.all(all.map(columns));
+    for (const [n, widths] of listed.entries())
+      for (const [at, listedWidth] of widths.entries())
+        expect(shown[n]?.[at], `${width} px`).toBeGreaterThanOrEqual(
+          listedWidth,
+        );
+    for (const days of ["7 days", "30 days"]) {
+      await page.getByRole("button", { name: days }).click();
+      const marks = main(page).locator("li[aria-hidden] span span");
+      const boxes = await marks.evaluateAll((all) =>
+        all
+          .map((mark) => mark.getBoundingClientRect())
+          .filter((box) => box.width > 0)
+          .map(({ left, right }) => ({ left, right }))
+          .sort((a, b) => a.left - b.left),
+      );
+      expect(boxes.length, `${days} at ${width} px`).toBeGreaterThan(2);
+      for (const [n, { right }] of boxes.slice(0, -1).entries())
+        expect(right).toBeLessThanOrEqual((boxes[n + 1]?.left ?? 0) + 0.5);
+      const axis = await bars(page, all[0] as Task)
+        .locator("..")
+        .evaluate((links) => links.getBoundingClientRect().width);
+      expect(axis).toBeGreaterThan(125);
+    }
+  }
+});
+
+test("Delegated to stands before the name as a whole or not at all, on the list and on the timeline", async ({
+  page,
+}) => {
+  test.slow();
+  const { api, key, mira, task } = await seed();
+  const helper = await api.request(createAgentRoute, {
+    body: {
+      displayName: "Orchard Harvest Helper",
+      handle: `helper-${randomBytes(3).toString("hex")}`,
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key, actorId: helper.id },
+    body: { role: "member" },
+  });
+  const row = await task("Repair the long ladder behind the cider press", {
+    assigneeId: mira.user.id,
+    delegateId: helper.id,
+    dueOn: "2020-12-31",
+  });
+  await signIn(page, mira.credentials);
+  for (const name of ["List", "Timeline"]) {
+    await page.goto(`/teams/${key}?view=list`);
+    await layout(page, name).click();
+    await expect(layout(page, name)).toHaveAttribute("aria-pressed", "true");
+    const holder = item(page, row).locator("[id$=holder]");
+    const seen = new Set<string>();
+    for (let width = name === "List" ? 320 : 768; width <= 1400; width += 12) {
+      await page.setViewportSize({ width, height: 600 });
+      seen.add(
+        await holder.evaluate((box) => {
+          const outer = box.getBoundingClientRect();
+          const [words, , name] = [...box.children].map((part) =>
+            part.getBoundingClientRect(),
+          );
+          if (!words || !name) return "missing";
+          if (words.top >= outer.bottom - 1) return "none";
+          const whole =
+            words.left >= outer.left - 0.5 && words.right <= name.left;
+          return whole ? "whole" : "cut";
+        }),
+      );
+    }
+    expect([...seen].sort()).toEqual(["none", "whole"]);
+  }
+});
+
 test("the last span grows without a request, and a task handed over while the timeline is open shows its new holder", async ({
   page,
 }) => {
@@ -259,18 +416,18 @@ test("the last span grows without a request, and a task handed over while the ti
   await showTimeline(page, key);
   const described = (words: RegExp) =>
     expect(link(page, row)).toHaveAccessibleDescription(words);
-  await described(/ Waits for Mira Vane 2 days /);
+  await described(/ Waits for Mira Vane 2 days$/);
   await page.clock.fastForward(5_000);
   await page.waitForLoadState("networkidle");
   await expect.poll(() => requests.length).toBeGreaterThan(0);
   const before = requests.length;
   await page.clock.fastForward(day);
-  await described(/ Waits for Mira Vane 3 days /);
+  await described(/ Waits for Mira Vane 3 days$/);
   expect(requests).toHaveLength(before);
   await change(row, { delegateId: agent.id });
   await expect(async () => {
     await page.clock.fastForward(5_000);
-    await described(/ Waits for Mira Vane .*, then with Pruner 3 days /);
+    await described(/ Waits for Mira Vane .*, then with Pruner 3 days$/);
   }).toPass();
   await expect(bars(page, row).last()).toHaveAttribute("data-span", "agent");
 });
@@ -474,7 +631,7 @@ test("50 of 120 rows ask once for their spans, also with a filter on due dates, 
   expect(requests[0]?.keys).toEqual(["ids", "since"]);
 
   requests.length = 0;
-  await page.goto(`/teams/${key}?due=overdue`);
+  await showTimeline(page, key, "?due=overdue");
   await group("Todo", "50 of 58");
   await expect(barsShown).toHaveCount(50);
   expect(requests).toHaveLength(1);

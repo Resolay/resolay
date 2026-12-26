@@ -339,6 +339,7 @@ export function statusesQuery(key: ProjectKey) {
 }
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+const rowContext = "true";
 const withoutArchived = (rows: ListedTask[]) =>
   rows.filter((task) => task.archivedAt === null);
 
@@ -351,7 +352,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
       const lists = await Promise.all(
         requests.map((query) =>
           api.requestAll(listTasksRoute, {
-            query: { ...query, limit: 200 },
+            query: { ...query, limit: 200, rowContext },
             signal,
           }),
         ),
@@ -371,7 +372,7 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
     queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200 },
+          query: { project: key, sort, limit: 200, rowContext },
           signal,
         }),
       ),
@@ -480,7 +481,7 @@ export function viewTasksQuery(view: SavedView) {
           void client.invalidateQueries(viewQuery(id));
         return true;
       });
-      const query = { view: id, sort, limit: 200 };
+      const query = { view: id, sort, limit: 200, rowContext } as const;
       return uniqueById(
         await tasks.requestAll(listTasksRoute, { query, signal }),
       );
@@ -566,7 +567,8 @@ export function showSavedTask(
     const { data, dataUpdatedAt: updatedAt, isInvalidated } = query.state;
     if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
       continue;
-    const rows = withNewerVersions<Task>(data, [saved], "id", "version");
+    const row = { ...saved, parentIdentifier: undefined };
+    const rows = withNewerVersions(data, [row], "id", "version");
     queryClient.setQueryData(query.queryKey, rows, { updatedAt });
     if (isInvalidated) query.invalidate();
   }
@@ -1278,6 +1280,7 @@ export function outcomeTasksQuery(
       api.requestAll(listTasksRoute, {
         query: {
           outcome: id,
+          rowContext,
           limit: 200,
           sort,
           archived: archived ? "true" : "false",

@@ -860,6 +860,8 @@ test("Show empty groups is off for the list and on for the board, each layout ke
     menu.getByRole("menuitem", { name: "Set as default" }),
   ).toBeFocused();
   for (const name of [
+    "Sub-tasks",
+    "Parent",
     "Time with holder",
     "Time in status",
     "Labels",
@@ -1007,6 +1009,8 @@ test("Set as default gives another member without options of their own the same 
       fieldPriority: true,
       fieldAssignee: true,
       fieldLabels: true,
+      fieldParent: true,
+      fieldSubTasks: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
       fieldTimeInStatus: true,

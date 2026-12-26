@@ -21,11 +21,14 @@ import {
 } from "./display-options.ts";
 
 const at = "2026-12-09T10:00:00.000Z";
-const times = {
+const optional = {
+  fieldParent: true,
+  fieldSubTasks: true,
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
 };
+const ofTeam = { ...optional, showTimeline: false };
 
 function record(
   type: "user" | "workspace",
@@ -41,8 +44,6 @@ function record(
     updatedAt: at,
   });
 }
-
-const newKeys = { ...times, showTimeline: false };
 
 const shared = record("workspace", {
   layout: "board",
@@ -67,7 +68,7 @@ test("each option comes from the person's own record, then the shared default, t
     fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
-    ...newKeys,
+    ...ofTeam,
   });
   expect(resolveDisplay("allTasks", storedDisplay([]), untouched)).toEqual(
     displayViews.allTasks.builtIn,
@@ -114,7 +115,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
-    ...newKeys,
+    ...ofTeam,
   });
   expect(savable("myTasks", displayViews.myTasks.builtIn)).toEqual({
     taskGrouping: "statusType",
@@ -123,7 +124,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     fieldPriority: true,
     fieldAssignee: true,
     fieldLabels: true,
-    ...times,
+    ...optional,
   });
 });
 
@@ -139,7 +140,7 @@ test("the active and backlog views of a team start grouped by status and ordered
       fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
-      ...newKeys,
+      ...ofTeam,
     });
     expect(displayViews[viewType].choices).toEqual(
       displayViews.allTasks.choices,
@@ -193,7 +194,7 @@ test("a project's record names its project, and a My tasks record names none", (
 
 test("a saved view that names no display option gets the built-in display of a team's list", () => {
   const { showCompletedTasks: _, ...builtIn } = displayViews.allTasks.builtIn;
-  expect({ ...newKeys, ...ViewDisplay.parse({}) }).toEqual(builtIn);
+  expect({ ...ofTeam, ...ViewDisplay.parse({}) }).toEqual(builtIn);
 });
 
 test("Time in status counts only in the record that the ordering is taken from", () => {
