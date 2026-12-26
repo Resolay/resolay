@@ -79,9 +79,9 @@ function subscribersOf({ pool }: Workspace, taskId: string) {
 test("a write that depends on a public team waits for the change to private and is refused, and the same write is accepted while the team is public", async () => {
   const { workspace, lead, noah, vera, ops, own, shared, blocker, task } =
     await openTeam();
-  const created = async (path: string, body: unknown) => {
+  const created = async (path: string, body: unknown, by = lead) => {
     const sent = await send(workspace.app, "POST", `/api/v1/${path}`, {
-      as: lead.credentials,
+      as: by.credentials,
       body,
     });
     expect(sent.status, sent.text).toBe(201);
@@ -97,6 +97,8 @@ test("a write that depends on a public team waits for the change to private and 
     team: "OPS",
     preferences: { layout: "board" },
   });
+  const personalView = { name: "Mine", teamId: ops.id };
+  const savedView = await created("views", personalView, noah);
   const mine = await task(noah, own.id, "Mine");
   const child = await task(noah, own.id, "Child");
   const moving = await task(noah, own.id, "Moving");
@@ -149,6 +151,9 @@ test("a write that depends on a public team waits for the change to private and 
     [noah, "PATCH", at, { outcomeId: null }],
     [noah, "POST", `outcomes/${outcome}/archive`],
     [noah, "POST", `outcomes/${outcome}/restore`],
+    [noah, "POST", "views", personalView],
+    [noah, "PATCH", `views/${savedView}`, { name: "Renamed" }],
+    [noah, "DELETE", `views/${savedView}`],
     [
       noah,
       "PATCH",

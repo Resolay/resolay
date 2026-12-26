@@ -1,5 +1,6 @@
 import {
   ProjectKey,
+  ViewDisplay,
   ViewPreferences,
   type ViewPreferencesValues,
 } from "@resolay/schema";
@@ -174,4 +175,9 @@ test("a project's record names its project, and a My tasks record names none", (
     type: "workspace",
     preferences: {},
   });
+});
+
+test("a saved view that names no display option gets the built-in display of a team's list", () => {
+  const { showCompletedTasks: _, ...builtIn } = displayViews.allTasks.builtIn;
+  expect(ViewDisplay.parse({})).toEqual(builtIn);
 });

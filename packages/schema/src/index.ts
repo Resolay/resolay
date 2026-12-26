@@ -33,5 +33,6 @@ export * from "./tokens.ts";
 export * from "./totp.ts";
 export * from "./users.ts";
 export * from "./view-preferences.ts";
+export * from "./views.ts";
 export * from "./webhooks.ts";
 export * from "./workspace.ts";
