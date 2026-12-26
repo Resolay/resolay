@@ -30,6 +30,7 @@ import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { SwitchTrack } from "../ui/switch-track.tsx";
 import { When } from "../ui/when.tsx";
+import { Appearance } from "./appearance.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
 
 export function NotificationsScreen() {
@@ -55,6 +56,7 @@ export function NotificationsScreen() {
           </label>
         }
       />
+      <Appearance />
     </div>
   );
 }

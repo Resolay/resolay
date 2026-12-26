@@ -1,0 +1,191 @@
+import { authMarkThemes, expectAuthMark } from "./auth-mark.ts";
+import { admin } from "./instance.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+const settings = "/settings/account/notifications";
+const systems = ["light", "dark"] as const;
+const [lightMark, darkMark] = authMarkThemes;
+
+type Scheme = (typeof systems)[number];
+
+const looks = {
+  light: { colorScheme: "light", canvas: "oklch(0.985 0 0)", bar: "#ffffff" },
+  dark: {
+    colorScheme: "dark",
+    canvas: "oklch(0.16 0.004 286)",
+    bar: "#161618",
+  },
+};
+
+function lookOf(page: Page) {
+  return page.evaluate(() => ({
+    colorScheme: getComputedStyle(document.documentElement).colorScheme,
+    canvas: getComputedStyle(document.body).backgroundColor,
+    bar: [
+      ...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'),
+    ].find(({ media }) => matchMedia(media).matches)?.content,
+  }));
+}
+
+function expectLook(page: Page, scheme: Scheme, message?: string) {
+  return expect.poll(() => lookOf(page), message).toEqual(looks[scheme]);
+}
+
+function appearance(page: Page) {
+  return page.getByRole("combobox", { name: "Appearance" });
+}
+
+function store(page: Page, choice: Scheme) {
+  return page.evaluate(
+    (value) => localStorage.setItem("resolay.appearance", value),
+    choice,
+  );
+}
+
+for (const choice of ["dark", "light", "system"] as const) {
+  test(`${choice} acts at once and stays after a reload in either setting of the system, while forced colors follow the system`, async ({
+    page,
+  }) => {
+    await signIn(page, admin);
+    await page.goto(settings);
+    await expect(appearance(page)).toHaveValue("system");
+    await appearance(page).selectOption(choice);
+    for (const system of systems) {
+      const shown = choice === "system" ? system : choice;
+      await page.emulateMedia({ colorScheme: system });
+      await expectLook(page, shown, `on a ${system} system`);
+      await page.reload();
+      await expect(appearance(page)).toHaveValue(choice);
+      await expectLook(page, shown, `on a ${system} system after a reload`);
+      await page.emulateMedia({ forcedColors: "active" });
+      expect(
+        await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue(
+            "--accent-text",
+          ),
+        ),
+        `forced colors on a ${system} system`,
+      ).toBe(system === "light" ? "#184c8d" : "#b0d5fe");
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+  });
+}
+
+test("a page in the dark appearance prints in the colors of the system", async ({
+  page,
+}) => {
+  await page.goto("/sign-in");
+  await store(page, "dark");
+  await page.reload();
+  await expectLook(page, "dark");
+  await page.emulateMedia({ media: "print" });
+  await expect
+    .poll(async () => (await lookOf(page)).canvas)
+    .toBe(looks.light.canvas);
+});
+
+test("a choice in one tab shows in another open tab, also in its field", async ({
+  page,
+  context,
+}) => {
+  await signIn(page, admin);
+  await page.goto(settings);
+  const other = await context.newPage();
+  await other.goto(settings);
+  await expectLook(other, "light");
+  await appearance(page).selectOption("dark");
+  await expectLook(other, "dark");
+  await expect(appearance(other)).toHaveValue("dark");
+  await appearance(other).selectOption("system");
+  await expectLook(page, "light");
+  await expect(appearance(page)).toHaveValue("system");
+});
+
+test("the sign-in page and its mark take the choice in either setting of the system", async ({
+  page,
+}) => {
+  await page.goto("/sign-in");
+  for (const [choice, system, mark] of [
+    ["dark", "light", darkMark],
+    ["light", "dark", lightMark],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: system });
+    await store(page, choice);
+    await page.reload();
+    await expectLook(page, choice);
+    await expectAuthMark(page, mark);
+  }
+});
+
+test.describe("before the app runs", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const path of ["/sign-in", settings]) {
+    test(`the first paint of ${path} has the chosen colors`, async ({
+      page,
+    }) => {
+      if (path === settings) await signIn(page, admin);
+      else await page.goto(path);
+      for (const [choice, system] of [
+        ["dark", "light"],
+        ["light", "dark"],
+      ] as const) {
+        await page.emulateMedia({ colorScheme: system });
+        await store(page, choice);
+        const release = Promise.withResolvers<void>();
+        await page.route("**/assets/index-*.js", async (route) => {
+          await release.promise;
+          await route.continue();
+        });
+        await page.goto(path, { waitUntil: "commit" });
+        await page.waitForFunction(
+          () => performance.getEntriesByName("first-paint").length > 0,
+        );
+        await expect(page.locator("#root")).toBeEmpty();
+        expect(await lookOf(page)).toEqual(looks[choice]);
+        release.resolve();
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        expect(await lookOf(page)).toEqual(looks[choice]);
+        await page.unroute("**/assets/index-*.js");
+      }
+    });
+  }
+});
+
+test("offline, the page that the service worker keeps has the chosen colors", async ({
+  page,
+  context,
+}) => {
+  await signIn(page, admin);
+  await expect
+    .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
+    .toBe(true);
+  await store(page, "dark");
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expectLook(page, "dark");
+});
+
+test("without storage the app opens and follows the system", async ({
+  page,
+}) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("The storage is not available", "SecurityError");
+      },
+    });
+  });
+  await signIn(page, admin);
+  for (const system of systems) {
+    await page.emulateMedia({ colorScheme: system });
+    await expectLook(page, system);
+  }
+  await page.goto(settings);
+  await expect(appearance(page)).toHaveValue("system");
+  expect(errors).toEqual([]);
+});
