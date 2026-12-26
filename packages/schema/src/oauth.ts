@@ -778,7 +778,10 @@ export const OAuthClientDocumentPreview = DocumentIdentity.extend({
   added: z.array(z.string()),
   dropped: z.array(z.string()),
   grantsEnding: OAuthConnections,
-  connections: OAuthClientConnections,
+  connections: OAuthClientConnections.openapi({
+    description:
+      "Live grants that approving the document does not end; `grantsEnding` counts the others.",
+  }),
   maximumAccess,
 }).openapi("OAuthClientDocumentPreview");
 export type OAuthClientDocumentPreview = z.infer<
@@ -1081,7 +1084,7 @@ export const disableOAuthClientApprovalRoute = createRoute({
   path: approvalPath,
   operationId: "disableOAuthClientApproval",
   description:
-    "Disable the approval or set its maximum access. Lowering the maximum narrows existing grants. Raising it leaves their access as granted.",
+    "Disable the approval or set its maximum access. Lowering the maximum narrows existing grants, for a disabled approval when it is enabled again. Raising it leaves their access as granted.",
   security: authenticated,
   request: {
     params: approvalParams,
