@@ -85,6 +85,7 @@ import {
   focusPageHeading,
   useComposeProject,
   usePageCommands,
+  whenNothingHasFocus,
 } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import { inTurn } from "../task-writes.ts";
@@ -643,7 +644,7 @@ function Properties({
       <Property label="Project">
         <OutcomePicker task={task} project={project} write={write} />
       </Property>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2" data-delegate>
         <Handoff
           task={task}
           mentions={mentions}
@@ -1158,10 +1159,21 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
       ? `${actor.displayName} (@${actor.handle})`
       : actor.displayName;
   const formRef = useRef<HTMLFormElement>(null);
+  const path = location.pathname;
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
+      onCloseAutoFocus={() => {
+        if (candidates !== null) return;
+        whenNothingHasFocus(() => {
+          if (location.pathname !== path) return;
+          document
+            .querySelector<HTMLElement>("[data-delegate] button")
+            ?.focus();
+          if (document.activeElement === document.body) focusPageHeading();
+        });
+      }}
     >
       <form
         ref={formRef}
