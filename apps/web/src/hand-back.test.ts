@@ -6,7 +6,7 @@ import {
   UpdateTask,
 } from "@resolay/schema";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { handedBack, handOffOnce, openQuestion } from "./hand-back.ts";
+import { handedBack, handOffOnce } from "./hand-back.ts";
 
 const id = (last: number) =>
   `01960000-0000-7000-8000-${String(last).padStart(12, "0")}`;
@@ -39,28 +39,6 @@ const moved = (
       },
     },
     handoff: null,
-  });
-
-const said = (
-  minute: number,
-  authorId: string,
-  body: string,
-  parent: number | null = null,
-) =>
-  TimelineItem.parse({
-    kind: "comment",
-    comment: {
-      id: id(200 + minute),
-      taskId,
-      authorId,
-      type: "comment",
-      changeId: null,
-      parentId: parent === null ? null : id(200 + parent),
-      body,
-      createdAt: at(minute),
-      editedAt: null,
-      deletedAt: null,
-    },
   });
 
 const task = (fields: object = {}) =>
@@ -152,77 +130,14 @@ describe("handedBack", () => {
       typeof expected === "number" ? timeline[expected] : expected,
     );
   });
-});
 
-describe("openQuestion", () => {
-  const held = task({
-    delegateId: drift,
-    holderId: drift,
-    holderSince: at(2),
-  });
-  const ask = (timeline: TimelineItem[]) =>
-    openQuestion(timeline, held, reader, (body) => body.includes("@mira"))?.id;
-
-  test.each([
-    [
-      "the oldest one is shown",
-      [said(3, drift, "@mira Red?"), said(4, drift, "@mira Oak?")],
-      3,
-    ],
-    [
-      "a comment without the reader's name is not one",
-      [said(3, drift, "Red.")],
-      null,
-    ],
-    [
-      "one by someone who does not have the task is not one",
-      [said(3, cobalt, "@mira Red?")],
-      null,
-    ],
-    [
-      "a later comment by the reader answers it",
-      [said(3, drift, "@mira Red?"), said(4, me, "Red.")],
-      null,
-    ],
-    [
-      "a comment by someone else does not",
-      [said(3, drift, "@mira Red?"), said(4, ben, "Red.")],
-      3,
-    ],
-    [
-      "a reply in its thread answers it",
-      [
-        said(3, drift, "@mira Red?"),
-        said(4, ben, "Hm.", 3),
-        said(5, me, "Red.", 4),
-      ],
-      null,
-    ],
-    [
-      "a reply in another thread does not",
-      [
-        said(1, ben, "Oak?"),
-        said(3, drift, "@mira Red?"),
-        said(4, me, "Oak.", 1),
-      ],
-      3,
-    ],
-    [
-      "giving the task to the agent settles the earlier ones",
-      [said(1, drift, "@mira Red?"), moved(2, me, { delegate: [null, drift] })],
-      null,
-    ],
-    [
-      "one from before someone else gave the agent the task stays",
-      [
-        said(1, drift, "@mira Red?"),
-        moved(2, ben, { delegate: [null, drift] }),
-      ],
-      1,
-    ],
-  ])("%s", (_, timeline, minute) => {
-    expect(ask(timeline)).toBe(minute === null ? undefined : id(200 + minute));
-  });
+  test.each(["completedAt", "canceledAt", "archivedAt"])(
+    "not when the task has %s",
+    (field) => {
+      const timeline = [made, given, returned];
+      expect(handedBack(timeline, task({ [field]: at(5) }), reader)).toBeNull();
+    },
+  );
 });
 
 describe("handOffOnce", () => {
@@ -311,18 +226,24 @@ describe("handOffOnce", () => {
     expect(sent[2]).toEqual(sent[1]);
   });
 
-  test("a task that left the reader and came back is not given back, whether the page has read it or not", async () => {
-    const back = { holderSince: at(9) };
-    const sent = answering(stale, latest(back));
-    await expect(handOffOnce(opened)(opened, change)).rejects.toMatchObject({
-      status: 412,
-    });
-    expect(sent).toHaveLength(1);
-    await expect(handOffOnce(opened)(task(back), change)).rejects.toThrow(
-      "Your note is kept.",
-    );
-    expect(sent).toHaveLength(1);
-  });
+  test.each([
+    ["left the reader and came back", { holderSince: at(9) }],
+    ["has another assignee", { assigneeId: ben, delegateId: me }],
+    ["was completed", { completedAt: at(9) }],
+    ["was canceled", { canceledAt: at(9) }],
+    ["was archived", { archivedAt: at(9) }],
+  ])(
+    "a task that %s is not given back, whether the page has read it or not",
+    async (_, fields) => {
+      for (const seen of [opened, task({ version: 9, ...fields })]) {
+        const sent = answering(stale, latest(fields));
+        await expect(handOffOnce(opened)(seen, change)).rejects.toMatchObject({
+          status: 412,
+        });
+        expect(sent.map(({ version }) => version)).toEqual(['"7"']);
+      }
+    },
+  );
 
   test("Delegate to… does not look at how long the reader has the task", async () => {
     const sent = answering(stale, latest({ holderSince: at(9) }), saved);

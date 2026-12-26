@@ -608,30 +608,20 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
   return JSON.stringify([task.projectId, task.archivedAt, values]);
 }
 
-export type SentChange = { seen: TaskDetail; change: UpdateTask; key: string };
-
 export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
   changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
-  key = idempotencyKey(),
-  onSend: (sent: SentChange) => void = () => {},
+  keyOf?: (seen: TaskDetail) => string,
 ) {
   const params = { ref: seen.identifier };
-  const send = (task: TaskDetail, body: UpdateTask, key: string) => {
-    onSend({ seen: task, change: body, key });
-    const headers = {
-      "idempotency-key": key,
-      "if-match": `"${task.version}"`,
-    };
+  const send = (from: TaskDetail, body: UpdateTask) => {
+    const key = keyOf && { "idempotency-key": keyOf(from) };
+    const headers = { "if-match": `"${from.version}"`, ...key };
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
-    return {
-      ...(await send(seen, change, key)),
-      before: seen,
-      repeated: false,
-    };
+    return { ...(await send(seen, change)), before: seen, repeated: false };
   } catch (refused) {
     const before = valuesBehind(change, seen);
     if (!isProblem(refused, "precondition-failed") || !before) throw refused;
@@ -640,8 +630,7 @@ export async function saveChange(
     const latest = await read.catch(() => null);
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
-    const saved = await send(latest, again, idempotencyKey());
-    return { ...saved, before: latest, repeated: true };
+    return { ...(await send(latest, again)), before: latest, repeated: true };
   }
 }
 

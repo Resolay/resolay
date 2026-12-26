@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveTaskRoute,
   type CreateTask,
   createAgentRoute,
-  createCommentRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
@@ -17,13 +17,7 @@ import { agentApi } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import {
-  expect,
-  fetchFromItsOwnAddress,
-  type Locator,
-  type Page,
-  test,
-} from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
 
@@ -64,8 +58,6 @@ async function seed() {
       ...task,
       change: (by: typeof api, body: UpdateTask) =>
         by.request(updateTaskRoute, { params, body }),
-      say: (by: typeof api, body: string) =>
-        by.request(createCommentRoute, { params, body: { body } }),
       stored: () => api.request(getTaskRoute, { params, query: {} }),
       timeline: async () =>
         (await api.request(getTaskTimelineRoute, { params })).data,
@@ -93,10 +85,6 @@ async function open(page: Page, { reader }: Seeded, identifier: string) {
 
 const handed = (page: Page) =>
   page.getByRole("region", { name: /^Cobalt handed this to you / });
-const asked = (page: Page) =>
-  page.getByRole("region", {
-    name: /^Cobalt (has this task and )?mentioned you /,
-  });
 const dialog = (page: Page) =>
   page.getByRole("dialog", { name: "Give back to Cobalt…" });
 const note = (page: Page) =>
@@ -105,16 +93,7 @@ const giveBack = (page: Page) =>
   dialog(page).getByRole("button", { name: "Give back" });
 const commentBox = (page: Page) =>
   page.getByRole("textbox", { name: "Comment", exact: true });
-const replyBox = (page: Page) =>
-  asked(page).getByRole("textbox", { name: "Reply to Cobalt" });
 const hint = "Cobalt does not get this comment unless you mention it.";
-
-async function expectFullWidth(box: Locator, text: string) {
-  const shown = box.getByText(text);
-  await expect(shown).toBeInViewport({ ratio: 1 });
-  const [outer, inner] = [await box.boundingBox(), await shown.boundingBox()];
-  expect(inner?.width).toBeGreaterThan((outer?.width ?? 0) * 0.8);
-}
 
 for (const width of [1280, 390])
   test(`at ${width} px a returned task shows the note above the description, and Give back returns it with an answer`, async ({
@@ -123,10 +102,16 @@ for (const width of [1280, 390])
     const seeded = await seed();
     const { agent, newTask, reader } = seeded;
     const task = await newTask();
-    const lines = Array.from({ length: 12 }, (_, line) => `Plank ${line + 1}.`);
+    const lines = Array.from(
+      { length: 12 },
+      (_, line) => `Plank ${line + 1} is loose and has to be replaced.`,
+    );
     await task.change(agent.api, {
       delegateId: null,
-      handoffNote: lines.join("\n\n"),
+      handoffNote: [
+        ...lines,
+        "See [the plan](https://example.test/plan).",
+      ].join("\n\n"),
     });
     await page.setViewportSize({ width, height: 844 });
     await open(page, seeded, task.identifier);
@@ -139,11 +124,19 @@ for (const width of [1280, 390])
     expect(box && description && box.y + box.height <= description.y).toBe(
       true,
     );
-    await expectFullWidth(handed(page), "Plank 1.");
-    await expect(handed(page).getByText("Plank 12.")).not.toBeInViewport();
-    await handed(page).getByRole("button", { name: "Show all" }).click();
-    await handed(page).getByText("Plank 12.").scrollIntoViewIfNeeded();
-    await expect(handed(page).getByText("Plank 12.")).toBeInViewport();
+    const start = handed(page).getByText(/^Plank 1 is loose.*…/);
+    await expect(start).toBeInViewport({ ratio: 1 });
+    expect((await start.boundingBox())?.width).toBeGreaterThan(200);
+    const plan = handed(page).getByRole("link", { name: "the plan" });
+    await expect(plan).toBeHidden();
+    await handed(page).locator("summary").focus();
+    await page.keyboard.press("Tab");
+    await expect(
+      handed(page).getByRole("button", { name: "Give back to Cobalt…" }),
+    ).toBeFocused();
+    await handed(page).locator("summary").click();
+    await expect(plan).toBeVisible();
+    await expect(start).toBeHidden();
     await expectNoHorizontalScroll(page);
     await expect(commentBox(page)).toHaveAccessibleDescription(hint);
     await expect(page.getByText(hint)).toBeVisible();
@@ -306,66 +299,102 @@ test("a task that left and came back while the note was written is not given bac
   expect((await task.stored()).delegateId).toBeNull();
 });
 
-test("a question of the agent that has the task is answered in the box, as a reply to that comment", async ({
+for (const [how, change] of [
+  ["closed", "Done"],
+  ["archived", null],
+] as const)
+  test(`a task that is ${how} while the note is written cannot be given back, and the note stays`, async ({
+    page,
+  }) => {
+    const seeded = await seed();
+    const { agent, api, newTask, status } = seeded;
+    const task = await newTask();
+    await task.change(agent.api, { delegateId: null, handoffNote: "Look." });
+    await open(page, seeded, task.identifier);
+    await handed(page)
+      .getByRole("button", { name: "Give back to Cobalt…" })
+      .click();
+    await note(page).fill("Oak.");
+    if (change) await task.change(api, { statusId: await status(change) });
+    else
+      await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+    await giveBack(page).click();
+    await expect(dialog(page)).toHaveAccessibleDescription(
+      "This task was closed or archived, so it cannot be given back. Your note is kept.",
+    );
+    await expect(giveBack(page)).toBeDisabled();
+    await expect(note(page)).toHaveText("Oak.");
+    expect((await task.stored()).delegateId).toBeNull();
+  });
+
+test("a kept note comes back for the same hand-off and not for the next agent", async ({
+  page,
+}) => {
+  const seeded = await seed();
+  const { agent, api, newAgent, newTask } = seeded;
+  const task = await newTask();
+  await task.change(agent.api, { delegateId: null, handoffNote: "Look." });
+  await open(page, seeded, task.identifier);
+  const start = handed(page).getByRole("button", {
+    name: "Give back to Cobalt…",
+  });
+  await start.click();
+  await note(page).fill("Only for Cobalt.");
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+  await start.click();
+  await expect(note(page)).toHaveText("Only for Cobalt.");
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+
+  const drift = await newAgent("Drift");
+  await task.change(api, { delegateId: drift.id });
+  await task.change(drift.api, { delegateId: null, handoffNote: "Done." });
+  await page.reload();
+  await page.getByRole("button", { name: "Give back to Drift…" }).click();
+  const other = page.getByRole("dialog", { name: "Give back to Drift…" });
+  await expect(
+    other.getByRole("textbox", { name: "Hand-off note" }),
+  ).toHaveText("");
+});
+
+test("the box is whole the first time the page shows, also when the note loads late", async ({
   page,
 }) => {
   const seeded = await seed();
   const { agent, newTask, reader } = seeded;
   const task = await newTask();
-  const question = await task.say(
-    agent.api,
-    `@${reader.user.handle} Oak or pine?`,
-  );
-  await open(page, seeded, task.identifier);
-  await expectFullWidth(asked(page), "Oak or pine?");
-  await expect(
-    asked(page).getByRole("button", { name: "Show all" }),
-  ).toHaveCount(0);
-  await expect(page.getByText(hint)).toHaveCount(0);
-  await asked(page).getByRole("button", { name: "Reply" }).click();
-  await expect(replyBox(page)).toBeFocused();
-  await page.keyboard.type("Oak, ple");
-  await page.reload();
-  await expect(replyBox(page)).toHaveText("Oak, ple");
-  await replyBox(page).click();
-  await page.keyboard.press("End");
-  await page.keyboard.type("ase.");
-  await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(asked(page)).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  const last = (await task.timeline()).at(-1);
-  expect(last?.kind === "comment" && last.comment).toMatchObject({
-    body: "Oak, please.",
-    parentId: question.id,
+  await task.change(agent.api, {
+    delegateId: null,
+    handoffNote: "Oak or pine?",
   });
-});
-
-test("a reply waits for a second press when the agent lost the task while it was written", async ({
-  page,
-}) => {
-  const seeded = await seed();
-  const { agent, api, newTask, reader } = seeded;
-  const task = await newTask();
-  await task.say(agent.api, `@${reader.user.handle} Oak or pine?`);
-  await page.clock.install();
-  await open(page, seeded, task.identifier);
-  await asked(page).getByRole("button", { name: "Reply" }).click();
-  await page.keyboard.type("Oak.");
-  await task.change(api, { delegateId: null });
-  await page.clock.fastForward(5_000);
-  await expect(asked(page).getByRole("alert")).toHaveText(
-    "Cobalt no longer has this task and does not get your reply unless you mention it.",
-  );
-  await expect(replyBox(page)).toHaveText("Oak.");
-  await page.keyboard.press("ControlOrMeta+Enter");
-  const anyway = asked(page).getByRole("button", { name: "Reply anyway" });
-  await expect(anyway).toBeVisible();
-  const replies = async () =>
-    (await task.timeline()).filter(
-      (item) => item.kind === "comment" && item.comment.body === "Oak.",
-    ).length;
-  expect(await replies()).toBe(0);
-  await anyway.click();
-  await expect(asked(page)).toHaveCount(0);
-  expect(await replies()).toBe(1);
+  await signIn(page, reader.credentials);
+  await page.addInitScript(() => {
+    const seen: (number | null)[] = [];
+    Object.assign(window, { boxHeights: seen });
+    const look = () => {
+      if (document.querySelector("main h1")) {
+        const box = document.querySelector("main section[aria-labelledby]");
+        const height = box?.getBoundingClientRect().height ?? null;
+        if (seen.at(-1) !== height) seen.push(height);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const asked = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route(/\/assets\/markdown-view-/, async (route) => {
+    asked.resolve();
+    await held.promise;
+    await route.fallback();
+  });
+  await page.goto(`/tasks/${task.identifier}`, { waitUntil: "commit" });
+  await asked.promise;
+  held.resolve();
+  await expect(
+    page.getByRole("textbox", { name: "Description" }),
+  ).toBeVisible();
+  await expect(handed(page)).toContainText("Oak or pine?");
+  const heights = await page.evaluate<(number | null)[]>("window.boxHeights");
+  expect(heights).toEqual([(await handed(page).boundingBox())?.height]);
 });

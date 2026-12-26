@@ -1,4 +1,4 @@
-import { type ComponentProps, useId, useState } from "react";
+import { type ComponentProps, type ReactNode, useId, useState } from "react";
 import { MarkdownEditor, type MarkdownEditorProps } from "./markdown.tsx";
 
 const control =
@@ -46,11 +46,7 @@ export function MarkdownField({
   onChange,
   ...editor
 }: Omit<MarkdownEditorProps, "label" | "defaultValue" | "invalid"> &
-  Labelled & {
-    name?: string;
-    defaultValue?: string;
-    hint?: string | false | undefined;
-  }) {
+  Labelled & { name?: string; defaultValue?: string; hint?: ReactNode }) {
   const id = useId();
   const [value, setValue] = useState(defaultValue);
   return (
