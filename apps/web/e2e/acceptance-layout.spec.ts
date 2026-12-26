@@ -299,7 +299,7 @@ const narrow = {
   colorScheme: "light",
 } as const;
 
-test("at 390 pixels Tab visits a task row's checkbox, priority, status and title in the order they show", async ({
+test("at 390 pixels Tab visits a task row's checkbox, priority, status, Peek and title in the order they show", async ({
   browser,
 }) => {
   await showScreen(
@@ -347,6 +347,7 @@ test("at 390 pixels Tab visits a task row's checkbox, priority, status and title
         expect.stringMatching(/^Select /),
         expect.stringMatching(/^Priority: /),
         expect.stringMatching(/^Status: /),
+        expect.stringMatching(/^Peek at /),
         ((await link.textContent()) ?? "").trim(),
       ]);
       expect(outOfReadingOrder(stops)).toEqual([]);
