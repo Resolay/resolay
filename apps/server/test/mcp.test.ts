@@ -62,11 +62,19 @@ const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 const toolFields = {
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
   list_tasks: fieldsOf(TaskListInput),
-  save_task: ["id", ...fieldsOf(CreateTask), ...fieldsOf(UpdateTask), "teamId"],
+  save_task: [
+    "id",
+    "ifMatch",
+    "idempotencyKey",
+    ...fieldsOf(CreateTask),
+    ...fieldsOf(UpdateTask),
+    "teamId",
+  ],
   list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
   save_comment: [
     "id",
     "taskId",
+    "idempotencyKey",
     ...fieldsOf(CreateComment),
     ...fieldsOf(UpdateComment),
   ],
@@ -1172,5 +1180,288 @@ describe("the notification tools", () => {
         status: 403,
       });
     }
+  });
+
+  test("save_task enforces ifMatch on updates and rejects ifMatch without id", async () => {
+    const { mcp, project } = await team();
+    const rejected = await call(mcp, "save_task", {
+      teamId: project.id,
+      title: "New",
+      ifMatch: 1,
+    });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.content[0]).toEqual({
+      type: "text",
+      text: "ifMatch is only valid when updating a task with id.",
+    });
+
+    const created = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          teamId: project.id,
+          title: "Versioned",
+        }),
+      ),
+    );
+    const updated = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: created.task.identifier,
+          ifMatch: created.task.version,
+          title: "Versioned 2",
+        }),
+      ),
+    );
+    expect(updated.task.version).toBe(created.task.version + 1);
+
+    const stale = await call(mcp, "save_task", {
+      id: created.task.identifier,
+      ifMatch: created.task.version,
+      title: "Stale write",
+    });
+    expect(stale.isError).toBe(true);
+    expect(jsonOf(stale)).toMatchObject({
+      status: 412,
+      type: problemType("precondition-failed"),
+      version: updated.task.version,
+    });
+  });
+
+  test("save_task and save_comment replay identical idempotencyKey calls, refuse a different body or ifMatch, and reject key on comment edit", async () => {
+    const { mcp, project } = await team();
+    const taskKey = `task-${randomUUID()}`;
+    const first = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          teamId: project.id,
+          title: "Idempotent task",
+          idempotencyKey: taskKey,
+        }),
+      ),
+    );
+    const second = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          teamId: project.id,
+          title: "Idempotent task",
+          idempotencyKey: taskKey,
+        }),
+      ),
+    );
+    expect(second.task.id).toBe(first.task.id);
+    const listed = answered(
+      await call(mcp, "list_tasks", { q: "Idempotent task" }),
+    ) as { data: unknown[] };
+    expect(listed.data).toHaveLength(1);
+
+    const reusedTask = await call(mcp, "save_task", {
+      teamId: project.id,
+      title: "Different task",
+      idempotencyKey: taskKey,
+    });
+    expect(reusedTask.isError).toBe(true);
+    expect(jsonOf(reusedTask)).toMatchObject({
+      status: 422,
+      type: problemType("idempotency-key-reused"),
+    });
+
+    const editKey = `edit-${randomUUID()}`;
+    const edited = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: first.task.identifier,
+          title: "Edited once",
+          ifMatch: first.task.version,
+          idempotencyKey: editKey,
+        }),
+      ),
+    );
+    const replayedEdit = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: first.task.identifier,
+          title: "Edited once",
+          ifMatch: first.task.version,
+          idempotencyKey: editKey,
+        }),
+      ),
+    );
+    expect(replayedEdit.task.version).toBe(edited.task.version);
+    const changedIfMatch = await call(mcp, "save_task", {
+      id: first.task.identifier,
+      title: "Edited once",
+      ifMatch: edited.task.version,
+      idempotencyKey: editKey,
+    });
+    expect(changedIfMatch.isError).toBe(true);
+    expect(jsonOf(changedIfMatch)).toMatchObject({
+      status: 422,
+      type: problemType("idempotency-key-reused"),
+    });
+
+    const commentKey = `comment-${randomUUID()}`;
+    const firstComment = Comment.parse(
+      answered(
+        await call(mcp, "save_comment", {
+          taskId: first.task.identifier,
+          body: "Idempotent note",
+          idempotencyKey: commentKey,
+        }),
+      ),
+    );
+    const secondComment = Comment.parse(
+      answered(
+        await call(mcp, "save_comment", {
+          taskId: first.task.identifier,
+          body: "Idempotent note",
+          idempotencyKey: commentKey,
+        }),
+      ),
+    );
+    expect(secondComment.id).toBe(firstComment.id);
+
+    const reusedComment = await call(mcp, "save_comment", {
+      taskId: first.task.identifier,
+      body: "Different note",
+      idempotencyKey: commentKey,
+    });
+    expect(reusedComment.isError).toBe(true);
+    expect(jsonOf(reusedComment)).toMatchObject({
+      status: 422,
+      type: problemType("idempotency-key-reused"),
+    });
+
+    const keyedEdit = await call(mcp, "save_comment", {
+      id: firstComment.id,
+      body: "Edited note",
+      idempotencyKey: "edit-comment-key",
+    });
+    expect(keyedEdit.isError).toBe(true);
+    expect(keyedEdit.content[0]).toEqual({
+      type: "text",
+      text: "idempotencyKey can only be used when creating a comment without id.",
+    });
+  });
+
+  test("read tools warn on ignored unknown arguments in a separate content block, cap names, and omit warning when all arguments are known", async () => {
+    const { mcp } = await team();
+    const clean = await call(mcp, "list_tasks", { limit: 3 });
+    expect(clean.content).toHaveLength(1);
+    expect(
+      (clean.structuredContent as Record<string, unknown>).warning,
+    ).toBeUndefined();
+
+    const warned = await call(mcp, "list_tasks", {
+      assignedTo: "me",
+      limit: 3,
+    });
+    expect(warned.isError).toBeFalsy();
+    expect(
+      (warned.structuredContent as Record<string, unknown>).warning,
+    ).toBeUndefined();
+    expect(warned.content[1]).toEqual({
+      type: "text",
+      text: expect.stringContaining("assignedTo"),
+    });
+    expect(warned.content[1]).toEqual({
+      type: "text",
+      text: expect.stringContaining("holder"),
+    });
+
+    const longName = "a".repeat(80);
+    const many = await call(mcp, "whoami", {
+      [longName]: 1,
+      b: 2,
+      c: 3,
+      d: 4,
+      e: 5,
+      f: 6,
+      g: 7,
+    });
+    expect(many.isError).toBeFalsy();
+    const warningText = (many.content[1] as { type: "text"; text: string })
+      .text;
+    expect(warningText).toContain(`${"a".repeat(50)}…`);
+    expect(warningText).not.toContain("a".repeat(51));
+    expect(warningText).toContain("(+2 more)");
+    expect(warningText).toContain("Takes no arguments.");
+    expect((await call(mcp, "whoami", {})).content).toHaveLength(1);
+  });
+
+  test("tool list describes ID fields, save_task requires teamId or projectId on create, and 404 stays identical for missing and hidden tasks", async () => {
+    const { mcp, workspace } = await team();
+    const { tools } = await mcp.listTools();
+    const propsOf = (toolName: string) =>
+      (tools.find(({ name }) => name === toolName)?.inputSchema
+        .properties as Record<string, { description?: string }>) ?? {};
+
+    const saveTaskProps = propsOf("save_task");
+    expect(saveTaskProps.statusId?.description).toContain(
+      "A status ID from list_task_statuses.",
+    );
+    expect(saveTaskProps.assigneeId?.description).toContain(
+      "A person or agent ID from list_users.",
+    );
+    expect(saveTaskProps.labelIds?.description).toContain(
+      "A label ID from list_task_labels.",
+    );
+    expect(saveTaskProps.id?.description).toContain("ENG-42");
+
+    const saveCommentProps = propsOf("save_comment");
+    expect(saveCommentProps.parentId?.description).toContain(
+      "A comment ID from list_comments.",
+    );
+
+    const missingTeam = await call(mcp, "save_task", { title: "Missing team" });
+    expect(missingTeam.isError).toBe(true);
+    expect(missingTeam.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("teamId or projectId"),
+    });
+
+    const sdkError = await call(mcp, "list_tasks", { limit: 0 });
+    expect(sdkError.isError).toBe(true);
+    expect(sdkError.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("MCP error -32602: Input validation error"),
+    });
+
+    const hiddenTeam = await createProject(workspace, workspace.admin, "OPS");
+    const hiddenTask = await newTask(workspace, workspace.admin, {
+      projectId: hiddenTeam.id,
+      title: "Hidden",
+    });
+    const missing = await call(mcp, "get_task", { id: "ENG-99999" });
+    const hidden = await call(mcp, "get_task", { id: hiddenTask.id });
+    expect(missing.isError).toBe(true);
+    expect(hidden.isError).toBe(true);
+    expect(hidden).toEqual(missing);
+  });
+
+  test("list_tasks accepts JSON booleans and get_task trims spaces around include parts", async () => {
+    const { mcp, workspace, project } = await team();
+    const task = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Boolean and include check",
+    });
+    const listed = answered(
+      await call(mcp, "list_tasks", {
+        open: true,
+        blocked: false,
+        archived: false,
+      }),
+    ) as { data: Array<{ id: string }> };
+    expect(listed.data.map((t) => t.id)).toContain(task.id);
+
+    const detail = TaskDetail.parse(
+      answered(
+        await call(mcp, "get_task", {
+          id: task.identifier,
+          include: "comments, graph",
+        }),
+      ),
+    );
+    expect(detail.comments).toEqual([]);
+    expect(detail.graph).toBeDefined();
   });
 });

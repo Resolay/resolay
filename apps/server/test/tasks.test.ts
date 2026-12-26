@@ -1841,6 +1841,58 @@ describe("idempotency keys", () => {
     );
   });
 
+  test("a repeated PATCH key with another If-Match is refused with idempotency-key-reused", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    written(
+      await postTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "First",
+      }),
+      201,
+    );
+    const first = written(
+      await patchTask(
+        workspace,
+        alice.credentials,
+        "ENG-1",
+        { title: "Second" },
+        { "Idempotency-Key": "edit-if-match", "If-Match": '"1"' },
+      ),
+      200,
+    );
+    const replayed = await patchTask(
+      workspace,
+      alice.credentials,
+      "ENG-1",
+      { title: "Second" },
+      { "Idempotency-Key": "edit-if-match", "If-Match": '"1"' },
+    );
+    expect(replayed.status).toBe(200);
+    expect(replayed.headers.get("idempotency-replayed")).toBe("true");
+    expect(written(replayed, 200)).toEqual(first);
+
+    refused(
+      await patchTask(
+        workspace,
+        alice.credentials,
+        "ENG-1",
+        { title: "Second" },
+        { "Idempotency-Key": "edit-if-match", "If-Match": '"2"' },
+      ),
+      "idempotency-key-reused",
+    );
+    refused(
+      await patchTask(
+        workspace,
+        alice.credentials,
+        "ENG-1",
+        { title: "Second" },
+        { "Idempotency-Key": "edit-if-match" },
+      ),
+      "idempotency-key-reused",
+    );
+  });
+
   test("a key held by a running request is a 409, and the key works once that request ends", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     const body = { projectId: eng.id, title: "Racing" };

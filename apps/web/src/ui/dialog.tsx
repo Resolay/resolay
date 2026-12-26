@@ -11,6 +11,7 @@ type ContentEvents = Pick<
   | "onCloseAutoFocus"
   | "onEscapeKeyDown"
   | "onInteractOutside"
+  | "onKeyDownCapture"
 >;
 
 const placements = {

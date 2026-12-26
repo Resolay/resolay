@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { Excerpt } from "./activity.ts";
+import { ActivityStatus, Excerpt } from "./activity.ts";
 import { ActorSummary } from "./actors.ts";
 import {
   authenticated,
@@ -121,6 +121,10 @@ export const Notification = z
     readAt: z.iso.datetime().nullable().openapi({
       description: "Null while the group has an unread notification.",
     }),
+    unreadMention: z.boolean().optional().openapi({
+      description:
+        "`true` while the group has an unread notification of a mention.",
+    }),
     snoozedUntilAt: z.iso.datetime().nullable().openapi({
       description:
         "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",
@@ -152,8 +156,12 @@ export const Notification = z
       .optional()
       .openapi({
         description:
-          "The linked pull request for a pull request notification, or `null`.",
+          "The linked pull request for a pull request notification, the pull request that changed the status for a status notification, or `null`.",
       }),
+    status: ActivityStatus.nullable().optional().openapi({
+      description:
+        "The status that `pullRequest` moved the task to. `null` for any other notification, when the caller cannot read the status, and once the event is past the event retention.",
+    }),
   })
   .openapi("Notification", {
     description:

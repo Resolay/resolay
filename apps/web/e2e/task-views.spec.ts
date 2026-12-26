@@ -197,7 +197,7 @@ test("crowded rows fit their details and ordinary rows keep room for the title",
   const ordinaryWidths = [768, 1024, 1280];
   for (const [view, path, holderName] of [
     ["Project", `/project/${outcome.id}`, holder],
-    ["My tasks", "/my-tasks/assigned", "Delegate"],
+    ["My tasks", "/my-tasks/assigned", "Delegated to you"],
     ["Team", `/teams/${project.key}`, holder],
   ] as const) {
     await page.goto(path);
@@ -548,8 +548,8 @@ test("at 390 and 720 pixels holder names and roles start directly below their ta
       await page.goto("/my-tasks/assigned");
       await expect(rows(main(page))).toHaveCount(2);
       await expect(blocked).toBeVisible();
-      await expectHolderBelowTitle(page, second, "Assignee");
-      await expectHolderBelowTitle(page, fourth, "Delegate");
+      await expect(taskItem(page, second)).not.toContainText("Delegated");
+      await expectHolderBelowTitle(page, fourth, "Delegated to you");
     });
   }
 });
@@ -1280,7 +1280,7 @@ for (const [shape, preferences, message] of [
     const followAgain = await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: stone.identifier },
-      body: { statusId: status("Done") } as never,
+      body: { statusId: status("Done"), priority: 2 } as never,
     });
     await priority.press("Enter");
     await page
@@ -1573,7 +1573,7 @@ test("a project whose tasks span two pages lists each task once in priority orde
   await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
 });
 
-test("a status changes from the keyboard through its labeled picker; a stale change refreshes the list and says so without moving the task; offline the pickers are unavailable", async ({
+test("a status changes from the keyboard through its labeled picker; a change is kept when someone else changed another field, and refused with the latest shown when they changed the same one; offline the pickers are unavailable", async ({
   page,
   context,
 }) => {
@@ -1629,7 +1629,22 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
     body: { priority: 2 },
   });
   await taskItem(page, loaf)
-    .getByRole("button", { name: "Priority: No priority" })
+    .getByRole("button", { name: "Status: In Progress" })
+    .click();
+  await statusMenu.getByRole("menuitem", { name: "Todo" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Todo" })
+      .getByRole("button", { name: "Priority: High" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await api.request(updateTaskRoute, {
+    params: { ref: loaf.identifier },
+    body: { priority: 3 },
+  });
+  await taskItem(page, loaf)
+    .getByRole("button", { name: "Priority: High" })
     .click();
   await page
     .getByRole("menu", { name: "Priority" })
@@ -1639,7 +1654,7 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
     `${loaf.identifier} changed since the list loaded`,
   );
   await expect(
-    taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
+    taskItem(page, loaf).getByRole("button", { name: "Priority: Medium" }),
   ).toBeVisible();
   await followAgain();
 
@@ -1649,10 +1664,10 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
   ).toBeVisible();
   await expect(page.getByRole("link", { name: loaf.identifier })).toBeVisible();
   await expect(
-    taskItem(page, loaf).getByRole("button", { name: "Status: In Progress" }),
+    taskItem(page, loaf).getByRole("button", { name: "Status: Todo" }),
   ).toBeDisabled();
   await expect(
-    taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
+    taskItem(page, loaf).getByRole("button", { name: "Priority: Medium" }),
   ).toBeDisabled();
   await context.setOffline(false);
 });

@@ -83,6 +83,7 @@ function parts(page: Page) {
     blocks: list("Blocks"),
     add: section.getByRole("button", { name: "Add sub-task" }),
     field: section.getByRole("textbox", { name: "Sub-task title" }),
+    again: section.getByRole("button", { name: "Add again" }),
     actions: page.getByRole("button", { name: "Task actions" }),
     picker: page.getByRole("dialog").getByRole("combobox"),
   };
@@ -227,7 +228,9 @@ test("a sub-task of a task that somebody else owns starts without an assignee", 
   expect((await childrenOf(task))[0]?.assigneeId).toBeNull();
 });
 
-test("a refused sub-task keeps the text and says why", async ({ page }) => {
+test("a refused sub-task is shown with the reason beside the next title, and is discarded on request", async ({
+  page,
+}) => {
   const { newTask, reader } = await team();
   const task = await newTask("Prune the vines");
   await signIn(page, reader.credentials);
@@ -246,15 +249,100 @@ test("a refused sub-task keeps the text and says why", async ({ page }) => {
     }),
   );
   await shown.field.press("Enter");
-  await expect(shown.section.getByRole("alert")).toHaveText("Not allowed here");
-  await expect(shown.field).toHaveValue("Sharpen the shears");
+  await expect(shown.section.getByRole("alert")).toHaveText(
+    "Sharpen the shears: Not allowed here",
+  );
+  await expect(shown.field).toHaveValue("");
+  await shown.field.fill("Oil the shears");
+  await shown.section.getByRole("button", { name: "Discard" }).click();
+  await expect(shown.section.getByRole("alert")).toHaveCount(0);
+  await expect(shown.section).not.toContainText("Sharpen the shears");
+  await expect(shown.field).toHaveValue("Oil the shears");
+  await expect(shown.field).toBeFocused();
 });
 
-for (const meanwhile of [
-  "the parent changed",
-  "a space was typed after the title",
-]) {
-  test(`a sub-task whose answer was lost keeps the text, and sending it again adds it once, also when ${meanwhile}`, async ({
+test("sub-tasks typed one after another keep every letter, are sent in turn and saved in the order typed", async ({
+  page,
+}) => {
+  const { newTask, reader, childrenOf } = await team();
+  const task = await newTask("Test the layout");
+  const titles = ["Sketch two layouts", "Check the contrast", "Announce it"];
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const sent: string[] = [];
+  const saved: string[] = [];
+  let waiting = 0;
+  let together = 0;
+  await page.route("**/api/v1/tasks", async (route) => {
+    const { title } = route.request().postDataJSON();
+    sent.push(title);
+    together = Math.max(together, ++waiting);
+    arrived.resolve();
+    await held.promise;
+    const response = await route.fetch();
+    waiting -= 1;
+    saved.push(title);
+    await route.fulfill({ response });
+  });
+  await shown.add.click();
+  for (const title of titles) {
+    await page.keyboard.type(title, { delay: 70 });
+    await page.keyboard.press("Enter");
+  }
+  await page.keyboard.type("Not yet", { delay: 70 });
+  await arrived.promise;
+  await expect(shown.field).toHaveValue("Not yet");
+  expect(sent).toEqual(titles.slice(0, 1));
+  held.resolve();
+  await expect(shown.subtasks.getByRole("link")).toHaveCount(3);
+  expect(saved).toEqual(titles);
+  expect(together).toBe(1);
+  expect((await childrenOf(task)).map(({ title }) => title)).toEqual(titles);
+  await expect(shown.field).toHaveValue("Not yet");
+  await expect(shown.field).toBeFocused();
+});
+
+test("when the first of two sub-tasks is refused, the second is saved, and the first is still there after leaving the page", async ({
+  page,
+}) => {
+  const { newTask, reader, childrenOf } = await team();
+  const task = await newTask("Clean the well");
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const keys: (string | undefined)[] = [];
+  let refusals = 1;
+  await page.route("**/api/v1/tasks", async (route) => {
+    const { title } = route.request().postDataJSON();
+    if (title === "Lower the bucket")
+      keys.push(route.request().headers()["idempotency-key"]);
+    if (refusals-- > 0)
+      await route.fulfill({ status: 500, body: "server error" });
+    else await route.fallback();
+  });
+  await shown.add.click();
+  for (const title of ["Lower the bucket", "Raise the bucket"]) {
+    await page.keyboard.type(title, { delay: 70 });
+    await page.keyboard.press("Enter");
+  }
+  await expect(shown.subtasks.getByRole("link")).toHaveText(/Raise the bucket/);
+  await expect(shown.section.getByRole("alert")).toHaveCount(1);
+  await shown.subtasks.getByRole("link").click();
+  await expect(page.getByText("Sub-task of")).toBeVisible();
+  await expect(shown.section.getByRole("alert")).toHaveCount(0);
+  await page.goBack();
+  await expect(shown.section).toContainText("Lower the bucket");
+  await shown.again.click();
+  await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
+  await expect(shown.section.getByRole("alert")).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(1);
+  expect(await childrenOf(task)).toHaveLength(2);
+});
+
+for (const meanwhile of ["the parent changed", "an equal title was added"]) {
+  test(`a sub-task whose answer was lost shows its title, and a repeat adds nothing, also when ${meanwhile}`, async ({
     page,
   }) => {
     const { newTask, reader, childrenOf } = await team();
@@ -269,7 +357,7 @@ for (const meanwhile of [
     });
     await shown.field.press("Enter");
     await expect(shown.section.getByRole("alert")).toContainText("offline");
-    await expect(shown.field).toHaveValue("Sharpen the shears");
+    await expect(shown.section).toContainText("Sharpen the shears");
     expect(await childrenOf(task)).toHaveLength(1);
 
     await page.unroute("**/api/v1/tasks");
@@ -280,15 +368,64 @@ for (const meanwhile of [
       await expect(
         page.getByRole("button", { name: "Priority: High" }),
       ).toBeVisible();
-    } else await shown.field.fill("Sharpen the shears ");
+    } else {
+      await shown.field.fill("Sharpen the shears");
+      await shown.field.press("Enter");
+      await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
+      await expect(shown.section.getByRole("alert")).toHaveCount(1);
+    }
+    const count = (await childrenOf(task)).length;
+    expect(count).toBe(meanwhile === "the parent changed" ? 1 : 2);
     const again = answered(page, "POST", /\/tasks$/);
-    await shown.field.press("Enter");
+    await shown.again.click();
     expect((await again).headers()["idempotency-replayed"]).toBe("true");
-    await expect(shown.subtasks.getByRole("link")).toHaveCount(1);
+    await expect(shown.section.getByRole("alert")).toHaveCount(0);
+    await expect(shown.subtasks.getByRole("link")).toHaveCount(count);
     await expect(shown.field).toHaveValue("");
-    expect(await childrenOf(task)).toHaveLength(1);
+    expect(await childrenOf(task)).toHaveLength(count);
   });
 }
+
+test("a sub-task that waits takes the team and priority that its parent has when its turn comes", async ({
+  page,
+}) => {
+  const { api, newProject, newTask, reader, childrenOf } = await team();
+  const target = await newProject("Target");
+  await api.request(setProjectMemberRoute, {
+    params: { key: target.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  const task = await newTask("Move the hives", { priority: 1 });
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  const created = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks", async (route) => {
+    const response = await route.fetch();
+    created.resolve();
+    await held.promise;
+    await route.fulfill({ response });
+  });
+  await shown.add.click();
+  for (const title of ["Smoke the hives", "Strap the hives"]) {
+    await page.keyboard.type(title);
+    await page.keyboard.press("Enter");
+  }
+  await created.promise;
+  await page.getByRole("button", { name: "Priority: Urgent" }).click();
+  await page.getByRole("menuitem", { name: "Medium" }).click();
+  await page.getByRole("button", { name: "Priority: Medium" }).waitFor();
+  await shown.actions.click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  await page.getByLabel("Team", { exact: true }).selectOption(target.id);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  held.resolve();
+  await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
+  const [first, second] = await childrenOf(task);
+  expect(first).toMatchObject({ title: "Smoke the hives", priority: 1 });
+  expect(second).toMatchObject({ projectId: target.id, priority: 3 });
+});
 
 test("a sub-task that is saved late leaves the next title that is being typed", async ({
   page,
@@ -316,7 +453,7 @@ test("a sub-task that is saved late leaves the next title that is being typed", 
   await expect(shown.field).toHaveValue("Rake the south side");
 });
 
-test("a sub-task of a task in an archived project is refused once with its title kept, and is then added without the project", async ({
+test("a sub-task of a task in an archived project is refused once with its title shown, and is then added without the project", async ({
   page,
 }) => {
   const { api, project, newTask, reader, childrenOf } = await team();
@@ -336,10 +473,10 @@ test("a sub-task of a task in an archived project is refused once with its title
   await shown.field.fill("Sweep the barn");
   await shown.field.press("Enter");
   await expect(shown.section.getByRole("alert")).toHaveText(
-    "The project is archived",
+    "Sweep the barn: The project is archived",
   );
-  await expect(shown.field).toHaveValue("Sweep the barn");
-  await shown.field.press("Enter");
+  await expect(shown.section).toContainText("Sweep the barn");
+  await shown.again.click();
   await expect(shown.subtasks.getByRole("link")).toHaveCount(1);
   await expect(shown.field).toHaveValue("");
   expect(keys.size).toBe(2);
@@ -619,7 +756,7 @@ test("offline the lists stay and every control for them is gone, and a sub-task 
   await expect(shown.section.getByRole("link")).toHaveCount(2);
   await shown.field.press("Enter");
   await expect(shown.section.getByRole("alert")).toContainText("offline");
-  await expect(shown.field).toHaveValue("Count them");
+  await expect(shown.section).toContainText("Count them");
   await shown.actions.click();
   await expect(
     page.getByRole("menuitem", { name: "Archive task" }),

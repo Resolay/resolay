@@ -937,6 +937,7 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
     archived_at: null,
     emailed_at: null,
     unread: true,
+    unread_mention: false,
     last_read_at: null,
     wakes_at: null,
   });

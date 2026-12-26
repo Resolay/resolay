@@ -177,7 +177,7 @@ test("at 390 pixels a long team name ends in an ellipsis and Task actions stays 
   page,
 }) => {
   const { api, project: other } = await workspace();
-  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会";
+  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会".repeat(4);
   const project = await api.request(createProjectRoute, {
     body: { key: `D${suffix().toUpperCase()}`, name },
   });
@@ -543,7 +543,7 @@ test("a refused label change closes the menu and shows the reason once", async (
   );
 });
 
-test("a property change waits for the server: two quick changes both save, a change to a task that moved meanwhile is refused and shows the latest, and offline it fails with the offline message and is never sent", async ({
+test("a property change waits for the server: two quick changes both save, a change is kept when someone else changed another field and refused with the latest shown when they changed the same one, and offline it fails with the offline message and is never sent", async ({
   page,
   context,
 }) => {
@@ -593,20 +593,32 @@ test("a property change waits for the server: two quick changes both save, a cha
     body: { priority: 1 },
   });
   await choose("Status", "Todo", "In Progress");
+  await expect(
+    properties(page).getByRole("button", { name: "Status: In Progress" }),
+  ).toBeVisible();
+  await expect(
+    properties(page).getByRole("button", { name: "Priority: Urgent" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await serverTask(api, task)).priority).toBe(1);
+
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { priority: 3 },
+  });
+  await choose("Priority", "Urgent", "Low");
   await expect(page.getByRole("alert")).toContainText(
     `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
   );
   await expect(
-    properties(page).getByRole("button", { name: "Priority: Urgent" }),
+    properties(page).getByRole("button", { name: "Priority: Medium" }),
   ).toBeVisible();
-  await expect(
-    properties(page).getByRole("button", { name: "Status: Todo" }),
-  ).toBeVisible();
+  expect((await serverTask(api, task)).priority).toBe(3);
   await followAgain();
 
-  await choose("Status", "Todo", "In Progress");
+  await choose("Priority", "Medium", "Urgent");
   await expect(
-    properties(page).getByRole("button", { name: "Status: In Progress" }),
+    properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
@@ -621,6 +633,89 @@ test("a property change waits for the server: two quick changes both save, a cha
   ).toBeVisible();
   await context.setOffline(false);
   await page.reload();
+  await expect(
+    properties(page).getByRole("button", { name: "Priority: Urgent" }),
+  ).toBeVisible();
+  expect((await serverTask(api, task)).priority).toBe(1);
+});
+
+test.describe("without the service worker", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a change that is kept next to another person's change shows on the page also when the task cannot be read after it", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Kiln");
+    const reader = await newReader(api, project);
+    const task = await newTask(api, project, `Fire the bowls ${suffix()}`);
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const status = properties(page).getByRole("button", { name: /^Status:/ });
+    await expect(status).toHaveAccessibleName("Status: Backlog");
+    await stopFollowingChanges(page);
+    await api.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body: { priority: 1 },
+    });
+    let refusedReads = 0;
+    await page.route(`**/api/v1/tasks/${task.identifier}?*relay*`, (route) => {
+      refusedReads += 1;
+      return route.fulfill({ status: 400, json: {} });
+    });
+    await status.click();
+    await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+    await expect(status).toHaveAccessibleName("Status: Todo");
+    await expect(
+      properties(page).getByRole("button", { name: "Priority: Urgent" }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(refusedReads).toBeGreaterThan(0);
+  });
+});
+
+test("of two quick changes, the first is kept and the second is refused when someone else changed the field of the second", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Forge");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Heat the iron ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(
+    properties(page).getByRole("button", { name: "Status: Backlog" }),
+  ).toBeVisible();
+  await stopFollowingChanges(page);
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { priority: 1 },
+  });
+
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+    if (route.request().method() === "PATCH") await released;
+    await route.fallback();
+  });
+  await properties(page)
+    .getByRole("button", { name: "Status: Backlog" })
+    .click();
+  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+  await properties(page)
+    .getByRole("button", { name: "Priority: No priority" })
+    .click();
+  await page.getByRole("menuitem", { name: "Low", exact: true }).click();
+  release();
+
+  await expect(page.getByRole("alert")).toContainText(
+    `${task.identifier} changed since this page loaded`,
+  );
+  await expect(
+    properties(page).getByRole("button", { name: "Status: Todo" }),
+  ).toBeVisible();
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();

@@ -1,6 +1,6 @@
 import type { ActorId, CommentId, TaskId } from "@resolay/schema";
 
-export type DraftSlot = TaskId | `${TaskId}/${CommentId}`;
+export type DraftSlot = TaskId | `${TaskId}/${CommentId | "to" | "back"}`;
 
 type Stored = { userId: string; drafts: Record<string, string> };
 const key = "resolay-comment-drafts";
