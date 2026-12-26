@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
+  createLabelRoute,
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
   createViewRoute,
   getViewRoute,
@@ -8,6 +10,7 @@ import {
   listViewPreferencesRoute,
   type Task,
   updateTaskRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -19,6 +22,7 @@ test.use({ serviceWorkers: "block", locale: "en-US" });
 
 const day = 24 * 60 * 60 * 1000;
 const longName = "Alexandra Montgomery of the North Workshop";
+const start = "\\w+day, \\w+ \\d+(,| at) \\d+:\\d\\d [AP]M";
 
 async function seed(displayName = "Ben Reader") {
   const { api } = await workspace();
@@ -82,30 +86,33 @@ for (const width of [1280, 768, 390])
     await signIn(page, reader.credentials);
     for (const view of ["list", "board"]) {
       await page.goto(`/teams/${key}?view=${view}`);
-      const words = (days: string) =>
-        new RegExp(` Waits for ${longName}, ${days} In Progress for ${days}$`);
-      await expect(link(page, waiting)).toHaveAccessibleDescription(
-        words("[23] days"),
+      const described = (task: Task, status: string, holder: string) =>
+        expect(link(page, task)).toHaveAccessibleDescription(
+          new RegExp(
+            `^Priority: No priority Status: ${status} (${status} )?In this status since ${start} ${holder}$`,
+          ),
+        );
+      await described(
+        waiting,
+        "In Progress",
+        `Held since ${start}\\. Waits for ${longName} ${longName}`,
       );
-      await expect(link(page, backlog)).toHaveAccessibleDescription(
-        new RegExp(` With ${longName}, [23] days Backlog for [23] days$`),
-      );
-      await expect(link(page, nobody)).toHaveAccessibleDescription(
-        /Unassigned Todo for [23] days$/,
-      );
-      await expect(link(page, closed)).toHaveAccessibleDescription(
-        new RegExp(`${longName} Done for [23] days$`),
-      );
+      await described(backlog, "Backlog", `Held since ${start} ${longName}`);
+      await described(nobody, "Todo", "Unassigned");
+      await described(closed, "Done", longName);
       const held = item(page, waiting).getByTitle(
-        /^Waits for .* since \w+ \d+, \d{4}/,
+        new RegExp(
+          `^With ${longName} since ${start}\\. Waits for ${longName}$`,
+        ),
       );
-      const crowded = width === 768 && view === "list";
-      await expect
-        .poll(async () => ((await held.boundingBox())?.width ?? 0) > 0)
-        .toBe(!crowded);
-      await expect(
-        item(page, waiting).getByTitle(/^In Progress since /),
-      ).toBeVisible();
+      const inStatus = item(page, waiting).getByTitle(
+        new RegExp(`^In Progress since ${start}$`),
+      );
+      const narrow = width === 768 && view === "list";
+      for (const time of narrow ? [held, inStatus] : [inStatus])
+        await expect
+          .poll(async () => ((await time.boundingBox())?.width ?? 0) > 0)
+          .toBe(!narrow);
       for (const each of [waiting, backlog, nobody, closed]) {
         const inside = await item(page, each).evaluate((row) => {
           const bounds = row.getBoundingClientRect();
@@ -125,7 +132,8 @@ for (const width of [1280, 768, 390])
               (time) =>
                 !holder ||
                 time.left >= holder.right ||
-                time.top >= holder.bottom,
+                time.top >= holder.bottom ||
+                time.bottom <= holder.top,
             ),
             named: (holder?.width ?? 0) > 20,
             gap: end ? bounds.right - end.right : null,
@@ -238,11 +246,13 @@ test("a saved view keeps Time in status and hides the times it is told to", asyn
   const links = page.getByRole("main").locator("[data-row]");
   await expect(links).toContainText([moved.title, oldest.title]);
   const menu = await openDisplay(page);
-  await menu
+  const inStatus = menu
     .getByRole("group", { name: "Ordering" })
-    .getByRole("menuitemradio", { name: "Time in status" })
-    .click();
+    .getByRole("menuitemradio", { name: "Time in status" });
+  await inStatus.click();
   await expect(links).toContainText([oldest.title, moved.title]);
+  await menu.getByRole("menuitemradio", { name: "Newest created" }).click();
+  await inStatus.click();
   await menu
     .getByRole("menuitemcheckbox", { name: "Time with holder" })
     .click();
@@ -257,9 +267,17 @@ test("a saved view keeps Time in status and hides the times it is told to", asyn
       ...view.display,
       orderByTimeInStatus: true,
       fieldTimeWithHolder: false,
+      viewOrdering: "dateCreated",
     });
   await page.reload();
   await expect(links).toContainText([oldest.title, moved.title]);
+  await openDisplay(page);
+  const changed = page.getByText("Changed, not saved");
+  await menu.getByRole("menuitemradio", { name: "Newest created" }).click();
+  await expect(changed).toBeVisible();
+  await inStatus.click();
+  await expect(inStatus).toBeChecked();
+  await expect(changed).toHaveCount(0);
 });
 
 for (const width of [1280, 390])
@@ -273,40 +291,50 @@ for (const width of [1280, 390])
     });
     await move(api, made, "Done");
     await move(api, made, "Todo");
+    await page.route("**/timeline*", async (route) => {
+      const response = await route.fetch();
+      const { data } = await response.json();
+      const [first] = data;
+      first.change.createdAt = new Date(
+        Date.parse(first.change.createdAt) - 3 * day,
+      ).toISOString();
+      await route.fulfill({ response, json: { data } });
+    });
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
     await signIn(page, reader.credentials);
     await page.goto(`/tasks/${made.identifier}`);
     const main = page.getByRole("main");
     const inStatus = main.getByTitle(/^Todo since /);
-    await expect(inStatus).toHaveText("for 2 daysTodo for 2 days");
-    await expect(main.getByTitle(/^Waits for .* since /)).toHaveText(
-      `for 2 daysWaits for ${longName}, 2 days`,
+    await expect(inStatus).toHaveText("for 2 days");
+    await expect(main.getByTitle(/^With .* since /)).toHaveText(
+      `for 2 daysWaits for ${longName}`,
     );
     const section = page.getByRole("region", { name: "Time in status" });
     if (width === 390)
       await page.getByRole("button", { name: "Time in status" }).click();
     await expect(section.getByRole("listitem")).toHaveText([
-      "Todo2 days",
+      "Todo5 days",
       "Doneunder 1 min",
     ]);
     await expectNoHorizontalScroll(page);
     await move(api, made, "Done");
     await page.reload();
     await expect(main.getByTitle(/^Done since /)).toBeVisible();
-    await expect(main.getByTitle(/^(Waits for|With) .* since /)).toHaveCount(0);
+    await expect(main.getByTitle(/^With .* since /)).toHaveCount(0);
   });
 
-test("an answer without the times shows the tasks and no time, also ordered by time in status", async ({
+test("a task without its times comes after a task with them, and only the times that are known show", async ({
   page,
 }) => {
   const { key, reader, status, task } = await seed();
-  const made = await task("Mend the net", {
-    assigneeId: reader.user.id,
-    statusId: status("Todo"),
-  });
-  const without = ({ statusSince, holderSince, isWaiting, ...rest }: Task) =>
-    rest;
+  const own = { assigneeId: reader.user.id, statusId: status("Todo") };
+  const untimed = await task("Mend the net", { ...own, priority: 1 });
+  const timed = await task("Count the buoys", { ...own, priority: 4 });
+  const without = (each: Task) => {
+    const { statusSince, holderSince, isWaiting, ...rest } = each;
+    return each.id === untimed.id ? rest : each;
+  };
   await page.route("**/api/v1/tasks?*", async (route) => {
     const response = await route.fetch();
     const answer = await response.json();
@@ -315,22 +343,139 @@ test("an answer without the times shows the tasks and no time, also ordered by t
       json: { ...answer, data: answer.data.map(without) },
     });
   });
-  await page.route(`**/api/v1/tasks/${made.identifier}?*`, async (route) => {
+  await page.route(`**/api/v1/tasks/${untimed.identifier}?*`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: without(await response.json()) });
   });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${key}`);
+  const links = page.getByRole("main").locator("[data-row]");
+  await expect(links).toContainText([untimed.title, timed.title]);
   const menu = await openDisplay(page);
   await menu
     .getByRole("group", { name: "Ordering" })
     .getByRole("menuitemradio", { name: "Time in status" })
     .click();
   await page.keyboard.press("Escape");
-  await expect(link(page, made)).toHaveAccessibleDescription(/ Ben Reader$/);
-  const times = page.getByRole("main").getByTitle(/ since /);
-  await expect(times).toHaveCount(0);
-  await link(page, made).click();
-  await expect(page.getByRole("heading", { name: made.title })).toBeVisible();
-  await expect(times).toHaveCount(0);
+  await expect(links).toContainText([timed.title, untimed.title]);
+  await expect(link(page, untimed)).toHaveAccessibleDescription(/ Ben Reader$/);
+  await expect(item(page, timed).getByTitle(/ since /)).toHaveCount(2);
+  await expect(item(page, untimed).getByTitle(/ since /)).toHaveCount(0);
+  await link(page, untimed).click();
+  await expect(
+    page.getByRole("heading", { name: untimed.title }),
+  ).toBeVisible();
+  await expect(page.getByRole("main").getByTitle(/ since /)).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Time in status" }).getByRole("listitem"),
+  ).toHaveText(["Todounder 1 min"]);
+});
+
+test("the name of the holder, Peek, a long status and the lower line of a card keep their room beside the times", async ({
+  page,
+}, testInfo) => {
+  const { api, key, team, reader, task } = await seed(longName);
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: team.id, name: "Workshop", color: "#3445a6" },
+  });
+  const long = await api.request(createStatusRoute, {
+    params: { key },
+    body: {
+      name: "Waiting for the harbor master to look at it again",
+      type: "started",
+      color: "#3445a6",
+    },
+  });
+  const blocker = await task("Order new rope");
+  const made = await task("Polish the brass on the harbor master's door", {
+    assigneeId: reader.user.id,
+    statusId: long.id,
+    labelIds: [label.id],
+    dueOn: `${new Date(Date.now() + 45 * day).getUTCFullYear() + 1}-12-31`,
+    blockedBy: [blocker.id],
+    pullRequests: [{ url: "https://github.com/example/harbor/pull/1" }],
+  });
+  const other = await newReader(api, team, "Morgan Vale of the Workshop");
+  const left = await task("Sweep the quay", {
+    assigneeId: other.user.id,
+    labelIds: [label.id],
+  });
+  await api.request(updateUserRoute, {
+    params: { id: other.user.id },
+    body: { deactivated: true },
+  });
+  await page.clock.install({ time: Date.now() + 45 * day });
+  await signIn(page, reader.credentials);
+  const nameWidths = () =>
+    Promise.all(
+      [made, left].map((each) =>
+        item(page, each)
+          .locator("[id$=holder]")
+          .evaluate((holder) => holder.getBoundingClientRect().width),
+      ),
+    );
+  for (const width of [390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/teams/${key}?view=list`);
+    await expect(item(page, left)).toContainText("(suspended)");
+    await expect(
+      item(page, left).getByTitle(label.name, { exact: true }).last(),
+    ).toBeAttached();
+    const shot = (name: string) =>
+      page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`) });
+    await shot("list");
+    const beside = await nameWidths();
+    if (width === 768) {
+      const peek = item(page, made).getByRole("button", { name: /^Peek/ });
+      await item(page, made).hover();
+      await expect(peek).toBeVisible();
+    }
+    if (width === 768 || width === 1024)
+      expect(
+        await item(page, made).evaluate((row) => {
+          const peek = [...row.querySelectorAll("button")].find((button) =>
+            button.getAttribute("aria-label")?.startsWith("Peek"),
+          );
+          const eye = peek?.getBoundingClientRect();
+          const times = [...row.querySelectorAll("[title*=' since ']")];
+          return (
+            eye !== undefined &&
+            times.every((time) => {
+              const box = time.getBoundingClientRect();
+              return box.width === 0 || box.right <= eye.left;
+            })
+          );
+        }),
+      ).toBe(true);
+    await page.addStyleTag({
+      content: "main li [title*=' since '] { display: none !important }",
+    });
+    const alone = await nameWidths();
+    if (width < 1024) expect(beside).toEqual(alone);
+    await page.goto(`/teams/${key}?view=board`);
+    await expect(item(page, made)).toBeVisible();
+    await item(page, made).scrollIntoViewIfNeeded();
+    await shot("board");
+    expect(
+      await item(page, made).evaluate((card) => {
+        const { right } = card.getBoundingClientRect();
+        return [...card.querySelectorAll("*")].every(
+          (part) => part.getBoundingClientRect().right <= right,
+        );
+      }),
+    ).toBe(true);
+    await page.goto(`/tasks/${made.identifier}`);
+    const time = page.getByRole("main").getByTitle(/^Waiting for .* since /);
+    await expect(time).toBeVisible();
+    await shot("task");
+    const name = page
+      .getByRole("button", { name: `Status: ${long.name}` })
+      .getByText(long.name);
+    const [text, since] = [await name.boundingBox(), await time.boundingBox()];
+    if (!text || !since) throw new Error("Both show");
+    expect(
+      text.x + text.width <= since.x || text.y + text.height <= since.y,
+    ).toBe(true);
+    await expectNoHorizontalScroll(page);
+  }
 });

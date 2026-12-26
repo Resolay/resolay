@@ -1063,7 +1063,7 @@ test.describe("when the worker's own requests fail", () => {
       menu.getByRole("menuitem", { name: "Reset to default" }),
     ).toBeDisabled();
     await expect(
-      menu.getByRole("menuitemradio", { name: "Status" }),
+      menu.getByRole("menuitemradio", { name: "Status", exact: true }),
     ).toBeChecked();
     expect(
       await reader.api.request(listViewPreferencesRoute, { query: options }),
