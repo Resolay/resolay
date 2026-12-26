@@ -9,6 +9,7 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
   setTaskArchiveStateRoute,
@@ -35,6 +36,7 @@ import {
   pullRequestStateOf,
   splitDraft,
 } from "../../db/pull-requests.ts";
+import { listTaskSpans } from "../../db/task-spans.ts";
 import {
   createTask,
   findTask,
@@ -145,6 +147,17 @@ export function registerTaskRoutes(
         : problem(c, page.problem);
     }
     return c.json({ ...page, data: page.data.map(withTeamId) }, 200);
+  });
+
+  app.openapi(withTeamQuery(listTaskSpansRoute), async (c) => {
+    const auth = await authorizeVisit(c, db);
+    if ("denied" in auth) return auth.denied;
+    const query = c.req.valid("query");
+    const page = await listTaskSpans(db, auth.caller, query, now());
+    if (!("problem" in page)) return c.json(page, 200);
+    return page.problem === "validation"
+      ? problem(c, "validation", { errors: page.errors })
+      : problem(c, page.problem);
   });
 
   app.openapi(getTaskRoute, async (c) => {
