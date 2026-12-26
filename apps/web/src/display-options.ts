@@ -32,12 +32,19 @@ export type DisplayChoices = {
   showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
 };
 
+const timeDefaults = {
+  fieldTimeInStatus: true,
+  fieldTimeWithHolder: true,
+  orderByTimeInStatus: false,
+} as const;
+
 const commonDefaults = {
   fieldPriority: true,
   fieldAssignee: true,
   fieldLabels: true,
   showEmptyGroupsList: false,
   showEmptyGroupsBoard: true,
+  ...timeDefaults,
 } as const;
 
 export const emptyGroupsKey = {
@@ -182,7 +189,10 @@ export const untouched: LocalDisplay = { base: "personal", changes: {} };
 function optionsOf(record: ViewPreferences | null): Partial<Display> {
   if (record === null) return {};
   const { viewOrderingDirection: _, ...options } = record.preferences;
-  return options as Partial<Display>;
+  return {
+    ...(options.viewOrdering && { orderByTimeInStatus: false }),
+    ...options,
+  } as Partial<Display>;
 }
 
 export function resolveDisplay(
@@ -205,6 +215,15 @@ export function savable(
   const taken = viewPreferencesOf[viewType].shape;
   return Object.fromEntries(
     Object.entries(options).filter(([key]) => key in taken),
+  );
+}
+
+export function viewDisplay(viewType: ViewType, display: Display) {
+  const builtIn: Partial<Display> = timeDefaults;
+  return Object.fromEntries(
+    Object.entries(savable(viewType, display)).filter(
+      ([key, value]) => builtIn[key as keyof Display] !== value,
+    ),
   );
 }
 

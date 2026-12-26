@@ -46,6 +46,7 @@ import {
 } from "../task-filters.ts";
 import {
   groupRows,
+  inDisplayOrder,
   inTeamView,
   localActivityDate,
   taskRows,
@@ -142,15 +143,15 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   };
   const options: DisplayOptions = {
     ...saved,
-    change: (key, value) => {
-      if (key === "layout" && layout !== undefined) {
+    change: (changes) => {
+      if (changes.layout && layout !== undefined) {
         void navigate({
           to: ".",
           search: searchWithFilters(filters),
           replace: true,
         });
       }
-      saved.change(key, value);
+      saved.change(changes);
     },
   };
   const tasks = useQuery(
@@ -415,7 +416,7 @@ function ProjectTaskResults({
       {types ? "Create a task in" : "Create the first task of"} {project.name}.
     </EmptyState>
   );
-  const rows = taskRows(tasks, statuses, me.id);
+  const rows = taskRows(inDisplayOrder(tasks, display), statuses, me.id);
   const grouping = onBoard
     ? boardGrouping(display.taskGrouping)
     : display.taskGrouping;

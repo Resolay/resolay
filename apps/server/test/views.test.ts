@@ -502,6 +502,9 @@ test("a new view starts personal, with every display option and no condition, an
   const board = { layout: "board", fieldLabels: false };
   const changed = result(await mia.edit(made.id, { display: board }));
   expect(changed.display).toEqual({ ...made.display, ...board });
+  const timed = { orderByTimeInStatus: true, fieldTimeInStatus: false };
+  const ordered = result(await mia.edit(made.id, { display: timed }));
+  expect(ordered.display).toEqual({ ...made.display, ...timed });
   const less = { fieldLabels: false };
   const replaced = result(await mia.edit(made.id, { display: less }));
   expect(replaced.display).toEqual({ ...made.display, ...less });
