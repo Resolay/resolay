@@ -16,6 +16,7 @@ import {
   toggleFilter,
 } from "../task-filters.ts";
 import { duplicateNames, type EligibleActor } from "../team-actors.ts";
+import { ClippedName } from "./actor-name.tsx";
 import { Button, buttonStyles } from "./button.tsx";
 import { Chevron } from "./chevron.tsx";
 import {
@@ -170,7 +171,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
                       onChange(toggleFilter(filters, k, v))
                     }
                   >
-                    <span className="truncate">{text}</span>
+                    <ClippedName label={text} />
                   </MenuCheckboxItem>
                 ))}
               </DropdownMenu.SubContent>
@@ -234,9 +235,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
             >
               {isNot(k) ? "is not" : "is"}
             </button>{" "}
-            <span className="min-w-0 truncate">
-              {filters[k].map(nameOf[k]).join(", ")}
-            </span>
+            <ClippedName label={filters[k].map(nameOf[k]).join(", ")} />
             <button
               type="button"
               aria-label={`Remove ${label} filter`}

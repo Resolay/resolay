@@ -111,7 +111,7 @@ describe("activity sentences", () => {
     ).toEqual(["unlinked acme/web#128", " on"]);
   });
 
-  test("an assignee and a delegate that the feed leaves unnamed get the name of the actor list, or stay former members", () => {
+  test("an assignee and a delegate keep the name of the feed, and get the name of the actor list or stay former members when the feed leaves them unnamed", () => {
     const gone = ActorId.parse("018f0000-0000-7000-8000-000000000002");
     const entry = {
       ...base,
@@ -134,6 +134,17 @@ describe("activity sentences", () => {
       "delegated to Tom (suspended)",
       " on",
     ]);
+    const named = { id: gone, kind: "human" as const, name: "Tom" };
+    expect(
+      activitySentence(
+        {
+          ...entry,
+          assignee: { from: null, to: named },
+          delegate: { from: null, to: named },
+        },
+        () => "Tom (suspended)",
+      ),
+    ).toEqual(["assigned Tom", ", ", "delegated to Tom", " on"]);
     expect(activitySentence(entry)).toEqual([
       "assigned a former member",
       ", ",

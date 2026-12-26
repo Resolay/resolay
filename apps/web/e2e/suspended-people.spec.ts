@@ -14,7 +14,7 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function suspendedTeam() {
   const { api, project } = await workspace();
@@ -239,4 +239,102 @@ test("a project shows its suspended lead by name, and the lead and member choice
   const candidates = page.getByLabel("Add member").getByRole("option");
   await expect(candidates.filter({ hasText: "Ada Admin" })).toHaveCount(1);
   await expect(candidates.filter({ hasText: `Tom ${tag}` })).toHaveCount(0);
+});
+
+const longName = "Alexandria Catherine Montgomery Fitzwilliam";
+
+async function expectWordVisible(scope: Locator, label: string) {
+  const text = scope.getByText("(suspended)");
+  await expect(text).toHaveCount(1);
+  await expect
+    .poll(() =>
+      text.evaluate((element) => {
+        const node = [...element.childNodes].find((child) =>
+          child.textContent?.includes("(suspended)"),
+        );
+        if (!node) return "no text";
+        const range = document.createRange();
+        const start = node.textContent?.indexOf("(suspended)") ?? 0;
+        range.setStart(node, start);
+        range.setEnd(node, start + "(suspended)".length);
+        const word = range.getBoundingClientRect();
+        let box: Element | null = element;
+        for (; box && box !== document.body; box = box.parentElement) {
+          const { left, right } = box.getBoundingClientRect();
+          const clips = getComputedStyle(box).overflowX !== "visible";
+          if (clips && (word.left < left - 1 || word.right > right + 1))
+            return "cut";
+        }
+        return word.left >= 0 && word.right <= innerWidth ? "visible" : "cut";
+      }),
+    )
+    .toBe("visible");
+  await expect(scope.getByTitle(label, { exact: true })).toBeVisible();
+}
+
+for (const width of [1280, 390]) {
+  test(`a long name leaves the word suspended visible in rows, cards, the filter and its chip at ${width} pixels`, async ({
+    page,
+  }) => {
+    const { api, project } = await workspace();
+    const tag = randomBytes(3).toString("hex").toUpperCase();
+    const viewer = await newReader(api, project);
+    const name = `${longName} ${tag}`;
+    const gone = await newReader(api, project, name);
+    const team = await viewer.api.request(createTeamRoute, {
+      body: { key: `L${tag}`, name: `Long ${tag}` },
+    });
+    await viewer.api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: gone.user.id },
+      body: { role: "member" },
+    });
+    await viewer.api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        title: "Oil the hinges",
+        assigneeId: gone.user.id,
+      },
+    });
+    await api.request(updateUserRoute, {
+      params: { id: gone.user.id },
+      body: { deactivated: true },
+    });
+    const label = `${name} (suspended)`;
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, viewer.credentials);
+    await page.goto(`/teams/${team.key}`);
+    await expectWordVisible(rowOf(page, "Oil the hinges"), label);
+    await page.goto(`/teams/${team.key}?view=board`);
+    await expectWordVisible(rowOf(page, "Oil the hinges"), label);
+    const filter = await openAssigneeFilter(page);
+    const option = filter.getByRole("menuitemcheckbox", { name: label });
+    await expectWordVisible(option, label);
+    await option.click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expectWordVisible(
+      page.getByRole("region", { name: "Active filters" }),
+      label,
+    );
+  });
+}
+
+test("Refresh on the Activity page also reads the people again", async ({
+  page,
+}) => {
+  const { tag, viewer, tom, setSuspended } = await suspendedTeam();
+  await signIn(page, viewer.credentials);
+  await page.goto("/activity");
+  const entries = page.getByRole("list", { name: "Activity entries" });
+  const comment = entries.getByRole("listitem").filter({
+    hasText: "The hinge is rusty",
+  });
+  const assignment = entries.getByRole("listitem").filter({
+    hasText: `delegated to Eva ${tag}`,
+  });
+  await expect(assignment).toContainText("(suspended)");
+  await expect(comment).toContainText(`Tom ${tag} (suspended) commented on`);
+  await setSuspended(tom.user.id, false);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(comment).toContainText(`Tom ${tag} commented on`);
 });

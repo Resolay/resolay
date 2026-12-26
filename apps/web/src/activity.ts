@@ -81,14 +81,14 @@ export function activitySentence(
     actions.push([
       changes.assigneeId.to === null
         ? "removed the assignee"
-        : `assigned ${nameOf(changes.assigneeId.to, assignee?.to?.name ?? "a former member")}`,
+        : `assigned ${assignee?.to?.name ?? nameOf(changes.assigneeId.to, "a former member")}`,
     ]);
   }
   if (changes.delegateId) {
     actions.push([
       changes.delegateId.to === null
         ? "handed back to the assignee"
-        : `delegated to ${nameOf(changes.delegateId.to, delegate?.to?.name ?? "a former member")}`,
+        : `delegated to ${delegate?.to?.name ?? nameOf(changes.delegateId.to, "a former member")}`,
     ]);
   }
   for (const [field, text] of Object.entries(changedField)) {

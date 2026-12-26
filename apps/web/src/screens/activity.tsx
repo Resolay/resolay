@@ -50,6 +50,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
     ...(kinds.length > 0 && { kind: kinds }),
     joined: search.teams !== "all",
   });
+  const nameOf = useLoadedActorNames();
   const feed = useInfiniteQuery(options);
   const entries = feed.data?.pages.flatMap((page) => page.data) ?? [];
   const now = new Date();
@@ -81,6 +82,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
     if (feed.isFetching) return;
     focusAfterLoad.current = null;
     refreshButton.current?.focus();
+    void queryClient.invalidateQueries({ queryKey: actorsQuery.queryKey });
     void queryClient
       .fetchInfiniteQuery({ ...options, pages: 1, staleTime: 0 })
       .catch(() => undefined);
@@ -96,6 +98,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <ActorFilter
           actorId={search.actor}
+          nameOf={nameOf}
           onChoose={(actor) => {
             const { kind, teams } = search;
             changeFilters({
@@ -166,7 +169,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
                 className="divide-y divide-line rounded-lg border border-line bg-surface"
               >
                 {entries.map((entry) => (
-                  <ActivityRow key={entry.id} entry={entry} />
+                  <ActivityRow key={entry.id} entry={entry} nameOf={nameOf} />
                 ))}
               </ul>
             </section>
@@ -202,10 +205,13 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
   );
 }
 
+type Names = { nameOf: ReturnType<typeof useLoadedActorNames> };
+
 function ActorFilter({
   actorId,
+  nameOf,
   onChoose,
-}: {
+}: Names & {
   actorId: ActorId | undefined;
   onChoose: (id: ActorId | null) => void;
 }) {
@@ -215,7 +221,6 @@ function ActorFilter({
     isError,
     refetch,
   } = useQuery(actorsQuery);
-  const nameOf = useLoadedActorNames();
   const label = actorId ? nameOf(actorId, "Selected actor") : "Everyone";
   return (
     <Menu>
@@ -335,9 +340,8 @@ function TeamFilter({
   );
 }
 
-function ActivityRow({ entry }: { entry: ActivityEntry }) {
+function ActivityRow({ entry, nameOf }: Names & { entry: ActivityEntry }) {
   const { actor, task } = entry;
-  const nameOf = useLoadedActorNames();
   const actorName =
     actor.kind === "system" ? serverName : nameOf(actor.id, actor.name);
   const note = entry.kind === "comment" ? undefined : entry.handoff?.excerpt;

@@ -1,5 +1,6 @@
 import type { ActorId, ActorSummary } from "@resolay/schema";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { Fragment } from "react";
 import { everyActorQuery } from "../api.ts";
 import { shownName } from "../names.ts";
 
@@ -34,5 +35,22 @@ export function ActorName({ id }: { id: ActorId }) {
         <span className="text-ink-muted"> · agent of {agentOf}</span>
       )}
     </>
+  );
+}
+
+export function ClippedName({ label }: { label: string }) {
+  const parts = label.matchAll(/(.+?)( \(suspended\)|$)/g);
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-full whitespace-pre align-bottom"
+      title={label}
+    >
+      {[...parts].map(({ index, 1: name, 2: word }) => (
+        <Fragment key={index}>
+          <span className="overflow-hidden text-ellipsis">{name}</span>
+          <span className="shrink-0">{word}</span>
+        </Fragment>
+      ))}
+    </span>
   );
 }
