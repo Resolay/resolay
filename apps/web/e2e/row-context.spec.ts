@@ -153,7 +153,12 @@ for (const width of [390, 768, 1024, 1280, 1920])
           new RegExp(`^With ${longName} since .*\\. Waits for ${longName}$`),
         ),
       ).toHaveCount(1);
-      await expect(row.getByTitle("Workshop maintenance")).toHaveCount(1);
+      const label = row.getByTitle("Workshop maintenance");
+      await expect(label).toHaveCount(1);
+      if (layout === "list" && width >= 1280) {
+        await expect(label).toHaveCSS("font-size", "12px");
+        await expect(label).toBeInViewport({ ratio: 1 });
+      }
       if (width === 390 || layout === "board") {
         await progress.scrollIntoViewIfNeeded();
         await expect(progress).toBeInViewport();

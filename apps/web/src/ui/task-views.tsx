@@ -595,11 +595,14 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   const { row, labels, presentation } = item;
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
+  const single = row.task.labelIds.length === 1;
   const size = inRow
     ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64"
     : "min-w-12";
   const names = inRow
-    ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
+    ? single
+      ? "text-[0px] @min-[5rem]:text-xs"
+      : "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
     : "";
   return (
     <span id={id} className={`@container h-4 text-xs ${size}`}>
@@ -608,7 +611,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
       </span>
       <span
         aria-hidden
-        className={`flex gap-1 ${inRow ? `md:justify-end ${row.task.labelIds.length === 1 ? "@max-[0.5rem]:hidden" : "@max-[3rem]:hidden"}` : ""}`}
+        className={`flex gap-1 ${inRow ? `md:justify-end ${single ? "@max-[0.5rem]:hidden" : "@max-[3rem]:hidden"}` : ""}`}
       >
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
