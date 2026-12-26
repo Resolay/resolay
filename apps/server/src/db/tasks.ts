@@ -315,8 +315,15 @@ export function readableBy(reader: TeamReader): SQL<boolean> {
   return sql<boolean>`${visibleTo(reader)}`;
 }
 
-export async function taskById(db: Queryable, id: TaskId): Promise<Task> {
-  return toTask(one(await tasksQuery(db).where(eq(task.id, id))));
+export async function taskById(
+  db: Queryable,
+  id: TaskId,
+  childCounts?: ChildCounts,
+): Promise<Task> {
+  const extra = childCounts && {
+    childCounts: sql<ChildCounts>`${JSON.stringify(childCounts)}::jsonb`,
+  };
+  return toTask(one(await tasksQuery(db, extra).where(eq(task.id, id))));
 }
 
 export async function findTask(
@@ -396,15 +403,51 @@ async function withDependencyEdits(
   located: DependencyEdits,
   written: { result: TaskWrite; events: NewEvent[] },
   movedEvents: readonly NewEvent[] = [],
+  movedIds: readonly TaskId[] = [],
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const edited = await editDependencies(tx, caller, edgeEdits(taskId, located));
   if ("refusal" in edited) return edited;
   const later = [...movedEvents, ...edited.events];
-  if (later.length === 0) return written;
-  return {
-    result: { ...written.result, task: await taskById(tx, taskId) },
-    events: [...written.events, ...later],
-  };
+  if (later.length === 0 && movedIds.length === 0) return written;
+  const countsInTeam = childCountsOf(sql`child.project_id = ${task.projectId}`);
+  const rows =
+    movedIds.length === 0
+      ? []
+      : await tx
+          .select({
+            id: task.id,
+            projectId: task.projectId,
+            childCounts: sql<Partial<ChildCounts>>`${countsInTeam}`,
+          })
+          .from(task)
+          .where(sql`${task.id} = any(${sql.param(movedIds)}::uuid[])`);
+  const moved = new Map(
+    rows.map(({ id, projectId, childCounts }) => [
+      id,
+      { projectId, childCounts: { ...noChildren, ...childCounts } },
+    ]),
+  );
+  const events = [...written.events, ...later];
+  for (const event of events) {
+    const destination = event.taskId && moved.get(event.taskId);
+    if (
+      destination &&
+      destination.projectId === event.projectId &&
+      "object" in event.data &&
+      "childCounts" in event.data.object
+    ) {
+      event.data.object.childCounts = destination.childCounts;
+    }
+  }
+  const childCounts = moved.get(taskId)?.childCounts;
+  const current =
+    later.length > 0
+      ? await taskById(tx, taskId, childCounts)
+      : {
+          ...written.result.task,
+          childCounts: childCounts ?? written.result.task.childCounts,
+        };
+  return { result: { ...written.result, task: current }, events };
 }
 
 async function lineOf(tx: Transaction, parentId: TaskId): Promise<TaskId[]> {
@@ -1380,6 +1423,7 @@ export async function updateTask(
     dependencyIds,
     written,
     subTaskEvents,
+    moves ? [located.id, ...subTasks] : [],
   );
 }
 
