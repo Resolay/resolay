@@ -67,6 +67,7 @@ export type Undo = {
   done: string;
   task: { identifier: string };
   archiveId?: NotificationId;
+  archivedTask?: TaskId | undefined;
   restoreFocus?: false;
   paths: string[];
   request: () => Promise<unknown>;
@@ -754,6 +755,15 @@ export function useInboxUndo(
       steps,
       restored,
       show: (step: Undo) => setMessage({ step }),
+      forgetArchive: (id: TaskId) => {
+        for (const step of steps)
+          if (step.archivedTask === id) step.waiting = "refused";
+        setMessage((value) =>
+          typeof value === "object" && value?.step.archivedTask === id
+            ? null
+            : value,
+        );
+      },
       record: async (
         change: UndoChange,
         sent: Promise<Written[]>,

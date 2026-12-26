@@ -282,7 +282,7 @@ test("Back uses the archive result before the team list is read again", async ({
     await page.getByRole("button", { name: "Task actions" }).click();
     await page.getByRole("menuitem", { name: "Archive task" }).click();
   };
-  const archivePath = `**/api/v1/tasks/${task.identifier}/archive`;
+  const archivePath = `**/api/v1/tasks/${task.id}/archive-state`;
   await page.route(archivePath, (route) =>
     route.fulfill({
       status: 403,

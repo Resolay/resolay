@@ -1,4 +1,5 @@
 import {
+  type ActorId,
   createTaskRoute,
   type GraphNode,
   type LabelId,
@@ -41,6 +42,7 @@ import {
 } from "../api.ts";
 import { connectivity } from "../connectivity.ts";
 import { projectKeysOf } from "../my-tasks.ts";
+import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
@@ -53,7 +55,7 @@ import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { PropertyChip } from "../ui/task-compose-dialog.tsx";
-import { BlockedSign, Holder } from "../ui/task-views.tsx";
+import { BlockedSign } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
@@ -146,6 +148,23 @@ export function useRelations(task: TaskDetail) {
   };
 }
 
+export function DelegatedTo({
+  id,
+  words = "",
+}: {
+  id: ActorId;
+  words?: string;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const other = useActorNames()(id, "a former member");
+  return (
+    <span className="flex min-w-0 gap-1 text-xs text-ink-muted">
+      <span className={`shrink-0 ${words}`}>Delegated to</span>{" "}
+      <span className="truncate">{id === me.id ? "you" : other}</span>
+    </span>
+  );
+}
+
 type Shown = { task: TaskDetail; project: Project };
 
 export function TaskRelations({ task, project }: Shown) {
@@ -185,11 +204,13 @@ function RelatedTasks({ task, label }: Listed) {
   const editable = useOnline();
   const { mutate, error } = useTaskWrite(task);
   const nodes = related({ task, label });
-  const { data: me } = useSuspenseQuery(meQuery);
-  const statusOf = useSubTaskStatuses(task, !removal && nodes.length > 0);
+  const statusOf = useSubTaskStatuses(
+    task,
+    !removal && !nodes.every(isHiddenTask),
+  );
   if (nodes.length === 0) return null;
   return (
-    <div className="text-[13px]">
+    <div className="min-w-0 text-[13px]">
       <h2 className="font-medium text-ink-muted">
         {label} {removal || total === 0 ? null : `${finished} of ${total}`}
       </h2>
@@ -201,12 +222,18 @@ function RelatedTasks({ task, label }: Listed) {
               {removal || isHiddenTask(node) ? null : (
                 <>
                   {node.isBlocked && <BlockedSign />}
-                  <Holder
-                    row={{
-                      task: node,
-                      delegatedToMe: node.delegateId === me.id,
-                    }}
-                  />
+                  <span className="min-w-0 truncate text-xs max-md:min-w-16 max-md:shrink-[9999]">
+                    {node.delegateId ? (
+                      <DelegatedTo
+                        id={node.delegateId}
+                        words="max-md:sr-only"
+                      />
+                    ) : node.holderId ? (
+                      <ActorName id={node.holderId} />
+                    ) : (
+                      "Unassigned"
+                    )}
+                  </span>
                 </>
               )}
             </TaskLink>
@@ -241,7 +268,8 @@ function TaskLink({
 }) {
   if (isHiddenTask(node))
     return <span className="px-2 py-1.5">A task you cannot see</span>;
-  const { identifier, title, statusType: type, assigneeId } = node;
+  const { identifier, title, assigneeId } = node;
+  const type = status?.type ?? node.statusType;
   const finished = type === "completed" || type === "canceled";
   return (
     <Link
@@ -250,7 +278,11 @@ function TaskLink({
       className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover"
     >
       <StatusDot status={status ?? { type, color: "var(--ink-muted)" }} />
-      <span className="sr-only">
+      <span
+        className={
+          children ? "shrink-0 text-xs max-md:sr-only md:min-w-20" : "sr-only"
+        }
+      >
         {status?.name ?? (finished ? "Finished" : "Open")}
       </span>{" "}
       <span className="shrink-0 font-mono text-xs">{identifier}</span>{" "}
