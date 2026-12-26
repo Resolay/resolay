@@ -23,6 +23,7 @@ const fields = Object.keys(words) as (keyof typeof words)[];
 const archive = "archivedAt";
 export type Written = { before: ListedTask; saved: Task };
 export type UndoChange = UpdateTask | "labelIds" | "archivedAt";
+type Target = NonNullable<Undo["task"]>;
 
 export function undoOf(
   client: QueryClient,
@@ -61,7 +62,7 @@ export function undoOf(
     const { task } = await saveChange(saved, values(saved), values);
     showSavedTask(client, task, session, saved);
   };
-  const undo: Undo & { settled: Promise<void> } = {
+  const undo: Undo & { task: Target; settled: Promise<void> } = {
     done: "",
     task: { identifier: "" },
     paths: [location.pathname],
