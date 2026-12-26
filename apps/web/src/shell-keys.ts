@@ -1,4 +1,14 @@
-export type ShellKey = "commandMenu" | "createTask";
+export type TaskKey = "status" | "priority" | "assignee" | "labels" | "take";
+export type ShellKey = "commandMenu" | "createTask" | TaskKey;
+
+const singleKeyActions: Partial<Record<string, ShellKey>> = {
+  c: "createTask",
+  s: "status",
+  p: "priority",
+  a: "assignee",
+  l: "labels",
+  i: "take",
+};
 
 export type KeyPress = Pick<
   KeyboardEvent,
@@ -63,5 +73,5 @@ export function shellKeyOf(
       ? "commandMenu"
       : null;
   }
-  return key === "c" && singleKeys() ? "createTask" : null;
+  return singleKeys() ? (singleKeyActions[key] ?? null) : null;
 }

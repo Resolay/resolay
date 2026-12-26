@@ -28,7 +28,6 @@ import {
   signedInUser,
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
-import type { Layout } from "./display-options.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
@@ -105,6 +104,7 @@ import {
   WorkspaceSettingsScreen,
 } from "./screens/workspace-settings.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
+import { type TeamSearch, teamSearchOf } from "./task-filters.ts";
 import { LoadingRows } from "./ui/loading-rows.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
 
@@ -331,10 +331,7 @@ const teamsRoute = createRoute({
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams/$key",
-  validateSearch: (search: Record<string, unknown>): { view?: Layout } =>
-    search.view === "board" || search.view === "list"
-      ? { view: search.view }
-      : {},
+  validateSearch: teamSearchOf,
   beforeLoad: async ({ context: { queryClient }, params, location }) => {
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
@@ -358,11 +355,12 @@ function teamViewRoute<Path extends string>(
       project && loadProject(queryClient, project, viewType),
     component: function TeamViewRoute() {
       const { project } = projectRoute.useRouteContext();
+      const search: TeamSearch = projectRoute.useSearch();
       return (
         <ProjectScreen
           projectId={project?.id ?? null}
           viewType={viewType}
-          layout={projectRoute.useSearch().view}
+          search={search}
         />
       );
     },

@@ -1,6 +1,7 @@
 import {
   ActorId,
   ActorSummary,
+  Handle,
   ListedTask,
   type Priority,
   ProjectId,
@@ -471,6 +472,32 @@ test("assignee groups put the viewer first, others by name, and No assignee last
     { heading: "Bruno", rows: ["ENG-3"] },
     { heading: "Coder", rows: ["ENG-2"] },
     { heading: "No assignee", rows: ["ENG-4"] },
+  ]);
+});
+
+test("assignee groups carry the handle only for people who share a display name", () => {
+  const twinId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000c");
+  const ada = actor(teammate, "Ada");
+  const twin = actor(twinId, "Ada", { handle: Handle.parse("ada2") });
+  const actors = [actor(me, "Zara"), ada, twin];
+  const groups = groupRows(rowsOf([]), "assignee", {
+    ...context,
+    assignee: {
+      me,
+      actors,
+      members: actors.map(member),
+      visibility: "private",
+    },
+  });
+  expect(
+    groups.map(({ heading }) =>
+      heading?.kind === "assignee" ? [heading.label, heading.handle] : null,
+    ),
+  ).toEqual([
+    ["Zara", undefined],
+    ["Ada", "ada"],
+    ["Ada", "ada2"],
+    ["No assignee", undefined],
   ]);
 });
 

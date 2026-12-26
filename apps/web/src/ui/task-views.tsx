@@ -1,10 +1,9 @@
-import {
-  type ActorId,
-  type ListedTask,
-  type Status,
-  type StatusId,
-  type UpdateTask,
-  updateTaskRoute,
+import type {
+  ActorId,
+  ListedTask,
+  Status,
+  StatusId,
+  UpdateTask,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, captureSession, showSavedTask } from "../api.ts";
+import { captureSession, saveChange, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
@@ -39,6 +38,7 @@ import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
+import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
@@ -49,7 +49,7 @@ export type TaskPresentation = {
   holder: "name" | "role";
 };
 
-type TaskWrite = {
+export type TaskWrite = {
   available: boolean;
   change: (task: ListedTask, body: UpdateTask) => Promise<void>;
   problem: string | null;
@@ -118,14 +118,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const write = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
-      api.request(updateTaskRoute, {
-        params: { ref: task.identifier },
-        headers: { "if-match": `"${task.version}"` },
-        body,
-      }),
-    onSuccess: ({ task }, _, session) => {
+      saveChange(task, body),
+    onSuccess: ({ task: saved }, { task }, session) => {
       if (!session?.isCurrent()) return;
-      showSavedTask(queryClient, task, session);
+      showSavedTask(queryClient, saved, session, task);
       followFocus(task);
       setProblem(null);
     },
@@ -183,6 +179,7 @@ function StatusPicker({
         >
           <StatusChoices
             statuses={statusChoices}
+            current={task.statusId}
             onChoose={(statusId) => {
               if (statusId !== task.statusId) {
                 write.change(task, { statusId });
@@ -219,6 +216,7 @@ function PriorityPicker({
           onCloseAutoFocus={() => write.followFocus(task)}
         >
           <PriorityChoices
+            current={task.priority}
             onChoose={(priority) => {
               if (priority !== task.priority) {
                 write.change(task, { priority });
@@ -488,9 +486,9 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
   const actorText = useActorText();
   return (heading) => {
     if (heading.kind === "status") return heading.status.name;
-    return heading.kind === "assignee" && heading.actorId
-      ? actorText(heading.actorId)
-      : heading.label;
+    if (heading.kind !== "assignee" || !heading.actorId) return heading.label;
+    const text = actorText(heading.actorId);
+    return heading.handle ? `${text} @${heading.handle}` : text;
   };
 }
 
@@ -516,6 +514,14 @@ function GroupTitle({
           heading.label
         )}
       </span>
+      {heading.kind === "assignee" && heading.handle ? (
+        <span
+          className="max-w-1/2 shrink-0 truncate"
+          title={`@${heading.handle}`}
+        >
+          @{heading.handle}
+        </span>
+      ) : null}
       <span className="shrink-0 text-ink-muted">{count}</span>
     </h2>
   );
@@ -592,6 +598,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
       }
     >
       <WriteProblem write={write} />
+      <TaskKeyMenu groups={groups} write={write} />
       {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
@@ -682,6 +689,7 @@ export function TaskBoard({
   return (
     <div className="mt-4 grid grid-cols-1 gap-3">
       <WriteProblem write={write} />
+      <TaskKeyMenu groups={groups} write={write} />
       {groups.length === 0 ? empty : null}
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section

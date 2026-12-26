@@ -12,6 +12,7 @@ import type {
   UpdateTask,
 } from "@resolay/schema";
 import type { Grouping } from "./display-options.ts";
+import { duplicateNames } from "./team-actors.ts";
 import { priorities } from "./ui/priority.tsx";
 
 export function uniqueById<Listed extends { id: string }>(
@@ -67,6 +68,7 @@ export type GroupHeading =
       kind: "assignee";
       actorId: ActorId | null;
       label: string;
+      handle?: string | undefined;
       startable: boolean;
       assignable: boolean;
     }
@@ -264,12 +266,16 @@ function groupByAssignee<Row extends GroupedRow>(
       name(a).localeCompare(name(b)) ||
       compare(a, b),
   );
+  const duplicates = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
+  const handle = (id: ActorId) =>
+    duplicates.has(name(id)) ? byId.get(id)?.handle : undefined;
   return [...ids, null].map((actorId) => ({
     key: actorId ?? "unassigned",
     heading: {
       kind: "assignee",
       actorId,
       label: actorId ? name(actorId) : "No assignee",
+      handle: actorId ? handle(actorId) : undefined,
       startable: !actorId || active.has(actorId),
       assignable: !actorId || active.has(actorId) || visits(actorId),
     },
