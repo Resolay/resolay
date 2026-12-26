@@ -43,6 +43,7 @@ export function useTaskSelection(
     const changed = await write.change(tasks, body);
     if (changed.size < tasks.length)
       setIds((now) => new Set(now).difference(changed));
+    return changed.size === tasks.length;
   };
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || composing(event)) return;

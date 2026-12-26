@@ -1,31 +1,38 @@
-import type { Project, UpdateTask } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import {
   actorsQuery,
+  labelsQuery,
   membersQuery,
   meQuery,
   offlineMessage,
   projectById,
   projectsQuery,
 } from "../api.ts";
+import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { useTeamActors } from "../team-actors.ts";
+import { eligibleActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
+import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices } from "./priority.tsx";
 import { StatusChoices } from "./status-dot.tsx";
-import { type TaskWrite, WriteProblem } from "./task-views.tsx";
+import {
+  type TaskChange,
+  type TaskWrite,
+  WriteProblem,
+} from "./task-views.tsx";
 import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
 import { rowAt, type TaskSelection } from "./use-task-selection.ts";
 
+type Choice = Exclude<TaskKey, "take"> | "due";
+
 type Opened = {
-  key: Exclude<TaskKey, "take" | "labels">;
+  key: Choice;
   row?: TaskRowData;
-  team: Project | null;
   anchor: Element | null;
   from?: Element | null;
 };
@@ -36,6 +43,31 @@ type Props = {
   selection: TaskSelection;
 };
 
+const focusInput = (input: HTMLInputElement | null) => input?.focus();
+
+function DueChoices({ onChoose }: { onChoose: (day: string | null) => void }) {
+  const [day, setDay] = useState("");
+  return (
+    <>
+      <input
+        ref={focusInput}
+        type="date"
+        aria-label="Due date"
+        onChange={(event) => setDay(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && day) onChoose(day);
+          if (event.key !== "Escape") event.stopPropagation();
+        }}
+        className="h-8 w-full rounded-md border border-field-boundary bg-surface px-2"
+      />
+      <MenuItem disabled={!day} onSelect={() => onChoose(day)}>
+        Set due date
+      </MenuItem>
+      <MenuItem onSelect={() => onChoose(null)}>No due date</MenuItem>
+    </>
+  );
+}
+
 export function TaskKeyMenu({ groups, write, selection }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -45,17 +77,48 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const count = selection.rows.length;
   const rows = opened?.row ? [opened.row] : selection.rows;
   if (open && rows.length === 0) setOpen(false);
-  const oneTeam =
-    new Set(selection.rows.map(({ task }) => task.projectId)).size === 1;
-  const openForSelected = (key: "status" | "priority") => {
-    if (!write.available || (key === "status" && !oneTeam)) return;
-    const from = document.activeElement;
-    setOpened({ key, team: null, anchor: bar.current, from });
+  const teams = projects.filter(({ id }) =>
+    (count > 0 ? selection.rows : rows).some(
+      ({ task }) => task.projectId === id,
+    ),
+  );
+  const oneTeam = teams.length === 1;
+  const openForSelected = (key: Choice) => {
+    setOpened({ key, anchor: bar.current, from: document.activeElement });
     setOpen(true);
   };
+  const actions = (
+    [
+      ["status", "Status", oneTeam],
+      ["priority", "Priority", true],
+      ["assignee", "Assignee", true],
+      ["labels", "Labels", oneTeam],
+      ["due", "Due date", true],
+    ] as const
+  ).map(([id, label, fit]) => ({
+    id,
+    label,
+    command: `Change ${label.toLowerCase()}…`,
+    on: write.available && fit,
+    run: () => openForSelected(id),
+  }));
+  const offered = actions.filter(({ on }) => on);
+  const archive = () => void selection.change(write, "archive");
+  usePageCommands("Selected tasks", () =>
+    count === 0 || !write.available
+      ? []
+      : [
+          ...offered.map(({ id, command, run }) => ({
+            id: `selected-${id}`,
+            label: command,
+            run,
+          })),
+          { id: "selected-archive", label: "Archive", run: archive },
+        ],
+  );
   useTaskKeys((key, event) => {
     if (count > 0 && key !== "take") {
-      if (key === "status" || key === "priority") openForSelected(key);
+      offered.find(({ id }) => id === key)?.run();
       return event.preventDefault();
     }
     const link = rowLinkAt(event.target);
@@ -67,32 +130,46 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      setOpened({ key, row, team, anchor: link.closest("li") });
+      setOpened({ key, row, anchor: link.closest("li") });
       return setOpen(true);
     }
     const canTake = team.visibility === "public" || team.myRole !== null;
     if (canTake && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
-  const members = useQuery({
-    ...membersQuery(opened?.team?.key ?? ("" as Project["key"])),
-    enabled: opened?.key === "assignee",
+  const key = opened?.key;
+  const members = useQueries({
+    queries: teams.map((team) => ({
+      ...membersQuery(team.key),
+      enabled: open && key === "assignee",
+    })),
+  });
+  const labels = useQuery({
+    ...labelsQuery(teams[0]?.key ?? ("" as never)),
+    enabled: open && key === "labels",
   });
   const actors = useQuery(actorsQuery);
-  const people = useTeamActors(opened?.team ?? null, members.data ?? []);
-  const actions: [string, boolean, () => void][] = [
-    ["Status", oneTeam, () => openForSelected("status")],
-    ["Priority", true, () => openForSelected("priority")],
-    ["Archive", true, () => void selection.change(write, "archive")],
-  ];
-  const key = opened?.key;
+  const eligible = teams.map(({ visibility }, index) => {
+    const team = members[index]?.data?.map(({ actor }) => actor) ?? [];
+    return eligibleActors(visibility, team, actors.data ?? [], me.id);
+  });
+  const fits = ({ id }: { id: string }) =>
+    eligible.every((team) =>
+      [...team.members, ...team.others].some((actor) => actor.id === id),
+    );
+  const onAll =
+    labels.data
+      ?.map(({ id }) => id)
+      .filter((id) => rows.every(({ task }) => task.labelIds.includes(id))) ??
+    [];
   const task = rows[0]?.task;
-  const same = (field: "statusId" | "priority") =>
+  const same = (field: "statusId" | "priority" | "assigneeId") =>
     rows.every((row) => row.task[field] === task?.[field]);
-  const choose = (body: UpdateTask) =>
-    void (opened?.row
-      ? write.change([opened.row.task], body)
-      : selection.change(write, body));
+  const choose = async (body: TaskChange) => {
+    if (typeof body !== "function") setOpen(false);
+    if (opened?.row) await write.change([opened.row.task], body);
+    else if (!(await selection.change(write, body))) setOpen(false);
+  };
   const place = opened?.anchor?.getBoundingClientRect();
   return (
     <Menu open={open} onOpenChange={setOpen}>
@@ -110,22 +187,24 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         </span>
         {count > 0 && (
           <>
-            {actions.map(([label, offered, run]) => (
-              <Button
-                key={label}
-                variant="ghost"
-                disabled={!write.available || !offered}
-                onClick={run}
-              >
+            {actions.map(({ id, label, on, run }) => (
+              <Button key={id} variant="ghost" disabled={!on} onClick={run}>
                 {label}
               </Button>
             ))}
+            <Button
+              variant="ghost"
+              disabled={!write.available}
+              onClick={archive}
+            >
+              Archive
+            </Button>
             <Button variant="ghost" onClick={selection.clear}>
               Clear selection
             </Button>
             <p className="px-2 text-ink-muted">
               {write.available
-                ? !oneTeam && "Status needs tasks of one team."
+                ? !oneTeam && "Status and Labels need tasks of one team."
                 : offlineMessage}
             </p>
           </>
@@ -156,19 +235,38 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             current={same("priority") ? (task?.priority ?? null) : null}
             onChoose={(priority) => choose({ priority })}
           />
-        ) : members.data && actors.data ? (
+        ) : key === "due" ? (
+          <DueChoices onChoose={(dueOn) => choose({ dueOn })} />
+        ) : key === "labels" && labels.data ? (
+          <LabelChoices
+            labels={labels.data}
+            selected={onAll}
+            onToggle={(label) =>
+              choose(({ labelIds }) => ({
+                labelIds:
+                  labelIds.includes(label.id) === onAll.includes(label.id)
+                    ? toggledLabel(labelIds, label, labels.data)
+                    : labelIds,
+              }))
+            }
+          />
+        ) : key === "assignee" &&
+          actors.data &&
+          members.every(({ data }) => data) ? (
           <ActorChoices
-            actors={people.members}
-            others={people.others}
-            current={task?.assigneeId ?? null}
+            actors={eligible[0]?.members.filter(fits) ?? []}
+            others={eligible[0]?.others.filter(fits) ?? []}
+            {...(same("assigneeId")
+              ? { current: task?.assigneeId ?? null }
+              : {})}
             emptyLabel="No assignee"
             onChoose={(assigneeId) => choose({ assigneeId })}
           />
         ) : (
           <MenuItem disabled>
-            {members.isError || actors.isError
-              ? "Couldn't load people."
-              : "Loading people…"}
+            {[actors, labels, ...members].some(({ isError }) => isError)
+              ? `Couldn't load ${key === "labels" ? "labels" : "people"}.`
+              : `Loading ${key === "labels" ? "labels" : "people"}…`}
           </MenuItem>
         )}
       </MenuContent>

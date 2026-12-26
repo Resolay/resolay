@@ -57,7 +57,10 @@ export type TaskPresentation = {
   holder: "name" | "role";
 };
 
-export type TaskChange = UpdateTask | "archive";
+export type TaskChange =
+  | UpdateTask
+  | ((seen: ListedTask) => UpdateTask)
+  | "archive";
 
 export type TaskWrite = {
   available: boolean;
@@ -123,8 +126,10 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
 }
 
 async function send(seen: ListedTask, body: TaskChange): Promise<Task> {
-  if (body !== "archive") return (await saveChange(seen, body)).task;
-  return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+  if (body === "archive")
+    return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+  const fields = typeof body === "function" ? body(seen) : body;
+  return (await saveChange(seen, fields)).task;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {

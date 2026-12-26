@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
+  createLabelRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
@@ -291,7 +292,9 @@ test("with tasks of two teams the bar offers Priority, and says why Status is no
   await expectSelected(page, [near, far]);
   const status = bar(page).getByRole("button", { name: "Status" });
   await expect(status).toBeDisabled();
-  await expect(bar(page)).toContainText("Status needs tasks of one team.");
+  await expect(bar(page)).toContainText(
+    "Status and Labels need tasks of one team.",
+  );
   await page.keyboard.press("s");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("p");
@@ -315,9 +318,16 @@ test("offline the bar says so and nothing is sent", async ({
   const sent = patchesOf(page);
   await context.setOffline(true);
   await expect(bar(page)).toContainText("You're offline.");
-  for (const name of ["Status", "Priority", "Archive"])
+  for (const name of [
+    "Status",
+    "Priority",
+    "Assignee",
+    "Labels",
+    "Due date",
+    "Archive",
+  ])
     await expect(bar(page).getByRole("button", { name })).toBeDisabled();
-  for (const key of ["s", "p"]) await page.keyboard.press(key);
+  for (const key of ["s", "p", "a", "l"]) await page.keyboard.press(key);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expectSelected(page, tasks);
   expect(sent).toEqual([]);
@@ -359,3 +369,141 @@ for (const width of [1280, 390])
       ),
     ).toBe(false);
   });
+
+async function runCommand(page: Page, name: string) {
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  await page.keyboard.type(name);
+  await expect(menu.getByRole("option", { selected: true })).toHaveText(name);
+  await page.keyboard.press("Enter");
+}
+
+test("L adds a label to every selected task or takes it from all, two quick choices are both kept, and other labels stay", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks, stored } = await team();
+  const label = (name: string) =>
+    api.request(createLabelRoute, {
+      body: { name, color: "#aa5500", projectId: project.id },
+    });
+  const [rust, tar, salt] = await Promise.all(
+    ["Rust", "Tar", "Salt"].map(label),
+  );
+  if (!rust || !tar || !salt) throw new Error("The labels are missing");
+  const [one] = await newTasks(1, { labelIds: [rust.id, salt.id] });
+  const [two] = await newTasks(1);
+  if (!one || !two) throw new Error("The tasks are missing");
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await selectAll(page);
+  await page.keyboard.press("l");
+  const choice = (name: string) => page.getByRole("menuitemcheckbox", { name });
+  await expect(choice("Rust")).not.toBeChecked();
+  await choice("Rust").click();
+  await choice("Tar").click();
+  await expect(choice("Rust")).toBeChecked();
+  await expect(choice("Tar")).toBeChecked();
+  await expect(choice("Salt")).not.toBeChecked();
+  const labelsOf = async () =>
+    (await stored([one, two])).map(({ labelIds }) => [...labelIds].sort());
+  expect(await labelsOf()).toEqual([
+    [rust.id, tar.id, salt.id].sort(),
+    [rust.id, tar.id].sort(),
+  ]);
+  await choice("Rust").click();
+  await expect(choice("Rust")).not.toBeChecked();
+  await expect
+    .poll(labelsOf)
+    .toEqual([[tar.id, salt.id].sort(), [tar.id].sort()]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expectSelected(page, [one, two]);
+});
+
+test("A assigns every selected task, and with two teams offers only people who can be assigned in both", async ({
+  page,
+}) => {
+  const { api, project, me, newTasks, stored } = await team();
+  const mate = await newReader(api, project, `Milo ${project.key}`);
+  const other = await me.api.request(createProjectRoute, {
+    body: {
+      key: `T${project.key.slice(1)}`,
+      name: `Reef ${project.key}`,
+      visibility: "private",
+    },
+  });
+  const assigneeId = me.user.id;
+  const near = await newTasks(2, { assigneeId });
+  const { task: far } = await me.api.request(createTaskRoute, {
+    body: { projectId: other.id, title: "Reef light", assigneeId },
+  });
+  await signIn(page, me.credentials);
+  await openTeam(page, "/my-tasks/assigned", 3);
+  await selectAll(page);
+  await page.keyboard.press("a");
+  const menu = page.getByRole("menu");
+  const person = (name: string) => menu.getByRole("menuitem", { name });
+  await expect(person(me.user.displayName)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(person(mate.user.displayName)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await selectAll(page);
+  await page.keyboard.press("a");
+  await person(mate.user.displayName).click();
+  await expect
+    .poll(async () =>
+      (await stored([...near, far])).map((task) => task.assigneeId),
+    )
+    .toEqual([mate.user.id, mate.user.id, me.user.id]);
+  await expectSelected(page, near);
+});
+
+test("the command menu and the bar set and clear the due date of the selected tasks, and without a selection the commands are not offered", async ({
+  page,
+}) => {
+  const { project, me, newTasks, stored } = await team();
+  const tasks = await newTasks(2);
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await page.keyboard.press("Control+k");
+  const commands = page.getByRole("dialog", { name: "Command menu" });
+  await expect(commands.getByRole("option").first()).toBeVisible();
+  await expect(
+    commands.getByRole("group", { name: "Selected tasks" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await selectAll(page);
+  await page.keyboard.press("Control+k");
+  await expect(
+    commands.getByRole("group", { name: "Selected tasks" }).getByRole("option"),
+  ).toHaveText([
+    "Change status…",
+    "Change priority…",
+    "Change assignee…",
+    "Change labels…",
+    "Change due date…",
+    "Archive",
+  ]);
+  await page.keyboard.press("Escape");
+
+  await runCommand(page, "Change due date…");
+  const input = page.getByLabel("Due date", { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("2027-03-01");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  const days = async () => (await stored(tasks)).map(({ dueOn }) => dueOn);
+  await expect.poll(days).toEqual(["2027-03-01", "2027-03-01"]);
+  await expectSelected(page, tasks);
+
+  await bar(page).getByRole("button", { name: "Due date" }).click();
+  await expect(input).toBeFocused();
+  await page.getByRole("menuitem", { name: "No due date" }).click();
+  await expect.poll(days).toEqual([null, null]);
+});
