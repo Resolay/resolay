@@ -1817,17 +1817,23 @@ async function taskPage(
     filter === "me" ? reader.id : filter;
   const after = start.after;
   const pullRequestState = pullRequestStateColumn(db);
-  const listed = tasksQuery(
-    db,
-    {
-      pullRequestState,
-      myActivityAt: activity ? activity.at : sql<null>`null`,
-    },
-    caller,
-  );
-  const rows = await (activity
-    ? listed.innerJoin(activity, eq(activity.taskId, task.id))
-    : listed
+  const direction = descending ? desc : asc;
+  const candidates = db
+    .select({
+      id: task.id,
+      sortKey: key.expression.as("sort_key"),
+      myActivityAt: (activity
+        ? sql`${activity.at}`
+        : sql`null::timestamptz`
+      ).as("page_activity_at"),
+    })
+    .from(task)
+    .innerJoin(status, eq(status.id, task.statusId))
+    .$dynamic();
+  const page = (
+    activity
+      ? candidates.innerJoin(activity, eq(activity.taskId, task.id))
+      : candidates
   )
     .where(
       and(
@@ -1943,12 +1949,21 @@ async function taskPage(
             : sql`(${key.expression}, ${task.id}) > (${key.param(after.key)}, ${after.id}::uuid)`,
       ),
     )
-    .orderBy(
-      ...(descending
-        ? [desc(key.expression), desc(task.id)]
-        : [asc(key.expression), asc(task.id)]),
-    )
-    .limit(query.limit + 1);
+    .orderBy(direction(key.expression), direction(task.id))
+    .limit(query.limit + 1)
+    .as("page");
+  const rows = await tasksQuery(
+    db,
+    {
+      pullRequestState,
+      myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
+        task.updatedAt,
+      ),
+    },
+    caller,
+  )
+    .innerJoin(page, eq(page.id, task.id))
+    .orderBy(direction(page.sortKey), direction(page.id));
   const items = rows.slice(0, query.limit);
   const last = items.at(-1);
   return {
