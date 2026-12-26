@@ -6,11 +6,13 @@ import {
   type Task,
   UpdateNotification,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { fanOut, pruneExpired } from "../src/events/dispatcher.ts";
 import { inboxCap } from "../src/events/inbox.ts";
 import { type Credentials, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
@@ -2009,6 +2011,58 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
     },
   );
 });
+
+test.each([
+  ["unread", sql`read_at = null`],
+  ["snoozed", sql`snoozed_until_at = now() + interval '1 day'`],
+] as const)(
+  "archive read keeps a group that becomes %s while waiting for its lock",
+  async (_, change) => {
+    const { workspace, ada, bob } = await team();
+    const notifyOn = async (title: string) => {
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title,
+      });
+      await comment(workspace, bob.credentials, task.id, title);
+      return task;
+    };
+    const changingTask = await notifyOn("Changing");
+    const readTask = await notifyOn("Stays read");
+    const [staysRead, changing] = await inbox(workspace, ada.credentials);
+    if (!staysRead || !changing) throw new Error("Expected two inbox groups");
+    await workspace.pool.query(
+      "UPDATE notification SET read_at = now() WHERE user_id = $1",
+      [ada.id],
+    );
+
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE notification SET ${change} WHERE id = ${changing.id}`,
+        ),
+      request: () =>
+        send(
+          workspace.app,
+          "POST",
+          "/api/v1/notifications/archive-read?returnId=true",
+          {
+            as: ada.credentials,
+            body: { upToId: staysRead.id },
+          },
+        ),
+    });
+    expect(sent.status, sent.text).toBe(200);
+    const rows = await rowsOf(workspace, ada.id);
+    expect(
+      rows.find((row) => row.task_id === changingTask.id)?.archived_at,
+    ).toBeNull();
+    expect(
+      rows.find((row) => row.task_id === readTask.id)?.archived_at,
+    ).toBeInstanceOf(Date);
+    expect(sent.body).toBe(staysRead.id);
+  },
+);
 
 describe.each([
   ["read-all", "read_at"],
