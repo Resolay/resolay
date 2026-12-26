@@ -87,7 +87,11 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const count = selection.rows.length;
-  const rows = opened?.row ? [opened.row] : selection.rows;
+  const all = groups.flatMap((group) => group.rows);
+  const one = opened?.row;
+  const rows = one
+    ? [all.find(({ task }) => task.id === one.task.id) ?? one]
+    : selection.rows;
   if (open && rows.length === 0) setOpen(false);
   const teams = projects.filter(({ id }) =>
     (count > 0 ? selection.rows : rows).some(
@@ -134,10 +138,9 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       return event.preventDefault();
     }
     const link = rowLinkAt(event.target);
-    const all = groups.flatMap(({ rows }) => rows);
     const row = rowAt(event.target, all);
     const team = row && projectById(projects, row.task.projectId);
-    if (!link || !team || key === "labels" || !write.available) return;
+    if (!link || !team || !write.available) return;
     if (row.task.archivedAt !== null) return;
     event.preventDefault();
     if (key !== "take") {
@@ -179,8 +182,11 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     rows.every((row) => row.task[field] === task?.[field]);
   const choose = async (body: TaskChange) => {
     if (typeof body !== "function") setOpen(false);
-    if (opened?.row) await write.change([opened.row.task], body);
-    else if (!(await selection.change(write, body))) setOpen(false);
+    const saved =
+      one && task
+        ? (await write.change([task], body)).size > 0
+        : await selection.change(write, body);
+    if (!saved) setOpen(false);
   };
   const place = opened?.anchor?.getBoundingClientRect();
   return (
