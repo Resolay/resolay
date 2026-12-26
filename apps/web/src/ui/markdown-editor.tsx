@@ -141,6 +141,7 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
         checked: !node.attrs.checked,
       }),
     );
+    show();
   });
   dom.append(area, content);
   return {
@@ -283,6 +284,7 @@ export function MarkdownEditor({
       }));
     };
     const refreshMenu = (editor: EditorView) => {
+      if (!editor.editable) return setMenu(null);
       const trigger = editor.hasFocus() ? triggerAt(editor.state) : null;
       const items = trigger === null ? [] : itemsFor(trigger);
       const screen = window.visualViewport;
@@ -509,6 +511,7 @@ export function MarkdownEditor({
           },
         },
         dispatchTransaction: (tr) => {
+          if (tr.docChanged && !editor.editable) return;
           const state = editor.state.apply(tr);
           editor.updateState(state);
           if (tr.docChanged) {
@@ -544,6 +547,7 @@ export function MarkdownEditor({
 
   useEffect(() => {
     view.current?.setProps({ editable: () => !readOnly });
+    if (readOnly) view.current?.dispatch(view.current.state.tr);
   }, [readOnly]);
 
   useEffect(() => {
@@ -689,7 +693,7 @@ export function MarkdownEditor({
   const editor = (
     <div ref={editorScope}>
       <div ref={mount} />
-      {bar !== null && link === null && menu === null ? (
+      {!readOnly && bar !== null && link === null && menu === null ? (
         <div
           role="toolbar"
           aria-label="Formatting"

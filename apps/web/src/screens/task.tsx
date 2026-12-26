@@ -225,20 +225,22 @@ function useNames(task: TaskDetail): Names {
   };
 }
 
-type TaskChange = (seen: TaskDetail) => UpdateTask;
+type TaskChange = (seen: TaskDetail, ownDueVersion: number) => UpdateTask;
 
 export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
+  const ownDueVersion = useRef(0);
   const write = useMutation({
     mutationFn: (change: TaskChange) => {
       const session = captureSession(queryClient);
       return inTurn(task.id, async () => {
         const seen =
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
-        const body = change(seen);
+        const body = change(seen, ownDueVersion.current);
         try {
           const written = await saveChange(seen, body);
+          if ("dueOn" in body) ownDueVersion.current = written.task.version;
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -508,8 +510,8 @@ function Properties({
           dueOn={task.dueOn}
           {...pickerState("due")}
           onChange={(dueOn, base) =>
-            write.mutate((seen) => {
-              if (seen.dueOn !== base && seen.dueOn !== dueOn)
+            write.mutate((seen, own) => {
+              if (![base, dueOn].includes(seen.dueOn) && seen.version !== own)
                 throw new Error("The due date changed while you were editing.");
               return { dueOn };
             })

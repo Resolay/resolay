@@ -288,9 +288,12 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   const offered = await commandsOf(page, task.identifier);
   expect(offered).toContain("Change assignee…");
   expect(offered).not.toContain("Assign to me");
+  const focusedMenu = page.locator('[role="menu"]:focus-within');
   await page.keyboard.press("i");
   await page.keyboard.press("p");
+  await expect(focusedMenu).toBeVisible();
   await page.keyboard.type("High");
+  await expect(focusedItem(page)).toHaveText("High");
   await page.keyboard.press("Enter");
   await expect(property(page, "Priority")).toHaveText("High");
   expect((await stored(task)).assigneeId).toBeNull();
@@ -302,7 +305,9 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await expect(page.locator("a[data-row]")).toBeFocused();
   await page.keyboard.press("i");
   await page.keyboard.press("p");
+  await expect(focusedMenu).toBeVisible();
   await page.keyboard.type("Low");
+  await expect(focusedItem(page)).toHaveText("Low");
   await page.keyboard.press("Enter");
   await expect(property(page, "Priority")).toHaveAccessibleName(
     "Priority: Low",

@@ -14,7 +14,7 @@ import {
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -122,6 +122,119 @@ test("a pending create holds the title and description in place and a refusal ma
   await page.keyboard.press("End");
   await page.keyboard.type(" today");
   await expect(title).toHaveValue("Prune the roses today");
+});
+
+test("a pending create closes suggestions and keeps checklist edits out of the draft it retries", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const reader = await newReader(api, project);
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const descriptions: string[] = [];
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    descriptions.push(route.request().postDataJSON().description);
+    requested.resolve();
+    await release.promise;
+    await route.fulfill({ status: 503, body: "Unavailable" });
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const dialog = await openComposer(page);
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Check the beds");
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  const suggestions = dialog.getByRole("listbox", { name: "Commands" });
+  await description.click();
+  await page.keyboard.type("/check");
+  await expect(
+    suggestions.getByRole("option", { name: "Checklist" }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Check the roots");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await expect(suggestions).toBeVisible();
+  const checkbox = description.getByRole("checkbox", { name: "Done" });
+  const create = dialog.getByRole("button", { name: "Create task" });
+  await expect(create).toBeEnabled();
+  await page.keyboard.press("Control+Enter");
+  await requested.promise;
+  try {
+    await expect(description).toHaveAttribute("contenteditable", "false");
+    await expect.soft(suggestions).toBeHidden();
+    await checkbox.click();
+    await expect.soft(checkbox).not.toBeChecked();
+  } finally {
+    release.resolve();
+  }
+  await expect(description).toBeEditable();
+  await expect(checkbox).not.toBeChecked();
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect
+    .poll(() => descriptions)
+    .toEqual(["- [ ] Check the roots\n\n/", "- [ ] Check the roots\n\n/"]);
+});
+
+test("a second due date change or clear waits for the first save from the same page", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  for (const dueOn of ["2028-03-03", null]) {
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: "Water the beds",
+        dueOn: "2028-03-01",
+      },
+    });
+    const params = { ref: task.identifier };
+    const saved = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+      if (
+        route.request().method() !== "PATCH" ||
+        route.request().postDataJSON().dueOn !== "2028-03-02"
+      )
+        return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      expect(response.ok()).toBe(true);
+      saved.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    await page.goto(`/tasks/${task.identifier}`);
+    const trigger = page.getByRole("button", { name: /^Due date:/ });
+    const date = page.getByLabel("Due date", { exact: true });
+    await trigger.press("Enter");
+    await date.fill("2028-03-02");
+    await date.press("Enter");
+    await saved.promise;
+    try {
+      if (dueOn === null) {
+        await page
+          .getByRole("button", { name: "Clear due date" })
+          .press("Enter");
+      } else {
+        await trigger.press("Enter");
+        await date.fill(dueOn);
+        await date.press("Enter");
+      }
+    } finally {
+      release.resolve();
+    }
+    await expect
+      .soft(trigger)
+      .toHaveText(dueOn === null ? "No due date" : /Mar 3/);
+    await expect.soft(page.getByRole("alert")).toHaveCount(0);
+    expect
+      .soft((await api.request(getTaskRoute, { params, query: {} })).dueOn)
+      .toBe(dueOn);
+  }
 });
 
 test("the due date keeps a newer date received while editing and explains why", async ({
@@ -314,17 +427,35 @@ test("the common menu fits a long name without spaces at 390 pixels", async ({
   const { api, project } = await newTeam();
   const lead = await newReader(api, project, "W".repeat(100));
   const outcome = await api.request(createOutcomeRoute, {
-    body: { name: "Weed the garden", leadTeamId: project.id },
+    body: {
+      name: "Weed the garden",
+      leadTeamId: project.id,
+      leadId: lead.user.id,
+    },
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, admin);
   await page.goto(`/project/${outcome.id}`);
   await page.getByRole("button", { name: "Properties" }).click();
-  await page.getByRole("button", { name: "Lead: No lead" }).click();
+  await page.getByRole("button", { name: /^Lead:/ }).click();
   const menu = page.getByRole("menu", { name: /^Lead:/ });
-  await expect(
-    menu.getByRole("menuitem", { name: lead.user.displayName }),
-  ).toBeVisible();
+  const item = menu.getByRole("menuitem", { name: lead.user.displayName });
+  await expect(item).toHaveAttribute("aria-current", "true");
+  const name = item.getByText(lead.user.displayName, { exact: true });
+  await expect(name).toHaveCSS("text-overflow", "ellipsis");
+  expect(
+    await item.evaluate((node) => {
+      const label = node.querySelector("span");
+      const tick = getComputedStyle(node, "::after");
+      return (
+        label !== null &&
+        label.scrollWidth > label.clientWidth &&
+        tick.content.includes("✓") &&
+        label.getBoundingClientRect().right + Number.parseFloat(tick.width) <=
+          node.getBoundingClientRect().right
+      );
+    }),
+  ).toBe(true);
   await expect
     .poll(() =>
       menu.evaluate((node) => {

@@ -539,7 +539,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                     current={actor.id === outcome.leadId}
                     onSelect={() => update({ leadId: actor.id as ActorId })}
                   >
-                    {actor.displayName}
+                    <span className="truncate">{actor.displayName}</span>
                   </MenuItem>
                 ))}
               </MenuContent>
