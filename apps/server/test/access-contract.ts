@@ -406,6 +406,10 @@ export const accessContract = defineAccessContract({
   updateTask: operation("patch /api/v1/tasks/{ref}", writeTasks),
   archiveTask: operation("post /api/v1/tasks/{ref}/archive", writeTasks),
   restoreTask: operation("post /api/v1/tasks/{ref}/restore", writeTasks),
+  setTaskArchiveState: operation(
+    "post /api/v1/tasks/{ref}/archive-state",
+    writeTasks,
+  ),
   createDependency: operation(
     "post /api/v1/tasks/{ref}/dependencies",
     writeTasks,
@@ -1700,6 +1704,11 @@ function requestFixtures(
     },
     archiveTask: { params: { ref: r.taskToArchive.id }, headers: {} },
     restoreTask: { params: { ref: r.archived.id }, headers: {} },
+    setTaskArchiveState: {
+      params: { ref },
+      headers: { "idempotency-key": "archive-state", "if-match": '"1"' },
+      body: { archived: false },
+    },
     createDependency: {
       params: { ref },
       headers: {},

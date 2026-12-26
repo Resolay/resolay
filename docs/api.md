@@ -295,6 +295,8 @@ A cursor continues only the list it came from: the same version of the same view
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.
 
+`POST /api/v1/tasks/{ref}/archive-state` with `{ "archived": true }` archives a task, and with `false` restores it, only while the task still has the version in `If-Match`. It requires that header, without `*`, and an `Idempotency-Key`, and answers `{ "task": …, "changed": … }`, where `changed` is `false` when the task was in that state already.
+
 `PATCH /api/v1/comments/{id}` accepts `If-Match` too. Send the comment's `editedAt`, or its `createdAt` when `editedAt` is `null`, in double quotes and as the API returned it, such as `If-Match: "2026-01-05T09:30:00.000Z"`. Every edit that changes the text sets a later `editedAt`. When the comment was edited after the time you name, the answer is `412 precondition-failed` with the current `comment`, and nothing is saved. Without the header, or with `*`, the edit replaces any text. An edit to the text that the comment already has changes nothing and answers `200`, whatever time you name.
 
 ## Stability and deprecation

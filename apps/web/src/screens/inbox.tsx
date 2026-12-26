@@ -756,10 +756,11 @@ export function useInboxUndo(
       record: async (
         change: UndoChange,
         sent: Promise<Written[]>,
-        many = false,
+        asked = 1,
       ) => {
-        const step = undoOf(queryClient, change, sent);
-        const show = many || told || change === "labelIds" || "dueOn" in change;
+        const step = undoOf(queryClient, change, sent, asked);
+        const show =
+          asked > 1 || told || typeof change === "string" || "dueOn" in change;
         if (!step) return;
         steps.push(step);
         await step.settled;
