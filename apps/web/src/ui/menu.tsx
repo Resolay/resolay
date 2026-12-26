@@ -4,6 +4,9 @@ import type { ComponentProps } from "react";
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
+export const menuSurface =
+  "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
+
 export function MenuContent({
   className = "",
   ...props
@@ -12,7 +15,7 @@ export function MenuContent({
     <DropdownMenu.Portal>
       <DropdownMenu.Content
         sideOffset={4}
-        className={`z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg ${className}`}
+        className={`${menuSurface} ${className}`}
         {...props}
       />
     </DropdownMenu.Portal>
@@ -28,6 +31,23 @@ export function MenuItem({
 }: ComponentProps<typeof DropdownMenu.Item>) {
   return (
     <DropdownMenu.Item className={`${menuItem} ${className}`} {...props} />
+  );
+}
+
+export function MenuCheckboxItem({
+  className = "",
+  children,
+  ...props
+}: ComponentProps<typeof DropdownMenu.CheckboxItem>) {
+  return (
+    <DropdownMenu.CheckboxItem
+      onSelect={keepMenuOpen}
+      className={`${menuItem} ${className}`}
+      {...props}
+    >
+      <MenuItemCheck />
+      {children}
+    </DropdownMenu.CheckboxItem>
   );
 }
 

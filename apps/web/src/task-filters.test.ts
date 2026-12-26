@@ -1,0 +1,312 @@
+import {
+  ActorId,
+  LabelId,
+  ListedTask,
+  ProjectId,
+  Status,
+  StatusId,
+} from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import type { KeyPress } from "./shell-keys.ts";
+import {
+  filtersFromSearch,
+  filterTasks,
+  hasFilters,
+  isFilterKey,
+  searchWithFilters,
+  teamSearchOf,
+  toggleFilter,
+} from "./task-filters.ts";
+
+const projectId = ProjectId.parse("0190f6a0-0000-7000-8000-0000000000e1");
+const at = "2026-12-25T10:00:00.000Z";
+const todoId = StatusId.parse("0190f6a0-0000-7000-8000-000000000501");
+const activeId = StatusId.parse("0190f6a0-0000-7000-8000-000000000502");
+const doneId = StatusId.parse("0190f6a0-0000-7000-8000-000000000503");
+const canceledId = StatusId.parse("0190f6a0-0000-7000-8000-000000000504");
+const goneStatusId = StatusId.parse("0190f6a0-0000-7000-8000-000000000599");
+const ada = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
+const grace = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
+const bug = LabelId.parse("0190f6a0-0000-7000-8000-000000000601");
+const docs = LabelId.parse("0190f6a0-0000-7000-8000-000000000602");
+
+const statuses: Status[] = [
+  Status.parse({
+    id: todoId,
+    projectId,
+    name: "Todo",
+    type: "unstarted",
+    color: "#666666",
+    position: 0,
+  }),
+  Status.parse({
+    id: activeId,
+    projectId,
+    name: "In Progress",
+    type: "started",
+    color: "#2266cc",
+    position: 1,
+  }),
+  Status.parse({
+    id: doneId,
+    projectId,
+    name: "Done",
+    type: "completed",
+    color: "#229944",
+    position: 2,
+  }),
+  Status.parse({
+    id: canceledId,
+    projectId,
+    name: "Canceled",
+    type: "canceled",
+    color: "#999999",
+    position: 3,
+  }),
+];
+
+let nextNumber = 1;
+function makeTask(
+  overrides: Partial<ListedTask> & { title: string },
+): ListedTask {
+  const n = nextNumber++;
+  return ListedTask.parse({
+    id: `0190f6a0-0000-7000-8000-0000000007${String(n).padStart(2, "0")}`,
+    identifier: `ENG-${n}`,
+    projectId,
+    number: n,
+    description: "",
+    statusId: todoId,
+    priority: 0,
+    assigneeId: null,
+    delegateId: null,
+    parentId: null,
+    labelIds: [],
+    dueOn: null,
+    holderId: overrides.assigneeId ?? null,
+    creatorId: ada,
+    isBlocked: false,
+    childCounts: {
+      triage: 0,
+      backlog: 0,
+      unstarted: 0,
+      started: 0,
+      completed: 0,
+      canceled: 0,
+    },
+    version: 1,
+    createdAt: at,
+    updatedAt: at,
+    completedAt: null,
+    canceledAt: null,
+    archivedAt: null,
+    pullRequestCount: 0,
+    pullRequestState: null,
+    ...overrides,
+  });
+}
+
+const tasks = [
+  makeTask({
+    title: "Overdue bug",
+    statusId: todoId,
+    assigneeId: ada,
+    priority: 1,
+    labelIds: [bug],
+    dueOn: "2026-12-24",
+  }),
+  makeTask({
+    title: "Soon docs",
+    statusId: activeId,
+    assigneeId: grace,
+    priority: 2,
+    labelIds: [docs],
+    dueOn: "2027-01-01",
+  }),
+  makeTask({
+    title: "Later unassigned",
+    statusId: todoId,
+    assigneeId: null,
+    priority: 0,
+    labelIds: [],
+    dueOn: "2027-01-02",
+  }),
+  makeTask({
+    title: "Undated done",
+    statusId: doneId,
+    assigneeId: ada,
+    priority: 3,
+    labelIds: [bug, docs],
+    dueOn: null,
+  }),
+  makeTask({
+    title: "Old done",
+    statusId: doneId,
+    assigneeId: grace,
+    priority: 4,
+    labelIds: [],
+    dueOn: "2026-12-01",
+  }),
+  makeTask({
+    title: "Old canceled",
+    statusId: canceledId,
+    assigneeId: null,
+    priority: 2,
+    labelIds: [],
+    dueOn: "2026-12-25",
+  }),
+];
+
+const today = "2026-12-25";
+const titles = (search: Record<string, unknown>) =>
+  filterTasks(tasks, filtersFromSearch(search), statuses, today).map(
+    (t) => t.title,
+  );
+
+describe("filterTasks", () => {
+  test("returns all tasks when no filters are active", () => {
+    expect(titles({})).toEqual(tasks.map((t) => t.title));
+  });
+
+  test("matches any value within one property", () => {
+    expect(titles({ status: `${todoId},${activeId}` })).toEqual([
+      "Overdue bug",
+      "Soon docs",
+      "Later unassigned",
+    ]);
+    expect(titles({ assignee: `${ada},none` })).toEqual([
+      "Overdue bug",
+      "Later unassigned",
+      "Undated done",
+      "Old canceled",
+    ]);
+    expect(titles({ priority: "1,4" })).toEqual(["Overdue bug", "Old done"]);
+    expect(titles({ label: `${bug},none` })).toEqual([
+      "Overdue bug",
+      "Later unassigned",
+      "Undated done",
+      "Old done",
+      "Old canceled",
+    ]);
+  });
+
+  test("matches all active properties together", () => {
+    expect(
+      titles({
+        status: todoId,
+        assignee: ada,
+        priority: "1",
+        label: bug,
+        due: "overdue",
+      }),
+    ).toEqual(["Overdue bug"]);
+  });
+
+  test("applies the row due-date rule for overdue, next 7 days, and no due date", () => {
+    expect(titles({ due: "overdue" })).toEqual(["Overdue bug"]);
+    expect(titles({ due: "soon" })).toEqual(["Soon docs"]);
+    expect(titles({ due: "none" })).toEqual(["Undated done"]);
+    expect(titles({ due: "overdue,none" })).toEqual([
+      "Overdue bug",
+      "Undated done",
+    ]);
+  });
+
+  test("keeps gone status IDs as active filters that match nothing", () => {
+    expect(titles({ status: goneStatusId })).toEqual([]);
+  });
+
+  test("matches uppercase UUIDs in search parameters", () => {
+    expect(
+      titles({
+        status: todoId.toUpperCase(),
+        assignee: ada.toUpperCase(),
+        label: bug.toUpperCase(),
+      }),
+    ).toEqual(["Overdue bug"]);
+    expect(
+      teamSearchOf({ status: `${todoId.toUpperCase()},${todoId}` }),
+    ).toEqual({ status: todoId });
+  });
+});
+
+describe("teamSearchOf and helpers", () => {
+  test("keeps valid values, deduplicates, preserves view, and ignores broken ones", () => {
+    expect(
+      teamSearchOf({
+        view: "board",
+        status: `${todoId},not-a-uuid,${todoId}`,
+        assignee: `none,${ada},bad`,
+        priority: "1,9,1.5,0",
+        label: `${bug},nope,none`,
+        due: "overdue,later,soon,bad",
+        extra: "ignored",
+      }),
+    ).toEqual({
+      view: "board",
+      status: todoId,
+      assignee: `none,${ada}`,
+      priority: "1,0",
+      label: `${bug},none`,
+      due: "overdue,soon",
+    });
+    expect(teamSearchOf({ priority: 4 })).toEqual({ priority: 4 });
+    expect(teamSearchOf({ view: "grid", priority: "bad" })).toEqual({});
+  });
+
+  test("toggles filter values and reports active state", () => {
+    const empty = filtersFromSearch({});
+    expect(hasFilters(empty)).toBe(false);
+    const added = toggleFilter(empty, "priority", "2");
+    expect(hasFilters(added)).toBe(true);
+    expect(searchWithFilters(added, "list")).toEqual({
+      view: "list",
+      priority: 2,
+    });
+    expect(hasFilters(toggleFilter(added, "priority", "2"))).toBe(false);
+  });
+});
+
+describe("isFilterKey", () => {
+  const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
+    key,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    repeat: false,
+    target: null,
+    defaultPrevented: false,
+    isComposing: false,
+    keyCode: 0,
+    ...mods,
+  });
+  const inside = (selector: string): EventTarget =>
+    Object.assign(new EventTarget(), {
+      closest: (s: string) =>
+        s.split(",").some((each) => each.trim() === selector) ? {} : null,
+    });
+
+  test("fires on F when single-key shortcuts are on", () => {
+    expect(isFilterKey(press("f"), () => true)).toBe(true);
+    expect(isFilterKey(press("F"), () => true)).toBe(true);
+    expect(isFilterKey(press("f"), () => false)).toBe(false);
+  });
+
+  test.each<[string, Partial<KeyPress>]>([
+    ["f", { ctrlKey: true }],
+    ["f", { metaKey: true }],
+    ["f", { altKey: true }],
+    ["f", { shiftKey: true }],
+    ["f", { repeat: true }],
+    ["f", { defaultPrevented: true }],
+    ["f", { isComposing: true }],
+    ["f", { keyCode: 229 }],
+    ["f", { target: inside("input") }],
+    ["f", { target: inside('[role="menu"]') }],
+    ["f", { target: inside('[role="dialog"]') }],
+    ["c", {}],
+  ])("ignores %s with %o", (key, mods) => {
+    expect(isFilterKey(press(key, mods), () => true)).toBe(false);
+  });
+});
