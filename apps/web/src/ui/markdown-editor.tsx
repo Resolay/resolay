@@ -212,6 +212,12 @@ export function MarkdownEditor({
   });
 
   useImperativeHandle(ref, () => ({
+    hasFocus: () =>
+      editorScope.current?.contains(document.activeElement) ?? false,
+    focus: () => {
+      view.current?.focus();
+      view.current?.dom.scrollIntoView({ block: "center" });
+    },
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;
@@ -234,7 +240,8 @@ export function MarkdownEditor({
     const dismissPopupsOnFocusOut = (event: FocusEvent) => {
       if (
         !sessionEnded() &&
-        !scope.contains(event.relatedTarget as globalThis.Node | null)
+        !scope.contains(event.relatedTarget as globalThis.Node | null) &&
+        !scope.contains(document.activeElement)
       ) {
         setBar(null);
         setLink(null);
@@ -766,6 +773,7 @@ export function MarkdownEditor({
             className="rounded px-2 py-1 hover:bg-hover"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
+              view.current?.focus();
               if (view.current) openLinkRef.current(view.current);
             }}
           >

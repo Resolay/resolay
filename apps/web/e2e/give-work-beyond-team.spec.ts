@@ -108,6 +108,7 @@ test("an unjoined person takes a public task by keyboard and creates one assigne
     .getByRole("menuitem", { name: outsider.user.displayName, exact: true })
     .click();
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${team.key}-\\d+$`));
   await expect(page.getByRole("button", { name: /^Assignee: / })).toHaveText(
     outsider.user.displayName,
@@ -344,6 +345,7 @@ test("a kept draft keeps an unjoined assignee while workspace people are still l
     reopened.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await reopened.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${team.key}-\\d+$`));
   await expect(page.getByRole("button", { name: /^Assignee: / })).toHaveText(
     outsider.user.displayName,

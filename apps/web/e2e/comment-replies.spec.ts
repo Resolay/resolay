@@ -17,7 +17,7 @@ import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 const offline =
   "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.";
 const lost =
-  "This task cannot be found, or you no longer have access to it. Your comment was not sent.";
+  "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
 const wide = [
   "x".repeat(200),

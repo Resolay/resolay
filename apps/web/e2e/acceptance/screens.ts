@@ -247,7 +247,11 @@ async function scrollToTop(target: Locator) {
 }
 
 const myTasksTabs = [
-  { path: "assigned", label: "Assigned", empty: "No open tasks you hold" },
+  {
+    path: "assigned",
+    label: "Assigned",
+    empty: "No open tasks assigned or delegated to you",
+  },
   { path: "created", label: "Created", empty: "No tasks you created" },
   {
     path: "subscribed",

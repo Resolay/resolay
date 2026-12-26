@@ -73,12 +73,18 @@ export function PriorityIcon({
 }
 
 export function PriorityChoices({
+  current,
   onChoose,
 }: {
+  current: Priority;
   onChoose: (priority: Priority) => void;
 }) {
   return priorities.map(({ value, label }) => (
-    <MenuItem key={value} onSelect={() => onChoose(value)}>
+    <MenuItem
+      key={value}
+      current={value === current}
+      onSelect={() => onChoose(value)}
+    >
       <PriorityIcon priority={value} decorative />
       {label}
     </MenuItem>

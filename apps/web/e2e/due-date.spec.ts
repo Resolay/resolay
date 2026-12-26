@@ -171,6 +171,7 @@ test("a partly typed due date creates no task until it is completed", async ({
   await expect(date).toHaveValue("2027-03-01");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(dueButton(page)).toHaveText("Mar 1, 2027");
 });
 
@@ -288,5 +289,6 @@ test("a new task takes the due date of the dialog, which its draft keeps", async
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Due date")).toHaveValue("2027-03-01");
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(dueButton(page)).toHaveText("Mar 1, 2027");
 });

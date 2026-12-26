@@ -31,6 +31,7 @@ import {
   captureSession,
   discardRefusedOutcome,
   invalidateOutcomeProgress,
+  labelsQuery,
   membersQuery,
   meQuery,
   outcomesQuery,
@@ -62,6 +63,7 @@ import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
+import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
@@ -76,6 +78,16 @@ function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   );
 }
 
+function lastTeam(userId: ActorId, used?: ProjectId): string | null {
+  const key = `resolay.last-team.${userId}`;
+  try {
+    if (used) localStorage.setItem(key, used);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function openingDraft(
   queryClient: QueryClient,
   userId: ActorId,
@@ -83,17 +95,17 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const stillVisible =
-    kept.projectId === null || projectById(projects, kept.projectId)
-      ? kept
-      : inProject(kept, null, new Set());
-  if (context === null) return stillVisible;
-  const project = projectById(projects, context.projectId);
-  if (project === undefined) return stillVisible;
+  const typed = hasContent(kept);
+  const last = typed ? kept.projectId : lastTeam(userId);
+  const wanted = context?.projectId ?? last;
+  const project =
+    projects.find(({ id }) => id === wanted) ??
+    projects.find((a) => !typed && a.myRole && a.visibility === "public");
+  if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
   return inProject(
-    stillVisible,
+    kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
@@ -141,6 +153,11 @@ export function TaskComposeDialog({
   const [statuses] = useQueries({
     queries: selectedTeams.map(({ key }) => statusesQuery(key)),
   });
+  const [teamLabels] = useQueries({
+    queries: selectedTeams.map(({ key }) => labelsQuery(key)),
+  });
+  const labels = teamLabels?.data ?? [];
+  const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
@@ -262,16 +279,20 @@ export function TaskComposeDialog({
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
+    clearProblems(["labelIds"]);
   }
 
   const create = useMutation({
     mutationFn: (body: CreateTask) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
+      if (teamLabels?.isSuccess && body.labelIds)
+        body.labelIds = chosenLabels.map(({ id }) => id);
       return api.request(createTaskRoute, { body });
     },
     onSuccess: async ({ task }) => {
       if (!session?.isCurrent()) return;
+      lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (!session.isCurrent()) return;
@@ -344,9 +365,18 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField(draft.projectId === null ? "projectId" : "title");
+        focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
+      onKeyDownCapture={(event) => {
+        const ownKeys = '[data-link-popover], [role="menu"]';
+        if (event.key !== "Enter" || composing(event.nativeEvent)) return;
+        if (!event.ctrlKey && !event.metaKey) return;
+        if ((event.target as Element).closest(ownKeys)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        formRef.current?.requestSubmit();
+      }}
       onEscapeKeyDown={(event) => {
         if (create.isPending) event.preventDefault();
       }}
@@ -428,7 +458,6 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
                 <ProjectDescription
@@ -437,7 +466,6 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
-                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               )}
             </Suspense>
@@ -458,6 +486,30 @@ export function TaskComposeDialog({
                 if (actors.isError) void actors.refetch();
               }}
             />
+            <PropertyChip
+              field="labelIds"
+              label="Labels"
+              value={
+                chosenLabels.map(({ name }) => name).join(", ") || "Labels"
+              }
+              disabled={!teamLabels?.isSuccess || create.isPending}
+              problem={problems.labelIds}
+              retry={
+                teamLabels?.isError
+                  ? () => void teamLabels.refetch()
+                  : undefined
+              }
+            >
+              <LabelChoices
+                labels={labels}
+                selected={draft.labelIds}
+                onToggle={(label) =>
+                  edit({
+                    labelIds: toggledLabel(draft.labelIds, label, labels),
+                  })
+                }
+              />
+            </PropertyChip>
             <label className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm">
               Due date
               <input
@@ -570,7 +622,6 @@ function ProjectDescription({
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
-  onSubmit: () => void;
 }) {
   return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
 }
@@ -580,10 +631,8 @@ function DescriptionEditor({
   draft,
   error,
   edit,
-  onSubmit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
-  onSubmit: () => void;
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
@@ -591,7 +640,6 @@ function DescriptionEditor({
   return (
     <MarkdownField
       label="Description"
-      onSubmit={onSubmit}
       placeholder="Add description…"
       defaultValue={draft.description}
       mentions={mentions}
@@ -640,12 +688,16 @@ function PropertyRow({
         problem={problems.statusId}
         retry={statusError ? retryStatuses : undefined}
       >
-        <MenuItem onSelect={() => edit({ statusId: null })}>
+        <MenuItem
+          current={draft.statusId === null}
+          onSelect={() => edit({ statusId: null })}
+        >
           <StatusDot status={fallback ?? undefined} />
           <span className="truncate">{defaultLabel}</span>
         </MenuItem>
         <StatusChoices
           statuses={statuses}
+          current={draft.statusId}
           onChoose={(statusId) => edit({ statusId })}
         />
       </PropertyChip>
@@ -656,7 +708,10 @@ function PropertyRow({
         value={priorityOf(draft.priority).label}
         problem={problems.priority}
       >
-        <PriorityChoices onChoose={(priority) => edit({ priority })} />
+        <PriorityChoices
+          current={draft.priority}
+          onChoose={(priority) => edit({ priority })}
+        />
       </PropertyChip>
       <PropertyChip
         field="assigneeId"
@@ -687,6 +742,7 @@ function PropertyRow({
         <ActorChoices
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
+          current={draft.assigneeId}
           emptyLabel="No assignee"
           emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}
@@ -708,7 +764,7 @@ function PropertyChip({
 }: {
   field: ComposeField;
   label: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   value: string;
   disabled?: boolean;
   problem: string | undefined;
@@ -725,7 +781,7 @@ function PropertyChip({
       <Menu>
         <MenuTrigger
           disabled={disabled}
-          aria-label={`${label}: ${value}`}
+          aria-label={label === value ? label : `${label}: ${value}`}
           title={value}
           aria-invalid={message === undefined ? undefined : true}
           aria-describedby={message === undefined ? undefined : messageId}

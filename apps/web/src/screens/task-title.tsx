@@ -7,6 +7,7 @@ import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { resendWhenConnected } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
 type Draft = { text: string; base: string; saving?: true; error?: Error };
@@ -53,8 +54,11 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         await send();
       });
       notifyManager.schedule(() => keep(id, null));
-    } catch (error) {
-      keep(id, { text, base, error: error as Error });
+    } catch (caught) {
+      const error = resendWhenConnected(caught as Error, () => {
+        if (drafts.get(id)?.error === error) void save(base);
+      });
+      keep(id, { text, base, error });
     }
   };
   const leave = () => {
