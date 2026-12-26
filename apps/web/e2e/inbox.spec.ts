@@ -410,6 +410,47 @@ test.describe("on a touch screen", () => {
   });
 });
 
+test("a key pressed before a closed menu gave the focus back keeps the focus where it moved, and Esc alone returns it to the menu's button, also after a click outside", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await untilInbox(reader, [
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  const row = await openInbox(page, reader);
+  const desks = row("Order the desks");
+  await expect(desks).toBeVisible();
+  const display = page.getByRole("button", { name: "Display options" });
+  const choice = page.getByRole("menuitemcheckbox", { name: "Show snoozed" });
+  await display.click();
+  await expect(page.getByRole("menu")).toBeFocused();
+  const between = await page.evaluate<string[]>(`(async () => {
+    const press = (key) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    press("Escape");
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+    const before = document.activeElement.tagName;
+    press("j");
+    const after = document.activeElement.tagName;
+    await new Promise((done) => setTimeout(done));
+    return [before, after];
+  })()`);
+  expect(between).toEqual(["BODY", "A"]);
+  await expect(desks).toBeFocused();
+
+  await display.click();
+  await expect(choice).toBeVisible();
+  await page.getByRole("link", { name: /^Other/ }).click();
+  await expect(choice).toHaveCount(0);
+  await display.click();
+  await expect(choice).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(display).toBeFocused();
+});
+
 test("by key the actions open from the row's button, and Undo gives a snoozed row in Other back its snooze after an archive", async ({
   page,
 }) => {
