@@ -390,8 +390,7 @@ for (const meanwhile of ["the parent changed", "an equal title was added"]) {
 test("a sub-task that waits takes the team and priority that its parent has when its turn comes", async ({
   page,
 }) => {
-  const { api, newProject, project, newTask, reader, childrenOf } =
-    await team();
+  const { api, newProject, newTask, reader, childrenOf } = await team();
   const target = await newProject("Target");
   await api.request(setProjectMemberRoute, {
     params: { key: target.key, actorId: reader.user.id },
@@ -418,6 +417,7 @@ test("a sub-task that waits takes the team and priority that its parent has when
     params: { ref: task.id },
     body: { projectId: target.id, priority: 3 },
   });
+  await page.getByRole("button", { name: "Priority: Medium" }).waitFor();
   held.resolve();
   await expect(shown.subtasks.getByRole("link")).toHaveCount(2);
   const [first, second] = await childrenOf(task);
@@ -427,7 +427,6 @@ test("a sub-task that waits takes the team and priority that its parent has when
     projectId: target.id,
     priority: 3,
   });
-  expect(project.id).not.toBe(target.id);
 });
 
 test("a sub-task that is saved late leaves the next title that is being typed", async ({

@@ -15,12 +15,8 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import {
-  api,
-  captureSession,
-  invalidateOutcomeProgress,
-  taskQuery,
-} from "../api.ts";
+import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import { connectivity } from "../connectivity.ts";
 import { problemMessage } from "../problem-message.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
@@ -191,27 +187,32 @@ function AddSubtask({ task }: { task: TaskDetail }) {
   const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const mutationKey = ["add-sub-task", task.id];
+  const everyTask = { queryKey: ["tasks"] };
   const create = useMutation({
     mutationKey,
     gcTime: Number.POSITIVE_INFINITY,
     mutationFn: (sent: Submission) =>
       inTurn(`${task.id}/sub-tasks`, async () => {
-        const now = { ...taskQuery(task.identifier), staleTime: 0 };
-        sent.parent ??= await queryClient.fetchQuery(now);
-        const { title, parent, key } = sent;
+        const known = queryClient.getQueriesData<TaskDetail>(everyTask);
+        const newest = known.reduce(
+          (a, [, b]) => (b?.id === a.id && b.version > a.version ? b : a),
+          task,
+        );
+        const parent = sent.parent ?? newest;
+        if (connectivity.current() !== "offline") sent.parent = parent;
         const { projectId, id: parentId, priority, outcomeId } = parent;
         const me = captureSession(queryClient)?.userId;
         const assigneeId = parent.assigneeId === me ? me : null;
-        const sub = { projectId, title, parentId, priority, outcomeId };
-        const headers = { "idempotency-key": key };
-        const body = { ...sub, assigneeId };
+        const sub = { projectId, parentId, priority, outcomeId };
+        const headers = { "idempotency-key": sent.key };
+        const body = { ...sub, title: sent.title, assigneeId };
         return api.request(createTaskRoute, { headers, body });
       }),
     onMutate: () => captureSession(queryClient),
     onSuccess: ({ task: { outcomeId } }, _, session) => {
       if (!session?.isCurrent()) return;
       invalidateOutcomeProgress(queryClient, session, outcomeId);
-      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries(everyTask);
     },
   });
   const unsaved = useMutationState({
