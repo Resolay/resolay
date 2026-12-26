@@ -250,7 +250,7 @@ A saved view keeps a filter and display options of one team's task list under a 
 | Switch a view between shared and personal                 | Its owner, as a Member or Manager                          |
 | Delete a shared view                                      | Its owner, as a Member or Manager, and the team's Managers |
 
-Through a session or a personal token with the `admin` scope, you can also read the shared views of public teams that you have not joined, and keep personal views there. Workspace owners act as Managers of every team in the same way. With any other token, and as an agent, only teams that the account has joined count. The MCP server has no tool for views yet. A view that you cannot read, a deleted view and an unknown one all return the same `404 not-found`. If you can read a view and may not make the change, the answer is `403 forbidden`.
+Through a session or a personal token with the `admin` scope, you can also read the shared views of public teams that you have not joined, and keep personal views there. Workspace owners act as Managers of every team in the same way. With any other token, and as an agent, only teams that the account has joined count. A view that you cannot read, a deleted view and an unknown one all return the same `404 not-found`. If you can read a view and may not make the change, the answer is `403 forbidden`.
 
 `filter` is a list of conditions that must all hold. Each has a `field`, an `operator` and 1 to 100 `values`, and each field appears at most once. With `is` a task matches any of the values, and with `isNot` none of them.
 
@@ -267,6 +267,14 @@ A later version can add fields, operators, values and other keys of a condition.
 An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
 
 An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. A write that changes nothing keeps the version. Views write no events.
+
+### Tasks of a view
+
+`GET /tasks?view={id}` returns the tasks of the view that you can read. It requires `read`, and whoever can read the view can use it. `me` is the caller. Other parameters narrow the list further. Without `sort`, tasks come in the default order, `-updatedAt`, also when the view shows another order.
+
+Each page names the view and the version whose filter it used, as `"view": { "id": "…", "version": 3 }`. Check that every page names the view you asked for. A server without saved views ignores `view` and returns every task. The SDK makes this check and throws an error.
+
+A cursor belongs to one version of the view. When the view changes between two pages, the next page returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. If the filter has a condition that the server does not know, the answer is `422 view-filter-unsupported`.
 
 ## Safe retries
 

@@ -149,6 +149,14 @@ function searchOf(query: Record<string, unknown> = {}) {
   return text === "" ? "" : `?${text}`;
 }
 
+function refuseOtherView(answer: unknown, asked: string) {
+  const { view } = answer as { view?: { id: string } };
+  if (view?.id === asked.toLowerCase()) return;
+  throw new Error(
+    `Asked for the tasks of view ${asked}, and the answer names ${view ? `view ${view.id}` : "no view"}. A server without saved views answers every task.`,
+  );
+}
+
 async function problemOf(response: Response): Promise<ProblemError> {
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.startsWith(problemMediaType)) {
@@ -218,7 +226,9 @@ export function createClient(options: ClientOptions = {}): Client {
     if (!response.ok) throw await problemOf(response);
     const schema =
       route.responses[response.status]?.content?.["application/json"]?.schema;
-    return schema ? schema.parse(await response.json()) : undefined;
+    const answer = schema ? schema.parse(await response.json()) : undefined;
+    if (query?.view !== undefined) refuseOtherView(answer, String(query.view));
+    return answer;
   }
 
   async function callAll(route: Route, options: Options = {}) {

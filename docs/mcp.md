@@ -19,6 +19,7 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 | `list_outcomes`      | `GET /api/v1/outcomes`, with `team`, `state`, `archived`, `cursor`, and `limit` filters.                                                                                         |
 | `get_outcome`        | `GET /api/v1/outcomes/{id}`, with the Project ID in `id`.                                                                                                                        |
 | `save_outcome`       | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                           |
+| `list_views`         | `GET /api/v1/views`, with `team`, `cursor`, and `limit`.                                                                                                                         |
 | `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                          |
 | `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                           |
 | `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`.                                                                                                 |
@@ -33,6 +34,8 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 | `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                                   |
 
 `list_projects` and `get_project` return the same Teams as `list_teams` and `get_team`. Use one name per input pair. Sending both names returns a tool error.
+
+To work through a saved view, find its ID with `list_views` and pass it to `list_tasks` as `view`. `me` in the view's filter is the caller. Check that `view` in the answer names the view you asked for. An older MCP server does not know `view`, drops it with a warning and returns every task, so update the MCP server first and look for `view` in the input of `list_tasks`. See [Tasks of a view](api.md#tasks-of-a-view).
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
@@ -220,7 +223,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves only the tools that read:
 
-`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
+`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 

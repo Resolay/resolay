@@ -15,6 +15,7 @@ import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId } from "./status-id.ts";
 import { StatusType } from "./statuses.ts";
 import { teamAlias } from "./team-input.ts";
+import { ViewId } from "./view-id.ts";
 
 export const TaskId = brandedId("TaskId");
 export type TaskId = z.infer<typeof TaskId>;
@@ -583,6 +584,10 @@ export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
 export type TaskSort = z.infer<typeof TaskSort>;
 
 export const TaskListQuery = PageQuery.extend({
+  view: ViewId.optional().openapi({
+    description:
+      "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because a server without saved views ignores this parameter.",
+  }),
   outcome: z
     .union([OutcomeId, z.literal("none")])
     .optional()
@@ -674,6 +679,17 @@ export const ListedTask = Task.extend({
   }),
 });
 export type ListedTask = z.infer<typeof ListedTask>;
+
+export const TaskListPage = page(ListedTask).extend({
+  view: z
+    .object({ id: ViewId, version: z.int().positive() })
+    .optional()
+    .openapi({
+      description:
+        "Present with `view` only: the view and the version whose filter this page used.",
+    }),
+});
+export type TaskListPage = z.infer<typeof TaskListPage>;
 
 export const TaskSummary = z
   .object({
@@ -886,13 +902,16 @@ export const listTasksRoute = createRoute({
     200: {
       description:
         "Tasks in the projects the caller belongs to, or in every project for a workspace admin with the `admin` scope, filtered and sorted.",
-      ...json(page(ListedTask)),
+      ...json(TaskListPage),
     },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
     404: problemResponse(
-      "No such team, outcome, or task named by a filter is visible to the caller.",
+      "No such team, outcome, view, or task named by a filter is visible to the caller.",
+    ),
+    422: problemResponse(
+      "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
     ),
   },
 });
