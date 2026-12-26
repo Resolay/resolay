@@ -50,10 +50,10 @@ async function main(argv: readonly string[]): Promise<void> {
     process.stdout.write(`${version()}\n`);
     return;
   }
-  const known = first === "mcp" || first === "--version";
+  const known = first === "mcp" || first === "--version" || isHelp(first);
   const bad = known ? (second ?? "") : first;
   const kind = bad.startsWith("-") ? "option" : known ? "argument" : "command";
-  throw new UsageError(`Unknown ${kind}: ${bad}\n\n${usage.trimEnd()}`);
+  throw new UsageError(`Unknown ${kind}: ${bad || '""'}\n\n${usage.trimEnd()}`);
 }
 
 try {

@@ -297,7 +297,7 @@ export function createMcpServer(
         blocked: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, and isBlocked for each task.",
+          "When true, return only identifier, title, statusId, priority, dueOn, and isBlocked for each task, plus myActivityAt when activity is set.",
         ),
       }),
     },

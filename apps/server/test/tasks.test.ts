@@ -1750,13 +1750,21 @@ describe("listing tasks", () => {
       [0, "2026-01-01"],
       [0, null],
     ]);
+    for (const [a, b] of [
+      [2, 3],
+      [6, 7],
+    ] as const) {
+      const firstId = whole.data[a]?.id ?? "";
+      const secondId = whole.data[b]?.id ?? "";
+      expect(firstId < secondId).toBe(true);
+    }
     const visited: string[] = [];
     let cursor: string | null = null;
     do {
       const page: { data: Task[]; nextCursor: string | null } = await listTasks(
         workspace,
         as,
-        `sort=priorityDueOn&limit=2${cursor ? `&cursor=${cursor}` : ""}`,
+        `sort=priorityDueOn&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
       );
       visited.push(...identifiers(page.data));
       cursor = page.nextCursor;

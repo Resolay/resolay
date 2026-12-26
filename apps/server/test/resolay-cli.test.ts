@@ -223,6 +223,8 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     [["--unknown"], "--unknown"],
     [["mcp", "--unknown"], "--unknown"],
     [["mcp", "extra"], "extra"],
+    [["--help", "extra"], "extra"],
+    [["mcp", ""], '""'],
   ])(
     "an unknown command or option %j names %s on stderr with the usage and exits 2",
     (args, named) => {
