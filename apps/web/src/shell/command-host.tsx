@@ -157,7 +157,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
-  const closing = useRef<Closing>(dismissed);
+  const closing = useRef<Closing | null>(null);
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
@@ -166,10 +166,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
   function show(next: Overlay) {
     if (current.current.kind === "closed") {
       const focused = document.activeElement;
-      invoker.current =
-        focused instanceof HTMLElement && focused !== document.body
-          ? focused
-          : null;
+      if (focused instanceof HTMLElement && focused !== document.body)
+        invoker.current = focused;
+      else if (closing.current === null) invoker.current = null;
+      closing.current = null;
     }
     current.current = next;
     setOverlay(next);
@@ -183,9 +183,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   async function settleFocus(event: Event) {
     event.preventDefault();
-    if (current.current.kind !== "closed") return;
     const how = closing.current;
-    closing.current = dismissed;
+    if (current.current.kind !== "closed" || how === null) return;
+    closing.current = null;
     const opener = invoker.current;
     switch (how.kind) {
       case "dismissed":
@@ -397,7 +397,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             >
               Open
             </Link>
-          ) : message ? (
+          ) : message && !message.step.problem ? (
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"

@@ -37,6 +37,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useContext,
   useEffect,
   useEffectEvent,
   useRef,
@@ -117,7 +118,7 @@ import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
 import { CommentThread } from "./comment-thread.tsx";
-import { OpenedNotification } from "./inbox.tsx";
+import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ParentLink, TaskRelations, useRelations } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
@@ -241,7 +242,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const body = change(seen);
         try {
-          const written = await saveChange(seen, body);
+          const written = { ...(await saveChange(seen, body)), seen };
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -313,7 +314,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <TaskRelations task={task} />
+        <TaskRelations task={task} project={project} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties
@@ -454,7 +455,17 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const take = () => titled.mutate(() => ({ assigneeId: me.id }));
+  const notice = useContext(UndoNotice);
+  const set = (change: UpdateTask) => {
+    const sent = titled
+      .mutateAsync(() => change)
+      .then(
+        ({ seen, task: saved }) => [{ before: seen, saved }],
+        () => [],
+      );
+    notice?.record(change, sent);
+  };
+  const take = () => set({ assigneeId: me.id });
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
@@ -511,7 +522,7 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => titled.mutate(() => ({ statusId }))}
+              onChoose={(statusId) => set({ statusId })}
             />
           </MenuContent>
         </Menu>
@@ -528,7 +539,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => titled.mutate(() => ({ priority }))}
+              onChoose={(priority) => set({ priority })}
             />
           </MenuContent>
         </Menu>
@@ -572,7 +583,7 @@ function Properties({
               current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => titled.mutate(() => ({ assigneeId }))}
+              onChoose={(assigneeId) => set({ assigneeId })}
             />
           </MenuContent>
         </Menu>
