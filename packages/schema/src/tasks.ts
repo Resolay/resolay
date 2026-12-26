@@ -938,6 +938,51 @@ export const listTasksRoute = createRoute({
   },
 });
 
+export const taskSpanDays = 90;
+
+export const TaskSpansQuery = TaskListQuery.extend({
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+  since: Instant.openapi({
+    description: `The start of the time to answer, at most ${taskSpanDays} days ago, given with \`Z\` or a UTC offset such as \`+09:00\`. Percent-encode the offset sign in the query string, as in \`%2B09:00\`.`,
+  }),
+});
+export type TaskSpansQuery = z.infer<typeof TaskSpansQuery>;
+
+export const TaskSpan = z
+  .object({
+    from: z.iso.datetime(),
+    to: z.iso.datetime().nullable().openapi({
+      description: "Null for the last span, which still runs.",
+    }),
+    statusId: StatusId,
+    holderId: ActorId.nullable(),
+    waiting: z.boolean().openapi({
+      description:
+        "Whether the task waited for its holder. The last span answers the task's `isWaiting`. Earlier spans leave out whether the task was blocked.",
+    }),
+  })
+  .openapi("TaskSpan");
+export type TaskSpan = z.infer<typeof TaskSpan>;
+
+export const TaskSpansPage = TaskListPage.extend({
+  data: z.array(z.object({ taskId: TaskId, spans: z.array(TaskSpan).min(1) })),
+});
+
+export const listTaskSpansRoute = createRoute({
+  ...listTasksRoute,
+  path: "/api/v1/task-spans",
+  operationId: "listTaskSpans",
+  request: { query: TaskSpansQuery },
+  responses: {
+    ...listTasksRoute.responses,
+    200: {
+      description:
+        "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+      ...json(TaskSpansPage),
+    },
+  },
+});
+
 export const createTaskRoute = createRoute({
   method: "post",
   path: "/api/v1/tasks",

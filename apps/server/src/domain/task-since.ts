@@ -8,7 +8,8 @@ export type Standing = {
   awaitsHolder: boolean;
 };
 
-type Place = Pick<Task, "statusId" | "holderId"> & Pick<Standing, "statusType">;
+export type Place = Pick<Task, "statusId" | "holderId"> &
+  Pick<Standing, "statusType">;
 
 export function standingAfter(
   before: (Place & Standing) | null,

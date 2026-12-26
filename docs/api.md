@@ -208,6 +208,12 @@ Every task answer carries these fields:
 
 For a task from before the upgrade that added these fields, the server takes them from its history. Where a status that was deleted since, or a move by the holder, leaves open what happened, it takes the later time and counts the task as not waiting.
 
+### Where a task stood
+
+`GET /tasks` says how a task stands now, and `GET /task-spans?since={time}` how it stood since that time. It answers `{ taskId, spans }` for each task, with each span as `{ from, to, statusId, holderId, waiting }`. A new span starts when the status or the holder changes. The spans follow each other without a gap, from `since`, or from the creation of a younger task, until now. The last one still runs, so its `to` is `null`, and its `waiting` is the task's `isWaiting`.
+
+The filters, `sort`, `cursor`, access and errors are those of `GET /tasks`, with 50 tasks at most on a page. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since keeps its ID in `statusId`, and its spans have `waiting: false`, because its type is no longer known.
+
 ## Projects (outcomes)
 
 In API version 1, a Project is an `outcome`, because `project` names a Team. A Project has one lead team and can include other teams. People and agents use the same routes. Reads require `read` and writes require `tasks:write`.
