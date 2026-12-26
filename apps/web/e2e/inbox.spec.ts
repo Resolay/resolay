@@ -557,9 +557,19 @@ test.describe("while the server's answer to an Undo is held back", () => {
     const status = page.getByRole("status").filter({ has: undo });
     await expect(status).toContainText("Forbidden");
     await expect(row("Order the desks")).toHaveCount(0);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(restore, async (route) => {
+      await held;
+      await route.fulfill({ status: 403, json: {} });
+    });
     await undo.click();
-    await expect(status).toContainText("Forbidden");
+    await expect(undo).toBeDisabled();
+    answer();
     await expect(undo).toBeEnabled();
+    await expect(status).toContainText("Forbidden");
     await page.clock.fastForward(8_001);
     await expect(undo).toHaveCount(0);
     await page.unroute(restore);
