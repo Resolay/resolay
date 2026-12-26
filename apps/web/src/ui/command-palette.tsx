@@ -5,12 +5,12 @@ import {
   type Task,
   TaskIdentifier,
 } from "@resolay/schema";
-import { createClient, isProblem } from "@resolay/sdk";
+import { isProblem } from "@resolay/sdk";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import {
   api,
-  apiFetch,
+  liveTasks,
   meQuery,
   projectsQuery,
   statusesQuery,
@@ -22,18 +22,12 @@ import {
   splitAtMatches,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
-import { liveOnlyHeader } from "../offline.ts";
 import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
 import { StatusDot } from "./status-dot.tsx";
 
 export const taskSearchLimit = 10;
-
-const liveTasks = createClient({
-  fetch: apiFetch,
-  headers: { [liveOnlyHeader]: "true" },
-});
 
 type Option = Omit<Command, "id" | "label"> & { key: string; label: ReactNode };
 

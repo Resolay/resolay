@@ -1,3 +1,4 @@
+import type { Project, ProjectKey, TaskSort } from "@resolay/schema";
 import {
   environmentManager,
   focusManager,
@@ -6,7 +7,12 @@ import {
   QueryObserver,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { myTasksQuery } from "./api.ts";
+import {
+  apiFetch,
+  myTasksQuery,
+  projectsQuery,
+  projectTasksQuery,
+} from "./api.ts";
 import { displayViews } from "./display-options.ts";
 import { changesQuery } from "./follow-changes.ts";
 import type { MyTasksView } from "./my-tasks.ts";
@@ -18,7 +24,7 @@ const asInTheApp = {
 const browser = { onLine: true };
 let overlay: string;
 let log: { lastSeq: number };
-let page: { href: string; pathname: string };
+let page: { href: string; origin: string; pathname: string };
 let answer: ((signal: AbortSignal) => Response | Promise<Response>) | null;
 let asked: string[];
 let client: QueryClient;
@@ -32,6 +38,7 @@ beforeEach(() => {
   log = { lastSeq: 7 };
   page = {
     href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
     pathname: "/my-tasks/assigned",
   };
   answer = null;
@@ -82,7 +89,9 @@ async function followAndSettle() {
 
 function shown(
   subject: string,
-  read = vi.fn(async () => "read"),
+  read = vi.fn(
+    async (): Promise<unknown> => (subject === "projects" ? [] : "read"),
+  ),
   queryKey: readonly unknown[] = [subject],
 ) {
   const leave = new QueryObserver(client, {
@@ -111,7 +120,7 @@ test("a page without a position asks from beyond the end, reads its lists once m
   expect(tasks).toHaveBeenCalledTimes(2);
 });
 
-test("a change makes the page read its tasks, teams, teams to join and notifications again, once more at the next question, and nothing else", async () => {
+test("a change makes the page read its tasks, teams, teams to join and notifications again, and nothing else", async () => {
   await followAndSettle();
   const reads = [
     shown("tasks"),
@@ -129,9 +138,8 @@ test("a change makes the page read its tasks, teams, teams to join and notificat
   expect(counts()).toEqual([2, 2, 2, 2, 1, 1]);
   expect(client.getQueryState(["tasks", "left"])?.isInvalidated).toBe(true);
   await pass(5);
-  expect(counts()).toEqual([3, 3, 3, 3, 1, 1]);
   await pass(20);
-  expect(counts()).toEqual([3, 3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([2, 2, 2, 2, 1, 1]);
   expect(asked.slice(0, 3)).toEqual(["7", "9", "9"]);
 });
 
@@ -145,11 +153,14 @@ test("the position moves without waiting for a read, and the repetition replaces
   log.lastSeq = 9;
   await pass(5);
   hanging.mockResolvedValueOnce("new");
-  failing.mockResolvedValueOnce("new");
+  failing.mockResolvedValueOnce([]);
   await pass(5);
   expect(asked).toEqual(["7", "9"]);
   expect(client.getQueryData(["tasks"])).toBe("new");
-  expect(client.getQueryData(["projects"])).toBe("new");
+  expect(client.getQueryState(["projects"])?.status).toBe("success");
+  await pass(20);
+  expect(hanging).toHaveBeenCalledTimes(3);
+  expect(failing).toHaveBeenCalledTimes(3);
 });
 
 test("a read that takes longer than the time between two changes still finishes", async () => {
@@ -164,6 +175,231 @@ test("a read that takes longer than the time between two changes still finishes"
     await pass(5);
   }
   expect(client.getQueryData(["tasks"])).toBe("new");
+});
+
+test("a read that was under way at a change is repeated once", async () => {
+  await followAndSettle();
+  const tasks = shown("tasks");
+  await pass(4);
+  tasks.mockImplementationOnce(
+    () => new Promise((done) => setTimeout(() => done("old"), 3_000)),
+  );
+  void client.refetchQueries({ queryKey: ["tasks"] });
+  log.lastSeq = 9;
+  await pass(1);
+  tasks.mockResolvedValue("new");
+  await pass(4);
+  expect(client.getQueryData(["tasks"])).toBe("old");
+  await pass(1);
+  expect(client.getQueryData(["tasks"])).toBe("new");
+  await pass(20);
+  expect(tasks).toHaveBeenCalledTimes(3);
+});
+
+const teams = { ENG: crypto.randomUUID(), OPS: crypto.randomUUID() };
+const taskOf = (index: number, title = "Old") => ({
+  id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+  identifier: `ENG-${index + 1}`,
+  number: index + 1,
+  projectId: teams.ENG,
+  title,
+  description: "",
+  statusId: teams.OPS,
+  priority: 1,
+  assigneeId: null,
+  delegateId: null,
+  holderId: null,
+  creatorId: teams.OPS,
+  parentId: null,
+  dueOn: null,
+  labelIds: [],
+  isBlocked: false,
+  childCounts: {
+    triage: 0,
+    backlog: 0,
+    unstarted: 0,
+    started: 0,
+    completed: 0,
+    canceled: 0,
+  },
+  version: title === "Old" ? 1 : 2,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  completedAt: null,
+  canceledAt: null,
+  archivedAt: null,
+});
+
+function serving(size: number, secondsPerPage = 0) {
+  const server = {
+    sent: [] as string[],
+    title: "Old",
+    priority: 1,
+    status: 200,
+    change: {},
+  };
+  const changed = () => ({
+    ...taskOf(1, server.title),
+    priority: server.priority,
+  });
+  const askLog = globalThis.fetch;
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname, searchParams } = new URL(request.url);
+    if (pathname.endsWith("/events")) {
+      const page = await (await askLog(request)).json();
+      return Response.json({ ...page, ...(page.changed && server.change) });
+    }
+    const one = pathname.split("/tasks/")[1];
+    const from = Number(searchParams.get("cursor"));
+    server.sent.push(one ? "one" : `${searchParams.get("project")} ${from}`);
+    if (one)
+      return Response.json(server.status === 200 ? changed() : {}, server);
+    if (secondsPerPage)
+      await new Promise<void>((done, stop) => {
+        setTimeout(done, secondsPerPage * 1000);
+        request.signal.addEventListener("abort", () => stop(new Error("Gone")));
+      });
+    const until = Math.min(from + 200, size);
+    const data = Array.from({ length: until - from }, (_, index) =>
+      from + index === 1 ? changed() : taskOf(from + index),
+    );
+    const nextCursor = until < size ? String(until) : null;
+    return Response.json({ data, nextCursor });
+  });
+  return server;
+}
+
+async function showLists(sort: TaskSort = "priority") {
+  client.setQueryData(
+    projectsQuery.queryKey,
+    Object.entries(teams).map(([key, id]) => ({ key, id })) as Project[],
+  );
+  for (const key of ["ENG", "OPS"] as ProjectKey[]) {
+    const { queryKey, queryFn } = projectTasksQuery(key, sort);
+    shown("tasks", queryFn as never, queryKey);
+  }
+  await pass(0);
+}
+
+const titleShown = (sort: TaskSort = "priority") =>
+  client.getQueryData(
+    projectTasksQuery("ENG" as ProjectKey, sort).queryKey,
+  )?.[1]?.title;
+
+test("a list of many pages that began after the change is read to its end", async () => {
+  serving(1_000);
+  await followAndSettle();
+  await showLists();
+  const server = serving(1_000, 3);
+  server.title = "New";
+  log.lastSeq = 9;
+  await pass(40);
+  expect(server.sent.filter((page) => page.startsWith("ENG"))).toEqual(
+    [0, 200, 400, 600, 800].map((from) => `ENG ${from}`),
+  );
+  expect(titleShown()).toBe("New");
+});
+
+test("a list of many pages whose next page does not come is read again", async () => {
+  serving(1_000);
+  await followAndSettle();
+  await showLists();
+  serving(1_000, 30);
+  log.lastSeq = 9;
+  await pass(5);
+  serving(1_000).title = "New";
+  await pass(5);
+  expect(titleShown()).toBe("New");
+});
+
+test("a change in one team reads no list of another team", async () => {
+  const server = serving(400);
+  await followAndSettle();
+  await showLists();
+  const readAfter = async (change: object) => {
+    server.sent = [];
+    server.change = change;
+    log.lastSeq += 1;
+    await pass(10);
+    return server.sent;
+  };
+  expect(await readAfter({ teamIds: [teams.OPS] })).toEqual([
+    "OPS 0",
+    "OPS 200",
+  ]);
+  expect((await readAfter({})).toSorted()).toEqual([
+    "ENG 0",
+    "ENG 200",
+    "OPS 0",
+    "OPS 200",
+  ]);
+  client.setQueryData(projectsQuery.queryKey, []);
+  expect(await readAfter({ teamIds: [teams.OPS] })).toHaveLength(4);
+});
+
+const oneTask = { teamIds: [teams.ENG], taskIds: [taskOf(1).id] };
+const inPages = ["ENG 0", "ENG 200"];
+
+for (const [name, size, sort, change, sent] of [
+  ["alone in a list of two pages", 400, "priority", {}, ["one"]],
+  ["with its page when there is one", 200, "priority", {}, ["ENG 0"]],
+  ["with every page in the order of changes", 400, "-updatedAt", {}, inPages],
+  [
+    "with every page when it has moved in the meantime",
+    400,
+    "priority",
+    { priority: 2 },
+    ["one", ...inPages],
+  ],
+  [
+    "with every page when it cannot be read alone",
+    400,
+    "priority",
+    { status: 404 },
+    ["one", ...inPages],
+  ],
+] as const) {
+  test(`a changed task is read ${name}`, async () => {
+    const server = serving(size);
+    await followAndSettle();
+    await showLists(sort);
+    server.sent = [];
+    Object.assign(server, { title: "New", change: oneTask, ...change });
+    log.lastSeq = 9;
+    await pass(5);
+    expect(server.sent).toEqual(sent);
+    expect(titleShown(sort)).toBe("New");
+    await pass(20);
+    expect(server.sent).toEqual(sent);
+  });
+}
+
+test("after an answer from saved data the lists are read again", async () => {
+  await followAndSettle();
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    serviceWorker: { controller: 1 },
+  });
+  const askLog = globalThis.fetch;
+  let saved = true;
+  vi.stubGlobal("fetch", async (request: Request) =>
+    request.url.includes("/events")
+      ? askLog(request)
+      : new Response(saved ? "old" : "new", {
+          headers: saved ? { "resolay-saved-answer": "network" } : {},
+        }),
+  );
+  const inbox = async () => (await apiFetch("/api/v1/notifications")).text();
+  const read = shown("notifications", vi.fn(inbox));
+  await pass(0);
+  log.lastSeq = 9;
+  await pass(5);
+  expect(client.getQueryData(["notifications"])).toBe("old");
+  saved = false;
+  await pass(5);
+  expect(client.getQueryData(["notifications"])).toBe("new");
+  await pass(20);
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 test("a question without an answer ends after ten seconds, and a later one is answered", async () => {

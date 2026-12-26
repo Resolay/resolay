@@ -1535,10 +1535,10 @@ test.describe("while the test can answer the page's requests", () => {
       return (await answer).json();
     };
     await followAgain();
-    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 3);
+    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 2);
     expect(await nextAnswer()).toMatchObject({ changed: false });
     expect(await nextAnswer()).toMatchObject({ changed: false });
-    expect(listReads).toBe(readsAfterOpen + 3);
+    expect(listReads).toBe(readsAfterOpen + 2);
 
     await commentOnTaskOfReader("Sweep the stairs");
     await expect

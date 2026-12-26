@@ -37,6 +37,7 @@ import {
   typePatternCondition,
   visibleCondition,
 } from "../../events/matching.ts";
+import { touchedBy } from "../../events/touched.ts";
 import { viewerOfCaller } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
@@ -79,7 +80,11 @@ export function registerEventRoutes(
           const next = tx.select({ seq: event.seq }).from(event).where(asked);
           const changed =
             pruned || (await next.orderBy(asc(event.seq)).limit(1)).length > 0;
-          return { data: [], lastSeq: headSeq, changed };
+          const touched =
+            changed && !pruned && headSeq - after <= limit
+              ? await touchedBy(tx, auth.caller, asked, headSeq - after)
+              : {};
+          return { data: [], lastSeq: headSeq, changed, ...touched };
         }
         const rows = await tx
           .select()
@@ -111,7 +116,7 @@ export function registerEventRoutes(
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
-    if (page.changed !== undefined) return c.json(page, 200);
+    if ("changed" in page) return c.json(page, 200);
     if (prunedPast(after, page.oldestSeq, page.headSeq)) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }

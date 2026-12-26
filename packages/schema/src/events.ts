@@ -590,6 +590,14 @@ export const EventsPage = z
       description:
         "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it.",
     }),
+    teamIds: z.array(ProjectId).optional().openapi({
+      description:
+        "Only with `changed`: the teams whose tasks the events after `after` can have changed. Absent when they can have changed anything else, or when the caller may not read all of them.",
+    }),
+    taskIds: z.array(TaskId).optional().openapi({
+      description:
+        "Only with `teamIds`: the tasks that can read differently now. Absent when a task was created, archived or restored, or changed its priority.",
+    }),
   })
   .openapi("EventsPage");
 export type EventsPage = z.infer<typeof EventsPage>;

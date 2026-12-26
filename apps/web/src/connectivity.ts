@@ -43,6 +43,7 @@ export function evidenceOf(
 
 export function createConnectivity(browserIsOnline: () => boolean) {
   let requestsSent: SentRequest = 0;
+  let losses = 0;
   let networkDown = false;
   let serverNotResponding = false;
   let lastSentBeforeTheNetworkAnswered: SentRequest = 0;
@@ -92,7 +93,9 @@ export function createConnectivity(browserIsOnline: () => boolean) {
       requestsSent += 1;
       return requestsSent;
     },
+    losses: () => losses,
     observe: (evidence: Evidence): void => {
+      if (/^(network-failure|saved-answer)$/.test(evidence.kind)) losses += 1;
       const before = [networkDown, serverNotResponding];
       apply(evidence);
       if (before[0] === networkDown && before[1] === serverNotResponding) {

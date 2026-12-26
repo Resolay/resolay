@@ -71,10 +71,20 @@ export function keepingANewerShownTask<
   };
 }
 
+export const answeredAt = new WeakMap<AbortSignal, number>();
+const signalOf = new WeakMap<object, AbortSignal>();
+export function lastAnswerTo(query: object) {
+  const signal = signalOf.get(query);
+  return (signal && answeredAt.get(signal)) ?? 0;
+}
+
 export function keepingNewerShownTasks<Key extends QueryKey>(
   fetchTasks: (context: QueryFunctionContext<Key>) => Promise<ListedTask[]>,
 ) {
   return async (context: QueryFunctionContext<Key>) => {
+    const { client, queryKey, signal } = context;
+    const query = client.getQueryCache().find({ queryKey, exact: true });
+    if (query) signalOf.set(query, signal);
     const fetched = await fetchTasks(context);
     const shown = context.client.getQueryData<ListedTask[]>(context.queryKey);
     return withNewerVersions(fetched, shown ?? [], "id", "version").map(

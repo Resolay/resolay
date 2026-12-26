@@ -318,6 +318,16 @@ export const inventory = {
     ],
     invariants: ["contentOnlyReadWithAccess"],
   },
+  "follow-changes": {
+    actions: [
+      "changeByOther",
+      "answerQuestion",
+      "answerRow",
+      "finishRead",
+      "followAnswer",
+    ],
+    invariants: ["settledListShowsKnownChanges", "currentReadIsNotStopped"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -742,6 +752,11 @@ export const checks = {
   "formal/content-read.tla.ts": {
     inventory: inventory["content-read"],
     minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/follow-changes.tla.ts": {
+    inventory: inventory["follow-changes"],
+    minimumStates: 1000,
     singleWorker: true,
   },
 
@@ -1512,6 +1527,24 @@ export const checks = {
     valueIs("team", "b"),
     valueIs("delivered", true),
     valueIs("deliveredWithAccess", false),
+  ),
+  "formal/mutants/follow-changes-trust-old-reads.tla.ts": mutant(
+    "follow-changes",
+    "settledListShowsKnownChanges",
+    "answerRow changeByOther(0) answerQuestion answerRow followAnswer finishRead",
+    valueIs("known", 1),
+  ),
+  "formal/mutants/follow-changes-stop-current-reads.tla.ts": mutant(
+    "follow-changes",
+    "currentReadIsNotStopped",
+    "answerQuestion followAnswer answerQuestion followAnswer",
+    valueIs("currentReadStopped", true),
+  ),
+  "formal/mutants/follow-changes-place-in-old-list.tla.ts": mutant(
+    "follow-changes",
+    "settledListShowsKnownChanges",
+    "answerRow changeByOther(0) answerQuestion changeByOther(1) answerRow followAnswer answerQuestion finishRead followAnswer answerRow finishRead",
+    valueIs("known", 2),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

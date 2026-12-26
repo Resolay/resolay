@@ -100,7 +100,7 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import { savedAnswerReasonOf } from "./offline.ts";
+import { liveOnlyHeader, savedAnswerReasonOf } from "./offline.ts";
 import {
   outcomeDetailKey,
   outcomeListsKey,
@@ -121,6 +121,7 @@ import {
 import { type AxisDays, clock, startOfAxis } from "./task-axis.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import {
+  answeredAt,
   keepingANewerShownTask,
   keepingNewerShownTasks,
   withNewerVersions,
@@ -202,6 +203,7 @@ export const apiFetch: typeof fetch = async (input, init) => {
         workerSaves && controllingWorker() === workerWhenSent,
     }),
   );
+  if (init?.signal) answeredAt.set(init.signal, Date.now());
   startingOver.signal.throwIfAborted();
   if (response.status !== 401 && response.status !== 409) return response;
   const { type }: { type?: string } = await response
@@ -225,6 +227,11 @@ export const apiFetch: typeof fetch = async (input, init) => {
 };
 
 export const api = createClient({ fetch: apiFetch });
+
+export const liveTasks = createClient({
+  fetch: apiFetch,
+  headers: { [liveOnlyHeader]: "true" },
+});
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -366,16 +373,40 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   });
 }
 
+const placeOf = ({ projectId, parentId, priority, archivedAt }: Task) =>
+  [projectId, parentId, priority, archivedAt].join();
+
+async function rowsInPlace({ client, queryKey, signal }: QueryFunctionContext) {
+  const state = client.getQueryState<ListedTask[]>(queryKey);
+  const { taskIds } = (state?.fetchMeta ?? {}) as { taskIds?: TaskId[] };
+  const rows = state?.data ?? [];
+  const asked = rows.filter(({ id }) => taskIds?.includes(id));
+  if (!taskIds || asked.length * 200 >= rows.length) return null;
+  const read = asked.map(async (row): Promise<[string, ListedTask]> => {
+    const params = { ref: row.id };
+    const task = await liveTasks.request(getTaskRoute, { params, signal });
+    if (placeOf(task) !== placeOf(row)) throw new Error("The task moved.");
+    return [row.id, { ...task, parentIdentifier: row.parentIdentifier }];
+  });
+  const byId = await Promise.all(read).then(
+    (tasks) => new Map(tasks),
+    () => null,
+  );
+  return byId && rows.map((row) => byId.get(row.id) ?? row);
+}
+
 export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   return queryOptions({
     queryKey: ["tasks", "project", key, sort],
-    queryFn: keepingNewerShownTasks(async ({ signal }) =>
-      uniqueById(
-        await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200, rowContext },
-          signal,
-        }),
-      ),
+    queryFn: keepingNewerShownTasks(
+      async (context) =>
+        (sort === "-updatedAt" ? null : await rowsInPlace(context)) ??
+        uniqueById(
+          await api.requestAll(listTasksRoute, {
+            query: { project: key, sort, limit: 200, rowContext },
+            signal: context.signal,
+          }),
+        ),
     ),
     select: withoutArchived,
   });
