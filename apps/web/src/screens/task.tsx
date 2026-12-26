@@ -42,7 +42,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   actorsQuery,
   agentsQuery,
@@ -111,6 +111,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
@@ -299,9 +300,14 @@ function TaskDetailView({
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   useComposeProject(project.id);
+  const narrow = useNarrow();
+  const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
       <TaskHeader task={task} project={project} branchCopy={branchCopy} />
+      {narrow && (
+        <div ref={setUnderTitle} className="-mx-2 -my-4 flex flex-wrap" />
+      )}
       <div className="min-w-0 lg:col-start-1 lg:row-start-2">
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
@@ -309,7 +315,12 @@ function TaskDetailView({
         <TaskRelations task={task} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
-        <Properties task={task} project={project} mentions={mentions} />
+        <Properties
+          task={task}
+          project={project}
+          mentions={mentions}
+          underTitle={underTitle}
+        />
         <PullRequests task={task} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
@@ -398,14 +409,18 @@ function Properties({
   task,
   project,
   mentions,
+  underTitle,
 }: {
   task: TaskDetail;
   project: Project;
   mentions: MentionSource;
+  underTitle: HTMLElement | null;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const write = useTaskWrite(task, project);
+  const above = useTaskWrite(task, project);
+  const titled = underTitle ? above : write;
   const pickerState = (name: Picker) => ({
     open: picker === name,
     onOpenChange: (open: boolean) => {
@@ -428,9 +443,10 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const take = () => write.mutate(() => ({ assigneeId: me.id }));
+  const take = () => titled.mutate(() => ({ assigneeId: me.id }));
   const openPicker = (name: Picker) => {
-    flushSync(() => setExpanded(true));
+    const moved = ["status", "priority", "assignee"].includes(name);
+    if (!underTitle || !moved) flushSync(() => setExpanded(true));
     document
       .querySelector(`[data-property^="${name}" i]`)
       ?.scrollIntoView({ block: "nearest" });
@@ -470,7 +486,7 @@ function Properties({
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
       error={write.error}
     >
-      <Property label="Status">
+      <Property label="Status" underTitle={underTitle}>
         <Menu {...pickerState("status")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -483,12 +499,12 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => write.mutate(() => ({ statusId }))}
+              onChoose={(statusId) => titled.mutate(() => ({ statusId }))}
             />
           </MenuContent>
         </Menu>
       </Property>
-      <Property label="Priority">
+      <Property label="Priority" underTitle={underTitle}>
         <Menu {...pickerState("priority")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -500,7 +516,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => write.mutate(() => ({ priority }))}
+              onChoose={(priority) => titled.mutate(() => ({ priority }))}
             />
           </MenuContent>
         </Menu>
@@ -512,7 +528,7 @@ function Properties({
           onChange={(dueOn) => write.mutate(() => ({ dueOn }))}
         />
       </Property>
-      <Property label="Assignee">
+      <Property label="Assignee" underTitle={underTitle}>
         <Menu {...pickerState("assignee")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -536,11 +552,13 @@ function Properties({
               current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => write.mutate(() => ({ assigneeId }))}
+              onChoose={(assigneeId) => titled.mutate(() => ({ assigneeId }))}
             />
           </MenuContent>
         </Menu>
       </Property>
+      {underTitle &&
+        createPortal(<ErrorAlert error={above.error} />, underTitle)}
       <Property label="Delegate">
         <div className="flex items-center gap-1">
           <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
