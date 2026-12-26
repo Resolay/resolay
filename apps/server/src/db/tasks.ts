@@ -130,7 +130,6 @@ import {
   label,
   outcome,
   outcomeTeam,
-  priorityRank,
   project,
   projectKey,
   projectMember,
@@ -1515,7 +1514,7 @@ function sortKeyOf(
       return instantKey(sql`${task.createdAt}`, (row) => row.createdAt);
     case "priority":
       return {
-        expression: priorityRank(task.priority),
+        expression: sql`(CASE WHEN ${task.priority} = 0 THEN 5 ELSE ${task.priority} END)`,
         cursorKey: z.int(),
         keyOf: (row) => (row.priority === 0 ? 5 : row.priority),
         param: (key) => sql`${key}::integer`,

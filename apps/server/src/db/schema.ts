@@ -1209,9 +1209,6 @@ export const outcome = pgTable(
   ],
 );
 
-export const priorityRank = (priority: AnyPgColumn) =>
-  sql`(CASE WHEN ${priority} = 0 THEN 5 ELSE ${priority} END)`;
-
 export const task = pgTable(
   "task",
   {
@@ -1298,15 +1295,6 @@ export const task = pgTable(
       .on(table.parentId)
       .where(sql`${table.parentId} IS NOT NULL`),
     index("task_creator").on(table.creatorId),
-    index("task_updated")
-      .on(table.updatedAt, table.id)
-      .where(sql`${table.archivedAt} IS NULL`),
-    index("task_created")
-      .on(table.createdAt, table.id)
-      .where(sql`${table.archivedAt} IS NULL`),
-    index("task_priority")
-      .on(priorityRank(table.priority), table.id)
-      .where(sql`${table.archivedAt} IS NULL`),
     index("task_assignee")
       .on(table.assigneeId)
       .where(sql`${table.assigneeId} IS NOT NULL`),
