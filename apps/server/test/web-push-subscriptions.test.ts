@@ -218,10 +218,7 @@ describe("registering a push subscription", () => {
   });
 
   const blocked: [string, string][] = [
-    [
-      "plain http to a host the operator did not allow",
-      "http://push.example.test/send/1",
-    ],
+    ["plain http to a public address", "http://203.0.113.7/send/1"],
     ["https to a private address", "https://127.0.0.2/send/1"],
     ["https to a private address in octal notation", "https://0177.0.0.2/s"],
     ["https to a private address in decimal notation", "https://2130706434/s"],

@@ -38,10 +38,33 @@ export function teamAlias<Schema extends z.ZodType>(
         legacyPath.every((name, index) => issue.path[index] === name)
           ? [...scope, twin, ...issue.path.slice(legacyPath.length)]
           : issue.path;
-      context.addIssue({ ...issue, path });
+      const located = { ...issue, path };
+      context.addIssue({
+        ...(aliasSent ? namingAlias(located, scope, legacy, twin) : located),
+      });
     }
     return z.NEVER;
   });
+}
+
+function namingAlias(
+  issue: z.core.$ZodIssue,
+  scope: string[],
+  legacy: string,
+  twin: string,
+) {
+  if (
+    issue.code !== "unrecognized_keys" ||
+    issue.path.join() !== scope.join() ||
+    !issue.keys.includes(legacy)
+  ) {
+    return issue;
+  }
+  return {
+    ...issue,
+    message: issue.message.replace(`"${legacy}"`, `"${twin}"`),
+    path: issue.keys.length === 1 ? [...scope, twin] : issue.path,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -11,6 +11,7 @@ import {
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import { isUniqueViolation, one, type Transaction } from "../../db/client.ts";
+import { holdManagedTeam } from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
@@ -119,12 +120,11 @@ async function lockedStatuses(
     .from(status)
     .where(eq(status.id, id));
   if (!found) return { problem: "not-found" };
-  const lookup = await projectFor(
+  const lookup = await holdManagedTeam(
     tx,
     caller,
     eq(project.id, found.projectId),
-    "manage",
-    { lock: "no key update" },
+    "no key update",
   );
   if ("problem" in lookup) return lookup;
   const all = await statusesOf(tx, found.projectId);
@@ -170,12 +170,11 @@ export function registerStatusRoutes(
           db,
           async (tx) => {
             await holdCallerRole(tx, auth.caller);
-            const lookup = await projectFor(
+            const lookup = await holdManagedTeam(
               tx,
               auth.caller,
               projectKeyIs(key),
-              "manage",
-              { lock: "no key update" },
+              "no key update",
             );
             if ("problem" in lookup) return { result: lookup, events: [] };
             const projectId = lookup.found.row.id;
