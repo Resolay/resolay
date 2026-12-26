@@ -418,6 +418,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
   const titled = underTitle ? above : write;
@@ -525,7 +526,14 @@ function Properties({
         <DueDateField
           dueOn={task.dueOn}
           {...pickerState("due")}
-          onChange={(dueOn) => write.mutate(() => ({ dueOn }))}
+          onChange={(dueOn, base) =>
+            write.mutate((seen) => {
+              if (![base, dueOn, lastDueOn.current].includes(seen.dueOn))
+                throw new Error("The due date changed while you were editing.");
+              lastDueOn.current = dueOn;
+              return { dueOn };
+            })
+          }
         />
       </Property>
       <Property label="Assignee" underTitle={underTitle}>
@@ -616,9 +624,10 @@ function DueDateField({
   dueOn: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChange: (dueOn: string | null) => void;
+  onChange: (dueOn: string | null, base: string | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [base, setBase] = useState(dueOn);
   const shown =
     dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
   if (open) {
@@ -629,18 +638,19 @@ function DueDateField({
         aria-label="Due date"
         className={pickerTrigger}
         defaultValue={dueOn ?? ""}
+        onFocus={() => setBase(dueOn)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== "Escape") return;
           event.preventDefault();
           const input = event.currentTarget;
-          if (event.key === "Escape") input.value = input.defaultValue;
+          if (event.key === "Escape") input.value = base ?? "";
           flushSync(() => input.blur());
           trigger.current?.focus();
         }}
         onBlur={({ currentTarget: input }) => {
           onOpenChange(false);
-          if (!input.validity.badInput && input.value !== input.defaultValue)
-            onChange(input.value || null);
+          if (!input.validity.badInput && input.value !== (base ?? ""))
+            onChange(input.value || null, base);
         }}
       />
     );
@@ -663,7 +673,7 @@ function DueDateField({
           className="hit-area shrink-0 px-2"
           onClick={() => {
             trigger.current?.focus();
-            onChange(null);
+            onChange(null, dueOn);
           }}
         >
           ×
@@ -1113,6 +1123,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!event.currentTarget.querySelector('[role="textbox"]')) return;
           if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();

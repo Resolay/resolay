@@ -25,6 +25,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
+import { focusPageHeading } from "../shell/command-host.tsx";
 import type {
   CardDrop,
   GroupHeading,
@@ -95,6 +96,15 @@ function focusAfterTheListMoves(
 }
 
 function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const container = region.current;
+    return () => {
+      if (container?.contains(document.activeElement))
+        queueMicrotask(() => {
+          if (!container.isConnected && focusIsLost()) focusPageHeading();
+        });
+    };
+  }, [region]);
   const row = document.activeElement?.closest("li") ?? null;
   const focused =
     region.current?.contains(row) &&

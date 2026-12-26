@@ -5,7 +5,7 @@ export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
 export const menuSurface =
-  "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
+  "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
 export function MenuContent({
   className = "",
@@ -23,7 +23,7 @@ export function MenuContent({
 }
 
 export const menuItem =
-  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
+  "flex h-8 cursor-default select-none items-center gap-2 overflow-hidden rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
 
 export function MenuItem({
   className = "",
