@@ -44,7 +44,12 @@ describe("offlineRuleFor", () => {
     "/api/v1/projects/ENG/members?limit=200",
     "/api/v1/projects/ENG/statuses",
     "/api/v1/labels?project=ENG&limit=200",
+    "/api/v1/tasks?project=ENG&sort=priority&limit=200",
+    "/api/v1/tasks?project=ENG&sort=priority&limit=200&cursor=abc",
     "/api/v1/view-preferences?viewType=myTasks",
+    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
+    "/api/v1/view-preferences?viewType=activeTasks&project=ENG",
+    "/api/v1/view-preferences?viewType=backlog&project=ENG",
   ])("GET %s is saved as the signed-in person's data", (path) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
@@ -122,7 +127,8 @@ describe("offlineRuleFor", () => {
   );
 
   test.each([
-    "/api/v1/tasks?project=ENG&sort=priority&limit=200",
+    "/api/v1/tasks?project=ENG&open=true&limit=200",
+    "/api/v1/tasks?project=ENG&q=bug&limit=10",
     "/api/v1/tasks?subscriber=me",
     "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
@@ -139,10 +145,10 @@ describe("offlineRuleFor", () => {
   );
 
   test.each([
-    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
+    "/api/v1/view-preferences?viewType=allTasks",
     "/api/v1/view-preferences?viewType=myTasksCreatedByMe",
   ])(
-    "the display options %s are not saved, because only the Assigned list of My tasks is offline",
+    "the display options %s are not saved, because only My tasks Assigned and team views are offline",
     (path) => {
       expect(offlineRuleFor(get(path))).toBeNull();
     },

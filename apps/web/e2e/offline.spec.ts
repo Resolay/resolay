@@ -1218,3 +1218,39 @@ test.describe("when the worker's own requests fail", () => {
     expect(navigationsAnswered).toBe(1);
   });
 });
+
+test("a team page opened in one tab opens offline in a fresh tab, and a view whose display options were not stored says which part is missing", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const { project } = await workspace();
+  const title = `Coil the rope ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  const unsaved = savingOf(page);
+  await signInWithTheWorker(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await untilTheWorkerHasSaved(page, unsaved, [
+    "/api/v1/me",
+    "/api/v1/projects",
+    `/api/v1/projects/${project.key}/statuses`,
+    `/api/v1/projects/${project.key}/members`,
+    "/api/v1/actors",
+    listViewPreferencesRoute.path,
+    listTasksRoute.path,
+  ]);
+
+  await context.setOffline(true);
+  const fresh = await context.newPage();
+  await fresh.goto(`/teams/${project.key}`);
+  await expect(offlineBanner(fresh)).toBeVisible();
+  await expect(fresh.getByRole("link", { name: title })).toBeVisible();
+
+  await fresh.goto(`/teams/${project.key}/active`);
+  await expect(
+    fresh.getByText("Display options are not saved for offline use."),
+  ).toBeVisible();
+  await fresh.close();
+});
