@@ -74,6 +74,7 @@ const toolFields = {
   list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
   save_comment: [
     "id",
+    "ifMatch",
     "taskId",
     "idempotencyKey",
     ...fieldsOf(CreateComment),
@@ -1267,6 +1268,42 @@ describe("the notification tools", () => {
       type: problemType("precondition-failed"),
       version: updated.task.version,
     });
+  });
+
+  test("save_comment enforces ifMatch on edits, answers a refused edit with the current comment, and rejects ifMatch without id", async () => {
+    const { mcp, project } = await team();
+    const { task } = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", { teamId: project.id, title: "Noted" }),
+      ),
+    );
+    const save = (args: Record<string, unknown>) =>
+      call(mcp, "save_comment", args);
+    const at = "2026-01-01T00:00:00.000Z";
+    const rejected = await save({ taskId: task.id, body: "New", ifMatch: at });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.content[0]).toEqual({
+      type: "text",
+      text: "ifMatch is only valid when editing a comment with id.",
+    });
+
+    const { id, createdAt } = Comment.parse(
+      answered(await save({ taskId: task.id, body: "First." })),
+    );
+    const second = Comment.parse(
+      answered(await save({ id, body: "Second.", ifMatch: createdAt })),
+    );
+    const stale = await save({ id, body: "Stale.", ifMatch: createdAt });
+    expect(stale.isError).toBe(true);
+    expect(jsonOf(stale)).toMatchObject({
+      status: 412,
+      type: problemType("precondition-failed"),
+      comment: second,
+    });
+    const ifMatch = second.editedAt;
+    const third = answered(await save({ id, body: "Third.", ifMatch }));
+    expect(third).toMatchObject({ body: "Third." });
+    expect((await save({ id, body: "Bad.", ifMatch: "1" })).isError).toBe(true);
   });
 
   test("save_task and save_comment replay identical idempotencyKey calls, refuse a different body or ifMatch, and reject key on comment edit", async () => {

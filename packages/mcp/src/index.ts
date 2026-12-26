@@ -396,10 +396,11 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, or edit the comment named by `id`. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
+        "Post a comment on a task, or edit the comment named by `id`. Pass `ifMatch` with `id` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
+          ifMatch: z.iso.datetime({ precision: 3 }),
           taskId: NewComment.shape.taskId,
           body: NewComment.shape.body,
           type: NewComment.shape.type.unwrap(),
@@ -408,8 +409,12 @@ export function createMcpServer(
         })
         .partial(),
     },
-    ({ id, idempotencyKey, ...fields }) => {
+    ({ id, ifMatch, idempotencyKey, ...fields }) => {
       if (id === undefined) {
+        if (ifMatch !== undefined)
+          return invalid(
+            "ifMatch is only valid when editing a comment with id.",
+          );
         const comment = NewComment.safeParse(fields);
         if (!comment.success) return invalid(comment.error);
         const { taskId, ...body } = comment.data;
@@ -428,7 +433,11 @@ export function createMcpServer(
       const body = UpdateComment.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>
-        client.request(updateCommentRoute, { params: { id }, body: body.data }),
+        client.request(updateCommentRoute, {
+          params: { id },
+          headers: { "if-match": ifMatch && `"${ifMatch}"` },
+          body: body.data,
+        }),
       );
     },
   );

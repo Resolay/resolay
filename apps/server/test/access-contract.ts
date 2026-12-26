@@ -1719,6 +1719,7 @@ function requestFixtures(
     },
     updateComment: {
       params: { id: r.comment.id },
+      headers: {},
       body: { body: "Revised comment" },
     },
     deleteComment: { params: { id: r.commentToDelete.id } },

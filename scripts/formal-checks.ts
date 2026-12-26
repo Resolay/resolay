@@ -198,6 +198,16 @@ export const inventory = {
     ],
     invariants: ["unseenChangeStays"],
   },
+  "comment-edits": {
+    actions: [
+      "passMillisecond",
+      "showComment",
+      "requestSave",
+      "lockComment",
+      "commitSave",
+    ],
+    invariants: ["unseenTextStays"],
+  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
@@ -657,6 +667,11 @@ export const checks = {
   "formal/repeated-writes.tla.ts": {
     inventory: inventory["repeated-writes"],
     minimumStates: 2000,
+    singleWorker: true,
+  },
+  "formal/comment-edits.tla.ts": {
+    inventory: inventory["comment-edits"],
+    minimumStates: 700,
     singleWorker: true,
   },
   "formal/saved-answers.tla.ts": {
@@ -1286,6 +1301,20 @@ export const checks = {
     "repeat beginWrite send",
     valueIs("unseenChangeLost", true),
     valueIs("savedByRepeat", true),
+  ),
+  "formal/mutants/comment-edits-read-before-lock.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("saved", 2),
+  ),
+  "formal/mutants/comment-edits-same-moment.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("comment", 0, "at"),
   ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
