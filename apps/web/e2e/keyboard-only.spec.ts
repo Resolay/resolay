@@ -528,7 +528,7 @@ test("Tab reaches Task actions, Enter opens the menu on Move to team, Enter open
   await keys.expectFocusOn(trigger);
 });
 
-test("below 1024 pixels Tab reaches the Properties, Pull requests and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
+test("below 1024 pixels Tab reaches the Properties, Time in status, Pull requests and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({
@@ -571,6 +571,7 @@ test("below 1024 pixels Tab reaches the Properties, Pull requests and Relay trai
   await expect(entry).toBeAttached();
   await expect(entry).toBeHidden();
   await keys.tabThrough([
+    keys.screen.getByRole("button", { name: "Time in status" }),
     keys.screen.getByRole("button", { name: "Pull requests" }),
     trailToggle,
   ]);
@@ -885,7 +886,7 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
   await keys.expectFocusOn(list.locator("a[data-row]").first());
 });
 
-test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
+test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Preferences, Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
   openByKeyboard,
 }) => {
   const { admin, project, driller } = await drillProject();
@@ -909,6 +910,11 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
   await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
+    {
+      name: "Preferences",
+      url: "/settings/account/preferences",
+      heading: "Preferences",
+    },
     {
       name: "Security & access",
       url: "/settings/account/security",
@@ -938,6 +944,7 @@ for (const id of [
   "project-list",
   "project-board",
   "task-detail",
+  "settings-preferences",
   "settings-security-and-access",
   "settings-api-keys",
 ]) {

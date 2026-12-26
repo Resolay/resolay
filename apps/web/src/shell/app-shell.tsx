@@ -526,6 +526,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
+            <Link to="/settings/account/preferences" className={sidebarItem}>
+              Preferences
+            </Link>
+          </li>
+          <li>
             <Link to="/settings/account/notifications" className={sidebarItem}>
               Notifications
             </Link>
@@ -672,6 +677,9 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuLabel className="flex items-center gap-1 px-2 pt-1.5 font-semibold tracking-tight text-ink">
           <KeystoneMark className="size-4.5 shrink-0" />
           Resolay
+        </MenuLabel>
+        <MenuLabel className="truncate px-2 pt-1.5 text-xs font-medium text-ink">
+          {me.displayName}
         </MenuLabel>
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />

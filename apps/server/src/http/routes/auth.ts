@@ -12,6 +12,7 @@ import {
   signInWithLinkRoute,
   signInWithLinkTokenRoute,
   type User,
+  updateMeRoute,
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
@@ -28,6 +29,7 @@ import {
 } from "../../auth/secrets.ts";
 import {
   endSession,
+  holdSessionAndAccount,
   type StartedSession,
   startSession,
 } from "../../auth/sessions.ts";
@@ -49,17 +51,25 @@ import {
   spendSecondFactor,
 } from "../../auth/totp.ts";
 import type { Transaction } from "../../db/client.ts";
-import { lockUserAccount } from "../../db/locks.ts";
+import { lockActor, lockUserAccount } from "../../db/locks.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
-import { toUser, type UserRow, userColumns } from "../../db/users.ts";
+import {
+  findUserRow,
+  toUser,
+  type UserRow,
+  userColumns,
+} from "../../db/users.ts";
 import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
+import { actorChanged } from "../../events/actor-events.ts";
+import { transactWithEvents } from "../../events/log.ts";
 import { readVapidKeys } from "../../push/vapid.ts";
 import type { SecretKey } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
   authorize,
+  authorizeSession,
   clearSessionCookie,
   clientInfo,
   sessionHashOfCaller,
@@ -404,5 +414,44 @@ export function registerAuthRoutes(
       { ...me, ...callerFields, hasPassword: Boolean(account?.passwordHash) },
       200,
     );
+  });
+
+  app.openapi(updateMeRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { displayName } = c.req.valid("json");
+    const { result } = await transactWithEvents<User | null>(db, async (tx) => {
+      if (
+        !(await holdSessionAndAccount(
+          tx,
+          auth.user.id,
+          auth.sessionId,
+          "change",
+        ))
+      ) {
+        return { result: null, events: [] };
+      }
+      await lockActor(tx, auth.user.id, "change");
+      const row = await findUserRow(tx, auth.user.id);
+      if (!row || row.deactivatedAt) return { result: null, events: [] };
+      const before = toUser(row);
+      if (before.displayName === displayName)
+        return { result: before, events: [] };
+      await tx
+        .update(actor)
+        .set({ displayName })
+        .where(eq(actor.id, auth.user.id));
+      await audit(tx, {
+        action: "userUpdate",
+        outcome: "success",
+        actorId: auth.user.id,
+        userId: auth.user.id,
+        client: clientInfo(c),
+        detail: { displayName },
+      });
+      const after = { ...before, displayName };
+      return { result: after, events: actorChanged(after, before, after) };
+    });
+    return result ? c.json(result, 200) : problem(c, "unauthenticated");
   });
 }

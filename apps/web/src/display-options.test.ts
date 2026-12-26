@@ -2,7 +2,7 @@ import {
   ProjectKey,
   ViewDisplay,
   ViewPreferences,
-  type ViewPreferencesValues,
+  ViewPreferencesValues,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
 import {
@@ -15,9 +15,15 @@ import {
   savable,
   storedDisplay,
   untouched,
+  viewDisplay,
 } from "./display-options.ts";
 
 const at = "2026-12-09T10:00:00.000Z";
+const times = {
+  fieldTimeInStatus: true,
+  fieldTimeWithHolder: true,
+  orderByTimeInStatus: false,
+};
 
 function record(
   type: "user" | "workspace",
@@ -57,6 +63,7 @@ test("each option comes from the person's own record, then the shared default, t
     fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
+    ...times,
   });
   expect(resolveDisplay("allTasks", storedDisplay([]), untouched)).toEqual(
     displayViews.allTasks.builtIn,
@@ -103,6 +110,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
+    ...times,
   });
   expect(savable("myTasks", displayViews.myTasks.builtIn)).toEqual({
     taskGrouping: "statusType",
@@ -111,6 +119,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     fieldPriority: true,
     fieldAssignee: true,
     fieldLabels: true,
+    ...times,
   });
 });
 
@@ -126,6 +135,7 @@ test("the active and backlog views of a team start grouped by status and ordered
       fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
+      ...times,
     });
     expect(displayViews[viewType].choices).toEqual(
       displayViews.allTasks.choices,
@@ -179,5 +189,59 @@ test("a project's record names its project, and a My tasks record names none", (
 
 test("a saved view that names no display option gets the built-in display of a team's list", () => {
   const { showCompletedTasks: _, ...builtIn } = displayViews.allTasks.builtIn;
-  expect(ViewDisplay.parse({})).toEqual(builtIn);
+  expect({ ...times, ...ViewDisplay.parse({}) }).toEqual(builtIn);
+});
+
+test("Time in status counts only in the record that the ordering is taken from", () => {
+  const byTime = {
+    viewOrdering: "priority",
+    orderByTimeInStatus: true,
+  } as const;
+  const older = { viewOrdering: "dateCreated" } as const;
+  const orderOf = (
+    shared: ViewPreferencesValues,
+    personal: ViewPreferencesValues,
+  ) => {
+    const records = [record("workspace", shared), record("user", personal)];
+    const shown = resolveDisplay("allTasks", storedDisplay(records), untouched);
+    return [shown.viewOrdering, shown.orderByTimeInStatus];
+  };
+  expect(orderOf(byTime, older)).toEqual(["dateCreated", false]);
+  expect(orderOf(older, byTime)).toEqual(["priority", true]);
+  expect(orderOf(byTime, { layout: "board" })).toEqual(["priority", true]);
+});
+
+test("a page from before the time options reads a saved record and shows the ordering chosen before", () => {
+  const before = ViewPreferences.extend({
+    preferences: ViewPreferencesValues.omit({
+      fieldTimeInStatus: true,
+      fieldTimeWithHolder: true,
+      orderByTimeInStatus: true,
+    }),
+  });
+  const saved = record("user", {
+    viewOrdering: "dateUpdated",
+    orderByTimeInStatus: true,
+    fieldTimeInStatus: false,
+  });
+  expect(before.parse(saved).preferences).toEqual({
+    viewOrdering: "dateUpdated",
+  });
+});
+
+test("a view stores a time option only when it differs from the built-in one", () => {
+  const { builtIn } = displayViews.allTasks;
+  const plain = viewDisplay("allTasks", builtIn);
+  expect(plain).toEqual(ViewDisplay.parse({}));
+  expect(
+    viewDisplay("allTasks", {
+      ...builtIn,
+      orderByTimeInStatus: true,
+      fieldTimeWithHolder: false,
+    }),
+  ).toEqual({
+    ...plain,
+    orderByTimeInStatus: true,
+    fieldTimeWithHolder: false,
+  });
 });

@@ -8,7 +8,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, meQuery, statusesQuery, viewQuery } from "../api.ts";
-import { type Display, savable } from "../display-options.ts";
+import { type Display, viewDisplay } from "../display-options.ts";
 import { problemMessage } from "../problem-message.ts";
 import { viewFilterOf } from "../saved-view.ts";
 import type { TeamView } from "../screens/team.tsx";
@@ -111,7 +111,7 @@ export function SaveView(p: Shown & { label?: string }) {
           teamId: project.id,
           viewType,
           filter: viewFilterOf(filters),
-          display: savable(viewType, display) as CreateView["display"],
+          display: viewDisplay(viewType, display) as CreateView["display"],
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
       }),

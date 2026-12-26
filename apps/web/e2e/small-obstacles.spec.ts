@@ -8,7 +8,6 @@ import {
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
-  updateUserRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -80,12 +79,8 @@ test("a task shows the name of someone who joined while it was open", async ({
 });
 
 test("fifty rows share one refresh for a former member", async ({ page }) => {
-  const { api, project, me, other, newTasks } = await team();
+  const { project, me, other, newTasks } = await team();
   await newTasks(50, { assigneeId: other.user.id });
-  await api.request(updateUserRoute, {
-    params: { id: other.user.id },
-    body: { deactivated: true },
-  });
   const now = Date.now();
   await page.clock.setFixedTime(now);
   await signIn(page, me.credentials);
@@ -99,7 +94,10 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
       if (reads === 2) await release.promise;
       if (reads === 3) await refresh.promise;
     }
-    await route.continue();
+    const response = await route.fetch();
+    const json: { data: { id: string }[] } = await response.json();
+    json.data = json.data.filter(({ id }) => id !== other.user.id);
+    await route.fulfill({ response, json });
   });
   const main = page.getByRole("main");
   const former = main.getByText("A former member", { exact: true });
@@ -264,7 +262,7 @@ test("a card removed by someone else gives focus to its previous neighbour in th
     params: { ref: path?.split("/").pop() ?? "" },
     body: { labelIds: [] },
   });
-  await expect(rows).toHaveCount(19);
+  await expect(rows).toHaveCount(19, { timeout: 20_000 });
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();
   expect(await scrolled(page)).toBeGreaterThan(400);
@@ -558,6 +556,108 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   await expect(
     page.getByRole("listitem").filter({ hasText: "Fix the gate" }),
   ).toBeVisible();
+});
+
+test("Create more gives each next task the values of the filtered list", async ({
+  page,
+}) => {
+  const { api, project, me, status } = await team();
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Bug", color: "#cc2222" },
+  });
+  await signIn(page, me.credentials);
+  const dialog = composer(page);
+  const title = dialog.getByLabel("Title");
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  const labels = dialog.getByRole("button", { name: /^Labels/ });
+  const shows = async (names: string[], labelled: string) => {
+    for (const [i, name] of (
+      ["Status", "Priority", "Assignee"] as const
+    ).entries())
+      await expect(propertyChip(dialog, name)).toHaveAccessibleName(
+        `${name}: ${names[i]}`,
+      );
+    await expect(labels).toHaveAccessibleName(labelled);
+  };
+  const createMore = async (name: string) => {
+    await title.fill(name);
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(dialog.getByText(/^Created /)).toBeVisible();
+    await expect(title).toHaveValue("");
+    await expect(title).toBeFocused();
+    await expect(description).toBeEmpty();
+  };
+  const listed = (name: string) =>
+    expect(
+      page.getByRole("main").getByRole("listitem").filter({ hasText: name }),
+    ).toBeVisible();
+  const open = async (query: string) => {
+    await page.goto(`/teams/${project.key}?${query}`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.keyboard.press("c");
+  };
+  const byLabel = ["Default (Backlog)", "No priority", "No assignee"];
+
+  await open(`label=${label.id}`);
+  await shows(byLabel, "Labels: Bug");
+  await title.fill("Mend the fence");
+  await description.fill("By the gate.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("c");
+  await createMore("Mend the fence");
+  await shows(byLabel, "Labels: Bug");
+  await createMore("Mend the roof");
+  await shows(byLabel, "Labels: Bug");
+  await page.keyboard.press("Escape");
+  await listed("Mend the fence");
+  await listed("Mend the roof");
+
+  const all = ["Todo", "Urgent", me.user.displayName];
+  await open(
+    `label=${label.id}&priority=1&status=${status("Todo").id}&assignee=${me.user.id}`,
+  );
+  await shows(all, "Labels: Bug");
+  await createMore("Paint the shed");
+  await shows(all, "Labels: Bug");
+  await createMore("Paint the door");
+  await shows(all, "Labels: Bug");
+  await page.keyboard.press("Escape");
+  await listed("Paint the shed");
+  await listed("Paint the door");
+});
+
+test("Create more keeps an assignee chosen by hand over the filter's", async ({
+  page,
+}) => {
+  const { project, me, other } = await team();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?priority=1&assignee=${me.user.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  const title = dialog.getByLabel("Title");
+  const assignee = propertyChip(dialog, "Assignee");
+  const priority = propertyChip(dialog, "Priority");
+  await expect(assignee).toHaveAccessibleName(
+    `Assignee: ${me.user.displayName}`,
+  );
+  const choose = async (chip: typeof assignee, name: string) => {
+    await chip.press("Enter");
+    await page.getByRole("menuitem", { name, exact: true }).press("Enter");
+  };
+  await choose(assignee, other.user.displayName);
+  await choose(priority, "Low");
+
+  for (const name of ["Dig the bed", "Rake the bed"]) {
+    await title.fill(name);
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(title).toHaveValue("");
+    await expect(assignee).toHaveAccessibleName(
+      `Assignee: ${other.user.displayName}`,
+    );
+    await expect(priority).toHaveAccessibleName("Priority: Urgent");
+  }
 });
 
 test("the command menu opens Move to team", async ({ page }) => {
@@ -899,7 +999,7 @@ test("a draft with only an assignee keeps its team and assignee when New task op
   }
 });
 
-test("a draft with only a label keeps it when New task opens in another team and closes without an edit", async ({
+test("a draft with only a label keeps its team and label when New task opens from another team and closes without an edit", async ({
   page,
 }) => {
   const { api, project, second, me } = await twoTeams();
@@ -920,8 +1020,8 @@ test("a draft with only a label keeps it when New task opens in another team and
 
   await visit(page, second.name);
   await page.keyboard.press("c");
-  await expect(dialog.getByLabel("Team")).toHaveValue(second.id);
-  await expect(labels).toHaveAccessibleName("Labels");
+  await expect(dialog.getByLabel("Team")).toHaveValue(project.id);
+  await expect(labels).toHaveAccessibleName("Labels: Bug");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 

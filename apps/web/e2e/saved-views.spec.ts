@@ -1064,12 +1064,23 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   }
   expect(await names()).toEqual(["Kept", "Lost"]);
   await page.keyboard.press("Escape");
+  await expect(
+    main(page).getByRole("button", { name: "Save view" }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.type("Changed");
   await page.keyboard.press("Enter");
   await expect(heading(page)).toHaveText("Changed");
   expect(await names()).toEqual(["Changed", "Kept", "Lost"]);
 });
+
+const twoFrames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
 
 async function holding(page: Page, method: string) {
   const arrived = Promise.withResolvers<void>();
@@ -1628,6 +1639,7 @@ for (const width of widths)
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Save as new view" });
     await expect(dialog.getByLabel("Name")).toBeFocused();
+    await twoFrames(page);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(
@@ -1872,6 +1884,7 @@ test("a change back to the state before, made while a save is under way, stays a
   await button(page, "Save").focus();
   await page.keyboard.press("Enter");
   await held.arrived;
+  await expect(button(page, "Saving…")).toBeVisible();
   await button(page, "Remove Priority filter").focus();
   await page.keyboard.press("Enter");
   await expect(taskLink(page, low)).toBeVisible();
@@ -2023,7 +2036,7 @@ test("the question names the conditions it would replace, and is asked anew when
   await page.keyboard.press("Enter");
   await expect(bar(page)).toHaveCount(0);
   expect(versions).toEqual(['"1"', '"1"', '"3"']);
-  expect((await storedView(ada, id)).version).toBe(4);
+  await expect.poll(async () => (await storedView(ada, id)).version).toBe(4);
 });
 
 test("Save goes away for someone who has left the team, and a link that cannot be copied wraps at 390 px", async ({

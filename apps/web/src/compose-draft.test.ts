@@ -66,6 +66,12 @@ describe("inProject", () => {
     expect(inProject(draft, orchard, new Set([grace])).assigneeId).toBeNull();
   });
 
+  test("moving to another project drops the values of the list's filter", () => {
+    const start = { priority: 1 as const };
+    const moved = inProject({ ...draft, start, filter: start }, orchard);
+    expect([moved.start, moved.filter]).toEqual([undefined, undefined]);
+  });
+
   test("choosing the same project changes nothing", () => {
     expect(inProject(draft, garden, new Set())).toBe(draft);
   });

@@ -102,6 +102,7 @@ import {
   pickerTrigger,
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import { HolderTime, StatusTime, TimeInStatus } from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
@@ -117,6 +118,7 @@ import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { DueDate } from "../ui/task-views.tsx";
 import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
@@ -323,6 +325,7 @@ function TaskDetailView({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
+  const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
@@ -355,6 +358,7 @@ function TaskDetailView({
           mentions={mentions}
           underTitle={underTitle}
         />
+        <TimeInStatus key={task.id} timeline={timeline} names={names} />
         <PullRequests task={task} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
@@ -549,24 +553,39 @@ function Properties({
     else if (canTake) take();
   });
   const actorText = useActorText();
+  const row = { task, status: status ?? null };
+  const holderTime = <HolderTime row={row} inWords className="px-2" />;
   const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
   return (
     <DetailDisclosure
       label="Properties"
+      summary={
+        task.dueOn === null ? null : (
+          <DueDate
+            dueOn={task.dueOn}
+            status={status ?? null}
+            timeZone={undefined}
+          />
+        )
+      }
       expanded={expanded}
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
       error={write.error}
     >
-      <Property label="Status" underTitle={underTitle}>
+      <Property
+        label="Status"
+        underTitle={underTitle}
+        time={<StatusTime row={row} inWords className="px-2" />}
+      >
         <Menu {...pickerState("status")}>
           <MenuTrigger
             className={pickerTrigger}
             aria-label={`Status: ${statusName}`}
           >
             <StatusDot status={status} />
-            {statusName}
+            <span className="min-w-0 wrap-anywhere">{statusName}</span>
           </MenuTrigger>
           <MenuContent align="start">
             <StatusChoices
@@ -609,7 +628,11 @@ function Properties({
         />
         {dueProblem && <p className="text-xs text-danger">{dueProblem}</p>}
       </Property>
-      <Property label="Assignee" underTitle={underTitle}>
+      <Property
+        label="Assignee"
+        underTitle={underTitle}
+        time={task.delegateId === null && holderTime}
+      >
         <Menu {...pickerState("assignee")}>
           <MenuTrigger
             className={pickerTrigger}
@@ -649,6 +672,7 @@ function Properties({
               <ActorName id={task.delegateId} />
             )}
           </span>
+          {task.delegateId !== null && holderTime}
           {task.delegateId === null ? null : (
             <Handoff
               task={task}

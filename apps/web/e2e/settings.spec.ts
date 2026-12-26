@@ -19,6 +19,7 @@ function suffix() {
 }
 
 const accountPages = [
+  ["Preferences", "/settings/account/preferences"],
   ["Notifications", "/settings/account/notifications"],
   ["Security & access", "/settings/account/security"],
   ["API keys", "/settings/account/api-keys"],
@@ -161,7 +162,11 @@ test("a member sees only account pages and administered projects, hides Administ
   ).toBeVisible();
 
   const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Settings",
+    "Keyboard shortcuts",
+    "Sign out",
+  ]);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL("/settings/account/notifications");
 
@@ -280,7 +285,11 @@ test("a workspace admin sees Account, Administration and Your teams in order, ea
   ).toBeVisible();
 
   const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Settings",
+    "Keyboard shortcuts",
+    "Sign out",
+  ]);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   const nav = page.getByRole("navigation", { name: "Settings" });
   await expect(nav.getByRole("heading")).toHaveText([

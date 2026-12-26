@@ -11,7 +11,7 @@ import type {
   TeamVisibility,
   UpdateTask,
 } from "@resolay/schema";
-import type { Grouping } from "./display-options.ts";
+import type { Display, Grouping } from "./display-options.ts";
 import { duplicateNames } from "./team-actors.ts";
 import { priorities } from "./ui/priority.tsx";
 
@@ -31,7 +31,7 @@ type SortKey = (task: ListedTask) => number | string;
 const updatedAt: SortKey = (task) => task.updatedAt;
 const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
-const statusSince: SortKey = (task) => task.statusSince ?? "";
+const statusSince: SortKey = (task) => task.statusSince ?? "~";
 const holderSince: SortKey = (task) => task.holderSince ?? "";
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
@@ -69,6 +69,11 @@ export function mergeInSortOrder<Listed extends ListedTask>(
   return uniqueById(lists.flat()).sort(inSortOrder(sort));
 }
 
+export const inDisplayOrder = (
+  tasks: readonly ListedTask[],
+  { orderByTimeInStatus }: Pick<Display, "orderByTimeInStatus">,
+) => (orderByTimeInStatus ? mergeInSortOrder([tasks], "statusSince") : tasks);
+
 export type GroupHeading =
   | { kind: "status"; status: Status }
   | { kind: "statusType"; type: StatusType; label: string }
@@ -81,7 +86,7 @@ export type GroupHeading =
       startable: boolean;
       assignable: boolean;
     }
-  | { kind: "text"; label: string };
+  | { kind: "text"; label: string; oldest?: string };
 
 export type CardDrop = UpdateTask | "same" | "refused";
 
@@ -251,6 +256,24 @@ export function groupRows<Row extends GroupedRow>(
     case "none":
       return [{ key: "all", heading: null, rows: [...rows] }];
   }
+}
+
+export function waitingFirst<Row extends GroupedRow>(
+  rows: readonly Row[],
+  me: ActorId,
+  group: (others: Row[]) => TaskGroup<Row>[],
+): TaskGroup<Row>[] {
+  const waits = ({ task }: Row) =>
+    task.isWaiting === true && task.holderId === me;
+  const inOrder = inSortOrder("holderSince");
+  const waiting = rows.filter(waits).sort((a, b) => inOrder(a.task, b.task));
+  const oldest = waiting[0]?.task.holderSince;
+  if (!oldest) return group([...rows]);
+  const heading = { kind: "text", label: "Waiting for you", oldest } as const;
+  return [
+    { key: "waiting", heading, rows: waiting },
+    ...group(rows.filter((row) => !waits(row))),
+  ];
 }
 
 function groupByAssignee<Row extends GroupedRow>(

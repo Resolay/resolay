@@ -4,12 +4,14 @@ import { ErrorAlert } from "./form-alert.tsx";
 
 export function DetailDisclosure({
   label,
+  summary,
   expanded,
   onToggle,
   error = null,
   children,
 }: {
   label: string;
+  summary?: ReactNode;
   expanded: boolean;
   onToggle: () => void;
   error?: Error | null;
@@ -26,7 +28,10 @@ export function DetailDisclosure({
           onClick={onToggle}
           className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
         >
-          {label}
+          <span className="flex items-center gap-2">
+            {label}
+            {expanded ? null : summary}
+          </span>
           <span aria-hidden className="text-ink-muted">
             {expanded ? "▴" : "▾"}
           </span>
@@ -48,16 +53,19 @@ export function DetailDisclosure({
 export function Property({
   label,
   underTitle = null,
+  time,
   children,
 }: {
   label: string;
   underTitle?: HTMLElement | null;
+  time?: ReactNode;
   children: ReactNode;
 }) {
   if (underTitle)
     return createPortal(
-      <div data-property={label} className="min-w-0 scroll-my-16">
-        {children}
+      <div data-property={label} className="flex min-w-0 scroll-my-16">
+        <div className="min-w-0">{children}</div>
+        {time}
       </div>,
       underTitle,
     );
@@ -67,7 +75,10 @@ export function Property({
       className="scroll-my-16 grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2"
     >
       <span className="text-[13px] text-ink-muted">{label}</span>
-      <div className="min-w-0">{children}</div>
+      <div className="flex min-w-0">
+        <div className="min-w-0 flex-1">{children}</div>
+        {time}
+      </div>
     </div>
   );
 }

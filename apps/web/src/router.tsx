@@ -72,6 +72,7 @@ import {
 import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
 import { OutcomeScreen } from "./screens/outcome.tsx";
 import { OutcomesScreen, outcomeSearch } from "./screens/outcomes.tsx";
+import { PreferencesScreen } from "./screens/preferences.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
 import {
   type LinkResultSearch,
@@ -484,6 +485,12 @@ const legacyProjectSettingsRoute = createRoute({
   },
 });
 
+const preferencesRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/account/preferences",
+  component: PreferencesScreen,
+});
+
 const notificationsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/account/notifications",
@@ -732,6 +739,7 @@ const routeTree = rootRoute.addChildren([
     legacyProjectRoute,
     taskRoute,
     settingsRoute.addChildren([
+      preferencesRoute,
       notificationsRoute,
       securityAndAccessRoute,
       apiKeysRoute,
