@@ -672,6 +672,19 @@ const webhookRoute = createRoute({
   },
 });
 
+type AccountRoute = { options: { path?: typeof accountSecurityPath } };
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/",
+  beforeLoad: () => {
+    const list = settingsRoute.children as AccountRoute[];
+    const to =
+      list.find((r) => r.options.path?.startsWith("/settings/account/"))
+        ?.options.path ?? "/settings/account/notifications";
+    throw redirect({ to, replace: true });
+  },
+});
+
 const unknownSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/$",
@@ -747,6 +760,7 @@ const routeTree = rootRoute.addChildren([
       projectSettingsRoute,
       projectWebhookRoute,
       legacyProjectSettingsRoute,
+      settingsIndexRoute,
       unknownSettingsRoute,
     ]),
   ]),

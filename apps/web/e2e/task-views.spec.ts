@@ -786,6 +786,7 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
     layout: "list",
     taskGrouping: "none",
     viewOrdering: "dateCreated",
+    orderByTimeInStatus: false,
     fieldPriority: false,
     fieldAssignee: false,
   };
@@ -857,7 +858,14 @@ test("Show empty groups is off for the list and on for the board, each layout ke
   await expect(
     menu.getByRole("menuitem", { name: "Set as default" }),
   ).toBeFocused();
-  for (const name of ["Labels", "Assignee", "Priority", "Show empty groups"]) {
+  for (const name of [
+    "Time with holder",
+    "Time in status",
+    "Labels",
+    "Assignee",
+    "Priority",
+    "Show empty groups",
+  ]) {
     await page.keyboard.press("ArrowUp");
     await expect(
       menu.getByRole("menuitemcheckbox", { name, exact: true }),
@@ -999,6 +1007,9 @@ test("Set as default gives another member without options of their own the same 
       fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
+      fieldTimeInStatus: true,
+      fieldTimeWithHolder: true,
+      orderByTimeInStatus: false,
     });
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
@@ -1907,7 +1918,7 @@ test("each My tasks tab has its own Display options without a layout, saved for 
   const urgent = await newTask(api, project, `Call the plumber ${suffix()}`, {
     priority: 1,
     assigneeId: reader.user.id,
-    statusId: status("Todo"),
+    statusId: status("Backlog"),
   });
   const finished = await newTask(api, project, `Pay the bill ${suffix()}`, {
     assigneeId: reader.user.id,

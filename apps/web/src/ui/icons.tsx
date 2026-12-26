@@ -44,6 +44,10 @@ export function PeekIcon() {
   return <LineIcon d="M2 8q6-7 12 0-6 7-12 0m6-1.5a1.5 1.5 0 1 1-.1 0" />;
 }
 
+const views =
+  "M8 2.5 13.5 5.5 8 8.5 2.5 5.5zM2.5 8.5l5.5 3 5.5-3M2.5 11l5.5 3 5.5-3";
+export const ViewsIcon = () => <LineIcon className="size-3.5" d={views} />;
+
 const branch =
   "M4.5 5.5v5m0-5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z";
 const unmerged = `${branch}m7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0-3`;
@@ -81,6 +85,11 @@ const dueShapes: Record<Due, string> = {
 
 export function DueIcon({ due }: { due: Due }) {
   return <LineIcon className="size-3.5" d={dueShapes[due]} />;
+}
+
+export function WaitingIcon() {
+  const d = "M4 2h8M4 14h8M5 2c0 4 6 8 6 12M11 2c0 4-6 8-6 12";
+  return <LineIcon className="size-3.5" d={d} />;
 }
 
 export function BlockedIcon() {

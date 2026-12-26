@@ -188,7 +188,7 @@ test("readers see their own direct child counts in REST and full MCP rows", asyn
   );
   expect(page(Task).parse(unfiltered).data[0]?.childCounts).toEqual({
     ...joined,
-    started: 2,
+    started: 1,
   });
   expect(await counts(admin)).toEqual({ ...joined, started: 2 });
   const key = await personalToken(workspace, reader.credentials, ["read"]);

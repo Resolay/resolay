@@ -335,7 +335,9 @@ test("task identifiers fit across list groups and board widths while narrow rows
       expect(result.cardRight).toBeLessThanOrEqual(result.laneRight);
       expect(result.laneScroll).toBeLessThanOrEqual(result.laneWidth);
       expect(result.cardScroll).toBeLessThanOrEqual(result.cardWidth);
-      await expect(card.getByText(delegate.user.displayName)).toBeVisible();
+      await expect(
+        card.getByText(delegate.user.displayName, { exact: true }),
+      ).toBeVisible();
     }).toPass();
   }
 });
