@@ -61,7 +61,7 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       [
         "Mod+Z",
         "Undo last change",
-        "Status, priority, assignee, due date or label change, or single Inbox archive or snooze",
+        "Status, priority, assignee, due date or label change, or Inbox archive or snooze",
       ],
       ["Mod+Shift+.", "Copy git branch name", "Task page (HTTPS or localhost)"],
     ],
@@ -75,9 +75,9 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["Alt+U", "Mark all in tab as read", "Inbox"],
       ["H", "Snooze notification", inboxItem],
       ["H", "Snooze notification", inboxTask, true],
-      ["Backspace", "Archive notification", inboxItem],
-      ["Backspace", "Archive notification", inboxTask, true],
-      ["Shift+Backspace", "Archive read notifications", "Inbox"],
+      ["Backspace / Delete", "Archive notification", inboxItem],
+      ["Backspace / Delete", "Archive notification", inboxTask, true],
+      ["Shift+Backspace / Shift+Delete", "Archive read notifications", "Inbox"],
     ],
   ],
 ];
