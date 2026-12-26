@@ -410,21 +410,30 @@ test.describe("on a touch screen", () => {
   });
 });
 
-test("a key pressed before a closed menu gave the focus back keeps the focus where it moved, and Esc alone returns it to the menu's button, also after a click outside", async ({
+test("the closed menu of a row returns the focus to the row, but not after a key has moved it", async ({
   page,
 }) => {
   const { reader, assign } = await setUp();
   await assign("Order the desks");
+  await assign("Paint the wall");
   await untilInbox(reader, [
+    { title: "Paint the wall", type: "taskAssignedToYou" },
     { title: "Order the desks", type: "taskAssignedToYou" },
   ]);
   const row = await openInbox(page, reader);
-  const desks = row("Order the desks");
-  await expect(desks).toBeVisible();
-  const display = page.getByRole("button", { name: "Display options" });
-  const choice = page.getByRole("menuitemcheckbox", { name: "Show snoozed" });
-  await display.click();
-  await expect(page.getByRole("menu")).toBeFocused();
+  const actions = page.getByRole("button", {
+    name: "Actions for Order the desks",
+  });
+  const menu = page.getByRole("menu");
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row("Order the desks")).toBeFocused();
+
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
   const between = await page.evaluate<string[]>(`(async () => {
     const press = (key) =>
       document.activeElement.dispatchEvent(
@@ -439,16 +448,7 @@ test("a key pressed before a closed menu gave the focus back keeps the focus whe
     return [before, after];
   })()`);
   expect(between).toEqual(["BODY", "A"]);
-  await expect(desks).toBeFocused();
-
-  await display.click();
-  await expect(choice).toBeVisible();
-  await page.getByRole("link", { name: /^Other/ }).click();
-  await expect(choice).toHaveCount(0);
-  await display.click();
-  await expect(choice).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(display).toBeFocused();
+  await expect(row("Paint the wall")).toBeFocused();
 });
 
 test("by key the actions open from the row's button, and Undo gives a snoozed row in Other back its snooze after an archive", async ({

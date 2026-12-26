@@ -20,15 +20,8 @@ export function focusMenuStart(item: HTMLDivElement | null) {
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
-function keepMovedFocus() {
-  const moved = document.activeElement;
-  if (moved instanceof HTMLElement && moved.tabIndex >= 0)
-    queueMicrotask(() => moved.focus({ preventScroll: true }));
-}
-
 export function MenuContent({
   className = "",
-  onCloseAutoFocus = keepMovedFocus,
   ...props
 }: ComponentProps<typeof DropdownMenu.Content>) {
   return (
@@ -36,7 +29,6 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
-        onCloseAutoFocus={onCloseAutoFocus}
         {...props}
       />
     </DropdownMenu.Portal>

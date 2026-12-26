@@ -496,7 +496,8 @@ function InboxRow({
           align="end"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            link.current?.focus();
+            if (chosen.current || document.activeElement === document.body)
+              link.current?.focus();
             if (chosen.current !== null) onCommand(chosen.current);
             chosen.current = null;
           }}
