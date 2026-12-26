@@ -28,6 +28,7 @@ import { lockUserAccount } from "../../db/locks.ts";
 import {
   projectFor,
   reachesEveryTeam,
+  readsTeam,
   visitsPublicTeams,
 } from "../../db/projects.ts";
 import {
@@ -155,6 +156,8 @@ function authorizeWebhooks(c: Context<AppEnv>) {
   return auth.caller ? authorize(c, "read") : auth;
 }
 
+type WebhookCaller = Caller & { heldTeams?: ProjectId[] };
+
 type WebhookScope = { teamId: ProjectId | null } | { webhookId: string };
 
 async function targetOfWebhook(tx: Transaction, id: string) {
@@ -173,7 +176,7 @@ async function holdWebhookCaller(
   tx: Transaction,
   caller: Caller,
   scope: WebhookScope,
-): Promise<Caller> {
+): Promise<WebhookCaller> {
   await lockUserAccount(tx, caller.actor.id, "share");
   const row = await findUserRow(tx, caller.actor.id);
   if (!row || row.deactivatedAt !== null) {
@@ -183,13 +186,15 @@ async function holdWebhookCaller(
     "teamId" in scope
       ? { ...scope, agentId: null }
       : await targetOfWebhook(tx, scope.webhookId);
-  if (teamId) await holdMembership(tx, [teamId], caller.actor.id);
+  const teamIds = teamId ? [teamId] : [];
+  const heldTeams = await holdMembership(tx, teamIds, caller.actor.id);
   const stillAdmin = isWorkspaceAdmin(caller.actor) && row.role === "admin";
   const user = toUser(row);
-  const held: Caller = stillAdmin
-    ? { ...caller, actor: user, owner: row.owner }
+  const held: WebhookCaller = stillAdmin
+    ? { ...caller, heldTeams, actor: user, owner: row.owner }
     : {
         ...caller,
+        heldTeams,
         actor: { ...user, role: "member", workspaceRole: "member" },
         owner: false,
         authority: "member",
@@ -201,7 +206,7 @@ async function holdWebhookCaller(
   return held;
 }
 
-function ownedBy(caller: Caller) {
+function ownedBy(caller: WebhookCaller) {
   const { id } = caller.actor;
   const { resource, teamId, ownerId, ownerKind } = webhookSubscription;
   const actsAsAdmin = actsAsWorkspaceAdmin(caller);
@@ -209,6 +214,7 @@ function ownedBy(caller: Caller) {
   const asTeamManager = sql`exists (select 1 from ${projectMember} where ${and(
     eq(projectMember.projectId, teamId),
     eq(projectMember.actorId, id),
+    caller.heldTeams && readsTeam(caller, teamId, "joined", caller.heldTeams),
     or(eq(projectMember.role, "admin"), asAdmin),
   )})`;
   return (
@@ -236,7 +242,7 @@ function ownedBy(caller: Caller) {
   );
 }
 
-async function findOwned(db: Queryable, caller: Caller, id: string) {
+async function findOwned(db: Queryable, caller: WebhookCaller, id: string) {
   const [row] = await db
     .select()
     .from(webhookSubscription)
@@ -287,7 +293,7 @@ export function registerWebhookRoutes(
       return problem(c, "egress-blocked");
     }
     const created = await db.transaction(async (tx) => {
-      const held = ofTeam
+      const held: WebhookCaller = ofTeam
         ? await holdWebhookCaller(tx, caller, { teamId })
         : await holdScope(tx, caller);
       const reader = teamId
@@ -295,7 +301,13 @@ export function registerWebhookRoutes(
         : held;
       const team =
         teamId &&
-        (await projectFor(tx, reader, eq(project.id, teamId), "manage"));
+        (await projectFor(
+          tx,
+          reader,
+          eq(project.id, teamId),
+          "manage",
+          held.heldTeams,
+        ));
       if (team && "problem" in team) return team;
       return insertSubscription(tx, secretKey, {
         ...request,
