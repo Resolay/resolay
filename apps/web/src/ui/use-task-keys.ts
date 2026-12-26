@@ -9,7 +9,13 @@ export function useTaskKeys(onKey: (key: TaskKey, event: Event) => void) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const key = shellKeyOf(event, singleKeyShortcutsOn);
     if (key === null || key === "commandMenu") return;
-    if (key === "createTask" || key === "select" || key === "peek") return;
+    if (
+      key === "createTask" ||
+      key === "shortcutHelp" ||
+      key === "select" ||
+      key === "peek"
+    )
+      return;
     onKey(key, event);
   });
   useEffect(() => {
