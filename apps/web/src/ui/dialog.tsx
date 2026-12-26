@@ -39,7 +39,9 @@ export function DialogContent({
 }) {
   const heading = (
     <RadixDialog.Title
-      className={titleHidden ? "sr-only" : "text-base font-semibold"}
+      className={
+        titleHidden ? "sr-only" : "wrap-anywhere text-base font-semibold"
+      }
     >
       {title}
     </RadixDialog.Title>

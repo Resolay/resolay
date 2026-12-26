@@ -6,6 +6,8 @@ import type {
 } from "@resolay/schema";
 import { insideKeyOwner } from "./shell-keys.ts";
 
+export const serverName = "Resolay";
+
 const inboxPhrases: Partial<Record<NotificationType, string>> = {
   taskAssignedToYou: "assigned you",
   taskDelegatedToYou: "delegated it to you",
@@ -37,7 +39,7 @@ export function inboxSentence({
     : "A pull request";
   return (
     prPhrases[type]?.(pr) ??
-    `${actor?.displayName ?? "Resolay"} ${inboxPhrases[type] ?? ""}`
+    `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}`
   );
 }
 

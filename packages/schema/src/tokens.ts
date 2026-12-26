@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import type { WorkspaceRole } from "./actors.ts";
+import { brandedId } from "./branded-id.ts";
 
 export const Scope = z
   .enum(["read", "tasks:write", "comments:write", "webhooks:manage", "admin"])
@@ -20,7 +21,7 @@ export function scopesHeldBy(holder: ScopeHolder): ReadonlySet<Scope> {
   return new Set(Scope.options.filter((scope) => heldBy[scope][holder]));
 }
 
-export const TokenId = z.uuid().brand<"TokenId">().openapi("TokenId");
+export const TokenId = brandedId("TokenId");
 export type TokenId = z.infer<typeof TokenId>;
 
 export const PersonalAccessToken = z

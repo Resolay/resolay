@@ -50,6 +50,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
 
@@ -235,6 +236,7 @@ function ProjectTaskHeader({
               >
                 Projects
               </Link>
+              {project.myRole === null ? null : <LeaveTeam team={project} />}
             </div>
           </>
         }

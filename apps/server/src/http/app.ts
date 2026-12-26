@@ -68,6 +68,7 @@ export type AppDependencies = {
   trustedProxies: TrustedProxies;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  pushEgressAllow: EgressAllowList;
   github: GitHubLink;
   listRepositories: () => Promise<boolean>;
   webApp: WebApp | null;

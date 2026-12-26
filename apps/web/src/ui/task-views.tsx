@@ -19,6 +19,7 @@ import {
 } from "react";
 import { api, captureSession, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
+import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import type {
@@ -29,7 +30,7 @@ import type {
 } from "../task-list.ts";
 import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
-import { PullRequestIcon } from "./icons.tsx";
+import { DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -260,6 +261,26 @@ function describedBy(
     .join(" ");
 }
 
+const dueLooks = {
+  overdue: { words: "overdue", color: "text-danger" },
+  soon: { words: "due soon", color: "text-ink" },
+  later: { words: "due", color: "text-ink-muted" },
+};
+
+function DueDate({ dueOn, status }: { dueOn: string; status: Status | null }) {
+  const today = calendarDay(new Date());
+  const finished = status?.type === "completed" || status?.type === "canceled";
+  const due = dueOf(dueOn, today, finished);
+  const { words, color } = dueLooks[due];
+  return (
+    <span className={`flex shrink-0 items-center gap-0.5 text-xs ${color}`}>
+      <DueIcon due={due} />
+      <span className="sr-only">{words} </span>
+      <time dateTime={dueOn}>{shortDay(dueOn, today)}</time>
+    </span>
+  );
+}
+
 export function TaskPropertySummary({
   id,
   row: { task, status },
@@ -279,13 +300,21 @@ export function TaskPropertySummary({
       {task.isBlocked ? (
         <span className="shrink-0 text-xs text-danger">Blocked</span>
       ) : null}
+      {task.dueOn === null ? null : (
+        <DueDate dueOn={task.dueOn} status={status} />
+      )}
       {task.pullRequestCount === 0 ? null : (
         <span className="flex shrink-0 items-center gap-0.5 text-xs text-ink-muted">
-          <PullRequestIcon state={task.pullRequestState} />
+          <PullRequestIcon
+            state={task.pullRequestState}
+            draft={task.pullRequestDraft}
+          />
           {task.pullRequestCount}
           <span className="sr-only">
             {task.pullRequestCount === 1 ? " pull request" : " pull requests"}
-            {task.pullRequestState ? `, ${task.pullRequestState}` : null}
+            {task.pullRequestState
+              ? `, ${task.pullRequestDraft ? "draft" : task.pullRequestState}`
+              : null}
           </span>
         </span>
       )}

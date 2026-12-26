@@ -948,10 +948,12 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
   expect(groups[0]?.shown?.comment).toEqual({
     id: privateComment.id,
     excerpt: "",
+    text: "",
   });
   expect(groups[1]?.shown?.comment).toEqual({
     id: readableComment.id,
     excerpt: "Visible comment body",
+    text: "Visible comment body",
   });
 }, 60_000);
 
