@@ -186,6 +186,10 @@ Workspace admins can list the events written through an app connection at `GET /
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
+## Task list relationships
+
+`GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. With this flag, `childCounts` counts readable direct children by status type, including archived children. List filters apply to the returned rows only.
+
 ## Activity
 
 `GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are ordered by `at` descending, then `id` descending, and use the standard `cursor` and `limit` parameters. The UTC `at` value ends in `Z` and may carry microseconds, with up to six fractional digits. The default limit is 50 and the maximum is 200.
@@ -207,6 +211,12 @@ Every task answer carries these fields:
 `GET /tasks?waiting=true` keeps the tasks that wait. `sort=statusSince` and `sort=holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `GET /tasks?holder={id}&waiting=true&sort=holderSince` lists what waits for one person or agent. An older server ignores `waiting` but answers `400` to the new sorts, so send both. Everybody who can read a task gets these fields. Events leave them out.
 
 For a task from before the upgrade that added these fields, the server takes them from its history. Where a status that was deleted since, or a move by the holder, leaves open what happened, it takes the later time and counts the task as not waiting.
+
+### Where a task stood
+
+`GET /tasks` says how a task stands now, and `GET /task-spans?since={time}` how it stood since that time. It answers `{ taskId, spans }` for each task, with each span as `{ from, to, statusId, holderId, waiting }`. A new span starts when the status or the holder changes, and when archiving or restoring the task ends or resumes the waiting. The spans follow each other without a gap, from `since`, or from the creation of a younger task, until now. The last one still runs, so its `to` is `null`, and its `waiting` is the task's `isWaiting`.
+
+The filters, `sort`, `cursor`, access and errors are those of `GET /tasks`, with 50 tasks at most on a page. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since, or that belongs to a team you cannot read, keeps its ID in `statusId`, and its spans have `waiting: false`, because its type is not known to the answer. When the holder moved the task to another team, the waiting ends there in the earlier spans, because the history does not say whether the holder picked the status.
 
 ## Projects (outcomes)
 
@@ -294,6 +304,8 @@ A cursor continues only the list it came from: the same version of the same view
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.
+
+`POST /api/v1/tasks/{ref}/archive-state` with `{ "archived": true }` archives a task, and with `false` restores it, only while the task still has the version in `If-Match`. It requires that header, without `*`, and an `Idempotency-Key`, and answers `{ "task": …, "changed": … }`, where `changed` is `false` when the task was in that state already.
 
 `PATCH /api/v1/comments/{id}` accepts `If-Match` too. Send the comment's `editedAt`, or its `createdAt` when `editedAt` is `null`, in double quotes and as the API returned it, such as `If-Match: "2026-01-05T09:30:00.000Z"`. Every edit that changes the text sets a later `editedAt`. When the comment was edited after the time you name, the answer is `412 precondition-failed` with the current `comment`, and nothing is saved. Without the header, or with `*`, the edit replaces any text. An edit to the text that the comment already has changes nothing and answers `200`, whatever time you name.
 

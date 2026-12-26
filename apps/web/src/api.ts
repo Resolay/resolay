@@ -66,6 +66,7 @@ import {
   previewSignInLinkRoute,
   problemType,
   type SavedView,
+  setTaskArchiveStateRoute,
   type Task,
   type TaskDetail,
   TaskField,
@@ -75,7 +76,12 @@ import {
   updateTaskRoute,
   type WebhookId,
 } from "@resolay/schema";
-import { createClient, isProblem, ProblemError } from "@resolay/sdk";
+import {
+  createClient,
+  idempotencyKey,
+  isProblem,
+  ProblemError,
+} from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
@@ -571,6 +577,35 @@ export async function saveChange(
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
     return { ...(await send(latest, again)), before: latest, repeated: true };
+  }
+}
+
+const unconfirmed = (error: unknown) =>
+  !isProblem(error) ||
+  error.status >= 500 ||
+  isProblem(error, "idempotency-key-in-use");
+
+export async function saveArchived(
+  { id, version }: Pick<Task, "id" | "version">,
+  archived: boolean,
+  key = idempotencyKey(),
+) {
+  const send = () =>
+    api.request(setTaskArchiveStateRoute, {
+      params: { ref: id },
+      headers: { "idempotency-key": key, "if-match": `"${version}"` },
+      body: { archived },
+    });
+  const offline = connectivity.current() === "offline";
+  try {
+    return await send();
+  } catch (error) {
+    if (offline || !unconfirmed(error)) throw error;
+    await api.request(meRoute).catch(() => undefined);
+    return send().catch((again) => {
+      if (!unconfirmed(again)) throw again;
+      throw new Error("The change could not be confirmed.");
+    });
   }
 }
 

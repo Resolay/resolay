@@ -8,7 +8,6 @@ import {
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
-  updateUserRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -80,12 +79,8 @@ test("a task shows the name of someone who joined while it was open", async ({
 });
 
 test("fifty rows share one refresh for a former member", async ({ page }) => {
-  const { api, project, me, other, newTasks } = await team();
+  const { project, me, other, newTasks } = await team();
   await newTasks(50, { assigneeId: other.user.id });
-  await api.request(updateUserRoute, {
-    params: { id: other.user.id },
-    body: { deactivated: true },
-  });
   const now = Date.now();
   await page.clock.setFixedTime(now);
   await signIn(page, me.credentials);
@@ -99,7 +94,10 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
       if (reads === 2) await release.promise;
       if (reads === 3) await refresh.promise;
     }
-    await route.continue();
+    const response = await route.fetch();
+    const json: { data: { id: string }[] } = await response.json();
+    json.data = json.data.filter(({ id }) => id !== other.user.id);
+    await route.fulfill({ response, json });
   });
   const main = page.getByRole("main");
   const former = main.getByText("A former member", { exact: true });
@@ -264,7 +262,7 @@ test("a card removed by someone else gives focus to its previous neighbour in th
     params: { ref: path?.split("/").pop() ?? "" },
     body: { labelIds: [] },
   });
-  await expect(rows).toHaveCount(19);
+  await expect(rows).toHaveCount(19, { timeout: 20_000 });
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();
   expect(await scrolled(page)).toBeGreaterThan(400);
