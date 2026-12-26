@@ -1588,6 +1588,26 @@ describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)
     expect(await unread()).toEqual(["No hurry.", "Thanks.", "@ada who comes?"]);
   });
 
+  test("a mention in the description is read by a comment outside a thread, not by a reply in one", async () => {
+    const { workspace, ada, bob } = await team();
+    const { id } = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "@ada which format?",
+    });
+    const note = await comment(workspace, bob.credentials, id, "For May.");
+    const readAt = async () => (await rowsOf(workspace, ada.id))[0]?.read_at;
+    expect(await readAt()).toBeNull();
+    const path = `/api/v1/tasks/${id}/comments`;
+    await act(workspace, ada.credentials, "POST", path, {
+      body: "Noted.",
+      parentId: note.id,
+    });
+    expect(await readAt()).toBeNull();
+    await comment(workspace, ada.credentials, id, "CSV.");
+    expect(await readAt()).toEqual(expect.any(Date));
+  });
+
   test("an answer that is written before the mention reaches the inbox reads it there, and not a later mention", async () => {
     const { byAda, byBob, deliver, unread } = await discussion();
     const question = await byBob("@ada which venue?");
