@@ -2,7 +2,8 @@
   const apply = () => {
     let choice = "system";
     try {
-      choice = localStorage.getItem("resolay.appearance") ?? choice;
+      const stored = localStorage.getItem("resolay.appearance");
+      if (stored === "light" || stored === "dark") choice = stored;
     } catch {}
     document.documentElement.dataset.appearance = choice;
     for (const meta of document.querySelectorAll("meta[data-scheme]")) {
