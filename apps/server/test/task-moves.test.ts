@@ -4,7 +4,8 @@ import {
   type TaskChange,
   TimelineItem,
 } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import * as taskWrites from "../src/domain/tasks.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
@@ -85,6 +86,56 @@ async function twoProjects() {
 }
 
 describe("moving a task to another project", () => {
+  test("an unsupported child change rolls back the move", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const parent = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Parent",
+    });
+    const child = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Child",
+      parentId: parent.id,
+      priority: 4,
+    });
+    const from = await lastSeq(workspace);
+    const apply = taskWrites.applyTaskPatch;
+    using patch = vi
+      .spyOn(taskWrites, "applyTaskPatch")
+      .mockImplementation((target, fields, ...context) =>
+        apply(
+          target,
+          target.kind === "update" && target.task.id === child.id
+            ? { ...fields, priority: 0 }
+            : fields,
+          ...context,
+        ),
+      );
+    using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const moved = await patchTask(workspace, alice.credentials, parent.id, {
+      projectId: ops.id,
+    });
+    expect(moved.status).toBe(500);
+    expect(patch).toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringContaining("Unsupported sub-task move field: priority"),
+    );
+    expect(
+      await readTask(workspace, alice.credentials, parent.id),
+    ).toMatchObject({
+      projectId: eng.id,
+      version: parent.version,
+    });
+    expect(
+      await readTask(workspace, alice.credentials, child.id),
+    ).toMatchObject({
+      projectId: eng.id,
+      priority: 4,
+      version: child.version,
+    });
+    expect(await lastSeq(workspace)).toBe(from);
+  });
+
   test("the task gets the target's next number and identifier, and its old identifier resolves to it", async () => {
     const { workspace, alice, eng, ops } = await twoProjects();
     await newTask(workspace, alice.credentials, {
@@ -486,6 +537,11 @@ describe("moving a task to another project", () => {
       title: "Grandchild",
       parentId: first.id,
     });
+    await workspace.pool.query(
+      "UPDATE task SET holder_since = '2020-01-01T00:00:00Z' WHERE id = $1",
+      [first.id],
+    );
+    const held = await readTask(workspace, alice.credentials, first.id);
     const from = await lastSeq(workspace);
     const { task: moved } = written(
       await patchTask(workspace, alice.credentials, parent.identifier, {
@@ -505,6 +561,8 @@ describe("moving a task to another project", () => {
         id: task.id,
         projectId: ops.id,
         parentId: task.parentId,
+        version: task.version + 1,
+        statusSince: read.updatedAt,
       });
       expect(
         await readTask(workspace, alice.credentials, task.identifier),
@@ -514,6 +572,7 @@ describe("moving a task to another project", () => {
       ).toMatchObject([
         {
           actorId: alice.id,
+          createdAt: read.updatedAt,
           changes: {
             projectId: { from: eng.id, to: ops.id },
             identifier: { from: task.identifier, to: identifier },
@@ -528,7 +587,45 @@ describe("moving a task to another project", () => {
       assigneeId: null,
       delegateId: coder.id,
       holderId: coder.id,
+      holderSince: held.holderSince,
     });
+    const { rows: aliases } = await workspace.pool.query(
+      `SELECT task_id, project_id, number FROM task_alias
+       WHERE project_id = ANY($1::uuid[]) ORDER BY project_id = $2, number`,
+      [[eng.id, ops.id], ops.id],
+    );
+    expect(aliases).toEqual([
+      ...[parent, first, second, grandchild].map((task) => ({
+        task_id: task.id,
+        project_id: eng.id,
+        number: task.number,
+      })),
+      ...order.map((task, index) => ({
+        task_id: task.id,
+        project_id: ops.id,
+        number: index + 1,
+      })),
+    ]);
+    const { rows: storedEvents } = await workspace.pool.query(
+      "SELECT task_id, type, notifications FROM event WHERE seq > $1 ORDER BY seq",
+      [from],
+    );
+    expect(storedEvents).toEqual(
+      order.flatMap((task) => [
+        { task_id: task.id, type: "task.updated", notifications: [] },
+        ...(task.id === first.id
+          ? [
+              {
+                task_id: task.id,
+                type: "task.assigned",
+                notifications: [
+                  { userId: bob.id, type: "taskUnassignedFromYou" },
+                ],
+              },
+            ]
+          : []),
+      ]),
+    );
     const updated = eventsOfType(
       await eventsAfter(workspace, from, "task.*"),
       "task.updated",
@@ -671,6 +768,54 @@ describe("moving a task to another project", () => {
         statusType: "completed",
       },
     ]);
+  });
+
+  test("a sub-task that resolves during a move unblocks its sibling before the sibling moves", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const ready = await addStatus(workspace, "ENG", "Ready", "started");
+    await addStatus(workspace, "OPS", "Ready", "completed");
+    const parent = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Parent",
+    });
+    const first = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "First",
+      parentId: parent.id,
+    });
+    const second = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Second",
+      parentId: parent.id,
+    });
+    const [blocker, waiting] =
+      byId(first, second) < 0 ? [first, second] : [second, first];
+    written(
+      await patchTask(workspace, alice.credentials, blocker.id, {
+        statusId: ready.id,
+      }),
+    );
+    expect(
+      (await link(workspace, alice.credentials, waiting.id, blocker.id)).status,
+    ).toBe(201);
+    const from = await lastSeq(workspace);
+    written(
+      await patchTask(workspace, alice.credentials, parent.id, {
+        projectId: ops.id,
+      }),
+    );
+    const events = await eventsAfter(workspace, from, "task.*");
+    expect(
+      events.map(({ type, taskId, projectId }) => [type, taskId, projectId]),
+    ).toEqual([
+      ["task.updated", parent.id, ops.id],
+      ["task.updated", blocker.id, ops.id],
+      ["task.unblocked", waiting.id, eng.id],
+      ["task.updated", waiting.id, ops.id],
+    ]);
+    expect(
+      await readTask(workspace, alice.credentials, waiting.id),
+    ).toMatchObject({ identifier: "OPS-3", isBlocked: false });
   });
 
   test("the mover must be a member of the target project, or a workspace admin", async () => {
