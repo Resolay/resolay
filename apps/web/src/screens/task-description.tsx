@@ -18,14 +18,13 @@ import {
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
 import { sessionEnded } from "../session-tabs.ts";
 import { inTurn } from "../task-writes.ts";
-import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import {
-  Markdown,
   MarkdownEditor,
   type MarkdownEditorHandle,
   type MentionSource,
 } from "../ui/markdown.tsx";
+import { NewerVersion } from "../ui/newer-version.tsx";
 import { resendWhenConnected } from "../ui/use-online.ts";
 
 const normalize = (markdown: string) =>
@@ -230,22 +229,13 @@ export function TaskDescription({
         onBlur={() => void sync.flush()}
       />
       {shown.conflict === null ? null : (
-        <div
-          role="alert"
-          className="mt-3 grid gap-3 rounded-lg border border-line bg-surface p-3"
-        >
-          <p className="text-[13px] text-ink-muted">
-            The description changed while you were editing. Your text is still
-            in the editor. The newer version:
-          </p>
-          <Markdown source={shown.conflict.description} />
-          <div className="flex gap-2">
-            <Button onClick={sync.takeNewer}>Use the newer version</Button>
-            <Button variant="primary" onClick={sync.keepMine}>
-              Keep my version
-            </Button>
-          </div>
-        </div>
+        <NewerVersion
+          key={shown.conflict.version}
+          of="description"
+          source={shown.conflict.description}
+          onUse={sync.takeNewer}
+          onKeep={sync.keepMine}
+        />
       )}
       <ErrorAlert error={shown.error} />
     </section>
