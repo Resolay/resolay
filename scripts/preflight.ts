@@ -286,24 +286,21 @@ function testCommands(
 ): string[][] {
   const { projects, related, serverTests } = selection.tests;
   const relatedOnDisk = related.filter(exists);
-  const serverTestsOnDisk = (serverTests ?? []).filter(exists);
-  const excludedProjects = [
-    ...projects,
-    ...(serverTestsOnDisk.length > 0 ? ["@resolay/server"] : []),
-  ];
+  const narrowed = (serverTests ?? []).filter(exists);
+  const exclude = narrowed.length ? [...projects, "@resolay/server"] : projects;
   const commands = [
     ...(projects.length === 0
       ? []
       : [vitest("run", ...projects.map((project) => `--project=${project}`))]),
-    ...(serverTestsOnDisk.length === 0
-      ? []
-      : [vitest("run", "--project=@resolay/server", ...serverTestsOnDisk)]),
+    ...(narrowed.length
+      ? [vitest("run", "--project=@resolay/server", ...narrowed)]
+      : []),
     ...(relatedOnDisk.length === 0
       ? []
       : [
           [
             ...vitest("related", "--run", "--passWithNoTests"),
-            ...excludedProjects.map((project) => `--project=!${project}`),
+            ...exclude.map((project) => `--project=!${project}`),
             ...relatedOnDisk,
           ],
         ]),
@@ -580,8 +577,6 @@ export function renderPlan(
       for (const command of commands) {
         lines.push(`${indent}runs ${commandLine(command)}`);
       }
-    } else if (id === "e2e" && selection.e2eAllReason !== undefined) {
-      lines.push(`${indent}all: ${selection.e2eAllReason}`);
     }
   }
   return `${lines.join("\n")}\n`;
