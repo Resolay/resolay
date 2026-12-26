@@ -49,8 +49,21 @@ jobs:
       - name: Documentation site builds without dead links
         run: pnpm docs:build
 
-  e2e:
+  e2e-chromium:
+    name: e2e (chromium ${{ matrix.tests }} ${{ matrix.part }})
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [workspace]
+        part: [1, 2, 3, 4]
+        parts: [4]
+        projects: ['--project="first run" --project=workspace']
+        include:
+          - tests: acceptance
+            part: 1
+            parts: 1
+            projects: --project=acceptance
     steps:
       - uses: actions/checkout@v7
       - name: Run the Chromium tests as two shards at the same time
@@ -58,11 +71,12 @@ jobs:
         timeout-minutes: 40
         env:
           E2E_SHARDS: "2"
-        run: exec scripts/e2e.sh --project="first run" --project=workspace --project=acceptance
+          E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
+        run: exec scripts/e2e.sh ${{ matrix.projects }}
       - uses: actions/upload-artifact@v7
         if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:
-          name: e2e-failures
+          name: e2e-failures-chromium-${{ matrix.tests }}-${{ matrix.part }}
           path: ${{ steps.e2e.outputs.results }}
           retention-days: 14
       - if: always() && steps.e2e.outputs.results != ''
@@ -71,6 +85,13 @@ jobs:
         run: |
           rm -r -- "$RESULTS"
           rmdir test-results 2>/dev/null || true
+
+  e2e:
+    if: always()
+    needs: e2e-chromium
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - run: test "${{ needs.e2e-chromium.result }}" = success
 
   e2e-browsers:
     name: e2e (${{ matrix.browser }})

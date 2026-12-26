@@ -543,16 +543,23 @@ test("local and CI browser commands select the intended projects and CI shards",
     ["scripts/e2e.sh", "--project=authentik checklist"],
   ]);
   const jobs = Object.assign({}, ...workflows.map((workflow) => workflow.jobs));
-  expect(jobs.e2e.steps).toContainEqual(
-    expect.objectContaining({ id: "e2e", env: { E2E_SHARDS: "2" } }),
+  expect(jobs["e2e-chromium"].steps).toContainEqual(
+    expect.objectContaining({
+      id: "e2e",
+      env: {
+        E2E_SHARDS: "2",
+        E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
+      },
+    }),
   );
+  expect(jobs.e2e).toMatchObject({ if: "always()", needs: "e2e-chromium" });
   expect(jobs["authentik-checklist"].steps).toContainEqual(
     expect.objectContaining({
       id: "e2e",
       run: 'exec scripts/e2e.sh --project="authentik checklist"',
     }),
   );
-  for (const id of ["e2e", "e2e-browsers", "authentik-checklist"]) {
+  for (const id of ["e2e-chromium", "e2e-browsers", "authentik-checklist"]) {
     expect(jobs[id].steps).toContainEqual(
       expect.objectContaining({
         uses: "actions/upload-artifact@v7",

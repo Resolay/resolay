@@ -136,9 +136,7 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: [
-      'exec scripts/e2e.sh --project="first run" --project=workspace --project=acceptance',
-    ],
+    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
     local: [
       [
         "scripts/e2e.sh",
@@ -276,6 +274,7 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   'rm -r -- "$RESULTS"',
   "rmdir test-results 2>/dev/null || true",
+  `test "\${{ needs.e2e-chromium.result }}" = success`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
