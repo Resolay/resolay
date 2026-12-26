@@ -4,6 +4,7 @@ import {
   createTaskRoute,
   listNotificationsRoute,
   type Project,
+  setProjectMemberRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import {
@@ -858,7 +859,11 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
 test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
   openByKeyboard,
 }) => {
-  const { project, driller } = await drillProject();
+  const { admin, project, driller } = await drillProject();
+  await admin.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: driller.user.id },
+    body: { role: "admin" },
+  });
   const keys = await openByKeyboard({
     as: driller.credentials,
     at: "/my-tasks/assigned",
