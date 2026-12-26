@@ -521,7 +521,7 @@ test("a page whose list is refused because the session ended clears the person's
   await signInWithTheWorker(page, reader.credentials);
   await expect
     .poll(() => savedOutsideTheAppShell(page))
-    .toContain("/api/v1/me");
+    .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/labels"]));
 
   await page.context().clearCookies();
   await page.getByRole("link", { name: "Projects", exact: true }).click();
