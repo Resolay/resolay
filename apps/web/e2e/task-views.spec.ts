@@ -1333,7 +1333,7 @@ for (const [shape, preferences, message] of [
   });
 }
 
-test("a status that Active or a board column gave a new task does not stay for the next one, and a status the person chose does", async ({
+test("a closed draft comes back elsewhere with the status that Active, a board column or the person gave it, and a task started after it is created or discarded gets the status of the present page", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -1341,44 +1341,54 @@ test("a status that Active or a board column gave a new task does not stay for t
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
+  const title = dialog.getByRole("textbox", { name: "Title" });
   const chosen = propertyChip(dialog, "Status");
-  async function closeAndPressC(view: string) {
-    await dialog.getByRole("textbox", { name: "Title" }).fill("Pot the fern");
+  const newTaskIn = (name: string) =>
+    main(page).getByRole("button", { name, exact: true }).click();
+  const endings = {
+    created: () =>
+      dialog.getByRole("button", { name: "Create task", exact: true }).click(),
+    discarded: () => dialog.getByRole("button", { name: "Discard" }).click(),
+  };
+  async function leaveAndReturn(status: string, end: keyof typeof endings) {
+    await expect(chosen).toHaveAccessibleName(status);
+    await title.fill("Pot the fern");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
-    await teamTab(page, view).click();
-    await expect(teamTab(page, view)).toHaveAttribute("aria-current", "page");
-    await page.keyboard.press("c");
-    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
-      "Pot the fern",
+    await teamTab(page, "Backlog").click();
+    await expect(teamTab(page, "Backlog")).toHaveAttribute(
+      "aria-current",
+      "page",
     );
+    await page.keyboard.press("c");
+    await expect(title).toHaveValue("Pot the fern");
+    await expect(chosen).toHaveAccessibleName(status);
+    await endings[end]();
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("c");
+    await expect(title).toHaveValue("");
+    await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
   }
-  const newTaskButton = main(page).getByRole("button", {
-    name: "New task",
-    exact: true,
-  });
 
-  await page.goto(`/teams/${project.key}/active`);
-  await newTaskButton.click();
-  await expect(chosen).toHaveAccessibleName("Status: Todo");
-  await closeAndPressC("Backlog");
-  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
-  await page.keyboard.press("Escape");
-
-  await teamTab(page, "All").click();
+  await page.goto(`/teams/${project.key}`);
   await layoutButton(page, "Board").click();
-  await page.getByRole("button", { name: "New task in In Progress" }).click();
-  await expect(chosen).toHaveAccessibleName("Status: In Progress");
-  await closeAndPressC("Backlog");
-  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
-  await page.keyboard.press("Escape");
+  for (const end of ["created", "discarded"] as const) {
+    await teamTab(page, "Active").click();
+    await newTaskIn("New task");
+    await leaveAndReturn("Status: Todo", end);
+
+    await teamTab(page, "All").click();
+    await newTaskIn("New task in In Progress");
+    await leaveAndReturn("Status: In Progress", end);
+  }
 
   await teamTab(page, "Active").click();
-  await newTaskButton.click();
+  await newTaskIn("New task");
   await expect(chosen).toHaveAccessibleName("Status: Todo");
-  await chooseFromChip(chosen, "Todo");
-  await closeAndPressC("Backlog");
-  await expect(chosen).toHaveAccessibleName("Status: Todo");
+  await chooseFromChip(chosen, "Done");
+  await leaveAndReturn("Status: Done", "created");
 });
 
 test("at 390 pixels the longest team name without a break wraps in an empty view", async ({

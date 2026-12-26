@@ -286,28 +286,28 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: `New task in ${bea.displayName}` })
-    .press("Enter");
-  await expect(assignee).toHaveAccessibleName(`Assignee: ${bea.displayName}`);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-
-  await page.getByRole("button", { name: "New task in No assignee" }).click();
-  await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-
+  const isFor = (name: string) =>
+    expect(assignee).toHaveAccessibleName(`Assignee: ${name}`);
+  const inBea = page.getByRole("button", {
+    name: `New task in ${bea.displayName}`,
+  });
+  const inNone = page.getByRole("button", { name: "New task in No assignee" });
+  for (const button of [inBea, inNone, newTaskButton]) {
+    await button.press("Enter");
+    await isFor(team.zed.displayName);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
   await newTaskButton.click();
-  await expect(assignee).toHaveAccessibleName(
-    `Assignee: ${team.zed.displayName}`,
-  );
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(dialog).toHaveCount(0);
+  await inNone.click();
+  await isFor("No assignee");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: `New task in ${bea.displayName}` })
-    .click();
+  await inBea.click();
+  await isFor(bea.displayName);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Water the beds");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await page.getByRole("link", { name: "Open", exact: true }).click();
