@@ -72,6 +72,7 @@ import {
 import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
 import { OutcomeScreen } from "./screens/outcome.tsx";
 import { OutcomesScreen, outcomeSearch } from "./screens/outcomes.tsx";
+import { PreferencesScreen } from "./screens/preferences.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
 import {
   type LinkResultSearch,
@@ -84,6 +85,7 @@ import { SignInAgain } from "./screens/sign-in-again.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { loadProject, loadTeam, ProjectScreen } from "./screens/team.tsx";
+import { TeamMembersScreen } from "./screens/team-members.tsx";
 import {
   loadProjectSettings,
   ProjectSettingsScreen,
@@ -373,6 +375,8 @@ function teamViewRoute<Path extends string>(
 const viewsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/views/{-$id}",
+  validateSearch: ({ draft }: Record<string, unknown>): { draft?: unknown } =>
+    draft === undefined ? {} : { draft },
   loader: async ({ context: { queryClient, project }, params: { id } }) => {
     if (!project) return;
     await Promise.all([
@@ -386,6 +390,18 @@ const viewsRoute = createRoute({
     const { project } = projectRoute.useRouteContext();
     const { id } = viewsRoute.useParams();
     return <ViewsScreen projectId={project?.id ?? null} id={id} />;
+  },
+});
+
+const teamMembersRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/members",
+  loader: ({ context: { queryClient, project } }) =>
+    project && loadTeam(queryClient, project),
+  component: function TeamMembersRoute() {
+    return (
+      <TeamMembersScreen id={projectRoute.useRouteContext().project?.id} />
+    );
   },
 });
 
@@ -467,6 +483,12 @@ const legacyProjectSettingsRoute = createRoute({
       replace: true,
     });
   },
+});
+
+const preferencesRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/account/preferences",
+  component: PreferencesScreen,
 });
 
 const notificationsRoute = createRoute({
@@ -699,10 +721,12 @@ const routeTree = rootRoute.addChildren([
       teamViewRoute("/active", "activeTasks"),
       teamViewRoute("/backlog", "backlog"),
       viewsRoute,
+      teamMembersRoute,
     ]),
     legacyProjectRoute,
     taskRoute,
     settingsRoute.addChildren([
+      preferencesRoute,
       notificationsRoute,
       securityAndAccessRoute,
       apiKeysRoute,

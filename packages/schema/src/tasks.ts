@@ -209,6 +209,18 @@ export const Task = z
       description:
         "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out.",
     }),
+    statusSince: z.iso.datetime().optional().openapi({
+      description:
+        "Since when the task has its status. A move to another project starts it again, because the status is a new one. Events leave it out.",
+    }),
+    holderSince: z.iso.datetime().nullable().optional().openapi({
+      description:
+        "Since when `holderId` holds the task, or since it was reopened when that was later. `null` without a holder. Events leave it out.",
+    }),
+    isWaiting: z.boolean().optional().openapi({
+      description:
+        "True while the task waits for its holder: it is `unstarted` or `started`, neither blocked nor archived, another actor or the server gave it to the holder or reopened it, and the holder has not changed its status since. Events leave it out.",
+    }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -557,6 +569,26 @@ export const TaskWriteResult = z
   .openapi("TaskWriteResult");
 export type TaskWriteResult = z.infer<typeof TaskWriteResult>;
 
+export const SetTaskArchiveState = z
+  .strictObject({
+    archived: z.boolean().openapi({
+      description: "`true` archives the task, and `false` restores it.",
+    }),
+  })
+  .openapi("SetTaskArchiveState");
+export type SetTaskArchiveState = z.infer<typeof SetTaskArchiveState>;
+
+export const TaskArchiveState = z
+  .object({
+    task: Task,
+    changed: z.boolean().openapi({
+      description:
+        "Whether this request archived or restored the task. `false` when the task was in that state already.",
+    }),
+  })
+  .openapi("TaskArchiveState");
+export type TaskArchiveState = z.infer<typeof TaskArchiveState>;
+
 export const BooleanQuery = z
   .enum(["true", "false"])
   .transform((value) => value === "true");
@@ -575,11 +607,15 @@ export const taskSorts = [
   "priorityDueOn",
   "myActivityAt",
   "-myActivityAt",
+  "statusSince",
+  "-statusSince",
+  "holderSince",
+  "-holderSince",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -619,7 +655,7 @@ export const TaskListQuery = PageQuery.extend({
   }),
   activity: z.literal("me").optional().openapi({
     description:
-      "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
+      "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task.",
   }),
   label: LabelId.optional(),
   parent: TaskRef.optional().openapi({
@@ -639,6 +675,12 @@ export const TaskListQuery = PageQuery.extend({
     type: "string",
     enum: ["true", "false"],
     description: "Keeps the tasks whose `isBlocked` matches.",
+  }),
+  waiting: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "Keeps the tasks whose `isWaiting` matches. An older server ignores this parameter, but answers `400` when `sort` is `holderSince` or `statusSince`.",
   }),
   pullRequest: PullRequestUrl.optional().openapi({
     param: {
@@ -664,15 +706,28 @@ export const TaskListQuery = PageQuery.extend({
     description:
       "`true` lists archived tasks only. Archived tasks are hidden otherwise.",
   }),
+  rowContext: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+  }),
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
 export const TaskListInput = TaskListQuery.extend({
   team: ProjectKey.optional(),
+  rowContext: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include parentIdentifier in full and compact rows. In full rows, childCounts counts readable direct children by status type, including archived children.",
+    ),
 });
 
 export const ListedTask = Task.extend({
+  parentIdentifier: z.union([TaskIdentifier, z.null()]).optional(),
   myActivityAt: z.iso.datetime().optional().openapi({
     description:
       "Present with `activity` only: the time of the latest action that `activity` keeps the task for.",
@@ -916,6 +971,51 @@ export const listTasksRoute = createRoute({
   },
 });
 
+export const taskSpanDays = 90;
+
+export const TaskSpansQuery = TaskListQuery.extend({
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+  since: Instant.openapi({
+    description: `The start of the time to answer, at most ${taskSpanDays} days ago, given with \`Z\` or a UTC offset such as \`+09:00\`. Percent-encode the offset sign in the query string, as in \`%2B09:00\`.`,
+  }),
+});
+export type TaskSpansQuery = z.infer<typeof TaskSpansQuery>;
+
+export const TaskSpan = z
+  .object({
+    from: z.iso.datetime(),
+    to: z.iso.datetime().nullable().openapi({
+      description: "Null for the last span, which still runs.",
+    }),
+    statusId: StatusId,
+    holderId: ActorId.nullable(),
+    waiting: z.boolean().openapi({
+      description:
+        "Whether the task waited for its holder. The last span answers the task's `isWaiting`. Earlier spans leave out whether the task was blocked.",
+    }),
+  })
+  .openapi("TaskSpan");
+export type TaskSpan = z.infer<typeof TaskSpan>;
+
+export const TaskSpansPage = TaskListPage.extend({
+  data: z.array(z.object({ taskId: TaskId, spans: z.array(TaskSpan).min(1) })),
+});
+
+export const listTaskSpansRoute = createRoute({
+  ...listTasksRoute,
+  path: "/api/v1/task-spans",
+  operationId: "listTaskSpans",
+  request: { query: TaskSpansQuery },
+  responses: {
+    ...listTasksRoute.responses,
+    200: {
+      description:
+        "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+      ...json(TaskSpansPage),
+    },
+  },
+});
+
 export const createTaskRoute = createRoute({
   method: "post",
   path: "/api/v1/tasks",
@@ -1023,6 +1123,44 @@ function archiveRoute(action: "archive" | "restore") {
 
 export const archiveTaskRoute = archiveRoute("archive");
 export const restoreTaskRoute = archiveRoute("restore");
+
+export const setTaskArchiveStateRoute = createRoute({
+  method: "post",
+  path: "/api/v1/tasks/{ref}/archive-state",
+  operationId: "setTaskArchiveState",
+  security: authenticated,
+  request: {
+    params: taskParams,
+    headers: z.object({
+      "idempotency-key": IdempotencyKey,
+      "if-match": z
+        .string()
+        .regex(/^"[0-9]+"$/, { error: 'Use the task\'s ETag, such as "3".' })
+        .openapi({
+          description:
+            "The `ETag` the client last saw. A task whose version moved answers 412, even when it is in the requested state.",
+        }),
+    }),
+    body: { required: true, ...json(SetTaskArchiveState) },
+  },
+  responses: {
+    200: {
+      description:
+        "The task, and whether this request changed it. Only a change raises the version.",
+      headers: etagHeader,
+      ...json(TaskArchiveState),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: writeForbidden,
+    404: taskNotFound,
+    409: keyStillRunning,
+    412: problemResponse(
+      "`If-Match` named another version. The problem carries the current `version`.",
+    ),
+    422: problemResponse(keyReusedRefusal),
+  },
+});
 
 const keyReused = problemResponse(keyReusedRefusal);
 

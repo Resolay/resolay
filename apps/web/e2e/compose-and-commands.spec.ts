@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveTaskRoute,
+  createAgentRoute,
   createLabelRoute,
   createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
   deleteLabelRoute,
+  getTaskRoute,
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
@@ -18,14 +21,20 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { answered } from "./api.ts";
+import { answered, stopFollowingChanges } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -318,7 +327,7 @@ test("away from a team, C focuses the title and preselects the first public team
   }
 });
 
-test("a typed draft whose team is gone opens without a team, and an empty one starts with a team", async ({
+test("a kept draft keeps its team when reopened from another team, and clears it if access is lost", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -334,6 +343,17 @@ test("a typed draft whose team is gone opens without a team, and an empty one st
     await page.keyboard.press("c");
     await team.selectOption(closed.id);
     await dialog.getByRole("textbox", { name: "Title" }).fill("Private plan");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: orchard.name })
+      .click();
+    await page.keyboard.press("c");
+    await expect(team).toHaveValue(closed.id);
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Private plan",
+    );
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await api.request(removeProjectMemberRoute, {
@@ -995,6 +1015,306 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue("");
 });
 
+test("Create more accepts three keyboard submissions, waits for the pending write, and keeps a refused title", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "Garden");
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${team.key}`);
+
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const sent: string[] = [];
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { title } = route.request().postDataJSON();
+    sent.push(title);
+    if (title === "Check the fence") {
+      arrived.resolve();
+      await release.promise;
+    }
+    if (title === "Replace the latch") {
+      return route.fulfill({
+        status: 403,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:resolay:problem:forbidden",
+          title: "Not allowed here",
+          status: 403,
+        },
+      });
+    }
+    return route.fallback();
+  });
+
+  const dialog = composer(page);
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  const create = dialog.getByRole("button", {
+    name: "Create task",
+    exact: true,
+  });
+  const more = dialog.getByRole("button", { name: "Create more" });
+  const submit = () => page.keyboard.press("Control+Shift+Enter");
+  const ready = async (number: number) => {
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-${number}. Enter the next task title.`);
+    await expect(title).toHaveValue("");
+    await expect(title).toBeFocused();
+    await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
+      team.id,
+    );
+  };
+
+  await page.keyboard.press("c");
+  await expect(title).toBeFocused();
+  await page.keyboard.type("Check the fence");
+  await expect(more).toBeEnabled();
+  await submit();
+  await arrived.promise;
+  try {
+    await expect(create).toBeDisabled();
+    await expect(more).toBeDisabled();
+    await submit();
+  } finally {
+    release.resolve();
+  }
+  await ready(1);
+
+  await page.keyboard.type("Replace the latch");
+  await submit();
+  await expect(dialog.getByRole("alert")).toHaveText("Not allowed here");
+  await expect(title).toHaveValue("Replace the latch");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Oil the latch");
+  await submit();
+  await ready(2);
+  await page.keyboard.type("Paint the gate");
+  await page.keyboard.press("Meta+Shift+Enter");
+  await ready(3);
+  expect(sent).toEqual([
+    "Check the fence",
+    "Replace the latch",
+    "Oil the latch",
+    "Paint the gate",
+  ]);
+  await expect(page.getByText("Paint the gate", { exact: true })).toBeVisible();
+});
+
+test("Create more uses the same key when the server saved the task before its answer was lost", async ({
+  page,
+  context,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "Garden");
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${team.key}`);
+
+  const keys: (string | undefined)[] = [];
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 1) return route.fallback();
+    const response = await fetchFromItsOwnAddress(route, context);
+    expect(response.status()).toBe(201);
+    await route.fulfill({ status: 500, body: "Answer unavailable" });
+  });
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  const more = dialog.getByRole("button", { name: "Create more" });
+  await title.fill("Check the drain");
+  await more.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(title).toHaveValue("Check the drain");
+
+  await more.click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Created " }),
+  ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
+  expect(keys).toEqual([expect.any(String), keys[0]]);
+  const tasks = await reader.api.requestAll(listTasksRoute, {
+    query: { project: team.key },
+  });
+  expect(tasks.map(({ title }) => title)).toEqual(["Check the drain"]);
+});
+
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
+
+  test("Create more rechecks the assignee and team after each save", async ({
+    page,
+    context,
+  }) => {
+    const { api } = await workspace();
+    const team = await newProject(api, "Garden");
+    const reader = await newReader(api, team);
+    const agent = await api.request(createAgentRoute, {
+      body: { handle: `planner-${suffix()}`, displayName: "Planner" },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: agent.id },
+      body: { role: "member" },
+    });
+    await signIn(page, reader.credentials);
+    await stopFollowingChanges(page);
+    await visit(page, "/my-tasks/assigned");
+
+    await page.keyboard.press("c");
+    const dialog = composer(page);
+    const title = dialog.getByRole("textbox", { name: "Title" });
+    const assignee = propertyChip(dialog, "Assignee");
+    const more = dialog.getByRole("button", { name: "Create more" });
+    const teamField = dialog.getByRole("combobox", { name: "Team" });
+    await teamField.selectOption(team.id);
+    await title.fill("Check the tools");
+    await chooseFromChip(assignee, "Planner");
+    await more.click();
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
+    await expect(assignee).toHaveAccessibleName("Assignee: Planner");
+    await expect(more).toBeEnabled();
+
+    const readPaths = [
+      "/api/v1/tasks",
+      "/api/v1/projects",
+      `/api/v1/projects/${team.key}/members`,
+      "/api/v1/actors",
+    ];
+    const reads = new Set<string>();
+    let held = false;
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) => readPaths.includes(url.pathname),
+      async (route) => {
+        if (held && route.request().method() === "GET") {
+          reads.add(new URL(route.request().url()).pathname);
+          await release.promise;
+        }
+        await route.fallback();
+      },
+    );
+
+    await page.route("**/api/v1/tasks", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, context);
+      expect(response.status()).toBe(201);
+      await api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: agent.id },
+      });
+      held = true;
+      await route.fulfill({ response });
+    });
+    await title.fill("Repair the tools");
+    await more.click();
+    try {
+      await expect.poll(() => [...reads].sort()).toEqual([...readPaths].sort());
+      await expect(
+        dialog.getByRole("status").filter({ hasText: "Created " }),
+      ).toHaveText(`Created ${team.key}-2. Enter the next task title.`);
+      await expect(title).toBeFocused();
+      await page.keyboard.type("Count the tools");
+      await expect(title).toHaveValue("Count the tools");
+      await expect(more).toBeDisabled();
+      await page.keyboard.press("Control+Shift+Enter");
+      await expect(
+        dialog.getByText(/Your task will be created when they finish/),
+      ).toBeVisible();
+    } finally {
+      held = false;
+      release.resolve();
+    }
+    await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+    await expect(assignee).toHaveAccessibleDescription(
+      "Choose another assignee or No assignee.",
+    );
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Count the tools");
+    await page.unroute("**/api/v1/tasks");
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(assignee).toBeFocused();
+    await expect(title).toHaveValue("Count the tools");
+    await chooseFromChip(assignee, "No assignee");
+    await more.click();
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-3. Enter the next task title.`);
+
+    await page.route("**/api/v1/tasks", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, context);
+      expect(response.status()).toBe(201);
+      await api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: reader.user.id },
+      });
+      await route.fulfill({ response });
+    });
+    await title.fill("Return the tools");
+    await more.click();
+    await expect(
+      dialog.getByRole("status").filter({ hasText: "Created " }),
+    ).toHaveText(`Created ${team.key}-4. Enter the next task title.`);
+    await expect(teamField).toHaveValue("");
+    await expect(teamField).toHaveAccessibleDescription("Choose a team again.");
+  });
+});
+
+test("Create more fits a narrow board dialog, resets its fields, and only keeps an edited draft", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "Garden");
+  const reader = await newReader(api, team);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${team.key}?view=board`);
+
+  const column = page.getByRole("button", { name: "New task in Todo" });
+  await column.click();
+  const dialog = composer(page);
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  const status = propertyChip(dialog, "Status");
+  const priority = propertyChip(dialog, "Priority");
+  const more = dialog.getByRole("button", { name: "Create more" });
+  const create = dialog.getByRole("button", {
+    name: "Create task",
+    exact: true,
+  });
+  const discard = dialog.getByRole("button", { name: "Discard" });
+  await expect(status).toHaveAccessibleName("Status: Todo");
+  await title.fill("Water the seedlings");
+  await description.fill("Use the small can.");
+  await chooseFromChip(priority, "High");
+  await dialog.getByLabel("Due date").fill("2027-02-01");
+  await expect(create).toBeInViewport({ ratio: 1 });
+  await expect(more).toBeInViewport({ ratio: 1 });
+  await expectNoHorizontalScroll(page);
+  await more.click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Created " }),
+  ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
+  await expect(description).toBeEmpty();
+  await expect(priority).not.toHaveAccessibleName("Priority: High");
+  await expect(status).toHaveAccessibleName(/^Status: Default/);
+  await expect(dialog.getByLabel("Due date")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(column).toBeFocused();
+  await column.click();
+  await expect(discard).toHaveCount(0);
+  await expect(title).toHaveValue("");
+  await expect(status).toHaveAccessibleName("Status: Todo");
+  await title.fill("Leave this unsent");
+  await page.keyboard.press("Escape");
+  await column.click();
+  await expect(title).toHaveValue("Leave this unsent");
+  await expect(discard).toBeVisible();
+});
+
 test("changing the project clears a status and an assignee the new project does not have and keeps the rest, and only the projects and members the person can see are offered", async ({
   page,
 }) => {
@@ -1211,6 +1531,284 @@ test("pasting the address of a pull request into the command menu finds the task
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
 });
 
+test("the command menu puts a numbered task from the current or only joined team before text matches", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden 1");
+  const kitchen = await newProject(api, "Kitchen");
+  const reader = await newReader(api, garden);
+  const rake = await newTask(api, garden, "Sharpen the rake");
+  const whisk = await newTask(api, kitchen, "Replace the whisk");
+  expect(whisk.number).toBe(rake.number);
+  const number = String(rake.number);
+  const text = await newTask(api, garden, `Check bench #${number}`);
+  const search = async (query: string) => {
+    await page.keyboard.press("Control+k");
+    await commandMenu(page).getByRole("combobox").pressSequentially(query);
+  };
+  const nameOf = (task: Task) => `${task.identifier} ${task.title}`;
+  const match = (task: Task) =>
+    commandMenu(page).getByRole("option", { name: nameOf(task), exact: true });
+  await signIn(page, reader.credentials);
+  await search(number);
+  await expect(activeOption(page)).toHaveAccessibleName(nameOf(rake));
+  await expect(match(text)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: rake.title })).toBeVisible();
+
+  await join(api, kitchen, reader);
+  await visit(page, "/my-tasks/assigned");
+  await expect(page.getByRole("link", { name: kitchen.name })).toBeVisible();
+  await search(number);
+  await expect(match(text)).toBeVisible();
+  await expect(match(rake)).toHaveCount(0);
+  await expect(match(whisk)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await visit(page, `/teams/${kitchen.key}`);
+  await search(`#${number}`);
+  await expect(activeOption(page)).toHaveAccessibleName(nameOf(whisk));
+  await expect(match(text)).toBeVisible();
+  await expect(match(rake)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await search("987654321");
+  await expect(commandMenu(page).getByText("No results")).toBeVisible();
+  await expect(commandMenu(page).getByRole("option")).toHaveCount(0);
+});
+
+test.describe("search answers arriving at different times", () => {
+  test.use({ serviceWorkers: "block" });
+  for (const early of ["text", "exact"]) {
+    test(`the command menu keeps the chosen entry when the ${early} search answer arrives first`, async ({
+      page,
+    }) => {
+      const { api } = await workspace();
+      const key = `K${suffix().toUpperCase()}`;
+      const garden = await api.request(createProjectRoute, {
+        body: { key, name: `Garden ${key}-1` },
+      });
+      const reader = await newReader(api, garden);
+      const numbered = await newTask(api, garden, "Sort the seeds");
+      const query = numbered.identifier.toLowerCase();
+      const text = await newTask(api, garden, `Check shelf ${query}`);
+      await signIn(page, reader.credentials);
+
+      const exactFirst = early === "exact";
+      const held = Promise.withResolvers<void>();
+      await page.route(
+        (url) =>
+          exactFirst
+            ? url.pathname === "/api/v1/tasks" &&
+              url.searchParams.get("q") === query
+            : url.pathname === `/api/v1/tasks/${numbered.identifier}`,
+        async (route) => {
+          await held.promise;
+          await route.fallback();
+        },
+      );
+      await page.keyboard.press("Control+k");
+      const menu = commandMenu(page);
+      const field = menu.getByRole("combobox");
+      const exact = menu.getByRole("option", {
+        name: `${numbered.identifier} ${numbered.title}`,
+      });
+      const team = menu.getByRole("option", { name: `Go to ${garden.name}` });
+      const ordinary = menu.getByRole("option", {
+        name: `${text.identifier} ${text.title}`,
+      });
+      const chosen = exactFirst ? team : ordinary;
+      try {
+        await field.pressSequentially(query);
+        await expect(exactFirst ? exact : ordinary).toBeVisible();
+        await expect(exactFirst ? ordinary : exact).toHaveCount(0);
+        await expect(menu.getByText("Searching tasks…")).toBeVisible();
+        if (exactFirst) await team.hover();
+        else await field.press("ArrowDown");
+        await expect(chosen).toHaveAttribute("aria-selected", "true");
+        held.resolve();
+        await expect(menu.getByText("Searching tasks…")).toHaveCount(0);
+        const results = menu.getByRole("option");
+        await expect(results).toHaveCount(3);
+        await expect(results.nth(0)).toHaveAccessibleName(
+          `${numbered.identifier} ${numbered.title}`,
+        );
+        await expect(results.nth(1)).toHaveAccessibleName(
+          `Go to ${garden.name}`,
+        );
+        await expect(results.nth(2)).toHaveAccessibleName(
+          `${text.identifier} ${text.title}`,
+        );
+        await expect(chosen).toHaveAttribute("aria-selected", "true");
+        await field.press("Enter");
+        await expect(page).toHaveURL(
+          exactFirst ? `/teams/${garden.key}` : `/tasks/${text.identifier}`,
+        );
+      } finally {
+        held.resolve();
+      }
+    });
+  }
+});
+
+test("the command menu opens an archived task by identifier and only shows tasks the person can read", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const hidden = await teamOf(api, "Hidden", "private");
+  const reader = await newReader(api, garden);
+  const task = await newTask(api, garden, `Repaint the trellis ${suffix()}`);
+  const secret = await newTask(api, hidden, `Repair the fence ${suffix()}`);
+  for (const { id } of [task, secret])
+    await api.request(archiveTaskRoute, { params: { ref: id } });
+  await signIn(page, reader.credentials);
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  const field = menu.getByRole("combobox");
+  const absent = async (identifier: string) => {
+    await field.press("ControlOrMeta+a");
+    await field.pressSequentially(identifier.toLowerCase());
+    await expect(menu.getByText("No results")).toBeVisible();
+    return {
+      status: await menu.getByRole("status").textContent(),
+      options: await menu.getByRole("option").allTextContents(),
+    };
+  };
+  expect(await absent(secret.identifier)).toEqual(
+    await absent(`${hidden.key}-987654321`),
+  );
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(task.title);
+  await expect(menu.getByText("No results")).toBeVisible();
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(task.identifier.toLowerCase());
+  await expect(activeOption(page)).toHaveAccessibleName(
+    `${task.identifier} ${task.title} Archived`,
+  );
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Restore", exact: true }),
+  ).toBeVisible();
+});
+
+for (const command of ["Hand back", "Take back"]) {
+  test(`the command menu opens the hand-off dialog for ${command.toLowerCase()} and submits a note`, async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const garden = await newProject(api, "Garden");
+    const reader = await newReader(api, garden);
+    const ownTask = command === "Take back";
+    const delegate = ownTask
+      ? await api.request(createAgentRoute, {
+          body: { handle: `planner-${suffix()}`, displayName: "Planner" },
+        })
+      : (await newReader(api, garden)).user;
+    if (ownTask)
+      await api.request(setProjectMemberRoute, {
+        params: { key: garden.key, actorId: delegate.id },
+        body: { role: "member" },
+      });
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: garden.id,
+        title: "Plan the planting",
+        assigneeId: reader.user.id,
+        delegateId: delegate.id,
+      },
+    });
+    await signIn(page, reader.credentials);
+    const menu = commandMenu(page);
+    if (ownTask) {
+      const other = await newReader(api, garden);
+      const { task: delegated } = await api.request(createTaskRoute, {
+        body: {
+          projectId: garden.id,
+          title: "Prepare the seed trays",
+          assigneeId: other.user.id,
+          delegateId: delegate.id,
+        },
+      });
+      await visit(page, `/tasks/${delegated.identifier}`);
+      await page.keyboard.press("Control+k");
+      await expect(
+        menu.getByRole("option", { name: "Hand back" }),
+      ).toBeVisible();
+      await expect(menu.getByRole("option", { name: "Take back" })).toHaveCount(
+        0,
+      );
+      await page.keyboard.press("Escape");
+    }
+    await visit(page, `/tasks/${task.identifier}`);
+    await page.keyboard.press("Control+k");
+    await expect(
+      menu.getByRole("option", { name: "Delegate to…" }),
+    ).toBeVisible();
+    await expect(menu.getByRole("option", { name: "Hand back" })).toBeVisible();
+    await expect(menu.getByRole("option", { name: "Take back" })).toHaveCount(
+      ownTask ? 1 : 0,
+    );
+    await pressInTheMenu(page, command.toLowerCase(), command);
+    const dialog = page.getByRole("dialog", { name: "Hand back" });
+    const note = dialog.getByLabel("Hand-off note");
+    await note.fill("The planting plan is ready.");
+    await note.press("ControlOrMeta+Enter");
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.getByRole("region", { name: "Relay trail" }),
+    ).toContainText("The planting plan is ready.");
+    expect(
+      await api.request(getTaskRoute, { params: { ref: task.id } }),
+    ).toMatchObject({
+      assigneeId: reader.user.id,
+      delegateId: null,
+    });
+  });
+}
+
+test("the hand-off dialog stays closed when another delegate takes over after a refresh", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const original = await newReader(api, garden);
+  const next = await newReader(api, garden);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: garden.id,
+      title: "Plan the planting",
+      assigneeId: reader.user.id,
+      delegateId: original.user.id,
+    },
+  });
+  await signIn(page, reader.credentials);
+  await visit(page, `/tasks/${task.identifier}`);
+  await page.keyboard.press("Control+k");
+  await pressInTheMenu(page, "hand back", "Hand back");
+  const dialog = page.getByRole("dialog", { name: "Hand back" });
+  await expect(dialog).toBeVisible();
+  const start = Date.now();
+  const setDelegate = async (delegateId: Task["delegateId"], time: number) => {
+    await api.request(updateTaskRoute, {
+      params: { ref: task.id },
+      body: { delegateId },
+    });
+    await page.clock.setFixedTime(time);
+    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  };
+  await setDelegate(null, start + 31_000);
+  await expect(dialog).toBeHidden();
+  await setDelegate(next.user.id, start + 62_000);
+  await expect(
+    page.getByRole("region", { name: "Properties", includeHidden: true }),
+  ).toContainText(next.user.displayName);
+  await expect(dialog).toBeHidden();
+});
+
 test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
   page,
 }) => {
@@ -1244,9 +1842,13 @@ test("the command menu finds tasks by title and by current or earlier identifier
 
   const [first] = tasks;
   if (first === undefined) throw new Error("Twelve tasks were created");
+  const exact = menu
+    .getByRole("group", { name: "Exact match" })
+    .getByRole("option");
   await menu.getByRole("combobox").fill(first.identifier);
-  await expect(found).toHaveCount(1);
-  await expect(found).toContainText(first.title);
+  await expect(exact).toHaveCount(1);
+  await expect(exact).toContainText(first.title);
+  await expect(found).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const renamed = await api.request(updateProjectRoute, {
@@ -1255,8 +1857,8 @@ test("the command menu finds tasks by title and by current or earlier identifier
   });
   await page.keyboard.press("Control+k");
   await menu.getByRole("combobox").fill(first.identifier);
-  await expect(found).toHaveCount(1);
-  await expect(found).toContainText(`${renamed.key}-`);
+  await expect(exact).toHaveCount(1);
+  await expect(exact).toContainText(`${renamed.key}-`);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: first.title })).toBeVisible();
 
@@ -1318,9 +1920,12 @@ test("each result starts with an icon outside its name, a command with a key des
   ).toHaveText("G");
 
   const create = option("Create new task");
+  const shortcuts = option("Keyboard shortcuts");
   await expect(create).toHaveAccessibleDescription("C");
-  await expect(create.locator("kbd")).toBeVisible();
-  await expect(menu.locator("kbd")).toHaveCount(1);
+  await expect(create.locator("kbd")).toHaveText("C");
+  await expect(shortcuts).toHaveAccessibleDescription("?");
+  await expect(shortcuts.locator("kbd")).toHaveText("?");
+  await expect(menu.locator("kbd")).toHaveCount(2);
 
   await menu.getByRole("combobox").fill("TASK new");
   await expect(create.locator("mark")).toHaveText(["new", "task"]);
@@ -1339,6 +1944,8 @@ test("each result starts with an icon outside its name, a command with a key des
   await page.keyboard.press("Control+k");
   await expect(create).toBeVisible();
   await expect(create).toHaveAccessibleDescription("");
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts).toHaveAccessibleDescription("");
   await expect(menu.locator("kbd")).toHaveCount(0);
 });
 
@@ -1638,4 +2245,31 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
   await expect(
     header.getByRole("button", { name: "Command menu" }),
   ).toBeFocused();
+});
+
+test("going back in the browser closes the open command menu so it does not keep the previous page's commands", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const task = await newTask(api, garden, `Prune the hedge ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${garden.key}`);
+  await page.getByRole("link", { name: task.title }).click();
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  await expect(menu.getByRole("option", { name: "Rename task" })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(`/teams/${garden.key}`);
+  await expect(menu).toHaveCount(0);
+
+  await page.keyboard.press("Control+k");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("option", { name: "Rename task" })).toHaveCount(
+    0,
+  );
 });

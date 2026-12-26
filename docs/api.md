@@ -10,7 +10,7 @@
 
 A sign-in can set a second cookie, the [known browser cookie](sign-in/password.md#the-known-browser-cookie) `resolay_browser_<account ID>`. A script that signs in with a password keeps `resolay_session` by its name.
 
-Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited to 10 for one email within any hour, from all addresses together, and to 100 from one address within any 15 minutes, across all emails. A sign-in that sends the [known browser cookie](sign-in/password.md#the-known-browser-cookie) of its account has a limit of its own instead, 10 failures within any hour for that cookie: failures elsewhere do not refuse it, and its failures count neither for the email nor for the address. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After`, at most 3,600 seconds, until the oldest counted failure has left its window, without checking the password, and the `detail` of the problem says how many minutes that is. Client authentications at `/oauth/token` and `/oauth/revoke` are limited within any 15 minutes: 10 for one client ID from one address, 30 for one client ID from any address, and 100 from one address, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. `PATCH /api/v1/me` lets a person change their own `displayName` from a browser session, keeping their handle. Failed sign-ins are limited to 10 for one email within any hour, from all addresses together, and to 100 from one address within any 15 minutes, across all emails. A sign-in that sends the [known browser cookie](sign-in/password.md#the-known-browser-cookie) of its account has a limit of its own instead, 10 failures within any hour for that cookie: failures elsewhere do not refuse it, and its failures count neither for the email nor for the address. For these limits, an IPv6 address stands for its whole /64. Past a limit the server answers `429` with `Retry-After`, at most 3,600 seconds, until the oldest counted failure has left its window, without checking the password, and the `detail` of the problem says how many minutes that is. Client authentications at `/oauth/token` and `/oauth/revoke` are limited within any 15 minutes: 10 for one client ID from one address, 30 for one client ID from any address, and 100 from one address, counted apart from sign-ins. The limits count and refuse failed client authentication. A client that authenticates successfully skips them. A deactivated agent, or an MCP client that uses another method than its registered one, fails even with the right secret.
 
 ### The person a page shows
 
@@ -175,7 +175,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 
 ## Pagination
 
-A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`.
+A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, or `holderSince`, a task whose time changes between two pages can be missing or come twice.
 
 Two lists page by sequence number instead:
 
@@ -186,6 +186,10 @@ Workspace admins can list the events written through an app connection at `GET /
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
+## Task list relationships
+
+`GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. With this flag, `childCounts` counts readable direct children by status type, including archived children. List filters apply to the returned rows only.
+
 ## Activity
 
 `GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are ordered by `at` descending, then `id` descending, and use the standard `cursor` and `limit` parameters. The UTC `at` value ends in `Z` and may carry microseconds, with up to six fractional digits. The default limit is 50 and the maximum is 200.
@@ -193,6 +197,26 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 Entries have kind `created`, `change`, or `comment`. Each entry gives the actor and the task's current identifier and title. Changes include the changed fields, with status names resolved only from teams you can read. Changes to `outcomeId` also include `outcome: { from, to }`. Each side contains `{ id, name }` for a shared project you can read, or `null` if the side is absent or unreadable. Creation and change entries include `handoff: { id, excerpt }` for a live hand-off note, or `handoff: null` if the note is absent or deleted. Discussion comments and hand-off notes give a plain-text excerpt of at most 200 characters. Deleted discussion comments are left out.
 
 Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once. Use `joined=true` to keep only tasks of teams you have joined. Continue an activity cursor with the same signed-in actor and filters. A cursor issued to another actor or for different filters answers `400 validation` with the pointer `/cursor`.
+
+## Since when, and for whom a task waits
+
+Every task answer carries these fields:
+
+| Field         | Value                                                                                                                                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `statusSince` | Since when the task has its status. A move to another team starts it again.                                                                                                                                                                                                     |
+| `holderSince` | Since when the task is with `holderId`, or since it was reopened when that was later. `null` without a holder.                                                                                                                                                                  |
+| `isWaiting`   | `true` while the task waits for its holder: its status is `unstarted` or `started`, it is neither blocked nor archived, and somebody else or the server gave it to the holder or reopened it. It ends when the holder changes the status. A comment or an edit does not end it. |
+
+`GET /tasks?waiting=true` keeps the tasks that wait. `sort=statusSince` and `sort=holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `GET /tasks?holder={id}&waiting=true&sort=holderSince` lists what waits for one person or agent. An older server ignores `waiting` but answers `400` to the new sorts, so send both. Everybody who can read a task gets these fields. Events leave them out.
+
+For a task from before the upgrade that added these fields, the server takes them from its history. Where a status that was deleted since, or a move by the holder, leaves open what happened, it takes the later time and counts the task as not waiting.
+
+### Where a task stood
+
+`GET /tasks` says how a task stands now, and `GET /task-spans?since={time}` how it stood since that time. It answers `{ taskId, spans }` for each task, with each span as `{ from, to, statusId, holderId, waiting }`. A new span starts when the status or the holder changes, and when archiving or restoring the task ends or resumes the waiting. The spans follow each other without a gap, from `since`, or from the creation of a younger task, until now. The last one still runs, so its `to` is `null`, and its `waiting` is the task's `isWaiting`.
+
+The filters, `sort`, `cursor`, access and errors are those of `GET /tasks`, with 50 tasks at most on a page. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since, or that belongs to a team you cannot read, keeps its ID in `statusId`, and its spans have `waiting: false`, because its type is not known to the answer. When the holder moved the task to another team, the waiting ends there in the earlier spans, because the history does not say whether the holder picked the status.
 
 ## Projects (outcomes)
 
@@ -280,6 +304,8 @@ A cursor continues only the list it came from: the same version of the same view
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.
+
+`POST /api/v1/tasks/{ref}/archive-state` with `{ "archived": true }` archives a task, and with `false` restores it, only while the task still has the version in `If-Match`. It requires that header, without `*`, and an `Idempotency-Key`, and answers `{ "task": …, "changed": … }`, where `changed` is `false` when the task was in that state already.
 
 `PATCH /api/v1/comments/{id}` accepts `If-Match` too. Send the comment's `editedAt`, or its `createdAt` when `editedAt` is `null`, in double quotes and as the API returned it, such as `If-Match: "2026-01-05T09:30:00.000Z"`. Every edit that changes the text sets a later `editedAt`. When the comment was edited after the time you name, the answer is `412 precondition-failed` with the current `comment`, and nothing is saved. Without the header, or with `*`, the edit replaces any text. An edit to the text that the comment already has changes nothing and answers `200`, whatever time you name.
 

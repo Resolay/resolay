@@ -9,6 +9,7 @@ import {
   type NotificationType,
   page as pageOf,
   setProjectMemberRoute,
+  updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, answered, stopFollowingChanges } from "./api.ts";
@@ -306,11 +307,11 @@ test.describe("on a touch screen", () => {
       const row = await openInbox(page, reader);
       await row("Order the desks").tap();
       const trigger = page.getByRole("button", { name: action, exact: true });
-      const key = action === "Snooze…" ? "H" : "Backspace";
+      const key = action === "Snooze…" ? "H" : "Backspace Delete";
       await expect(trigger).toHaveAttribute("aria-keyshortcuts", key);
       await expect(trigger).toHaveAttribute(
         "title",
-        new RegExp(`\\(${key}\\)$`),
+        new RegExp(`\\(${key.replace(" ", " or ")}\\)$`),
       );
       await trigger.tap();
       const { oneHour, undo } = rowActions(page);
@@ -412,6 +413,47 @@ test.describe("on a touch screen", () => {
       await expect(undo).toHaveCount(0);
     }
   });
+});
+
+test("the closed menu of a row returns the focus to the row, but not after a key has moved it", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Order the desks");
+  await assign("Paint the wall");
+  await untilInbox(reader, [
+    { title: "Paint the wall", type: "taskAssignedToYou" },
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  const row = await openInbox(page, reader);
+  const actions = page.getByRole("button", {
+    name: "Actions for Order the desks",
+  });
+  const menu = page.getByRole("menu");
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row("Order the desks")).toBeFocused();
+
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  const between = await page.evaluate<string[]>(`(async () => {
+    const press = (key) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    press("Escape");
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+    const before = document.activeElement.tagName;
+    press("j");
+    const after = document.activeElement.tagName;
+    await new Promise((done) => setTimeout(done));
+    return [before, after];
+  })()`);
+  expect(between).toEqual(["BODY", "A"]);
+  await expect(row("Paint the wall")).toBeFocused();
 });
 
 test("by key the actions open from the row's button, and Undo gives a snoozed row in Other back its snooze after an archive", async ({
@@ -520,9 +562,19 @@ test.describe("while the server's answer to an Undo is held back", () => {
     const status = page.getByRole("status").filter({ has: undo });
     await expect(status).toContainText("Forbidden");
     await expect(row("Order the desks")).toHaveCount(0);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(restore, async (route) => {
+      await held;
+      await route.fulfill({ status: 403, json: {} });
+    });
     await undo.click();
-    await expect(status).toContainText("Forbidden");
+    await expect(undo).toBeDisabled();
+    answer();
     await expect(undo).toBeEnabled();
+    await expect(status).toContainText("Forbidden");
     await page.clock.fastForward(8_001);
     await expect(undo).toHaveCount(0);
     await page.unroute(restore);
@@ -1089,6 +1141,190 @@ test("Shift+Backspace archives the read notifications and keeps the unread ones"
 });
 
 for (const width of [1280, 390]) {
+  test.describe(`Inbox actions at ${width} pixels`, () => {
+    test.use({ hasTouch: width === 390, viewport: { width, height: 844 } });
+
+    test("mark the open tab read, archive it and offer Undo", async ({
+      page,
+    }) => {
+      const { reader, assign, commentOnTaskOfReader } = await setUp();
+      await assign("Plan the offsite");
+      await commentOnTaskOfReader("Check the reservations");
+      await untilInbox(reader, [
+        { title: "Check the reservations", type: "taskNewComment" },
+        { title: "Plan the offsite", type: "taskAssignedToYou" },
+      ]);
+      const row = await openInbox(page, reader);
+      const trigger = page.getByRole("button", { name: "Inbox actions" });
+      const mark = page.getByRole("menuitem", { name: "Mark all as read" });
+      const archive = page.getByRole("menuitem", { name: "Archive read" });
+      const undo = page.getByRole("button", { name: "Undo", exact: true });
+      if (width === 390) await trigger.tap();
+      else await trigger.click();
+      await expect(mark).toContainText("Alt+U");
+      await expect(archive).toContainText("Shift+Backspace");
+      await expect(archive).toBeDisabled();
+      if (width === 390) await mark.tap();
+      else await mark.click();
+      await expect(row("Plan the offsite")).not.toContainText("Unread");
+      await expect(
+        page.getByRole("link", { name: "Other 1 unread" }),
+      ).toBeVisible();
+
+      if (width === 390) await trigger.tap();
+      else await trigger.press("Enter");
+      await expect(mark).toBeDisabled();
+      if (width === 390) await archive.tap();
+      else {
+        await expect(archive).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
+      await expect(row("Plan the offsite")).toHaveCount(0);
+      await expect(
+        page.getByRole("status").filter({ has: undo }),
+      ).toContainText("Archived read notifications");
+      if (width === 390) await undo.tap();
+      else await undo.click();
+      await expect(row("Plan the offsite")).toBeVisible();
+      await expect(row("Plan the offsite")).not.toContainText("Unread");
+    });
+  });
+}
+
+test.describe("while the test can hold the archive request", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("Shift+Delete queues behind Delete and each Ctrl+Z restores its own archive", async ({
+    page,
+  }) => {
+    const { api, reader, assign } = await setUp();
+    await assign("Confirm the renewal");
+    const task = await assign("Sign the contract");
+    await assign("File the expense report");
+    await untilInbox(reader, [
+      { title: "File the expense report", type: "taskAssignedToYou" },
+      { title: "Sign the contract", type: "taskAssignedToYou" },
+      { title: "Confirm the renewal", type: "taskAssignedToYou" },
+    ]);
+    for (const { id } of await inboxOf(reader)) {
+      await reader.api.request(updateNotificationRoute, {
+        params: { id },
+        body: { read: true },
+      });
+    }
+    const row = await openInbox(page, reader);
+    const firstArchived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/notifications/*/archive", async (route) => {
+      const archived = await route.fetch();
+      firstArchived.resolve();
+      await release.promise;
+      await route.fulfill({ response: archived });
+    });
+    await page.route("**/api/v1/notifications/archive-read", async (route) => {
+      const archived = await route.fetch();
+      await api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body: "A newer comment" },
+      });
+      await untilInbox(reader, [
+        { title: "Sign the contract", type: "taskNewComment" },
+      ]);
+      await route.fulfill({ response: archived });
+    });
+    try {
+      await row("File the expense report").focus();
+      await page.keyboard.press("Delete");
+      await firstArchived.promise;
+      await expect(row("File the expense report")).toBeVisible();
+      await page.keyboard.press("Shift+Delete");
+    } finally {
+      release.resolve();
+    }
+    await expect(
+      page.getByRole("status").filter({
+        has: page.getByRole("button", { name: "Undo", exact: true }),
+      }),
+    ).toContainText("Archived read notifications");
+    await expect(row("Confirm the renewal")).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(row("Sign the contract")).toContainText("A newer comment");
+    await expect(row("Sign the contract")).toContainText("Unread");
+    await expect(row("Confirm the renewal")).toBeVisible();
+    await expect(row("Confirm the renewal")).not.toContainText("Unread");
+    await expect(row("File the expense report")).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(row("File the expense report")).toBeVisible();
+  });
+
+  test("a refused bulk archive leaves the read row and offers no Undo", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Check the reservations");
+    await untilInbox(reader, [
+      { title: "Check the reservations", type: "taskAssignedToYou" },
+    ]);
+    const [notification] = await inboxOf(reader);
+    if (!notification) throw new Error("Expected a notification");
+    await reader.api.request(updateNotificationRoute, {
+      params: { id: notification.id },
+      body: { read: true },
+    });
+    const row = await openInbox(page, reader);
+    await page.route("**/api/v1/notifications/archive-read", (route) =>
+      route.fulfill({ status: 403, json: {} }),
+    );
+    await page.keyboard.press("Shift+Backspace");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      "Forbidden",
+    );
+    await expect(row("Check the reservations")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toHaveCount(0);
+  });
+});
+
+test("bulk Inbox shortcuts send with rows shown even when their menu entries are disabled", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  await assign("Review the quote");
+  await untilInbox(reader, [
+    { title: "Review the quote", type: "taskAssignedToYou" },
+  ]);
+  const row = await openInbox(page, reader);
+  const item = row("Review the quote");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const archive = answered(
+    page,
+    "POST",
+    /^\/api\/v1\/notifications\/archive-read$/,
+  );
+  await page.keyboard.press("Shift+Backspace");
+  expect((await archive).status()).toBe(204);
+  await expect(item).toContainText("Unread");
+  await expect(undo).toHaveCount(0);
+
+  const mark = answered(page, "POST", /^\/api\/v1\/notifications\/read-all$/);
+  await page.keyboard.press("Alt+KeyU");
+  expect((await mark).status()).toBe(204);
+  await expect(item).not.toContainText("Unread");
+  await page.keyboard.press("Shift+Backspace");
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(item).toBeVisible();
+  const markAgain = answered(
+    page,
+    "POST",
+    /^\/api\/v1\/notifications\/read-all$/,
+  );
+  await page.keyboard.press("Alt+KeyU");
+  expect((await markAgain).status()).toBe(204);
+});
+
+for (const width of [1280, 390]) {
   test(`at ${width} pixels the Priority and Other tabs each list their own notifications, keep the tab in the address, and Alt+U marks only the open tab read`, async ({
     page,
   }) => {
@@ -1156,7 +1392,21 @@ test("an empty Priority tab links to the unread notifications in Other, and an e
     .getByRole("navigation", { name: "Inbox" })
     .getByRole("link", { name: /^Other/ });
   await expect(page.getByText("Nothing needs you")).toBeVisible();
-  await page.getByRole("link", { name: "1 unread in Other" }).click();
+  const message = page.getByText(
+    "Assignments, hand-offs, mentions and failed checks show up here.",
+  );
+  const link = page.getByRole("link", { name: "1 unread in Other" });
+  await expect(link).toBeVisible();
+  const textBox = await message.boundingBox();
+  const linkBox = await link.boundingBox();
+  if (!textBox || !linkBox)
+    throw new Error("Expected the empty inbox text and link");
+  expect(linkBox.y).toBeGreaterThan(textBox.y + textBox.height);
+  expect(linkBox.x + linkBox.width / 2).toBeCloseTo(
+    textBox.x + textBox.width / 2,
+    0,
+  );
+  await link.click();
   await expect(page).toHaveURL("/inbox?tab=other");
   await expect(other).toBeFocused();
   await row("Water the plants").focus();

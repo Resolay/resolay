@@ -1,38 +1,57 @@
 import type { ActorId } from "@resolay/schema";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { actorsQuery } from "../api.ts";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Fragment, useEffect } from "react";
+import { everyActorQuery } from "../api.ts";
+import { shownName } from "../names.ts";
 
-type Named = { name: string; agentOf: string | null };
-
-type Listed = {
-  id: ActorId;
-  kind: "agent" | "human";
-  displayName: string;
-  ownerId: ActorId | null;
-};
-
-function named(actors: readonly Listed[], id: ActorId): Named {
-  const actor = actors.find((each) => each.id === id);
-  if (actor === undefined) return { name: "A former member", agentOf: null };
-  if (actor.kind !== "agent") return { name: actor.displayName, agentOf: null };
-  const owner = actors.find((each) => each.id === actor.ownerId);
-  return {
-    name: actor.displayName,
-    agentOf: owner?.displayName ?? "a former member",
+const checked = new WeakMap<object, Map<ActorId, Promise<unknown> | null>>();
+export function useActorLookup() {
+  const {
+    data: actors,
+    isFetching,
+    refetch,
+  } = useSuspenseQuery(everyActorQuery);
+  const query = useQueryClient().getQueryCache().find(everyActorQuery);
+  const missing = new Set<ActorId>();
+  useEffect(() => {
+    if (!query || !missing.size) return;
+    const seen = checked.get(query) ?? new Map();
+    const ids = [...missing].filter((id) => !seen.has(id));
+    if (!ids.length) return;
+    void refetch({ cancelRefetch: false });
+    for (const id of ids) seen.set(id, query.promise ?? null);
+    checked.set(query, seen);
+  });
+  return (id: ActorId | null, fallback = "A former member") => {
+    const actor = actors.find((each) => each.id === id);
+    if (actor) return { actor, name: shownName(actor) };
+    const read = id && query ? checked.get(query)?.get(id) : undefined;
+    const pending = isFetching && query?.promise;
+    if (id && read === undefined) missing.add(id);
+    return {
+      name: id && (read === undefined || read === pending) ? "…" : fallback,
+    };
   };
 }
 
+type Named = { name: string; agentOf: string | null };
+
+function named(lookup: ReturnType<typeof useActorLookup>, id: ActorId): Named {
+  const { actor, name } = lookup(id);
+  if (actor?.kind !== "agent") return { name, agentOf: null };
+  return { name, agentOf: lookup(actor.ownerId, "a former member").name };
+}
+
 export function useActorText(): (id: ActorId) => string {
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const lookup = useActorLookup();
   return (id) => {
-    const { name, agentOf } = named(actors, id);
+    const { name, agentOf } = named(lookup, id);
     return agentOf === null ? name : `${name} · agent of ${agentOf}`;
   };
 }
 
 export function ActorName({ id }: { id: ActorId }) {
-  const { data: actors } = useSuspenseQuery(actorsQuery);
-  const { name, agentOf } = named(actors, id);
+  const { name, agentOf } = named(useActorLookup(), id);
   return (
     <>
       {name}
@@ -40,5 +59,22 @@ export function ActorName({ id }: { id: ActorId }) {
         <span className="text-ink-muted"> · agent of {agentOf}</span>
       )}
     </>
+  );
+}
+
+export function ClippedName({ label }: { label: string }) {
+  const parts = label.matchAll(/(.+?)( \(suspended\)|$)/g);
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-full whitespace-pre align-bottom"
+      title={label}
+    >
+      {[...parts].map(({ index, 1: name, 2: word }) => (
+        <Fragment key={index}>
+          <span className="overflow-hidden text-ellipsis">{name}</span>
+          <span className="shrink-0">{word}</span>
+        </Fragment>
+      ))}
+    </span>
   );
 }

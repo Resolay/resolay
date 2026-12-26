@@ -9,9 +9,12 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   Task,
+  TaskArchiveState,
   type TaskDetail,
   type TaskRef,
   TaskWriteResult,
@@ -33,6 +36,7 @@ import {
   pullRequestStateOf,
   splitDraft,
 } from "../../db/pull-requests.ts";
+import { listTaskSpans } from "../../db/task-spans.ts";
 import {
   createTask,
   findTask,
@@ -40,6 +44,7 @@ import {
   locateCurrentTask,
   locateTask,
   setTaskArchived,
+  setTaskArchiveState,
   updateTask,
 } from "../../db/tasks.ts";
 import {
@@ -48,6 +53,7 @@ import {
   timelineOf,
 } from "../../db/timeline.ts";
 import { linksInOrder } from "../../domain/pull-requests.ts";
+import { withTimes } from "../../domain/task-since.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -68,8 +74,12 @@ import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const etag = (version: number) => `"${version}"`;
 
-function writeResult({ task, change, handoff }: TaskWrite): TaskWriteResult {
-  return { task, change: change && { kind: "change", change, handoff } };
+function writeResult(write: TaskWrite): TaskWriteResult {
+  const { task, standing, change, handoff } = write;
+  return {
+    task: withTimes(task, standing),
+    change: change && { kind: "change", change, handoff },
+  };
 }
 
 function answerHeaders(version: number, replayed: boolean) {
@@ -137,6 +147,17 @@ export function registerTaskRoutes(
         : problem(c, page.problem);
     }
     return c.json({ ...page, data: page.data.map(withTeamId) }, 200);
+  });
+
+  app.openapi(withTeamQuery(listTaskSpansRoute), async (c) => {
+    const auth = await authorizeVisit(c, db);
+    if ("denied" in auth) return auth.denied;
+    const query = c.req.valid("query");
+    const page = await listTaskSpans(db, auth.caller, query, now());
+    if (!("problem" in page)) return c.json(page, 200);
+    return page.problem === "validation"
+      ? problem(c, "validation", { errors: page.errors })
+      : problem(c, page.problem);
   });
 
   app.openapi(getTaskRoute, async (c) => {
@@ -273,6 +294,30 @@ export function registerTaskRoutes(
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
+
+  app.openapi(setTaskArchiveStateRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { caller } = auth;
+    const { ref } = c.req.valid("param");
+    const { "idempotency-key": key, "if-match": ifMatch } =
+      c.req.valid("header");
+    const request = c.req.valid("json");
+    const version = expectedVersion(ifMatch);
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(c, caller.actor.id, key, request, ifMatch),
+      (tx) => setTaskArchiveState(tx, caller, ref, request.archived, version),
+      (body) => ({ status: 200, body }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const { task, changed } = TaskArchiveState.parse(run.response.body);
+    const stored = { task, change: null };
+    const shown = await showWriteResult(db, caller, stored, run.replayed);
+    if (!shown) return problem(c, "not-found");
+    const headers = answerHeaders(shown.task.version, run.replayed);
+    return c.json({ task: shown.task, changed }, 200, headers);
+  });
 
   app.openapi(getTaskGraphRoute, async (c) => {
     const auth = await authorizeVisit(c, db);

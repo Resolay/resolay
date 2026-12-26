@@ -122,6 +122,7 @@ export async function send(
   options: {
     as?: Credentials;
     body?: unknown;
+    rawBody?: string | undefined;
     origin?: string | null;
     headers?: Record<string, string>;
     peer?: string;
@@ -144,9 +145,11 @@ export async function send(
     {
       method,
       headers,
-      ...(options.body === undefined
-        ? {}
-        : { body: JSON.stringify(options.body) }),
+      ...(options.rawBody !== undefined
+        ? { body: options.rawBody }
+        : options.body === undefined
+          ? {}
+          : { body: JSON.stringify(options.body) }),
     },
     { ...fromPeer(options.peer), mcpEndpoint: options.mcpEndpoint },
   );

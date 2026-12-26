@@ -101,7 +101,7 @@ test("an admin sees six fractional digits and a visible muted time alongside ent
     cellOf(roleChange, "Type").getByText("userUpdate"),
   ).toHaveAttribute(
     "title",
-    "An admin changed a person's role, or deactivated or reactivated them.",
+    "An admin changed a person's role, or deactivated or reactivated them, or a person changed their own display name.",
   );
   await expect(cellOf(roleChange, "Actor")).toContainText(
     changer.user.displayName,
@@ -202,7 +202,7 @@ test("choosing a person and two types from the menu named Type keeps only that p
     exact: true,
   });
   await expect(userUpdate).toHaveAccessibleDescription(
-    "An admin changed a person's role, or deactivated or reactivated them.",
+    "An admin changed a person's role, or deactivated or reactivated them, or a person changed their own display name.",
   );
   await userUpdate.click();
   await menu

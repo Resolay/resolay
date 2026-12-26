@@ -56,6 +56,7 @@ import {
   person,
   postTask,
   readTask,
+  statusIdOf,
 } from "./task-fixtures.ts";
 
 const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
@@ -98,7 +99,9 @@ const toolFields = {
     "teamId",
     ...fieldsOf(UpdateLabel.omit({ replaceProjectLabels: true })),
   ],
-  list_users: fieldsOf(listActorsRoute.request.query),
+  list_users: fieldsOf(
+    listActorsRoute.request.query.omit({ includeDeactivated: true }),
+  ),
   get_user: ["query"],
   whoami: [],
   get_workspace: [],
@@ -1043,6 +1046,44 @@ describe("list_tasks creator and activity", () => {
   });
 });
 
+describe("list_tasks waiting", () => {
+  test("list_tasks finds what waits longest for a person, and compact keeps since when and whether it waits", async () => {
+    const { workspace, mia, project, asCoder, mcp } = await team();
+    const statusId = await statusIdOf(workspace, project.key, "unstarted");
+    const waits = await newTask(workspace, asCoder, {
+      projectId: project.id,
+      title: "For Mia",
+      statusId,
+      assigneeId: mia.id,
+    });
+    await newTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Mia's own",
+      statusId,
+      assigneeId: mia.id,
+    });
+    const args = { holder: mia.id, waiting: true, sort: "holderSince" };
+    const sent = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks?holder=${mia.id}&waiting=true&sort=holderSince`,
+      { as: asCoder },
+    );
+    expect(answered(await call(mcp, "list_tasks", args))).toEqual(sent.body);
+    expect(
+      answered(await call(mcp, "list_tasks", { ...args, compact: true })),
+    ).toMatchObject({
+      data: [
+        {
+          identifier: waits.identifier,
+          holderSince: waits.createdAt,
+          isWaiting: true,
+        },
+      ],
+    });
+  });
+});
+
 describe("list_tasks pullRequest", () => {
   test("list_tasks finds the linked task by the address in pullRequest and in q", async () => {
     const { project, mcp } = await team();
@@ -1591,8 +1632,10 @@ describe("the notification tools", () => {
     expect(fullBody.data[0]?.description).toBe(description);
     expect(Object.keys(compactBody.data[0] ?? {}).sort()).toEqual([
       "dueOn",
+      "holderSince",
       "identifier",
       "isBlocked",
+      "isWaiting",
       "priority",
       "statusId",
       "title",

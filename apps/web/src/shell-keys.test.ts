@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type KeyPress, type ShellKey, shellKeyOf } from "./shell-keys.ts";
+import { shortcutEntries } from "./ui/shortcut-help.tsx";
 
 function press(key: string, modifiers: Partial<KeyPress> = {}): KeyPress {
   return {
@@ -40,6 +41,9 @@ describe("shellKeyOf", () => {
     ["l", {}, "labels"],
     ["I", {}, "take"],
     ["x", {}, "select"],
+    [" ", {}, "peek"],
+    ["?", {}, "shortcutHelp"],
+    ["?", { shiftKey: true }, "shortcutHelp"],
   ])("%s with %o opens %s", (key, modifiers, action) => {
     expect(shellKeyOf(press(key, modifiers), on)).toBe(action);
   });
@@ -59,6 +63,16 @@ describe("shellKeyOf", () => {
     ["k", { ctrlKey: true, altKey: true }],
     ["k", { ctrlKey: true, metaKey: true }],
     ["k", {}],
+    [" ", { repeat: true }],
+    [" ", { shiftKey: true }],
+    [" ", { ctrlKey: true }],
+    [" ", { keyCode: 229 }],
+    ["?", { repeat: true }],
+    ["?", { altKey: true }],
+    ["?", { ctrlKey: true }],
+    ["?", { metaKey: true }],
+    ["?", { isComposing: true }],
+    ["?", { keyCode: 229 }],
   ])("%s with %o is left to the page and the browser", (key, modifiers) => {
     expect(shellKeyOf(press(key, modifiers), on)).toBeNull();
   });
@@ -76,10 +90,50 @@ describe("shellKeyOf", () => {
     const target = inside(selector);
     expect(shellKeyOf(press("c", { target }), on)).toBeNull();
     expect(shellKeyOf(press("k", { ctrlKey: true, target }), on)).toBeNull();
+    expect(shellKeyOf(press("?", { shiftKey: true, target }), on)).toBeNull();
   });
 
-  test("with single-key shortcuts off, C does nothing and Ctrl+K still opens the command menu", () => {
+  test("with single-key shortcuts off, C, Space and ? do nothing and Ctrl+K still opens the command menu", () => {
     expect(shellKeyOf(press("c"), off)).toBeNull();
+    expect(shellKeyOf(press(" "), off)).toBeNull();
+    expect(shellKeyOf(press("?", { shiftKey: true }), off)).toBeNull();
     expect(shellKeyOf(press("k", { ctrlKey: true }), off)).toBe("commandMenu");
+  });
+
+  test("every shell-keys entry in shortcutEntries matches shellKeyOf", () => {
+    const entries = shortcutEntries.filter((entry) => entry.shellKey);
+    const keyPressFor = (keys: string): KeyPress => {
+      const parts = keys.split("+");
+      const token = parts.at(-1) ?? "";
+      const key = token === "Space" ? " " : token.toLowerCase();
+      return press(key, {
+        ctrlKey: parts.includes("Mod"),
+        altKey: parts.includes("Alt"),
+        shiftKey: parts.includes("Shift") || token === "?",
+      });
+    };
+    const seen = new Set<ShellKey>();
+    for (const entry of entries) {
+      const event = keyPressFor(entry.keys);
+      expect(shellKeyOf(event, on)).toBe(entry.shellKey);
+      expect(shellKeyOf(event, off)).toBe(
+        entry.singleKey ? null : entry.shellKey,
+      );
+      if (entry.shellKey) seen.add(entry.shellKey);
+    }
+    expect(seen).toEqual(
+      new Set<ShellKey>([
+        "commandMenu",
+        "createTask",
+        "shortcutHelp",
+        "peek",
+        "select",
+        "status",
+        "priority",
+        "assignee",
+        "labels",
+        "take",
+      ]),
+    );
   });
 });

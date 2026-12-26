@@ -6,6 +6,7 @@ export type TaskNames = ReadonlyMap<string, NamedKind>;
 
 export const automaticLinksAtMost = 10;
 export const namesReadAtMost = 100;
+const descriptionReadAtMost = 16_384;
 
 const strongestFirst: NamedKind[] = [
   "skip",
@@ -33,6 +34,9 @@ const inText = new RegExp(
 );
 const eachName = new RegExp(name, "g");
 const address = /https?:\/\/[^\s<>()[\],]+/gi;
+const tagWithWideSpace =
+  /<(?=\/?[a-z][a-z0-9-]*\s(?:"[^"]*"|'[^']*'|[^"'<>])*?=[^"'=<>`]*[^\S \t\r\n\f\v])/gi;
+const blankLine = /\n[ \t]*\r?\n/;
 const markdown = markdownReader(true);
 
 export function keepStrongest<Key>(
@@ -86,6 +90,10 @@ export function taskNamesIn(
     keepStrongest(kinds, found.toUpperCase(), "closes");
   }
   read(texts.title, "closes");
-  read(proseOf(markdown.parse(texts.description ?? "", {})), null);
+  const description = texts.description ?? "";
+  const blocks = description.slice(0, descriptionReadAtMost).split(blankLine);
+  if (description.length > descriptionReadAtMost) blocks.pop();
+  const markup = blocks.join("\n\n").replace(tagWithWideSpace, "&lt;");
+  read(proseOf(markdown.parse(markup, {})), null);
   return kinds;
 }

@@ -70,7 +70,7 @@ import {
   updateLabelRoute,
 } from "./labels.ts";
 import { mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
-import { meRoute } from "./me.ts";
+import { meRoute, updateMeRoute } from "./me.ts";
 import {
   archiveNotificationRoute,
   archiveReadNotificationsRoute,
@@ -174,8 +174,10 @@ import {
   getTaskRoute,
   getTaskTimelineRoute,
   HandoffComment,
+  listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   updateTaskRoute,
 } from "./tasks.ts";
 import { documentTeamAliases } from "./team-openapi.ts";
@@ -321,6 +323,7 @@ export const contractRoutes = [
   samlLinkRoute,
   samlMetadataRoute,
   meRoute,
+  updateMeRoute,
   listTokensRoute,
   createTokenRoute,
   revokeTokenRoute,
@@ -402,11 +405,13 @@ export const contractRoutes = [
   archiveOutcomeRoute,
   restoreOutcomeRoute,
   listTasksRoute,
+  listTaskSpansRoute,
   createTaskRoute,
   getTaskRoute,
   updateTaskRoute,
   archiveTaskRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   createDependencyRoute,
   deleteDependencyRoute,
   getTaskTimelineRoute,

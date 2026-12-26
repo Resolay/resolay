@@ -8,6 +8,7 @@ import {
   type ProjectMember,
   type Status,
 } from "@resolay/schema";
+import { idempotencyKey } from "@resolay/sdk";
 import {
   type QueryClient,
   useMutation,
@@ -26,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   actorsQuery,
   api,
@@ -98,7 +100,7 @@ function openingDraft(
   const kept = keptComposeDraft(userId);
   const isKept = kept !== emptyDraft;
   const last = isKept ? kept.projectId : lastTeam(userId);
-  const wanted = context?.projectId ?? last;
+  const wanted = isKept ? last : (context?.projectId ?? last);
   const project =
     projects.find(({ id }) => id === wanted) ??
     projects.find((a) => !isKept && a.myRole && a.visibility === "public");
@@ -112,6 +114,8 @@ function openingDraft(
   );
   return isKept ? draft : { ...draft, start: context?.start };
 }
+
+const unavailableAssignee = "Choose another assignee or No assignee.";
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
 
@@ -128,19 +132,25 @@ export function TaskComposeDialog({
 }) {
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: projects, refetch: refreshTeams } =
+    useSuspenseQuery(projectsQuery);
   const [session] = useState(() => captureSession(queryClient));
   const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
   const draft = { ...ownDraft, ...ownDraft.start };
+  if (context?.projectId !== ownDraft.projectId) context = null;
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const [edited, setEdited] = useState(false);
   const [partDate, setPartDate] = useState(false);
-  const [queued, setQueued] = useState(false);
+  const [queued, setQueued] = useState<SubmitEvent | null>(null);
+  const [created, setCreated] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const retry = useRef<{ body: string; key: string }>(null);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -177,7 +187,8 @@ export function TaskComposeDialog({
     members?.isSuccess === true &&
     !assigneeGroups.members.some(({ id }) => id === chosenAssigneeId);
   const checkingActors =
-    assigneeOutsideMembers && (actors.isPending || actors.isFetching);
+    refreshing ||
+    (assigneeOutsideMembers && (actors.isPending || actors.isFetching));
   const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
     chosenAssigneeId !== null &&
@@ -210,7 +221,11 @@ export function TaskComposeDialog({
       keepComposeDraft(session.userId, ownDraft);
   }, [edited, ownDraft, session]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (created && draft.projectId && !project && sessionIsCurrent) {
+      setDraft((current) => inProject(current, null));
+      setProblems({ projectId: "Choose a team again." });
+    }
     if (
       columnAssignee !== undefined ||
       !members?.isSuccess ||
@@ -219,6 +234,11 @@ export function TaskComposeDialog({
       draft.assigneeId === assigneeId
     )
       return;
+    if (created)
+      setProblems((current) => ({
+        ...current,
+        assigneeId: unavailableAssignee,
+      }));
     setDraft((current) =>
       current.projectId === draft.projectId &&
       current.assigneeId === draft.assigneeId
@@ -227,6 +247,9 @@ export function TaskComposeDialog({
     );
   }, [
     columnAssignee,
+    project,
+    sessionIsCurrent,
+    created,
     members?.isSuccess,
     checkingAssignee,
     actorsFailed,
@@ -275,7 +298,8 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if (create.isPending) return;
-    setQueued(false);
+    setQueued(null);
+    retry.current = null;
     setEdited(true);
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
@@ -288,7 +312,8 @@ export function TaskComposeDialog({
 
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
-    setQueued(false);
+    setQueued(null);
+    retry.current = null;
     setEdited(true);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
@@ -298,23 +323,49 @@ export function TaskComposeDialog({
   }
 
   const create = useMutation({
-    mutationFn: (body: CreateTask) => {
+    mutationFn: ({ body }: { body: CreateTask; more: boolean }) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
       if (teamLabels?.isSuccess && body.labelIds)
         body.labelIds = chosenLabels.map(({ id }) => id);
-      return api.request(createTaskRoute, { body });
+      const payload = JSON.stringify(body);
+      if (retry.current?.body !== payload)
+        retry.current = { body: payload, key: idempotencyKey() };
+      const headers = { "idempotency-key": retry.current.key };
+      return api.request(createTaskRoute, { body, headers });
     },
-    onSuccess: async ({ task }) => {
+    onSuccess: async ({ task }, { more }) => {
       if (!session?.isCurrent()) return;
       lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      const tasks = queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      const refresh = more
+        ? Promise.all([
+            tasks,
+            refreshTeams(),
+            task.assigneeId && members?.refetch(),
+            task.assigneeId && actors.refetch(),
+          ])
+        : tasks;
+      if (!more) await refresh;
       if (!session.isCurrent()) return;
+      retry.current = null;
       forgetComposeDraft();
-      onCreated(task.identifier);
+      if (!more) return onCreated(task.identifier);
+      setEdited(false);
+      setStartingStatusId(undefined);
+      setColumnAssignee(undefined);
+      setDraft({
+        ...emptyDraft,
+        projectId: task.projectId,
+        assigneeId: task.assigneeId,
+      });
+      setCreated(task.identifier);
+      focusField("title");
+      setRefreshing(true);
+      void refresh.finally(() => setRefreshing(false));
     },
-    onError: async (error, body) => {
+    onError: async (error, { body }) => {
       const refused = await discardRefusedOutcome(
         queryClient,
         session,
@@ -341,6 +392,7 @@ export function TaskComposeDialog({
   const submissionPending =
     create.isPending ||
     checkingOutcomes ||
+    checkingActors ||
     checkingAssignee ||
     actorsFailed ||
     teamLabels?.isPending ||
@@ -357,17 +409,23 @@ export function TaskComposeDialog({
 
   const lookupFailed =
     actorsFailed ||
+    (!loadingTeamOptions && (!project || chosenAssigneeId !== assigneeId)) ||
     [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
   useLayoutEffect(() => {
     if (!queued || (loadingTeamOptions && !lookupFailed)) return;
-    setQueued(false);
-    if (!lookupFailed) formRef.current?.requestSubmit();
+    setQueued(null);
+    if (!lookupFailed)
+      formRef.current?.requestSubmit(queued.submitter ?? undefined);
   }, [queued, loadingTeamOptions, lookupFailed]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const sent = event.nativeEvent as SubmitEvent;
     if (create.isPending || !session?.isCurrent()) return;
-    const missing = missingFields(draft);
-    if (draft.projectId === null || firstProblem(missing) !== null) {
+    if (refreshing) return setQueued(sent);
+    const missing = missingFields({ ...draft, projectId: project?.id ?? null });
+    if (problems.assigneeId === unavailableAssignee)
+      missing.assigneeId = unavailableAssignee;
+    if (project === null || firstProblem(missing) !== null) {
       showProblems(missing);
       return;
     }
@@ -376,14 +434,15 @@ export function TaskComposeDialog({
     setPartDate(date?.validity.badInput === true);
     if (date?.validity.badInput) return date.focus();
     if (submissionPending)
-      return setQueued(Boolean(loadingTeamOptions && !lookupFailed));
+      return setQueued(loadingTeamOptions && !lookupFailed ? sent : null);
     setProblems({});
-    create.mutate(
-      createBody(
-        { ...draft, projectId: draft.projectId, statusId, assigneeId },
+    create.mutate({
+      more: sent.submitter === moreButton.current,
+      body: createBody(
+        { ...draft, projectId: project.id, statusId, assigneeId },
         eligibleOutcomes ?? [],
       ),
-    );
+    });
   }
 
   return (
@@ -396,14 +455,17 @@ export function TaskComposeDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
-        if (event.key === "Escape") setQueued(false);
+        if (event.key === "Escape") setQueued(null);
         const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
-        if (!event.ctrlKey && !event.metaKey) return;
+        if (event.ctrlKey === event.metaKey || event.altKey) return;
+        if (queued || event.repeat || event.defaultPrevented) return;
         if ((event.target as Element).closest(ownKeys)) return;
+        if (create.isPending) return;
         event.preventDefault();
         event.stopPropagation();
-        formRef.current?.requestSubmit();
+        const button = event.shiftKey ? moreButton.current : null;
+        formRef.current?.requestSubmit(button ?? undefined);
       }}
       onEscapeKeyDown={(event) => {
         if (create.isPending) event.preventDefault();
@@ -469,9 +531,12 @@ export function TaskComposeDialog({
               readOnly={create.isPending}
               onChange={(event) => edit({ title: event.target.value })}
               onKeyDown={(event) => {
+                const { ctrlKey, metaKey, altKey, shiftKey } = event;
+                if (ctrlKey || metaKey || altKey || shiftKey) return;
                 if (event.key === "Enter" && !composing(event.nativeEvent)) {
                   event.preventDefault();
-                  formRef.current?.requestSubmit();
+                  if (!queued && !event.repeat)
+                    formRef.current?.requestSubmit();
                 }
               }}
               maxLength={500}
@@ -479,7 +544,7 @@ export function TaskComposeDialog({
               error={problems.title}
             />
           </div>
-          <div data-field="description">
+          <div key={created} data-field="description">
             <Suspense fallback={<div className="min-h-24" />}>
               {project === null ? (
                 <DescriptionEditor
@@ -603,9 +668,12 @@ export function TaskComposeDialog({
             }
           />
         </div>
+        <p role="status" className={created ? "px-4 text-xs" : "sr-only"}>
+          {created && `Created ${created}. Enter the next task title.`}
+        </p>
         {loadingTeamOptions ? (
           <p id={loadingMessageId} role="status" className="px-4 text-xs">
-            {queued
+            {queued !== null
               ? "Loading team options. Your task will be created when they finish."
               : "Loading team options. Create is available when they finish."}
           </p>
@@ -623,7 +691,7 @@ export function TaskComposeDialog({
               Discard
             </Button>
           ) : null}
-          <div className="ml-auto flex gap-2">
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
             <DialogClose asChild>
               <Button disabled={create.isPending}>Cancel</Button>
             </DialogClose>
@@ -636,6 +704,13 @@ export function TaskComposeDialog({
               }
             >
               Create task
+            </Button>
+            <Button
+              ref={moreButton}
+              type="submit"
+              disabled={submissionPending || !sessionIsCurrent}
+            >
+              Create more
             </Button>
           </div>
         </div>
@@ -793,7 +868,7 @@ function PropertyRow({
   );
 }
 
-function PropertyChip({
+export function PropertyChip({
   field,
   label,
   icon,
@@ -808,19 +883,26 @@ function PropertyChip({
   icon?: ReactNode;
   value: string;
   disabled?: boolean;
-  problem: string | undefined;
+  problem?: string | undefined;
   retry?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const messageId = useId();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const changeOpen = (next: boolean) => {
+    flushSync(() => setOpen(next));
+    if (!next) trigger.current?.focus();
+  };
   const message = problem ?? (retry ? "Couldn't load options." : undefined);
   return (
     <div
       data-field={field}
       className="flex max-w-56 flex-col items-start gap-1"
     >
-      <Menu>
+      <Menu open={open} onOpenChange={changeOpen}>
         <MenuTrigger
+          ref={trigger}
           disabled={disabled}
           aria-label={label === value ? label : `${label}: ${value}`}
           title={value}

@@ -289,7 +289,7 @@ function NameAndKey({ project }: { project: Project }) {
   );
 }
 
-const roleLabels: Record<ProjectRole, string> = {
+export const roleLabels: Record<ProjectRole, string> = {
   admin: "Team owner",
   member: "Member",
 };

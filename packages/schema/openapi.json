@@ -1244,6 +1244,19 @@
           "deactivatedAt"
         ]
       },
+      "UpdateMe": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "displayName"
+        ]
+      },
       "PersonalAccessToken": {
         "type": "object",
         "properties": {
@@ -4197,6 +4210,23 @@
             "type": "boolean",
             "description": "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out."
           },
+          "statusSince": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when the task has its status. A move to another project starts it again, because the status is a new one. Events leave it out."
+          },
+          "holderSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when `holderId` holds the task, or since it was reopened when that was later. `null` without a holder. Events leave it out."
+          },
+          "isWaiting": {
+            "type": "boolean",
+            "description": "True while the task waits for its holder: it is `unstarted` or `started`, neither blocked nor archived, another actor or the server gave it to the holder or reopened it, and the holder has not changed its status since. Events leave it out."
+          },
           "version": {
             "type": "integer",
             "minimum": 1,
@@ -4293,10 +4323,58 @@
           "-priority",
           "priorityDueOn",
           "myActivityAt",
-          "-myActivityAt"
+          "-myActivityAt",
+          "statusSince",
+          "-statusSince",
+          "holderSince",
+          "-holderSince"
         ],
         "default": "-updatedAt",
-        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction."
+        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction."
+      },
+      "TaskSpan": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null for the last span, which still runs."
+          },
+          "statusId": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "holderId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "waiting": {
+            "type": "boolean",
+            "description": "Whether the task waited for its holder. The last span answers the task's `isWaiting`. Earlier spans leave out whether the task was blocked."
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "statusId",
+          "holderId",
+          "waiting"
+        ]
       },
       "TaskWriteResult": {
         "type": "object",
@@ -5778,6 +5856,35 @@
         },
         "additionalProperties": false,
         "description": "The fields to change."
+      },
+      "TaskArchiveState": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/Task"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "Whether this request archived or restored the task. `false` when the task was in that state already."
+          }
+        },
+        "required": [
+          "task",
+          "changed"
+        ]
+      },
+      "SetTaskArchiveState": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "`true` archives the task, and `false` restores it."
+          }
+        },
+        "required": [
+          "archived"
+        ],
+        "additionalProperties": false
       },
       "Dependency": {
         "type": "object",
@@ -15977,6 +16084,79 @@
             "$ref": "#/components/responses/RateLimited"
           }
         }
+      },
+      "patch": {
+        "operationId": "updateMe",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMe"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated person.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserWithWorkspaceRole"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
       }
     },
     "/api/v1/me/tokens": {
@@ -20387,6 +20567,20 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set."
+            },
+            "required": false,
+            "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+            "name": "includeDeactivated",
+            "in": "query"
           }
         ],
         "responses": {
@@ -23538,10 +23732,10 @@
               "enum": [
                 "me"
               ],
-              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`."
+              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task."
             },
             "required": false,
-            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
+            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task.",
             "name": "activity",
             "in": "query"
           },
@@ -23626,6 +23820,20 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isWaiting` matches. An older server ignores this parameter, but answers `400` when `sort` is `holderSince` or `statusSince`."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isWaiting` matches. An older server ignores this parameter, but answers `400` when `sort` is `holderSince` or `statusSince`.",
+            "name": "waiting",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/PullRequestUrl"
             },
             "required": false,
@@ -23700,10 +23908,24 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+            },
+            "required": false,
+            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "name": "rowContext",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },
@@ -23735,6 +23957,16 @@
                           {
                             "type": "object",
                             "properties": {
+                              "parentIdentifier": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/TaskIdentifier"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "myActivityAt": {
                                 "type": "string",
                                 "format": "date-time",
@@ -23947,6 +24179,554 @@
           },
           "422": {
             "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/task-spans": {
+      "get": {
+        "operationId": "listTaskSpans",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ViewId"
+                },
+                {
+                  "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
+            "name": "view",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OutcomeId"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ],
+              "description": "A visible shared project's ID, or `none` for unlinked tasks."
+            },
+            "required": false,
+            "description": "A visible shared project's ID, or `none` for unlinked tasks.",
+            "name": "outcome",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": false,
+            "name": "project",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/StatusId"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/StatusType"
+            },
+            "required": false,
+            "name": "statusType",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` keeps tasks whose status type is neither `completed` nor `canceled`, and `false` keeps the others."
+            },
+            "required": false,
+            "description": "`true` keeps tasks whose status type is neither `completed` nor `canceled`, and `false` keeps the others.",
+            "name": "open",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me` for the caller."
+            },
+            "required": false,
+            "description": "An actor ID, or `me` for the caller.",
+            "name": "assignee",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me` for the caller."
+            },
+            "required": false,
+            "description": "An actor ID, or `me` for the caller.",
+            "name": "delegate",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now."
+            },
+            "required": false,
+            "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now.",
+            "name": "holder",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me`. `subscriber=me` lists the tasks the caller is subscribed to."
+            },
+            "required": false,
+            "description": "An actor ID, or `me`. `subscriber=me` lists the tasks the caller is subscribed to.",
+            "name": "subscriber",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me`. Keeps the tasks that actor created."
+            },
+            "required": false,
+            "description": "An actor ID, or `me`. Keeps the tasks that actor created.",
+            "name": "creator",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ],
+              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task."
+            },
+            "required": false,
+            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task.",
+            "name": "activity",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/LabelId"
+            },
+            "required": false,
+            "name": "label",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TaskRef"
+            },
+            "required": false,
+            "description": "Keeps the direct children of this task.",
+            "name": "parent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps every descendant of this task: its children, their children, and so on."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps every descendant of this task: its children, their children, and so on.",
+            "name": "ancestor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps the tasks that block this task."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks that block this task.",
+            "name": "blocks",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps the tasks that this task blocks."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks that this task blocks.",
+            "name": "blockedBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isBlocked` matches."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isBlocked` matches.",
+            "name": "blocked",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isWaiting` matches. An older server ignores this parameter, but answers `400` when `sort` is `holderSince` or `statusSince`."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isWaiting` matches. An older server ignores this parameter, but answers `400` when `sort` is `holderSince` or `statusSince`.",
+            "name": "waiting",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/PullRequestUrl"
+            },
+            "required": false,
+            "description": "Keeps the tasks linked to the pull request at this address. Letter case in the owner and repository, and anything after the number, make no difference.",
+            "name": "pullRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "merged"
+              ],
+              "description": "Keeps the tasks whose `pullRequestState` has this value."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `pullRequestState` has this value.",
+            "name": "pullRequestState",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4
+            },
+            "required": false,
+            "name": "priority",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
+            },
+            "required": false,
+            "description": "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+            "name": "updatedAfter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it."
+            },
+            "required": false,
+            "description": "Searches the title and the description, without regard to case. A query of up to 8 terms finds the tasks that contain every term, also inside a word. A longer query, a quoted phrase, `-word`, and `OR` compare whole words. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change. The full address of a GitHub pull request also finds the tasks linked to it.",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` lists archived tasks only. Archived tasks are hidden otherwise."
+            },
+            "required": false,
+            "description": "`true` lists archived tasks only. Archived tasks are hidden otherwise.",
+            "name": "archived",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+            },
+            "required": false,
+            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "name": "rowContext",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TaskSort"
+            },
+            "required": false,
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
+            },
+            "required": true,
+            "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": false,
+            "name": "team",
+            "in": "query",
+            "description": "Alias for project. Use one name per request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "taskId": {
+                            "$ref": "#/components/schemas/TaskId"
+                          },
+                          "spans": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/TaskSpan"
+                            },
+                            "minItems": 1
+                          }
+                        },
+                        "required": [
+                          "taskId",
+                          "spans"
+                        ]
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "view": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/ViewId"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version"
+                      ],
+                      "description": "Present with `view` only: the view and the version whose filter this page used."
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team, outcome, view, or task named by a filter is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24463,6 +25243,173 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/archive-state": {
+      "post": {
+        "operationId": "setTaskArchiveState",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": true,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9]+\"$",
+              "description": "The `ETag` the client last saw. A task whose version moved answers 412, even when it is in the requested state."
+            },
+            "required": true,
+            "description": "The `ETag` the client last saw. A task whose version moved answers 412, even when it is in the requested state.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTaskArchiveState"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task, and whether this request changed it. Only a change raises the version.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskArchiveState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` named another version. The problem carries the current `version`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }
@@ -26100,11 +27047,23 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "archivedTogether",
+            "in": "query"
           }
         ],
         "responses": {
           "204": {
-            "description": "The notifications of this task that were archived together with this one are back in the inbox. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
+            "description": "The notifications of this task that were archived together with this one are back in the inbox. With archivedTogether=true, restores the same archive across all of the caller's tasks. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
           },
           "400": {
             "description": "The request failed validation.",
