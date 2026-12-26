@@ -5908,6 +5908,10 @@
             "format": "date-time",
             "description": "Null while the group has an unread notification."
           },
+          "unreadMention": {
+            "type": "boolean",
+            "description": "`true` while the group has an unread notification of a mention."
+          },
           "snoozedUntilAt": {
             "type": [
               "string",
@@ -6018,7 +6022,34 @@
               "repository",
               "number"
             ],
-            "description": "The linked pull request for a pull request notification, or `null`."
+            "description": "The linked pull request for a pull request notification, the pull request that changed the status for a status notification, or `null`."
+          },
+          "status": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/StatusId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              "color": {
+                "$ref": "#/components/schemas/Color"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "type",
+              "color"
+            ],
+            "description": "The status that `pullRequest` moved the task to. `null` for any other notification, when the caller cannot read the status, and once the event is past the event retention."
           }
         },
         "required": [
@@ -6503,6 +6534,9 @@
           "fieldAssignee": {
             "type": "boolean"
           },
+          "fieldLabels": {
+            "type": "boolean"
+          },
           "showEmptyGroupsList": {
             "type": "boolean"
           },
@@ -6564,6 +6598,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   },
                   "showEmptyGroupsList": {
@@ -6646,6 +6683,9 @@
                   "fieldAssignee": {
                     "type": "boolean"
                   },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -6726,6 +6766,9 @@
                   "fieldAssignee": {
                     "type": "boolean"
                   },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -6804,6 +6847,9 @@
                   },
                   "fieldAssignee": {
                     "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6866,6 +6912,9 @@
                   },
                   "fieldAssignee": {
                     "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6927,6 +6976,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   }
                 },
@@ -6991,6 +7043,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   }
                 },
@@ -7058,6 +7113,9 @@
                 "type": "boolean"
               },
               "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
                 "type": "boolean"
               },
               "showEmptyGroupsList": {
@@ -22858,10 +22916,10 @@
                   "$ref": "#/components/schemas/ActorId"
                 }
               ],
-              "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list."
+              "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now."
             },
             "required": false,
-            "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list.",
+            "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now.",
             "name": "holder",
             "in": "query"
           },

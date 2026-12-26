@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
+  createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
@@ -128,6 +130,349 @@ function board(page: Page) {
   return page.getByRole("region", { name: "Board" });
 }
 
+test("crowded rows fit their details and ordinary rows keep room for the title", async ({
+  page,
+}, testInfo) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Maintenance");
+  const holder = "Alexandra Montgomery of the North Workshop";
+  const reader = await newReader(api, project, holder);
+  const assignee = await newReader(api, project, "Morgan Vale");
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: "Workshop", leadTeamId: project.id },
+  });
+  const blocker = await newTask(api, project, "Approve the parts order");
+  const status = await statusesOf(api, project);
+  const labels = [];
+  for (const name of [
+    "W".repeat(50),
+    "Workshop",
+    "Design",
+    "Review",
+    "Materials",
+  ]) {
+    labels.push(
+      await api.request(createLabelRoute, {
+        body: { projectId: project.id, name, color: "#3445a6" },
+      }),
+    );
+  }
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      outcomeId: outcome.id,
+      title: "Maintenance schedule for the north workshop",
+      assigneeId: assignee.user.id,
+      delegateId: reader.user.id,
+      priority: 1,
+      statusId: status("In Progress"),
+      dueOn: "2030-12-31",
+      blockedBy: [blocker.id],
+      labelIds: labels.map(({ id }) => id),
+      pullRequests: [1, 2, 3].map((number) => ({
+        url: `https://github.com/example/workshop/pull/${number}`,
+      })),
+    },
+  });
+  const { task: ordinary } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      outcomeId: outcome.id,
+      title: "Order the bench fixtures",
+      assigneeId: assignee.user.id,
+      delegateId: reader.user.id,
+      statusId: status("In Progress"),
+      dueOn: "2026-12-30",
+      labelIds: labels.slice(1, 3).map(({ id }) => id),
+    },
+  });
+  await page.clock.setFixedTime(new Date("2026-12-26T12:00:00Z"));
+  await signIn(page, reader.credentials);
+  const results = [];
+  const measure = (element: Locator) =>
+    element.evaluate((node) => {
+      const { right, width } = node.getBoundingClientRect();
+      return { right, width };
+    });
+  const ordinaryWidths = [768, 1024, 1280];
+  for (const [view, path, holderName] of [
+    ["Project", `/project/${outcome.id}`, holder],
+    ["My tasks", "/my-tasks/assigned", "Delegated to you"],
+    ["Team", `/teams/${project.key}`, holder],
+  ] as const) {
+    await page.goto(path);
+    for (const [kind, shown, widths, label] of [
+      [
+        "Crowded",
+        task,
+        view === "Team" ? [] : [375, 390, 768, 800, 1023, 1024, 1280],
+        "W".repeat(50),
+      ],
+      ["Ordinary", ordinary, ordinaryWidths, "Workshop"],
+    ] as const) {
+      if (!widths.length) continue;
+      const item = taskItem(page, shown);
+      await expect(item.getByRole("link")).toHaveAccessibleDescription(
+        /Workshop/,
+      );
+      if (kind === "Crowded")
+        await expect(item.getByTitle("Blocked", { exact: true })).toBeVisible();
+      const parts = {
+        title: item.getByText(shown.title, { exact: true }),
+        holder: item.getByText(holderName, { exact: true }),
+        labels: item.getByTitle(label, { exact: true }).locator("xpath=../.."),
+        date: item.locator("time").locator(".."),
+        pulls: item.getByText(/pull requests/).locator(".."),
+        blocked: item.getByTitle("Blocked", { exact: true }),
+        status: item.getByText("In Progress", { exact: true }),
+        priority: item.getByRole("button", { name: /^Priority:/ }),
+        identifier: item.getByText(shown.identifier, { exact: true }),
+        statusPicker: item.getByRole("button", { name: /^Status:/ }),
+      };
+      for (const viewport of widths) {
+        await page.setViewportSize({ width: viewport, height: 844 });
+        const list = await measure(item.locator(".."));
+        const boxes = await Promise.all(
+          Object.entries(parts).map(
+            async ([name, part]) =>
+              [
+                name,
+                (await part.count())
+                  ? await measure(part)
+                  : { width: 0, right: list.right },
+              ] as const,
+          ),
+        );
+        const overflow = Math.max(
+          0,
+          ...boxes.map(([, box]) => box.right - list.right),
+        );
+        const partWidths = Object.fromEntries(
+          boxes.map(([name, box]) => [name, box.width]),
+        ) as Record<keyof typeof parts, number>;
+        results.push({
+          view,
+          kind,
+          viewport,
+          overflow,
+          list: list.width,
+          ...partWidths,
+        });
+        await expectNoHorizontalScroll(page);
+        if (view === "Team" && viewport === 1280) {
+          for (const name of ["Workshop", "Design"])
+            await expect
+              .soft(item.getByTitle(name, { exact: true }))
+              .toHaveCSS("font-size", "12px");
+        }
+      }
+    }
+  }
+  await testInfo.attach("task row widths", {
+    body: JSON.stringify(results),
+    contentType: "application/json",
+  });
+  for (const result of results) {
+    const { view, kind, viewport, overflow } = result;
+    const at = `${kind} ${view} at ${viewport} px`;
+    expect.soft(overflow, `${at} overflow`).toBe(0);
+    expect.soft(result.holder, `${at} holder width`).toBeGreaterThan(0);
+    if (kind === "Ordinary" && viewport !== 1280)
+      expect
+        .soft(result.title, `${at} title width`)
+        .toBeGreaterThanOrEqual(100);
+    else expect.soft(result.title, `${at} title width`).toBeGreaterThan(0);
+  }
+});
+
+test.describe("labels arriving after tasks", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a label lookup does not move the task below a labeled card", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Studio");
+    const reader = await newReader(api, project);
+    const label = await api.request(createLabelRoute, {
+      body: { projectId: project.id, name: "Sound", color: "#3445a6" },
+    });
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: "Tune the stage piano",
+        priority: 1,
+        labelIds: [label.id],
+      },
+    });
+    const next = await newTask(api, project, "Inspect the stage steps");
+    await signIn(page, reader.credentials);
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === "/api/v1/labels",
+      async (route) => {
+        held.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+    );
+    await page.goto(`/teams/${project.key}?view=board`);
+    const item = taskItem(page, task);
+    const following = taskItem(page, next);
+    try {
+      await held.promise;
+      await expect(item).toBeVisible();
+      await expect(following).toBeVisible();
+      const before = await following.boundingBox();
+      expect((await item.boundingBox())?.y).toBeLessThan(before?.y ?? 0);
+      release.resolve();
+      await expect(item.getByTitle("Sound", { exact: true })).toBeVisible();
+      expect(await following.boundingBox()).toEqual(before);
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
+test("labels fit a narrow task row and board card and can be hidden across reloads", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Studio");
+  const reader = await newReader(api, project);
+  const long = "W".repeat(50);
+  const labels = [];
+  for (const name of [
+    long,
+    ...Array.from({ length: 9 }, (_, index) => `Label ${index + 1}`),
+  ]) {
+    labels.push(
+      await api.request(createLabelRoute, {
+        body: { projectId: project.id, name, color: "#3445a6" },
+      }),
+    );
+  }
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Tune the stage piano",
+      labelIds: labels.map(({ id }) => id).reverse(),
+    },
+  });
+  const { task: simple } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Inspect the stage steps",
+      labelIds: labels.slice(1, 2).map(({ id }) => id),
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const item = taskItem(page, task);
+  const first = item.getByTitle(long, { exact: true });
+  await expect(first).toBeVisible();
+  await expect(first).toHaveAttribute("title", long);
+  await expect(first).toHaveCSS("text-overflow", "ellipsis");
+  await expect(item.getByText("+9", { exact: true })).toBeVisible();
+  const link = item.getByRole("link", { name: task.identifier });
+  await expect(link).toHaveAccessibleDescription(
+    new RegExp(`${long}.*Label 9`),
+  );
+  const title = item.getByText(task.title, { exact: true });
+  expect((await title.boundingBox())?.width).toBeGreaterThan(100);
+  await expectNoHorizontalScroll(page);
+  await expect(
+    taskItem(page, simple).getByTitle("Label 1", { exact: true }),
+  ).toHaveCSS("font-size", "12px");
+  const height = (await item.boundingBox())?.height;
+
+  const field = option(await openDisplay(page), "Display properties", "Labels");
+  await expect(field).toHaveAttribute("aria-checked", "true");
+  await field.click();
+  await expect(first).toHaveCount(0);
+  expect((await item.boundingBox())?.height).toBe(height);
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toMatchObject({ fieldLabels: false });
+  await page.reload();
+  await expect(item).toBeVisible();
+  await expect(first).toHaveCount(0);
+
+  await page.goto(`/teams/${project.key}?view=board`);
+  await option(await openDisplay(page), "Display properties", "Labels").click();
+  await page.keyboard.press("Escape");
+  await expect(board(page)).toBeVisible();
+  await expect(first).toBeVisible();
+  await expect(item.getByText("+8", { exact: true })).toBeVisible();
+  await expect(first).toHaveCSS("border-left-color", "rgb(52, 69, 166)");
+  await expectNoHorizontalScroll(page);
+});
+
+test("My tasks saves the label choice and the project page resets it on reload", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const studio = await newProject(api, "Studio");
+  const shop = await newProject(api, "Shop");
+  const reader = await newReader(api, studio);
+  await join(api, shop, reader);
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: "Open the workshop",
+      leadTeamId: studio.id,
+      teamIds: [shop.id],
+    },
+  });
+  for (const [team, name] of [
+    [studio, "Sound"],
+    [shop, "Wood"],
+  ] as const) {
+    const label = await api.request(createLabelRoute, {
+      body: { projectId: team.id, name, color: "#3445a6" },
+    });
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        outcomeId: outcome.id,
+        assigneeId: reader.user.id,
+        title: `Order ${name.toLowerCase()} supplies`,
+        labelIds: [label.id],
+      },
+    });
+  }
+  await signIn(page, reader.credentials);
+  for (const path of ["/my-tasks/assigned", `/project/${outcome.id}`]) {
+    await page.goto(path);
+    for (const name of ["Sound", "Wood"])
+      await expect(main(page).getByTitle(name, { exact: true })).toBeVisible();
+    const field = option(
+      await openDisplay(page),
+      "Display properties",
+      "Labels",
+    );
+    await expect(field).toHaveAttribute("aria-checked", "true");
+    await field.click();
+    const saves = path.startsWith("/my-tasks");
+    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(0);
+    if (saves)
+      await expect
+        .poll(() => personalOptions(reader, "myTasks"))
+        .toMatchObject({ fieldLabels: false });
+    await page.reload();
+    await expect(
+      main(page).getByText("Order wood supplies", { exact: true }),
+    ).toBeVisible();
+    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(
+      saves ? 0 : 1,
+    );
+    await expect(
+      option(await openDisplay(page), "Display properties", "Labels"),
+    ).toHaveAttribute("aria-checked", String(!saves));
+  }
+});
+
 async function identifiersOf(scope: Locator): Promise<string[]> {
   return (
     await rows(scope).evaluateAll((links) =>
@@ -203,8 +548,8 @@ test("at 390 and 720 pixels holder names and roles start directly below their ta
       await page.goto("/my-tasks/assigned");
       await expect(rows(main(page))).toHaveCount(2);
       await expect(blocked).toBeVisible();
-      await expectHolderBelowTitle(page, second, "Assignee");
-      await expectHolderBelowTitle(page, fourth, "Delegate");
+      await expect(taskItem(page, second)).not.toContainText("Delegated");
+      await expectHolderBelowTitle(page, fourth, "Delegated to you");
     });
   }
 });
@@ -511,7 +856,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
   await expect(
     menu.getByRole("menuitem", { name: "Set as default" }),
   ).toBeFocused();
-  for (const name of ["Assignee", "Priority", "Show empty groups"]) {
+  for (const name of ["Labels", "Assignee", "Priority", "Show empty groups"]) {
     await page.keyboard.press("ArrowUp");
     await expect(
       menu.getByRole("menuitemcheckbox", { name, exact: true }),
@@ -650,6 +995,7 @@ test("Set as default gives another member without options of their own the same 
       viewOrdering: "priority",
       fieldPriority: true,
       fieldAssignee: true,
+      fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
     });
@@ -934,7 +1280,7 @@ for (const [shape, preferences, message] of [
     const followAgain = await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: stone.identifier },
-      body: { statusId: status("Done") } as never,
+      body: { statusId: status("Done"), priority: 2 } as never,
     });
     await priority.press("Enter");
     await page
@@ -1227,7 +1573,7 @@ test("a project whose tasks span two pages lists each task once in priority orde
   await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
 });
 
-test("a status changes from the keyboard through its labeled picker; a stale change refreshes the list and says so without moving the task; offline the pickers are unavailable", async ({
+test("a status changes from the keyboard through its labeled picker; a change is kept when someone else changed another field, and refused with the latest shown when they changed the same one; offline the pickers are unavailable", async ({
   page,
   context,
 }) => {
@@ -1283,7 +1629,22 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
     body: { priority: 2 },
   });
   await taskItem(page, loaf)
-    .getByRole("button", { name: "Priority: No priority" })
+    .getByRole("button", { name: "Status: In Progress" })
+    .click();
+  await statusMenu.getByRole("menuitem", { name: "Todo" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Todo" })
+      .getByRole("button", { name: "Priority: High" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await api.request(updateTaskRoute, {
+    params: { ref: loaf.identifier },
+    body: { priority: 3 },
+  });
+  await taskItem(page, loaf)
+    .getByRole("button", { name: "Priority: High" })
     .click();
   await page
     .getByRole("menu", { name: "Priority" })
@@ -1293,7 +1654,7 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
     `${loaf.identifier} changed since the list loaded`,
   );
   await expect(
-    taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
+    taskItem(page, loaf).getByRole("button", { name: "Priority: Medium" }),
   ).toBeVisible();
   await followAgain();
 
@@ -1303,10 +1664,10 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
   ).toBeVisible();
   await expect(page.getByRole("link", { name: loaf.identifier })).toBeVisible();
   await expect(
-    taskItem(page, loaf).getByRole("button", { name: "Status: In Progress" }),
+    taskItem(page, loaf).getByRole("button", { name: "Status: Todo" }),
   ).toBeDisabled();
   await expect(
-    taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
+    taskItem(page, loaf).getByRole("button", { name: "Priority: Medium" }),
   ).toBeDisabled();
   await context.setOffline(false);
 });

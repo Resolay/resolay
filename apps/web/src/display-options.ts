@@ -35,6 +35,7 @@ export type DisplayChoices = {
 const commonDefaults = {
   fieldPriority: true,
   fieldAssignee: true,
+  fieldLabels: true,
   showEmptyGroupsList: false,
   showEmptyGroupsBoard: true,
 } as const;

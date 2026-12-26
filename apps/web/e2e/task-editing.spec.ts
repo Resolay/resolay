@@ -165,6 +165,127 @@ test("a title typed just before Back is saved", async ({ page }) => {
     .toBe("Oil the gate hinges");
 });
 
+const notSaved = "Not saved yet. It is saved when you are back online.";
+
+const descriptionField = (page: Page) =>
+  page.getByRole("textbox", { name: "Description" });
+
+test("a title and a description written offline say that they are not saved yet, and are saved when the connection returns", async ({
+  page,
+  context,
+}) => {
+  const { reader, task } = await openedTask(page, "Turn the soil");
+  await context.setOffline(true);
+  await titleField(page).fill("Turn the wet soil");
+  await titleField(page).press("Enter");
+  await descriptionField(page).click();
+  await page.keyboard.type("Start at the gate.", { delay: 70 });
+  await expect(page.getByRole("alert")).toHaveText([notSaved, notSaved]);
+  await expect(descriptionField(page)).toBeFocused();
+  expect(await storedTask(reader, task)).toMatchObject({
+    title: "Turn the soil",
+    description: "",
+  });
+
+  await context.setOffline(false);
+  await expect
+    .poll(async () => {
+      const { title, description } = await storedTask(reader, task);
+      return [title, description.trim()];
+    })
+    .toEqual(["Turn the wet soil", "Start at the gate."]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(descriptionField(page)).toHaveText("Start at the gate.");
+});
+
+test("a title and a description written offline are saved from another page when the connection returns", async ({
+  page,
+  context,
+}) => {
+  const { reader, task } = await openedTask(page, "Net the pond");
+  await context.setOffline(true);
+  await titleField(page).fill("Net the small pond");
+  await titleField(page).press("Enter");
+  await descriptionField(page).click();
+  await page.keyboard.type("Before the leaves fall.");
+  await expect(page.getByRole("alert")).toHaveText([notSaved, notSaved]);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "My tasks" })
+    .click();
+  await expect(titleField(page)).toHaveCount(0);
+  await context.setOffline(false);
+  await expect
+    .poll(async () => {
+      const { title, description } = await storedTask(reader, task);
+      return [title, description.trim()];
+    })
+    .toEqual(["Net the small pond", "Before the leaves fall."]);
+});
+
+test("a title and a description written offline wait for a choice when someone else changed them meanwhile", async ({
+  page,
+  context,
+}) => {
+  const { api, reader, task, params } = await openedTask(page, "Dig a ditch");
+  await context.setOffline(true);
+  await titleField(page).fill("Dig a deep ditch");
+  await titleField(page).press("Enter");
+  await descriptionField(page).click();
+  await page.keyboard.type("Along the hedge.");
+  await expect(page.getByRole("alert")).toHaveText([notSaved, notSaved]);
+  const theirs = { title: "Dig a drain", description: "Along the road." };
+  await api.request(updateTaskRoute, { params, body: theirs });
+
+  await context.setOffline(false);
+  await expect(
+    page.getByRole("button", { name: "Keep my title" }),
+  ).toBeVisible();
+  const mine = page.getByRole("button", { name: "Keep my version" });
+  await expect(mine).toBeVisible();
+  await expect(page.getByText(notSaved)).toHaveCount(0);
+  await expect(titleField(page)).toHaveValue("Dig a deep ditch");
+  await expect(descriptionField(page)).toHaveText("Along the hedge.");
+  expect(await storedTask(reader, task)).toMatchObject(theirs);
+  await mine.click();
+  await page.getByRole("button", { name: "Keep my title" }).click();
+  await expect
+    .poll(async () => {
+      const { title, description } = await storedTask(reader, task);
+      return [title, description.trim()];
+    })
+    .toEqual(["Dig a deep ditch", "Along the hedge."]);
+});
+
+test("a title whose request fails after a later request was answered is sent again", async ({
+  page,
+}) => {
+  const { reader, task } = await openedTask(page, "Stack stones");
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  let failures = 1;
+  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+    if (route.request().method() !== "PATCH" || failures-- <= 0)
+      return route.fallback();
+    arrived.resolve();
+    await held.promise;
+    await route.abort();
+  });
+  await titleField(page).fill("Stack flat stones");
+  await titleField(page).press("Enter");
+  await arrived.promise;
+  const later = page.waitForResponse(/\/api\/v1\/activity/);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Activity" })
+    .click();
+  await (await later).finished();
+  held.resolve();
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Stack flat stones");
+});
+
 test("a title that is refused or cannot be sent stays in the field with the reason", async ({
   page,
   context,
@@ -181,14 +302,11 @@ test("a title that is refused or cannot be sent stays in the field with the reas
   await context.setOffline(true);
   await title.focus();
   await title.press("Enter");
-  await expect(page.getByRole("alert")).toContainText("You're offline.");
+  await expect(page.getByRole("alert")).toHaveText(notSaved);
   await expect(title).toHaveValue("Sweep the back yard");
   expect((await storedTask(reader, task)).title).toBe("Sweep the yard");
 
   await context.setOffline(false);
-  await expect(page.getByText("You're offline.")).toHaveCount(1);
-  await title.focus();
-  await title.press("Enter");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect
     .poll(async () => (await storedTask(reader, task)).title)

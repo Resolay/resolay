@@ -12,7 +12,7 @@ import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 const lost =
-  "This task cannot be found, or you no longer have access to it. Your comment was not sent.";
+  "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
 async function commentOnAPrivateTask(page: Page, text: string) {
   const { api } = await workspace();

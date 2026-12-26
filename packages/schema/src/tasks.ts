@@ -600,7 +600,7 @@ export const TaskListQuery = PageQuery.extend({
   delegate: ActorFilter.optional(),
   holder: ActorFilter.optional().openapi({
     description:
-      "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list.",
+      "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now.",
   }),
   subscriber: ActorFilter.optional().openapi({
     description:

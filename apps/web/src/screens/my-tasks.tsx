@@ -9,14 +9,7 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import {
-  createContext,
-  type RefObject,
-  Suspense,
-  useContext,
-  useRef,
-  useState,
-} from "react";
+import { createContext, Suspense, useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   meQuery,
@@ -49,6 +42,7 @@ import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { SwitchTrack } from "../ui/switch-track.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
@@ -79,15 +73,11 @@ export async function loadMyTasks(
   );
 }
 
-const Header = createContext<{
-  assignedTab: RefObject<HTMLAnchorElement | null>;
-  controls: HTMLElement | null;
-}>({ assignedTab: { current: null }, controls: null });
+const Header = createContext<HTMLElement | null>(null);
 
 export function MyTasksLayout() {
   const { pathname } = useLocation();
   const current = myTasksTabs.find((tab) => tab.path === pathname);
-  const assignedTab = useRef<HTMLAnchorElement>(null);
   const [controls, setControls] = useState<HTMLElement | null>(null);
 
   return (
@@ -106,7 +96,6 @@ export function MyTasksLayout() {
         links={myTasksTabs.map(({ tab, label, path }) => (
           <Link
             key={tab}
-            ref={tab === "assigned" ? assignedTab : undefined}
             to={path}
             activeOptions={{ includeSearch: false }}
             className={headerLink}
@@ -115,44 +104,27 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
-      <Header value={{ assignedTab, controls }}>
+      <Header value={controls}>
         <Outlet />
       </Header>
     </div>
   );
 }
 
-function HolderIsMe() {
-  const { assignedTab } = useContext(Header);
+function OnlyWhatIHold({ on }: { on: boolean }) {
   const navigate = useNavigate();
+  const search = on ? {} : { holder: "me" as const };
   return (
-    <fieldset aria-label="Filters" className="mt-3 flex px-1">
-      <span className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface pr-0.5 pl-2 text-[13px]">
-        Holder is me
-        <button
-          type="button"
-          aria-label="Remove filter Holder is me"
-          className="grid size-6 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
-          onClick={() => {
-            void navigate({
-              to: "/my-tasks/assigned",
-              search: { holder: "any" },
-            });
-            assignedTab.current?.focus();
-          }}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-            <path
-              d="m4.5 4.5 7 7m0-7-7 7"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
-      </span>
-    </fieldset>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => navigate({ to: "/my-tasks/assigned", search })}
+      className="mt-3 inline-flex h-7 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
+    >
+      Only what I hold
+      <SwitchTrack on={on} />
+    </button>
   );
 }
 
@@ -163,7 +135,7 @@ export function MyTasksError({ error }: ErrorComponentProps) {
     return (
       <div className="grid justify-items-center">
         <EmptyState title="Not available offline">
-          Only the open tasks you hold are saved for offline use.
+          Only the tasks in Assigned are saved for offline use.
         </EmptyState>
         <Button className="mt-4" onClick={() => router.invalidate()}>
           Try again
@@ -176,12 +148,13 @@ export function MyTasksError({ error }: ErrorComponentProps) {
 }
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
-  const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
-  const { controls } = useContext(Header);
+  const { viewType } = myTasksViews[view];
+  const options = useDisplayOptions({ viewType });
+  const controls = useContext(Header);
   return (
     <>
       {controls && createPortal(<DisplayMenu options={options} />, controls)}
-      {view === "holder" ? <HolderIsMe /> : null}
+      {viewType === "myTasks" && <OnlyWhatIHold on={view === "holder"} />}
       <Suspense fallback={<LoadingRows />}>
         <MyTasksResults view={view} display={options.display} />
       </Suspense>
@@ -203,8 +176,11 @@ function MyTasksResults({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
+  const shown = tasks.filter(
+    (task) => view !== "holder" || task.holderId === me.id,
+  );
   const groups = withoutEmptyGroups(
-    groupRows(taskRows(tasks, statuses, me.id), display.taskGrouping, {
+    groupRows(taskRows(shown, statuses, me.id), display.taskGrouping, {
       statuses,
       activityDate: localActivityDate,
     }),

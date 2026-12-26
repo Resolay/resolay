@@ -582,12 +582,13 @@ test("columns that cannot take a card refuse the drop while valid ones accept", 
 test.describe("with server refusal", () => {
   test.use({ serviceWorkers: "block" });
 
-  test("a server refusal returns the card and shows the reason, and a stale task shows the conflict message", async ({
+  test("a server refusal returns the card and shows the reason, a drop is kept when someone else changed the priority, and refused when they changed the status", async ({
     page,
     context,
     browserName,
   }) => {
-    const { api, project, reader, newTask } = await setupTeam("Refusal");
+    const { api, project, reader, newTask, statusId } =
+      await setupTeam("Refusal");
     const task = await newTask("Server checks");
     await signIn(page, reader.credentials);
     await page.goto(`/teams/${project.key}?view=board`);
@@ -650,14 +651,28 @@ test.describe("with server refusal", () => {
       cardIn(page, todoCol, task),
       inProgressCol,
     );
-    await expect(page.getByRole("alert")).toContainText(
-      `${task.identifier} changed since the list loaded`,
-    );
     await expect(
-      cardIn(page, todoCol, task).getByRole("button", {
+      cardIn(page, inProgressCol, task).getByRole("button", {
         name: "Priority: High",
       }),
     ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    await api.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body: { statusId: statusId("Done") },
+    });
+    await dragCard(
+      page,
+      browserName,
+      cardIn(page, inProgressCol, task),
+      todoCol,
+    );
+    await expect(page.getByRole("alert")).toContainText(
+      `${task.identifier} changed since the list loaded`,
+    );
+    await expect(cardIn(page, column(page, "Done"), task)).toBeVisible();
+    await expect(cardIn(page, todoCol, task)).toHaveCount(0);
   });
 });
 

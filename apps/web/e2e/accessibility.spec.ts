@@ -353,6 +353,13 @@ test.describe(`by keyboard alone at ${smallerZoom.id}`, () => {
         .getByRole("button", { name: "Create task" }),
     ).toBeEnabled();
     await page.keyboard.press("Enter");
+    const open = page.getByRole("link", { name: "Open", exact: true });
+    await expectFocusShown(
+      page,
+      page.getByRole("button", { name: "New task", exact: true }),
+    );
+    await moveFocusTo(page, "Tab", open);
+    await page.keyboard.press("Enter");
     await expect(
       page.getByRole("heading", { level: 1, name, exact: true }),
     ).toBeVisible();
