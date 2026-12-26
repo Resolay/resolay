@@ -229,14 +229,25 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       if (!own) written.current.delete(task.id);
       const seen = { ...task, ...own, version: task.version };
       const now = typeof body === "function" ? body(seen) : body;
-      if (now === null) return void changed.add(task.id);
+      const held =
+        typeof now === "object" && now && "delegateId" in now && now.delegateId;
+      if (
+        now === null ||
+        (held && (seen.delegateId ?? seen.assigneeId) === held)
+      )
+        return void changed.add(task.id);
       const fields = (now === "archive" ? {} : now) as Partial<Task>;
       const at = now === "archive" && own ? { ...seen, ...own } : seen;
       const answer = await send(at, now, body);
       const { before, task: saved } = answer;
-      const cleared = fields.assigneeId === seen.delegateId;
-      const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
-      written.current.set(task.id, { ...kept, version: saved.version });
+      const { assigneeId, delegateId, version } = saved;
+      written.current.set(task.id, {
+        ...own,
+        ...fields,
+        assigneeId,
+        delegateId,
+        version,
+      });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
       if (answer.changed) done.push({ before, saved });

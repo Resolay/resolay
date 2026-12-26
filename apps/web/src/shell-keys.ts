@@ -1,4 +1,10 @@
-export type TaskKey = "status" | "priority" | "assignee" | "labels" | "take";
+export type TaskKey =
+  | "status"
+  | "priority"
+  | "assignee"
+  | "labels"
+  | "delegate"
+  | "take";
 export type ShellKey =
   | "commandMenu"
   | "createTask"
@@ -13,6 +19,7 @@ const singleKeyActions: Partial<Record<string, ShellKey>> = {
   p: "priority",
   a: "assignee",
   l: "labels",
+  d: "delegate",
   i: "take",
   x: "select",
   " ": "peek",

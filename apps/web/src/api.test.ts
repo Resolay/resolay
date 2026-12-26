@@ -662,4 +662,40 @@ describe("saveChange", () => {
     await expect(change({ statusId: id(9) })).rejects.toMatchObject(refused);
     expect(requests).toEqual(repeated);
   });
+
+  test("a delegation whose answer is lost repeats with the same idempotency key, also on a later try after both fail", async () => {
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("location", { href: "https://resolay.example.test/" });
+    const keys: (string | null)[] = [];
+    let fails = 2;
+    vi.stubGlobal("fetch", async (request: Request) => {
+      if (new URL(request.url).pathname.endsWith("/me"))
+        return Response.json({});
+      keys.push(request.headers.get("idempotency-key"));
+      if (fails > 0) {
+        fails -= 1;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({
+        task: { ...seen, delegateId: id(9), version: 8 },
+        change: null,
+      });
+    });
+    const body = { delegateId: id(9), handoffNote: "Check logs" };
+    await expect(change(body)).rejects.toThrow(
+      "The change could not be confirmed.",
+    );
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+
+    await apiFetch("/api/v1/me");
+    await expect(change(body)).resolves.toMatchObject({ repeated: false });
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).toBe(keys[0]);
+
+    await expect(change(body)).resolves.toMatchObject({ repeated: false });
+    expect(keys).toHaveLength(4);
+    expect(keys[3]).not.toBe(keys[0]);
+  });
 });

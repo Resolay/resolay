@@ -249,6 +249,10 @@ export const inventory = {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
   },
+  "delegate-many": {
+    actions: ["changeByOther", "send", "retry", "undo"],
+    invariants: ["atMostOneDelegation", "concurrentHandoffsStay"],
+  },
   visibility: {
     actions: [
       "lockHead",
@@ -718,6 +722,10 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
+  },
+  "formal/delegate-many.tla.ts": {
+    inventory: inventory["delegate-many"],
+    minimumStates: 25,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -1392,6 +1400,18 @@ export const checks = {
     "archive-undo",
     "othersChangesStay",
     "send(*) changeByOther(*) undo",
+    valueIs("changeLost", true),
+  ),
+  "formal/mutants/delegate-many-new-key.tla.ts": mutant(
+    "delegate-many",
+    "atMostOneDelegation",
+    "send(true) changeByOther(*) retry",
+    valueIs("delegations", 2),
+  ),
+  "formal/mutants/delegate-many-no-version.tla.ts": mutant(
+    "delegate-many",
+    "concurrentHandoffsStay",
+    "send(false) changeByOther(*) undo",
     valueIs("changeLost", true),
   ),
   "formal/mutants/label-undo-replace-labels.tla.ts": mutant(

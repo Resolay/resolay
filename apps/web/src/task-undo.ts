@@ -15,6 +15,7 @@ const words = {
   statusId: "status",
   priority: "priority",
   assigneeId: "assignee",
+  delegateId: "delegate",
   dueOn: "due date",
   labelIds: "labels",
 };

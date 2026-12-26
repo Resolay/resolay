@@ -1,4 +1,4 @@
-import type { Label, LabelId } from "@resolay/schema";
+import type { ActorId, Label, LabelId } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
@@ -11,13 +11,17 @@ import {
   projectById,
   projectsQuery,
 } from "../api.ts";
+import { shownName } from "../names.ts";
+import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { eligibleActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
+import { Dialog } from "./dialog.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
+import type { MentionSource } from "./markdown.tsx";
 import {
   Menu,
   MenuContent,
@@ -131,11 +135,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       ["assignee", "Assignee", true],
       ["labels", "Labels", oneTeam],
       ["due", "Due date", true],
+      ["delegate", "Delegate to…", true],
     ] as const
   ).map(([id, label, fit]) => ({
     id,
     label,
-    command: `Change ${label.toLowerCase()}…`,
+    command: id === "delegate" ? label : `Change ${label.toLowerCase()}…`,
     on: write.available && fit,
     run: (from?: Element | null) => openForSelected(id, from),
   }));
@@ -166,7 +171,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      return setOpened({ key, row, anchor: link.closest("li") });
+      return setOpened({ key, row, anchor: link.closest("li"), from: link });
     }
     const canTake = team.visibility === "public" || team.myRole !== null;
     if (canTake && row.task.assigneeId !== me.id)
@@ -176,7 +181,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const members = useQueries({
     queries: teams.map((team) => ({
       ...membersQuery(team.key),
-      enabled: key === "assignee",
+      enabled: count > 0 || key === "assignee" || key === "delegate",
     })),
   });
   const labels = useQuery({
@@ -184,7 +189,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     enabled: key === "labels",
   });
   const actors = useQuery(actorsQuery);
-  const assignable = key === "assignee" ? teams : [];
+  const assignable = key === "assignee" || key === "delegate" ? teams : [];
   const eligible = assignable.map(({ visibility }, index) => {
     const team = members[index]?.data?.map(({ actor }) => actor) ?? [];
     return eligibleActors(visibility, team, actors.data ?? [], me.id);
@@ -193,6 +198,31 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     eligible.every((team) =>
       [...team.members, ...team.others].some((actor) => actor.id === id),
     );
+  const isPublic = teams.some((t) => t.visibility === "public");
+  const delegable = eligibleActors(
+    isPublic ? "public" : "private",
+    eligible.flatMap((team) => team.members),
+    actors.data ?? [],
+    me.id,
+  );
+  const canDelegate = ({ id }: { id: ActorId }) =>
+    rows.some(
+      ({ task: t }) =>
+        id !== t.assigneeId && (rows.length > 1 || id !== t.delegateId),
+    );
+  const peopleReady = Boolean(actors.data && members.every(({ data }) => data));
+  const mentions: MentionSource = {
+    people: [...delegable.members, ...delegable.others].map((a) => ({
+      handle: a.handle,
+      name: a.displayName,
+    })),
+    tasks: all.map((r) => r.task),
+    projectKeys: projects.map((p) => p.key),
+    personName: (h) => {
+      const found = actors.data?.find((a) => a.handle === h.toLowerCase());
+      return found && shownName(found);
+    },
+  };
   const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
     ids.includes(label.id) === on
       ? ids
@@ -214,6 +244,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         ? (await write.change([task], body)).size > 0
         : await selection.change(write, body);
     if (!saved) close();
+    return saved;
   };
   const chooseLabel = async (label: Label) => {
     const ids = new Set<string>(rows.map(({ task }) => task.id));
@@ -233,7 +264,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     if (task) write.followFocus(task);
   };
   return (
-    <Menu open={open && key !== "due"} onOpenChange={close}>
+    <Menu
+      open={open && key !== "due" && !(key === "delegate" && peopleReady)}
+      onOpenChange={close}
+    >
       <div
         ref={bar}
         className={
@@ -301,9 +335,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             mixed={shown.flat().filter((id) => !onAll.includes(id))}
             onToggle={chooseLabel}
           />
-        ) : key === "assignee" &&
-          actors.data &&
-          members.every(({ data }) => data) ? (
+        ) : key === "assignee" && peopleReady ? (
           <ActorChoices
             actors={eligible[0]?.members.filter(fits) ?? []}
             others={eligible[0]?.others.filter(fits) ?? []}
@@ -321,6 +353,24 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           </MenuItem>
         )}
       </MenuContent>
+      <Dialog open={key === "delegate" && peopleReady} onOpenChange={close}>
+        {key === "delegate" && peopleReady ? (
+          <HandoffForm
+            title="Delegate to…"
+            slot={one && task ? `${task.id}/to` : "selected/to"}
+            many={rows.length > 1}
+            candidates={{
+              members: delegable.members.filter(canDelegate),
+              others: delegable.others.filter(canDelegate),
+            }}
+            isPublic={isPublic}
+            mentions={mentions}
+            onSend={choose}
+            onDone={close}
+            onCloseAutoFocus={returnFocus}
+          />
+        ) : null}
+      </Dialog>
       <Popover.Root modal open={key === "due"} onOpenChange={close}>
         <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />
         <Popover.Portal>

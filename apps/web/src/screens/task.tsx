@@ -453,7 +453,7 @@ function TaskHeader({
   );
 }
 
-type Picker = Exclude<TaskKey, "take"> | "due" | "delegate" | "hand-back";
+type Picker = Exclude<TaskKey, "take"> | "due" | "hand-back";
 
 function Properties({
   task,
@@ -1160,10 +1160,10 @@ function LabelChip({ label }: { label: Label }) {
 }
 
 type HandoffProps = {
-  task: TaskDetail;
   title: string;
   mentions: MentionSource;
-  dialog: OpenState;
+  many?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
 } & (
   | {
       delegateId: null;
@@ -1175,8 +1175,12 @@ type HandoffProps = {
     }
 );
 
-function Handoff(props: HandoffProps) {
-  const { dialog } = props;
+function Handoff(
+  props: HandoffProps & { task: TaskDetail; dialog: OpenState },
+) {
+  const { dialog, task } = props;
+  const write = useTaskWrite(task, undefined, false);
+  const slot: DraftSlot = `${task.id}/${"candidates" in props ? "to" : "back"}`;
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
@@ -1185,18 +1189,32 @@ function Handoff(props: HandoffProps) {
         </Button>
       </DialogTrigger>
       {dialog.open ? (
-        <HandoffForm {...props} onDone={() => dialog.onOpenChange(false)} />
+        <HandoffForm
+          {...props}
+          slot={slot}
+          write={write}
+          onSend={async (b) =>
+            Boolean(await write.mutateAsync(() => b).catch(() => null))
+          }
+          onDone={() => dialog.onOpenChange(false)}
+        />
       ) : null}
     </Dialog>
   );
 }
 
-function HandoffForm(props: HandoffProps & { onDone: () => void }) {
-  const write = useTaskWrite(props.task, undefined, false);
+export function HandoffForm(
+  props: HandoffProps & {
+    slot: DraftSlot;
+    write?: { isPending: boolean; error: Error | null };
+    onSend: (change: UpdateTask) => Promise<boolean>;
+    onDone: () => void;
+  },
+) {
+  const { slot, write = { isPending: false, error: null } } = props;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
-  const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : "back"}`;
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
   const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
@@ -1231,11 +1249,13 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
     );
   const formRef = useRef<HTMLFormElement>(null);
   const path = location.pathname;
+  const targets = props.many ? "these tasks" : "this task";
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
-      onCloseAutoFocus={() => {
+      onCloseAutoFocus={(event) => {
+        if (props.onCloseAutoFocus) return props.onCloseAutoFocus(event);
         if (candidates !== null) return;
         whenNothingHasFocus(() => {
           if (location.pathname !== path) return;
@@ -1256,22 +1276,22 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
           const delegateId = candidates === null ? null : (chosenId as ActorId);
-          const sent = () => {
+          const sent = (saved: boolean) => {
+            if (!saved) return;
             const sameRecipient = keptDetail(me.id, slot) === chosenId;
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
             props.onDone();
           };
           const change = note === "" ? {} : { handoffNote: note };
-          const send = write.mutateAsync(() => ({ delegateId, ...change }));
-          send.then(sent, () => {});
+          void props.onSend({ delegateId, ...change }).then(sent);
         }}
       >
         {candidates === null ? null : empty ? (
           <p className="text-[13px] text-ink-muted">
             {isPublic
-              ? "No other active people can take this task."
-              : "No other active members of this private team can take this task."}
+              ? `No other active people can take ${targets}.`
+              : `No other active members${props.many ? "" : " of this private team"} can take ${targets}.`}
           </p>
         ) : (
           <SelectField

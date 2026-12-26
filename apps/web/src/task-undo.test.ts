@@ -176,6 +176,39 @@ test("a delegate that the change cleared comes back in the same write as the ass
   ]);
 });
 
+test("undo of a delegation gives each task back to its earlier delegate without a note, and leaves one whose holder changed since", async () => {
+  const [ada, bo, cy, agent] = [id(201), id(202), id(203), id(204)];
+  const fromNone = changed(taskOf(1, { assigneeId: ada, delegateId: null }), {
+    delegateId: agent,
+  });
+  const fromBo = changed(taskOf(2, { assigneeId: ada, delegateId: bo }), {
+    delegateId: agent,
+  });
+  const already = changed(taskOf(3, { assigneeId: ada, delegateId: agent }), {
+    delegateId: agent,
+  });
+  const moved = changed(taskOf(4, { assigneeId: ada, delegateId: null }), {
+    delegateId: agent,
+  });
+  const undo = await steps(
+    { delegateId: agent, handoffNote: "Run the checks" },
+    [fromNone, fromBo, already, moved],
+  );
+  expect(undo.done).toBe("Changed delegate of 3 tasks");
+  stored.set(
+    "ENG-4",
+    taskOf(4, { assigneeId: ada, delegateId: cy, version: 3 }),
+  );
+  await undo.request();
+  expect(writes).toEqual([
+    ["ENG-1", { delegateId: null }],
+    ["ENG-2", { delegateId: bo }],
+  ]);
+  expect(undo.problem).toBe(
+    "1 of 3 tasks not changed (ENG-4). Someone changed it in the meantime.",
+  );
+});
+
 test("after a network failure the message says so, and a second try sends only what is left", async () => {
   const undo = await steps(
     { priority: 1 },
