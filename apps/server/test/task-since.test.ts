@@ -386,6 +386,33 @@ test("a held task that an earlier version stored without a time with its holder 
   );
 });
 
+test("tasks without history whose creation time has microseconds come once each over the pages of both sorts", async () => {
+  const { workspace, ada, bo, by } = await team();
+  const { pool } = workspace;
+  const ids = [
+    (await by(bo).create({ assigneeId: ada.id })).id,
+    (await by(bo).create({ assigneeId: ada.id })).id,
+  ];
+  await pool.query("DELETE FROM task_change");
+  for (const [index, id] of ids.entries())
+    await pool.query("UPDATE task SET created_at = $2 WHERE id = $1", [
+      id,
+      `2026-01-0${index + 1} 01:23:45.123456Z`,
+    ]);
+  await pool.query(fill);
+  for (const sort of ["statusSince", "holderSince"]) {
+    const query = `holder=me&sort=${sort}&limit=1`;
+    const first = await listTasks(workspace, ada.credentials, query);
+    const second = await listTasks(
+      workspace,
+      ada.credentials,
+      `${query}&cursor=${first.nextCursor}`,
+    );
+    const visited = [...first.data, ...second.data].map(({ id }) => id);
+    expect([sort, visited, second.nextCursor]).toEqual([sort, ids, null]);
+  }
+});
+
 test("the waiting tasks of a team stay hidden from a person who cannot open it", async () => {
   const { workspace, ada, bo, by } = await team();
   await by(bo).create({ assigneeId: ada.id });
