@@ -8,6 +8,7 @@ import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
 import type { Transaction } from "./client.ts";
 import { holdCallerRole, lockTaskGraph } from "./locks.ts";
+import { type ProjectLookup, projectFor } from "./projects.ts";
 import { actor, project, projectMember } from "./schema.ts";
 import { delegatesNotJoined, locateTask, lockTaskRows } from "./tasks.ts";
 
@@ -24,11 +25,10 @@ export async function lockTeams(tx: Transaction, ...where: SQL[]) {
 export async function holdMembership(
   tx: Transaction,
   teamIds: readonly ProjectId[],
-  actorId: string,
-): Promise<void> {
-  if (teamIds.length === 0) return;
-  await tx
-    .select({ role: projectMember.role })
+  actorId: string | SQL,
+): Promise<ProjectId[]> {
+  const rows = await tx
+    .select({ id: projectMember.projectId })
     .from(projectMember)
     .where(
       and(
@@ -38,24 +38,23 @@ export async function holdMembership(
     )
     .orderBy(asc(projectMember.projectId))
     .for("share");
+  return rows.map(({ id }) => id);
 }
 
-async function lockTeamForVisibility(
+export async function holdManagedTeam(
   tx: Transaction,
   caller: Reader,
   team: SQL,
-) {
-  await lockTaskGraph(tx);
+  strength: "no key update" | "update",
+): Promise<ProjectLookup> {
   const rows = await tx
     .select({ id: project.id })
     .from(project)
     .where(team)
-    .for("update");
-  await holdMembership(
-    tx,
-    rows.map(({ id }) => id),
-    caller.actor.id,
-  );
+    .for(strength);
+  const ids = rows.map(({ id }) => id);
+  const held = await holdMembership(tx, ids, caller.actor.id);
+  return projectFor(tx, caller, inArray(project.id, ids), "manage", held);
 }
 
 class DelegateAdded extends Error {}
@@ -66,18 +65,21 @@ export async function holdTeamForVisibility(
   team: SQL,
   visibility: TeamVisibility,
 ) {
-  const outsiders = async (on: Transaction) =>
-    visibility === "private" ? delegatesNotJoined(on, team) : [];
+  const outsiders = async (on: Transaction, of = team) =>
+    visibility === "private" ? delegatesNotJoined(on, of) : [];
   for (;;) {
     const people = (await outsiders(tx)).map(({ id }) => id);
     try {
       return await tx.transaction(async (attempt) => {
         await holdCallerRole(attempt, caller, people);
-        await lockTeamForVisibility(attempt, caller, team);
-        const delegates = await outsiders(attempt);
+        await lockTaskGraph(attempt);
+        const lookup = await holdManagedTeam(attempt, caller, team, "update");
+        if ("problem" in lookup) return { lookup, delegates: [] };
+        const held = eq(project.id, lookup.found.row.id);
+        const delegates = await outsiders(attempt, held);
         if (delegates.some(({ id }) => !people.includes(id)))
           throw new DelegateAdded();
-        return delegates;
+        return { lookup, delegates };
       });
     } catch (error) {
       if (!(error instanceof DelegateAdded)) throw error;
