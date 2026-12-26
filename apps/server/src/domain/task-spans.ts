@@ -1,9 +1,7 @@
 import type { StatusType, Task, TaskChange, TaskSpan } from "@resolay/schema";
 import { type Place, standingAfter, withTimes } from "./task-since.ts";
 
-export type Entry = Pick<TaskChange, "id" | "actorId" | "changes"> & {
-  at: string;
-};
+export type Entry = Omit<TaskChange, "createdAt" | "relay"> & { at: string };
 
 const unblocked = { isBlocked: false, archivedAt: null };
 const neverReopens = { entered: "canceled", left: "backlog" } as const;
@@ -14,9 +12,9 @@ export function spansOf(
   task: Task,
   entries: readonly Entry[],
   types: ReadonlyMap<string, StatusType>,
-  since: string,
+  since: Date,
 ): TaskSpan[] {
-  const starts: Omit<TaskSpan, "to">[] = [];
+  const starts: (Omit<TaskSpan, "from" | "to"> & { from: number })[] = [];
   let last = null as (Place & ReturnType<typeof standingAfter>) | null;
   const held = { assigneeId: null, delegateId: null } as Hands;
   for (const { actorId: by, at, changes } of entries) {
@@ -34,17 +32,19 @@ export function spansOf(
     const moved = last?.statusId !== statusId || last.holderId !== holderId;
     last = { ...standing, ...place, statusType: type ?? neverReopens.left };
     if (!moved) continue;
-    const from = new Date(at).toISOString();
     const { isWaiting: waiting } = withTimes(unblocked, last);
-    starts.push({ from, ...place, waiting });
+    starts.push({ from: Date.parse(at), ...place, waiting });
   }
   const { statusId, holderId, isWaiting: waiting = false } = task;
-  const from = starts.pop()?.from ?? task.createdAt;
-  return [...starts, { from, statusId, holderId, waiting }].flatMap(
-    (span, n, all) => {
-      const to = all[n + 1]?.from ?? null;
-      const from = span.from > since ? span.from : since;
-      return to === null || to > from ? [{ ...span, from, to }] : [];
+  const from = starts.pop()?.from ?? Date.parse(task.createdAt);
+  const shown = [...starts, { from, statusId, holderId, waiting }].map(
+    (span) => {
+      const start = new Date(Math.max(span.from, since.getTime()));
+      return { ...span, from: start.toISOString() };
     },
   );
+  return shown.flatMap((span, n) => {
+    const to = shown[n + 1]?.from ?? null;
+    return to === span.from ? [] : [{ ...span, to }];
+  });
 }

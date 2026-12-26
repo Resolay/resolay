@@ -91,6 +91,8 @@ test("spans follow the status and the holder through a hand-off, a reopening and
     "UPDATE task_change SET changes = changes WHERE id = (SELECT id FROM task_change WHERE task_id = $1 ORDER BY id LIMIT 1)",
     [task.id],
   );
+  for (const plan of ["indexscan", "bitmapscan"])
+    await workspace.pool.query(`SET enable_${plan} = off`);
   const inOps = await statusIdOf(workspace, "OPS", "unstarted");
   const [todo, doing, done] = [ids.todo, ids.doing, ids.done];
   expect(await spans(task.id)).toEqual(
@@ -107,8 +109,8 @@ test("spans follow the status and the holder through a hand-off, a reopening and
   );
 });
 
-test("a span that began before since starts at since, and one that ended before it is left out", async () => {
-  const { ada, bo, ids, create, write, spans, age } = await team();
+test("a span that began before since starts at since, and one that ended before it or in the moment it began is left out", async () => {
+  const { workspace, ada, bo, ids, create, write, spans, age } = await team();
   const task = await create(ada.credentials, { assigneeId: bo.id });
   await write(bo.credentials, task.id, { statusId: ids.doing });
   await age(task.id, 20);
@@ -119,9 +121,20 @@ test("a span that began before since starts at since, and one that ended before 
     expect.objectContaining({ from: changed, to: null, statusId: ids.done }),
   ]);
   expect(await spans(task.id, "", daysAgo(30))).toHaveLength(3);
+
+  const at = await write(bo.credentials, task.id, { statusId: ids.todo });
+  await write(bo.credentials, task.id, { statusId: ids.doing });
+  await workspace.pool.query(
+    "UPDATE task_change SET created_at = $2 WHERE task_id = $1 AND created_at >= $2",
+    [task.id, at],
+  );
+  expect((await spans(task.id))?.slice(-2)).toMatchObject([
+    { to: at, statusId: ids.done },
+    { from: at, statusId: ids.doing },
+  ]);
 });
 
-test("a deleted status keeps its span without waiting, and its unknown type starts no waiting after it", async () => {
+test("a deleted status keeps its span without waiting, its unknown type counts as no reopening, and the last span still follows the task", async () => {
   const { workspace, ada, bo, ids, create, write, spans } = await team();
   const gone = await addStatus(workspace, "ENG", "Gone", "started");
   const task = await create(ada.credentials, { assigneeId: bo.id });
@@ -146,7 +159,7 @@ test("a deleted status keeps its span without waiting, and its unknown type star
     [ids.done, false],
     [gone.id, false],
     [ids.doing, false],
-    [ids.todo, false],
+    [ids.todo, true],
   ]);
 });
 
