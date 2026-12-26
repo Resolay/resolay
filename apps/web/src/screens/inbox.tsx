@@ -60,7 +60,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
-import { linkToTask, useReturnFocus } from "../ui/use-return-focus.ts";
+import { linkTo, useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 
@@ -225,7 +225,7 @@ export function useRestoredRow(listRef: RefObject<HTMLElement | null>) {
     const target =
       restored.ready() &&
       listRef.current?.querySelector<HTMLElement>(
-        `[data-row]${linkToTask(restored.identifier)}`,
+        `[data-row]${linkTo(restored.identifier)}`,
       );
     if (target == null) return;
     restored.clear();
@@ -497,10 +497,12 @@ function InboxRow({
         <MenuContent
           align="end"
           onCloseAutoFocus={(event) => {
+            const moved = event.defaultPrevented && document.activeElement;
             event.preventDefault();
-            link.current?.focus();
+            if (chosen.current || !moved) link.current?.focus();
             if (chosen.current !== null) onCommand(chosen.current);
             chosen.current = null;
+            if (moved) (moved as HTMLElement).focus();
           }}
         >
           {actions.map(([command, label, key]) => (
