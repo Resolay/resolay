@@ -259,6 +259,215 @@
         "type": "string",
         "format": "uuid"
       },
+      "ViewFilter": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "status"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "assignee"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "priority"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "0",
+                      "1",
+                      "2",
+                      "3",
+                      "4"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "label"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/LabelId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "due"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "overdue",
+                      "soon",
+                      "none"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out."
+      },
+      "StatusId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "LabelId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "Liveness": {
         "type": "object",
         "properties": {
@@ -2998,10 +3207,6 @@
         ],
         "description": "The status that a task gets when its linked pull requests reach each stage. Null changes nothing after a merge, and uses the stage before it otherwise."
       },
-      "StatusId": {
-        "type": "string",
-        "format": "uuid"
-      },
       "CreateProject": {
         "type": "object",
         "properties": {
@@ -3431,10 +3636,6 @@
           "name",
           "color"
         ]
-      },
-      "LabelId": {
-        "type": "string",
-        "format": "uuid"
       },
       "CreateLabel": {
         "type": "object",
@@ -7133,6 +7334,350 @@
           "preferences"
         ],
         "additionalProperties": false
+      },
+      "SavedView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ViewId"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "True for everyone who can read the team, false for the owner only."
+          },
+          "viewType": {
+            "type": "string",
+            "enum": [
+              "allTasks",
+              "activeTasks",
+              "backlog"
+            ],
+            "description": "The list that the filter starts from."
+          },
+          "filter": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ViewCondition"
+            }
+          },
+          "display": {
+            "$ref": "#/components/schemas/ViewDisplay"
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "The time zone whose days `due` is compared with."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields of the filter that name a status, label, person or agent that is gone. Such a value matches no task."
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedById": {
+            "$ref": "#/components/schemas/ActorId"
+          }
+        },
+        "required": [
+          "id",
+          "teamId",
+          "ownerId",
+          "name",
+          "shared",
+          "viewType",
+          "filter",
+          "display",
+          "timeZone",
+          "missing",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "updatedById"
+        ]
+      },
+      "ViewId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ViewCondition": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "field",
+          "operator",
+          "values"
+        ],
+        "additionalProperties": {},
+        "description": "One condition of a view's filter. A later version can add fields and operators, so show no tasks when you do not know the whole condition, also its values and any other key."
+      },
+      "ViewDisplay": {
+        "type": "object",
+        "properties": {
+          "layout": {
+            "type": "string",
+            "enum": [
+              "list",
+              "board"
+            ],
+            "default": "list"
+          },
+          "taskGrouping": {
+            "type": "string",
+            "enum": [
+              "status",
+              "priority",
+              "assignee",
+              "none"
+            ],
+            "default": "status"
+          },
+          "viewOrdering": {
+            "type": "string",
+            "enum": [
+              "priority",
+              "dateCreated",
+              "dateUpdated"
+            ],
+            "default": "priority"
+          },
+          "fieldPriority": {
+            "type": "boolean",
+            "default": true
+          },
+          "fieldAssignee": {
+            "type": "boolean",
+            "default": true
+          },
+          "fieldLabels": {
+            "type": "boolean",
+            "default": true
+          },
+          "showEmptyGroupsList": {
+            "type": "boolean",
+            "default": false
+          },
+          "showEmptyGroupsBoard": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "description": "How the view shows its tasks. A later version can leave out an option."
+      },
+      "CreateView": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean",
+            "default": false
+          },
+          "filter": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ViewFilter"
+              },
+              {
+                "default": []
+              }
+            ]
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ],
+                "default": "list"
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "priority",
+                  "assignee",
+                  "none"
+                ],
+                "default": "status"
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ],
+                "default": "priority"
+              },
+              "fieldPriority": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldAssignee": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldLabels": {
+                "type": "boolean",
+                "default": true
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean",
+                "default": false
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "default": {
+              "layout": "list",
+              "taskGrouping": "status",
+              "viewOrdering": "priority",
+              "fieldPriority": true,
+              "fieldAssignee": true,
+              "fieldLabels": true,
+              "showEmptyGroupsList": false,
+              "showEmptyGroupsBoard": true
+            },
+            "additionalProperties": false,
+            "description": "An option that is left out gets its default."
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "viewType": {
+            "type": "string",
+            "enum": [
+              "allTasks",
+              "activeTasks",
+              "backlog"
+            ],
+            "default": "allTasks"
+          },
+          "timeZone": {
+            "type": "string",
+            "default": "UTC",
+            "description": "An IANA name, such as `Europe/Berlin`."
+          }
+        },
+        "required": [
+          "name",
+          "teamId"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateView": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ViewFilter"
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ],
+                "default": "list"
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "priority",
+                  "assignee",
+                  "none"
+                ],
+                "default": "status"
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ],
+                "default": "priority"
+              },
+              "fieldPriority": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldAssignee": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldLabels": {
+                "type": "boolean",
+                "default": true
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean",
+                "default": false
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "additionalProperties": false,
+            "description": "An option that is left out gets its default."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Each field that is sent replaces the stored one whole."
       },
       "EventsPage": {
         "type": "object",
@@ -26569,6 +27114,538 @@
           },
           "404": {
             "description": "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/views": {
+      "get": {
+        "operationId": "listViews",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A team key, or a key the team used before. Without it, the views of every team the caller can read."
+                }
+              ]
+            },
+            "required": false,
+            "description": "A team key, or a key the team used before. Without it, the views of every team the caller can read.",
+            "name": "team",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shared views and the caller's own, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SavedView"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateView"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The view.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the view, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can read the view and not change it this way, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/views/{id}": {
+      "get": {
+        "operationId": "getView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The view.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the view, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$",
+              "description": "The view's ETag or *."
+            },
+            "required": false,
+            "description": "The view's ETag or *.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateView"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The view.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the view, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can read the view and not change it this way, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed carries the current version.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The view is gone."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can read the view and not change it this way, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

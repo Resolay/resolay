@@ -57,6 +57,7 @@ import {
   type Caller,
 } from "../caller.ts";
 import {
+  expectedVersion,
   idempotencyRequest,
   replayHeaders,
   transactIdempotently,
@@ -66,11 +67,6 @@ import { problem } from "../problem.ts";
 import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const etag = (version: number) => `"${version}"`;
-
-function expectedVersion(ifMatch: string | undefined): number | null {
-  if (ifMatch === undefined || ifMatch === "*") return null;
-  return Number(ifMatch.slice(1, -1));
-}
 
 function writeResult({ task, change, handoff }: TaskWrite): TaskWriteResult {
   return { task, change: change && { kind: "change", change, handoff } };

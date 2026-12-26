@@ -39,6 +39,9 @@ import {
   type TaskId,
   TeamViewType,
   TeamVisibility,
+  type ViewCondition,
+  type ViewDisplay,
+  type ViewId,
   type ViewPreferencesId,
   ViewPreferencesType,
   ViewType,
@@ -1653,6 +1656,46 @@ export const viewPreferences = pgTable(
       .on(table.type, table.viewType, table.projectId, table.userId)
       .nullsNotDistinct(),
     index("view_preferences_user").on(table.userId),
+  ],
+);
+
+export const savedView = pgTable(
+  "saved_view",
+  {
+    id: uuidv7().primaryKey().$type<ViewId>(),
+    projectId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    ownerId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    name: text().notNull(),
+    shared: boolean().notNull(),
+    viewType: text().notNull().$type<TeamViewType>(),
+    filter: jsonb().notNull().$type<ViewCondition[]>(),
+    display: jsonb().notNull().$type<ViewDisplay>(),
+    timeZone: text().notNull(),
+    version: integer().notNull().default(1),
+    createdAt: instant().notNull().defaultNow(),
+    updatedAt: instant().notNull().defaultNow(),
+    updatedBy: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+  },
+  (table) => [
+    check(
+      "saved_view_name_length",
+      sql`length(btrim(${table.name})) BETWEEN 1 AND 80`,
+    ),
+    check(
+      "saved_view_view_type",
+      sql`${table.viewType} IN (${literalList(TeamViewType.options)})`,
+    ),
+    index("saved_view_project").on(table.projectId),
+    index("saved_view_owner").on(table.ownerId),
   ],
 );
 
