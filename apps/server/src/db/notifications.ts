@@ -445,12 +445,14 @@ export async function restoreGroup(
   db: Queryable,
   reader: Actor,
   id: NotificationId,
+  taskId: TaskId | undefined,
 ): Promise<void> {
   await updateInIdOrder(
     db,
     and(
       eq(notification.userId, reader.id as ActorId),
-      sql`(${notification.taskId}, ${notification.archivedAt}) = (SELECT named.task_id, named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
+      taskId && eq(notification.taskId, taskId),
+      sql`${notification.archivedAt} = (SELECT named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
     ),
     { archivedAt: null },
   );

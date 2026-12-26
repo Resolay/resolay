@@ -367,7 +367,7 @@ for (const width of [1440, 768, 390]) {
     for (const [id, controls, links] of [
       [
         "inbox",
-        ["Display options"],
+        ["Display options", "Inbox actions"],
         [expect.stringMatching(/^Priority/), expect.stringMatching(/^Other/)],
       ],
       ["my-tasks-assigned", ["Display options"], myTasksLinks],
