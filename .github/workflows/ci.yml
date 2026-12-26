@@ -64,6 +64,12 @@ jobs:
             part: 1
             parts: 1
             projects: --project=acceptance
+    outputs:
+      workspace-1: ${{ steps.passed.outputs.workspace-1 }}
+      workspace-2: ${{ steps.passed.outputs.workspace-2 }}
+      workspace-3: ${{ steps.passed.outputs.workspace-3 }}
+      workspace-4: ${{ steps.passed.outputs.workspace-4 }}
+      acceptance-1: ${{ steps.passed.outputs.acceptance-1 }}
     steps:
       - uses: actions/checkout@v7
       - name: Run the Chromium tests as two shards at the same time
@@ -85,13 +91,18 @@ jobs:
         run: |
           rm -r -- "$RESULTS"
           rmdir test-results 2>/dev/null || true
+      - id: passed
+        run: echo "${{ matrix.tests }}-${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"
 
   e2e:
     if: always()
     needs: e2e-chromium
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - run: test "${{ needs.e2e-chromium.result }}" = success
+      - env:
+          RESULT: ${{ needs.e2e-chromium.result }}
+          PASSED: ${{ toJSON(needs.e2e-chromium.outputs) }}
+        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 5"
 
   e2e-browsers:
     name: e2e (${{ matrix.browser }})

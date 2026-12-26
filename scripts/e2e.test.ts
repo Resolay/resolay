@@ -356,7 +356,7 @@ exit 9
   };
 }
 
-test.for(["", "0", "-1", "01", "1x"])(
+test.for(["", "0", "-1", "01", "1x", "100"])(
   "rejects E2E_SHARDS=%s before starting tests",
   (count) => {
     expect(shards(count)).toMatchObject({
@@ -375,7 +375,7 @@ test("a part runs only its own shards of all the parts", () => {
       ?.sort()
       .join(),
   ).toBe("--shard=3/8,--shard=4/8");
-  for (const part of ["", "2", "0/2", "3/2"])
+  for (const part of ["", "2", "0/2", "3/2", "1/100", "100/100"])
     expect(shards("2", 0, part)).toMatchObject({ status: 2, calls: "" });
 });
 
