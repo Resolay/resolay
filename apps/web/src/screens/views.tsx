@@ -209,7 +209,10 @@ function ViewList({ project }: { project: Project }) {
         >
           ⋯
         </MenuTrigger>
-        <MenuContent align="end" onCloseAutoFocus={() => whenNothingHasFocus()}>
+        <MenuContent
+          align="end"
+          onCloseAutoFocus={() => whenNothingHasFocus(() => focusView(id))}
+        >
           {(joined || !shared) && (
             <MenuItem onSelect={ask(view, true)}>Rename</MenuItem>
           )}
