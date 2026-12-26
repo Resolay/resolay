@@ -218,8 +218,11 @@ test("a workspace label is plain text for a team owner and renamed by a workspac
     const field = fieldOf(asAdmin, name);
     await field.fill(`Fragile ${suffix}`);
     await field.press("Enter");
-    await expect(asAdmin.getByRole("alert")).toContainText(
-      "Project labels use this name.",
+    await expect(asAdmin.getByRole("alert")).toHaveText(
+      "A team already uses this label name.",
+    );
+    await expect(field).toHaveAccessibleDescription(
+      "A team already uses this label name.",
     );
     expect(await names()).toEqual(
       expect.arrayContaining([name, `Fragile ${suffix}`]),
