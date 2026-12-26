@@ -534,6 +534,8 @@ const heldInRow =
   "max-md:-ml-2 max-md:h-4 max-md:min-w-0 max-md:shrink-[9999] max-md:flex-wrap max-md:overflow-hidden max-md:before:w-1 max-md:before:content-[''] md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
 const sinceInRow =
   "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
+const finishedInRow =
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:w-18";
 
 function rowContext(
   id: string,
@@ -664,14 +666,19 @@ function RowTime({
   id,
   row,
   presentation: { fields },
-  className = "",
+  inRow = false,
 }: {
   id: string;
   row: TaskRowData;
   presentation: TaskPresentation;
-  className?: string;
+  inRow?: boolean;
 }) {
   const at = row.task.completedAt ?? row.task.canceledAt;
+  const className = inRow
+    ? fields.orderByRecentlyFinished
+      ? finishedInRow
+      : sinceInRow
+    : "max-md:ml-auto";
   if (fields.orderByRecentlyFinished && at)
     return (
       <span
@@ -684,6 +691,8 @@ function RowTime({
     );
   return fields.fieldTimeInStatus ? (
     <StatusTime id={id} row={row} className={className} />
+  ) : inRow && fields.orderByRecentlyFinished ? (
+    <span aria-hidden className={`shrink-0 ${className}`} />
   ) : null;
 }
 
@@ -774,12 +783,7 @@ function TaskRow(item: ItemProps) {
           row={row}
           presentation={presentation}
         />
-        <RowTime
-          id={ids.since}
-          row={row}
-          presentation={presentation}
-          className={sinceInRow}
-        />
+        <RowTime id={ids.since} row={row} presentation={presentation} inRow />
       </div>
       {axis && (
         <RowSpans
@@ -867,12 +871,7 @@ function TaskCard(
           presentation={presentation}
         />
         <PeekButton task={task} peek={peek} className="relative ml-auto" />
-        <RowTime
-          id={ids.since}
-          row={row}
-          presentation={presentation}
-          className="max-md:ml-auto"
-        />
+        <RowTime id={ids.since} row={row} presentation={presentation} />
       </div>
     </li>
   );

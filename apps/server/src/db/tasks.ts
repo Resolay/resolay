@@ -1587,12 +1587,10 @@ function sortKeyOf(
         : null;
     case "finishedAt": {
       const none = descending ? "-infinity" : "infinity";
+      const expression = sql`coalesce(${task.completedAt}, ${task.canceledAt}, ${sql.raw(`'${none}'::timestamptz`)})`;
       return {
-        expression: sql`coalesce(${task.completedAt}, ${task.canceledAt}, ${sql.raw(`'${none}'::timestamptz`)})`,
+        ...instantKey(expression),
         cursorKey: z.union([z.iso.datetime(), z.literal(none)]),
-        keyOf: (row) =>
-          (row.completedAt ?? row.canceledAt)?.toISOString() ?? none,
-        param: (key) => sql`${key}::timestamptz`,
       };
     }
   }
@@ -2021,7 +2019,7 @@ export async function taskPage(
       }),
       pullRequestState,
       cursorValue: key.instant
-        ? sql<string>`to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+        ? sql<string>`coalesce(to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${page.sortKey}::text)`
         : sql<string | number>`${page.sortKey}`,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
         task.updatedAt,

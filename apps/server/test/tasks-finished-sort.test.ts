@@ -135,24 +135,87 @@ test("finishedAt and -finishedAt order completed and canceled tasks by finish ti
   expect(wrongSort.status).toBe(400);
 });
 
-test("paging by -finishedAt returns unchanged tasks once while other tasks finish or reopen", async () => {
+test("finishedAt and -finishedAt page one by one over sub-millisecond finish times and multiple unfinished tasks", async () => {
+  const { workspace, ada, statuses, create } = await setUpTeam();
+  const first = await create("First task", statuses.done);
+  const second = await create("Second task", statuses.canceled);
+  const openFirst = await create("Open 1");
+  const openSecond = await create("Open 2");
+
+  const [lowId, highId] = [first.id, second.id].toSorted();
+  await workspace.pool.query(
+    "UPDATE task SET completed_at = '2026-12-01T10:00:00.000900Z', canceled_at = NULL WHERE id = $1",
+    [lowId],
+  );
+  await workspace.pool.query(
+    "UPDATE task SET completed_at = NULL, canceled_at = '2026-12-01T10:00:00.000100Z' WHERE id = $1",
+    [highId],
+  );
+
+  const openAsc = [openFirst.id, openSecond.id].toSorted();
+  const openDesc = openAsc.toReversed();
+
+  const collectWithCursors = async (sort: "finishedAt" | "-finishedAt") => {
+    const ids: string[] = [];
+    const keys: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 4; i++) {
+      const page = await listTasks(
+        workspace,
+        ada.credentials,
+        `project=ENG&sort=${sort}&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+      );
+      ids.push(...page.data.map((t) => t.id));
+      if (page.nextCursor === null) return { ids, keys };
+      const decoded = JSON.parse(
+        Buffer.from(page.nextCursor, "base64url").toString("utf8"),
+      ) as { key: string };
+      keys.push(decoded.key);
+      cursor = page.nextCursor;
+    }
+    throw new Error("Cursor continued past the fourth task");
+  };
+
+  expect(await collectWithCursors("-finishedAt")).toEqual({
+    ids: [lowId, highId, ...openDesc],
+    keys: [
+      "2026-12-01T10:00:00.000900Z",
+      "2026-12-01T10:00:00.000100Z",
+      "-infinity",
+    ],
+  });
+  expect(await collectWithCursors("finishedAt")).toEqual({
+    ids: [highId, lowId, ...openAsc],
+    keys: [
+      "2026-12-01T10:00:00.000100Z",
+      "2026-12-01T10:00:00.000900Z",
+      "infinity",
+    ],
+  });
+});
+
+test("paging by -finishedAt handles tasks reopened and refinished between pages", async () => {
   const { workspace, ada, statuses, create } = await setUpTeam();
   const oldest = await create("Oldest", statuses.done);
-  const middle = await create("Middle", statuses.done);
+  const reopened = await create("Reopened", statuses.done);
+  const refinished = await create("Refinished", statuses.done);
   const newest = await create("Newest", statuses.done);
   const staysOpen = await create("Stays open");
-  const finishesDuring = await create("Finishes during");
 
   await workspace.pool.query(
-    "UPDATE task SET completed_at = '2026-12-01T10:00:00.000Z' WHERE id = $1",
+    "UPDATE task SET completed_at = '2000-12-01T10:00:00.000Z' WHERE id = $1",
     [oldest.id],
   );
   await workspace.pool.query(
-    "UPDATE task SET completed_at = '2026-12-02T10:00:00.000Z' WHERE id = $1",
-    [middle.id],
+    "UPDATE task SET completed_at = '2000-12-02T10:00:00.000Z' WHERE id = $1",
+    [reopened.id],
   );
   await workspace.pool.query(
-    "UPDATE task SET completed_at = '2026-12-03T10:00:00.000Z' WHERE id = $1",
+    "UPDATE task SET completed_at = '2000-12-03T10:00:00.000Z' WHERE id = $1",
+    [refinished.id],
+  );
+  await workspace.pool.query(
+    "UPDATE task SET completed_at = '2000-12-04T10:00:00.000Z' WHERE id = $1",
     [newest.id],
   );
 
@@ -162,20 +225,21 @@ test("paging by -finishedAt returns unchanged tasks once while other tasks finis
     "project=ENG&sort=-finishedAt&limit=1",
     async (pageIndex) => {
       if (pageIndex === 0) {
-        await patchTask(workspace, ada.credentials, finishesDuring.id, {
-          statusId: statuses.done,
+        await patchTask(workspace, ada.credentials, reopened.id, {
+          statusId: statuses.todo,
         });
-        await patchTask(workspace, ada.credentials, oldest.id, {
-          title: "Oldest edited",
+        await patchTask(workspace, ada.credentials, refinished.id, {
+          statusId: statuses.todo,
+        });
+        await patchTask(workspace, ada.credentials, refinished.id, {
+          statusId: statuses.done,
         });
       }
     },
   );
   const ids = seen.map((t) => t.id);
-  expect(new Set(ids).size).toBe(ids.length);
-  for (const unchanged of [newest.id, middle.id, oldest.id, staysOpen.id]) {
-    expect(ids.filter((id) => id === unchanged)).toHaveLength(1);
-  }
+  const openDesc = [reopened.id, staysOpen.id].toSorted().toReversed();
+  expect(ids).toEqual([newest.id, oldest.id, ...openDesc]);
 });
 
 test("MCP list_tasks accepts finishedAt and -finishedAt", async () => {

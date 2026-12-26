@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
   listStatusesRoute,
   type Task,
@@ -66,7 +67,11 @@ const item = (page: Page, task: Task) =>
 test("Recently finished orders team lists, boards and saved views newest first and shows the short finish time", async ({
   page,
 }) => {
-  const { key, reader, status, task, finish } = await seed();
+  const { api, key, reader, status, task, finish } = await seed();
+  const shipped = await api.request(createStatusRoute, {
+    params: { key },
+    body: { name: "Shipped", type: "completed", color: "#26b5ce" },
+  });
   const first = await task("Patch the hull", {
     statusId: status("Todo"),
     priority: 1,
@@ -87,7 +92,6 @@ test("Recently finished orders team lists, boards and saved views newest first a
   const finishedFirst = await finish(first, "Done");
   const finishedSecond = await finish(second, "Canceled");
   const finishedThird = await finish(third, "Done");
-
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${key}`);
 
@@ -107,14 +111,20 @@ test("Recently finished orders team lists, boards and saved views newest first a
   await page.keyboard.press("Escape");
 
   const main = page.getByRole("main");
-  await expect
-    .poll(() => identifiersOf(main))
-    .toEqual([
-      third.identifier,
-      second.identifier,
-      first.identifier,
-      open.identifier,
-    ]);
+  const order = [third, second, first, open].map((task) => task.identifier);
+  await expect.poll(() => identifiersOf(main)).toEqual(order);
+
+  const movedFirst = (
+    await reader.api.request(updateTaskRoute, {
+      params: { ref: first.identifier },
+      body: { statusId: shipped.id },
+    })
+  ).task;
+  expect(movedFirst.statusSince).not.toBe(finishedFirst.completedAt);
+  await expect(
+    item(page, first).getByRole("button", { name: "Status: Shipped" }),
+  ).toBeVisible();
+  await expect.soft.poll(() => identifiersOf(main)).toEqual(order);
 
   await expect(
     item(page, third).locator(`time[datetime="${finishedThird.completedAt}"]`),
@@ -122,20 +132,65 @@ test("Recently finished orders team lists, boards and saved views newest first a
   await expect(
     item(page, second).locator(`time[datetime="${finishedSecond.canceledAt}"]`),
   ).toBeVisible();
-  await expect(
-    item(page, first).locator(`time[datetime="${finishedFirst.completedAt}"]`),
-  ).toBeVisible();
+  await expect
+    .soft(
+      item(page, first).locator(
+        `time[datetime="${finishedFirst.completedAt}"]`,
+      ),
+    )
+    .toBeVisible();
   await expect(item(page, open).locator("time")).toHaveCount(0);
   await expectNoHorizontalScroll(page);
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  for (const selector of ["[id$=status] button", "[id$=holder]"]) {
+    const column = (t: Task) =>
+      item(page, t)
+        .locator(selector)
+        .evaluate((el) => el.getBoundingClientRect().right);
+    expect
+      .soft(await column(open), `${selector} column`)
+      .toBeCloseTo(await column(third));
+  }
+  if (process.env.CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.CAPTURE_DIR}/team-list-1280.png`,
+      fullPage: true,
+    });
+  }
+
+  for (const width of [768, 900]) {
+    await page.setViewportSize({ width, height: 844 });
+    const time = item(page, third).locator(
+      `time[datetime="${finishedThird.completedAt}"]`,
+    );
+    await expect(time).toBeVisible();
+    expect
+      .soft(
+        await time.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const slot = element.parentElement?.getBoundingClientRect();
+          return slot && box.left >= slot.left && box.right <= slot.right;
+        }),
+        `finish time fits at ${width} px`,
+      )
+      .toBe(true);
+    await expectNoHorizontalScroll(page);
+    if (width === 768 && process.env.CAPTURE_DIR) {
+      await page.screenshot({
+        path: `${process.env.CAPTURE_DIR}/team-list-768.png`,
+        fullPage: true,
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
 
   await page
     .getByRole("group", { name: "Layout" })
     .getByRole("button", { name: "Board" })
     .click();
   const doneCol = main.getByRole("region", { name: /^Done/ });
-  await expect
-    .poll(() => identifiersOf(doneCol))
-    .toEqual([third.identifier, first.identifier]);
+  await expect.poll(() => identifiersOf(doneCol)).toEqual([third.identifier]);
   await expect(
     doneCol
       .getByRole("listitem")
@@ -150,6 +205,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
   await page.getByRole("button", { name: "Filter" }).click();
   await page.getByRole("menuitem", { name: "Status" }).click();
   await page.getByRole("menuitemcheckbox", { name: "Done" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Shipped" }).click();
   await page.getByRole("menuitemcheckbox", { name: "Canceled" }).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Save view" }).click();

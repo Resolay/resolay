@@ -321,11 +321,49 @@ test("Recently finished counts only in the record the ordering is taken from and
   };
   expect(orderOf(byFinished, older)).toEqual(["dateCreated", false, false]);
   expect(orderOf(byTime, byFinished)).toEqual(["priority", false, true]);
+  expect(orderOf(byFinished, { orderByTimeInStatus: true })).toEqual([
+    "priority",
+    true,
+    false,
+  ]);
+  expect(orderOf(byTime, { orderByRecentlyFinished: true })).toEqual([
+    "priority",
+    false,
+    true,
+  ]);
+  expect(
+    orderOf(older, {
+      orderByTimeInStatus: true,
+      orderByRecentlyFinished: true,
+    }),
+  ).toEqual(["dateCreated", false, true]);
   expect(orderOf(byFinished, { layout: "board" })).toEqual([
     "priority",
     false,
     true,
   ]);
+  expect(
+    resolveDisplay(
+      "allTasks",
+      storedDisplay([record("workspace", byFinished)]),
+      {
+        base: "personal",
+        changes: { orderByTimeInStatus: true },
+      },
+    ),
+  ).toMatchObject({
+    orderByTimeInStatus: true,
+    orderByRecentlyFinished: false,
+  });
+  expect(
+    personalSave("allTasks", storedDisplay([record("user", byFinished)]), {
+      base: "personal",
+      changes: { orderByTimeInStatus: true },
+    }),
+  ).toMatchObject({
+    orderByTimeInStatus: true,
+    orderByRecentlyFinished: false,
+  });
   const before = ViewPreferences.extend({
     preferences: ViewPreferencesValues.omit({
       orderByRecentlyFinished: true,
