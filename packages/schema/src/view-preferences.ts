@@ -54,6 +54,7 @@ const preferenceValues = {
     "statusType",
     "priority",
     "assignee",
+    "holder",
     "activityDate",
     "none",
   ]),
@@ -98,7 +99,12 @@ const taskViewOrdering = viewOrdering.extract([
 ]);
 
 const myTasksPreferences = {
-  taskGrouping: taskGrouping.extract(["statusType", "priority", "none"]),
+  taskGrouping: taskGrouping.extract([
+    "statusType",
+    "priority",
+    "holder",
+    "none",
+  ]),
   viewOrdering: taskViewOrdering,
   viewOrderingDirection,
   showCompletedTasks,
@@ -118,6 +124,7 @@ const teamView = z
       "status",
       "priority",
       "assignee",
+      "holder",
       "none",
     ]),
     viewOrdering: taskViewOrdering,
@@ -147,6 +154,7 @@ export const viewPreferencesOf = {
         "statusType",
         "priority",
         "activityDate",
+        "holder",
         "none",
       ]),
       viewOrdering,
