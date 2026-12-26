@@ -82,7 +82,9 @@ function DueChoices({ onChoose }: { onChoose: (day: string | null) => void }) {
 export function TaskKeyMenu({ groups, write, selection }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
-  const [open, setOpen] = useState(false);
+  const [closed, setClosed] = useState<Opened | null>(null);
+  const open = opened !== closed;
+  const close = () => setClosed(opened);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {
@@ -104,17 +106,15 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const rows = one
     ? [all.find(({ task }) => task.id === one.task.id) ?? one]
     : selection.rows;
-  if (open && rows.length === 0) setOpen(false);
+  if (open && rows.length === 0) close();
   const teams = projects.filter(({ id }) =>
     (count > 0 ? selection.rows : rows).some(
       ({ task }) => task.projectId === id,
     ),
   );
   const oneTeam = teams.length === 1;
-  const openForSelected = (key: Choice, from = document.activeElement) => {
+  const openForSelected = (key: Choice, from = document.activeElement) =>
     setOpened({ key, anchor: bar.current, from });
-    setOpen(true);
-  };
   const actions = (
     [
       ["status", "Status", oneTeam],
@@ -157,8 +157,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      setOpened({ key, row, anchor: link.closest("li") });
-      return setOpen(true);
+      return setOpened({ key, row, anchor: link.closest("li") });
     }
     const canTake = team.visibility === "public" || team.myRole !== null;
     if (canTake && row.task.assigneeId !== me.id)
@@ -200,12 +199,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const same = (field: "statusId" | "priority" | "assigneeId") =>
     rows.every((row) => row.task[field] === task?.[field]);
   const choose = async (body: TaskChange) => {
-    if (typeof body !== "function") setOpen(false);
+    if (typeof body !== "function") close();
     const saved =
       one && task
         ? (await write.change([task], body)).size > 0
         : await selection.change(write, body);
-    if (!saved) setOpen(false);
+    if (!saved) close();
   };
   const chooseLabel = async (label: Label) => {
     const ids = new Set<string>(rows.map(({ task }) => task.id));
@@ -224,7 +223,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     if (task) write.followFocus(task);
   };
   return (
-    <Menu open={open && key !== "due"} onOpenChange={setOpen}>
+    <Menu open={open && key !== "due"} onOpenChange={close}>
       <div
         ref={bar}
         className={
@@ -312,7 +311,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           </MenuItem>
         )}
       </MenuContent>
-      <Popover.Root modal open={key === "due"} onOpenChange={setOpen}>
+      <Popover.Root modal open={key === "due"} onOpenChange={close}>
         <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />
         <Popover.Portal>
           <Popover.Content

@@ -582,7 +582,10 @@ async function holdPatches(page: Page) {
     holding = false;
     for (const each of held.splice(0)) each();
   };
-  return { held, release };
+  const hold = () => {
+    holding = true;
+  };
+  return { held, release, hold };
 }
 
 const priorityOf = (page: Page, task: Task | undefined) =>
@@ -719,7 +722,7 @@ test("Ctrl+A on an archived row selects the tasks that can be selected and no te
   expect(await page.evaluate<string>("String(getSelection())")).toBe("");
 });
 
-test("a quick correction in a label group wins over the choice that still waits, and a label that someone else adds meanwhile stays", async ({
+test("a quick correction in a label group wins over the choice that still waits, and a label that someone else sets meanwhile stays, also in the same group", async ({
   page,
 }) => {
   const { api, project, me, newTasks, stored } = await team();
@@ -731,13 +734,15 @@ test("a quick correction in a label group wins over the choice that still waits,
       body: { name, color: "#aa5500", projectId: project.id, ...fields },
     });
   const red = await label("Red", { groupId: group.id });
-  await label("Blue", { groupId: group.id });
+  const blue = await label("Blue", { groupId: group.id });
+  const green = await label("Green", { groupId: group.id });
+  const salt = await label("Salt");
   const tar = await label("Tar");
   const rust = await label("Rust");
   const tasks = await newTasks(6, { labelIds: [red.id] });
   await signIn(page, me.credentials);
   await openTeam(page, `/teams/${project.key}`, 6);
-  const { held, release } = await holdPatches(page);
+  const { held, release, hold } = await holdPatches(page);
   await selectAll(page);
   await page.keyboard.press("l");
   const choice = (name: string) => page.getByRole("menuitemcheckbox", { name });
@@ -775,6 +780,83 @@ test("a quick correction in a label group wins over the choice that still waits,
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expectSelected(page, tasks);
+  await page.keyboard.press("Escape");
+  await expectSelected(page, []);
+
+  for (const rows of [tasks.slice(1, 2), tasks.slice(2, 4)]) {
+    const [near] = rows;
+    if (rows.length > 1)
+      for (const task of rows)
+        await linkOf(page, task).click({ modifiers: ["Shift"] });
+    hold();
+    await linkOf(page, near).focus();
+    await page.keyboard.press("l");
+    await choice("Salt").click();
+    await expect.poll(() => held.length).toBe(rows.length);
+    await choice("Blue").click();
+    await expect(choice("Blue")).toBeChecked();
+    await api.request(updateTaskRoute, {
+      params: { ref: near?.id ?? "" },
+      body: { labelIds: [green.id, rust.id] },
+    });
+    const day = page.getByLabel("Due date", { exact: true });
+    if (rows.length > 1) {
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expectSelected(page, []);
+      await linkOf(page, tasks[5]).click({ modifiers: ["Shift"] });
+      await bar(page).getByRole("button", { name: "Due date" }).click();
+      await day.fill("2027-04-03");
+    }
+    release();
+    await expect(
+      page.getByText("changed since the list loaded"),
+    ).toBeAttached();
+    expect(
+      (await stored(rows)).map(({ labelIds }) => [...labelIds].sort()),
+    ).toEqual(
+      rows.map((task) =>
+        [task === near ? green.id : blue.id, rust.id, salt.id].sort(),
+      ),
+    );
+    if (rows.length > 1) {
+      await expect(choice("Blue")).toHaveCount(0);
+      await expect(day).toHaveValue("2027-04-03");
+    } else await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+});
+
+test("a change that ends after a task was opened leaves the focus alone on that page", async ({
+  page,
+}) => {
+  const { project, me, newTasks } = await team();
+  const [near] = await newTasks(2);
+  await signIn(page, me.credentials);
+  await openTeam(page, `/teams/${project.key}`, 2);
+  const { held, release } = await holdPatches(page);
+  await selectAll(page);
+  await page.keyboard.press("p");
+  await page.getByRole("menuitem", { name: "High" }).click();
+  await expect.poll(() => held.length).toBe(2);
+  await linkOf(page, near).click();
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toContainText("Buoy 1");
+  await page.evaluate("document.activeElement.blur()");
+  const read = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.endsWith(`/tasks/${near?.identifier}`),
+  );
+  release();
+  await (await read).finished();
+  await expect(
+    page.getByRole("button", { name: "Priority: High" }),
+  ).toBeVisible();
+  await page.evaluate(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+  await expect(page.locator("body")).toBeFocused();
 });
 
 test("a second assignee chosen while the first choice gives the task to its delegate is saved", async ({
