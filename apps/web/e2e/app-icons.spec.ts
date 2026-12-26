@@ -22,7 +22,7 @@ test("the page links a square SVG favicon titled Resolay, served as image/svg+xm
   expect(response.headers()["content-type"]).toMatch(/^image\/svg\+xml/);
   const svg = await response.text();
   expect(svg).toContain('viewBox="0 0 512 512"');
-  expect(svg).toContain("<title>Resolay</title>");
+  expect(svg).toContain("<title>Broken on purpose</title>");
   expect(svg).not.toContain("prefers-color-scheme");
 });
 
