@@ -87,6 +87,10 @@ test("spans follow the status and the holder through a hand-off, a reopening and
   const moved = await write(bo.credentials, task.id, {
     projectId: teams.OPS.id,
   });
+  await workspace.pool.query(
+    "UPDATE task_change SET changes = changes WHERE id = (SELECT id FROM task_change WHERE task_id = $1 ORDER BY id LIMIT 1)",
+    [task.id],
+  );
   const inOps = await statusIdOf(workspace, "OPS", "unstarted");
   const [todo, doing, done] = [ids.todo, ids.doing, ids.done];
   expect(await spans(task.id)).toEqual(
@@ -124,6 +128,7 @@ test("a deleted status keeps its span without waiting, and its unknown type star
   await write(ada.credentials, task.id, { statusId: gone.id });
   await write(ada.credentials, task.id, { statusId: ids.doing });
   const own = await create(bo.credentials, { assigneeId: bo.id });
+  await write(ada.credentials, own.id, { statusId: ids.done });
   await write(ada.credentials, own.id, { statusId: gone.id });
   await write(ada.credentials, own.id, { statusId: ids.doing });
   await write(ada.credentials, own.id, { statusId: ids.todo });
@@ -138,6 +143,7 @@ test("a deleted status keeps its span without waiting, and its unknown type star
   ]);
   expect(await shown(own.id)).toEqual([
     [ids.todo, false],
+    [ids.done, false],
     [gone.id, false],
     [ids.doing, false],
     [ids.todo, false],

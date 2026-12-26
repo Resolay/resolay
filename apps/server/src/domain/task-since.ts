@@ -36,10 +36,10 @@ export function standingAfter(
   };
 }
 
-export function withTimes(
-  task: Task,
+export function withTimes<Shown extends Pick<Task, "isBlocked" | "archivedAt">>(
+  task: Shown,
   { statusType, statusSince, holderSince, awaitsHolder }: Standing,
-): Task {
+) {
   const isPlanned = statusType === "unstarted" || statusType === "started";
   return {
     ...task,
