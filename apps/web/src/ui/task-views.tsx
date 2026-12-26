@@ -18,6 +18,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -29,6 +30,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
+import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
 import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
 import type {
@@ -38,7 +40,8 @@ import type {
   TaskRowData,
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
-import { inTurn, withASlot } from "../task-writes.ts";
+import type { Written } from "../task-undo.ts";
+import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
@@ -110,6 +113,7 @@ function focusAfterTheListMoves(
 }
 
 function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+  useRestoredRow(region);
   useLayoutEffect(() => {
     const container = region.current;
     return () => {
@@ -128,9 +132,7 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
     const same = `a[href="${focused}"]`;
     const link = region.current?.querySelector<HTMLElement>(same);
     link?.focus({ preventScroll: true });
-    if (link?.matches("[data-moved-by-key]"))
-      for (const part of [link.closest("li"), link])
-        part?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (link?.matches("[data-moved-by-key]")) showRow(link);
   });
 }
 
@@ -147,6 +149,7 @@ async function send(
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const available = useOnline();
+  const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
   const written = useRef(
@@ -179,6 +182,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     const byKey = pressed.current ? keyed.current : null;
     const changed = new Set<string>();
     const reasons = new Set<string>();
+    const done: Written[] = [];
     setProblem(null);
     const sendOne = async (task: ListedTask) => {
       if (signedIn.ended || !session?.isCurrent())
@@ -196,6 +200,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       written.current.set(task.id, { ...kept, version: saved.version });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
+      done.push({ before: seen, saved });
       showSavedTask(queryClient, saved, session, task);
     };
     const changeOne = (task: ListedTask) =>
@@ -207,13 +212,13 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
               : problemMessage(error),
           ),
       );
-    await Promise.all(tasks.map(changeOne));
+    const writing = Promise.all(tasks.map(changeOne)).then(() => done);
+    if (typeof body === "object")
+      notice?.record(body, writing, tasks.length > 1);
+    await writing;
     if (!session?.isCurrent()) return changed;
-    const failed = tasks.filter(({ id }) => !changed.has(id));
-    const names = failed.map(({ identifier }) => identifier).join(", ");
-    const summary = `${failed.length} of ${tasks.length} tasks not changed${failed.length > 3 ? "" : ` (${names})`}. `;
-    if (failed.length > 0)
-      setProblem((tasks.length > 1 ? summary : "") + [...reasons].join(" "));
+    const refused = notChanged(tasks, changed, reasons);
+    if (refused) setProblem(refused);
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     if (tasks[0] && session.isCurrent()) followFocus(tasks[0], heading);
     return changed;

@@ -376,7 +376,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             >
               Open
             </Link>
-          ) : message ? (
+          ) : message && !message.step.problem ? (
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
