@@ -428,6 +428,16 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     expect((await callMcp(mcp, `Bearer ${allowed.access_token}`)).status).toBe(
       200,
     );
+    await page.goto("/settings/admin/oauth-clients");
+    await page.getByRole("link", { name }).click();
+    await page.getByRole("button", { name: "Disable approval" }).click();
+    const single = page.getByRole("dialog", {
+      name: `Disable the approval of ${name}?`,
+    });
+    await expect(single).toContainText(
+      "1 grant of 1 approver ends at once, and its tokens stop working.",
+    );
+    await single.getByRole("button", { name: "Cancel" }).click();
     redirectUris.push(secondUri);
     const refused = await page.goto(
       clientAuthorization(clientId, secondUri, pkce().challenge, "/mcp", base)
@@ -486,6 +496,18 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     await expect(page).toHaveURL(
       /\/settings\/admin\/oauth-clients\/approvals\/[^/]+$/,
     );
+    redirectUris.splice(0, redirectUris.length, secondUri);
+    await page.getByRole("button", { name: "Approve again" }).click();
+    await review.getByRole("radio", { name: "Read only" }).check();
+    await expect(review).toContainText(
+      "1 grant of 1 approver through other redirect URIs ends at once.",
+    );
+    await expect(review).toContainText(
+      "1 grant of 1 approver that can write is narrowed to read.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(review).toBeHidden();
+    redirectUris.splice(0, redirectUris.length, first.redirectUri, secondUri);
     await expect(
       page
         .getByRole("navigation", { name: "Settings" })
@@ -519,7 +541,24 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
         "The limit applies when the approval is enabled again.",
       ),
     ).toBeVisible();
-    await disabledLimit.getByRole("button", { name: "Cancel" }).click();
+    await disabledLimit
+      .getByRole("button", { name: "Limit to Read only" })
+      .click();
+    await expect(disabledLimit).toBeHidden();
+    await page.getByRole("button", { name: "Change maximum access" }).click();
+    const disabledRaise = page.getByRole("dialog", {
+      name: `Allow Read & Write for ${name}?`,
+    });
+    await expect(disabledRaise).toContainText(
+      "Read-only connections stay read-only. Each person who needs write access approves the app again.",
+    );
+    await expect(disabledRaise).not.toContainText(
+      "The limit applies when the approval is enabled again.",
+    );
+    await disabledRaise
+      .getByRole("button", { name: "Allow Read & Write" })
+      .click();
+    await expect(disabledRaise).toBeHidden();
     for (const tokens of [allowed, newer]) {
       expect((await callMcp(mcp, `Bearer ${tokens.access_token}`)).status).toBe(
         401,
@@ -648,7 +687,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
     const refused = await write(read.access_token);
     expect(refused.status).toBe(403);
     expect(refused.headers.get("www-authenticate")).toContain(
-      'error="insufficient_scope"',
+      'error="insufficient_scope", scope="read write"',
     );
 
     await change.press("Enter");
@@ -656,7 +695,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
       name: `Allow Read & Write for ${name}?`,
     });
     await expect(raise).toContainText(
-      "Existing read-only connections stay read-only. Each person approves the app again to allow writing.",
+      "Read-only connections stay read-only. Each person who needs write access approves the app again.",
     );
     await expect(raise.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");

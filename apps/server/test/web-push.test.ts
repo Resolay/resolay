@@ -15,15 +15,16 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
 import {
   type NewNotification,
   queuePushDeliveries,
 } from "../src/push/fan-out.ts";
 import { pushPayloadJson } from "../src/push/send.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
-import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
+import { parseSecretKey, type SecretKey, seal } from "../src/secret-box.ts";
 import { storeAsAdminNotOwner } from "./admin-not-owner.ts";
-import { dispatcherFor, publicUrl } from "./client.ts";
+import { dispatcherFor, publicUrl, secretKey } from "./client.ts";
 import {
   expectExpiredClaimIgnored,
   expectLeaseExpiresWhileBlocked,
@@ -33,6 +34,7 @@ import {
   expectRefusedSendsExhaustRetries,
   expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
+import { stubLookup } from "./dns.ts";
 import { createProject, setMember } from "./fixtures.ts";
 import {
   heldTransaction,
@@ -297,6 +299,48 @@ describe("the push service's answer", () => {
     expect(await subscriptionsOf(workspace, bob.credentials)).toEqual([]);
     expect(await deliveryRows(workspace)).toEqual([]);
   });
+
+  test.each([
+    [
+      "https to a private address",
+      (url: string) => url.replace("http:", "https:"),
+    ],
+    [
+      "plain http to a public address",
+      (url: string) => url.replace("127.0.0.1", "203.0.113.7"),
+    ],
+    [
+      "https to a name that resolves to 0.0.0.0",
+      (url: string) =>
+        url.replace("http://127.0.0.1", "https://push.example.test"),
+    ],
+  ])(
+    "a stored endpoint over %s gets no request, fails the attempt and keeps its subscription, also when RESOLAY_EGRESS_ALLOW lists its host",
+    async (_, endpointOf) => {
+      const team = await pushTeam();
+      const { workspace, bob, deps } = team;
+      const endpoint = endpointOf(team.laptop.endpoint);
+      stubLookup("push.example.test", () => [
+        { address: "0.0.0.0", family: 4 },
+      ]);
+      await workspace.pool.query("UPDATE push_subscription SET endpoint = $1", [
+        seal(secretKey, endpoint),
+      ]);
+      await assignToBob(team);
+      await dispatchOnce({
+        ...deps,
+        egressAllow: parseEgressAllow(
+          "127.0.0.1,203.0.113.7,push.example.test",
+        ),
+        pushEgressAllow: parseEgressAllow(undefined),
+      });
+      expect(workspace.pushService.requestsStarted).toBe(0);
+      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
+      expect(await deliveryRows(workspace)).toMatchObject([
+        { state: "pending", attempt: 1, lastError: "egress-blocked" },
+      ]);
+    },
+  );
 
   test("413 is dead at once with its status, is never retried, and keeps the subscription", async () => {
     const team = await pushTeam();
@@ -591,6 +635,29 @@ describe("the push payload", () => {
     ]);
   });
 
+  test("shows the text of a comment on one line, without Markdown marks", async () => {
+    const team = await pushTeam();
+    const { workspace, ada, bob, project, laptop, deps } = team;
+    const exported = await newTask(workspace, bob.credentials, {
+      projectId: project.id,
+      title: "Export",
+    });
+    for (const body of [
+      "**Done**, see [the\nnotes](https://a.example)\n\n- `one`\n- two",
+      "<!-- hidden -->",
+      `One\n\n[Notes](https://a.example/${"b".repeat(1800)})`,
+    ]) {
+      await commentOn(workspace, ada.credentials, exported.id, body);
+      await dispatchOnce(deps);
+    }
+    const line = "ada commented on ENG-1 Export";
+    expect(payloadsTo(workspace, laptop).map(({ body }) => body)).toEqual([
+      `${line}\nDone, see the notes one two`,
+      line,
+      `${line}\nOne Notes`,
+    ]);
+  });
+
   test("a long comment cuts the body by code points, ending with …, so the payload stays within 3,000 bytes", async () => {
     const team = await pushTeam();
     const { workspace, ada, bob, project, laptop, deps } = team;
@@ -611,7 +678,7 @@ describe("the push payload", () => {
     expect(body.endsWith("…")).toBe(true);
     expect(body.isWellFormed()).toBe(true);
     expect(
-      `ada commented on ENG-1 ${title}\n${"😀".repeat(500)}`.startsWith(
+      `ada commented on ENG-1 ${title}\n${"😀".repeat(499)}`.startsWith(
         body.slice(0, -1),
       ),
     ).toBe(true);

@@ -69,12 +69,14 @@ export function PullRequests({ task }: { task: TaskDetail }) {
                 ) : null}
               </a>
               {editable ? (
-                <LinkActions
-                  name={nameOf(link)}
-                  onEdit={(opener) => setEditor({ link, opener })}
-                  onRemove={() => {
-                    linkButton.current?.focus();
-                    write.mutate(() => ({ removePullRequests: [link.url] }));
+                <RowActions
+                  label={`Actions for ${nameOf(link)}`}
+                  choices={{
+                    "Edit title…": (opener) => setEditor({ link, opener }),
+                    "Remove link": () => {
+                      linkButton.current?.focus();
+                      write.mutate(() => ({ removePullRequests: [link.url] }));
+                    },
                   }}
                 />
               ) : null}
@@ -137,23 +139,22 @@ function Details({ title, state, draft, review, checks }: PullRequestDetails) {
   );
 }
 
-function LinkActions({
-  name,
-  onEdit,
-  onRemove,
+type Choice = (opener: HTMLElement) => void;
+
+export function RowActions({
+  label,
+  choices,
 }: {
-  name: string;
-  onEdit: (opener: HTMLElement | null) => void;
-  onRemove: () => void;
+  label: string;
+  choices: Record<string, Choice>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const chosen = useRef<typeof onEdit>(null);
-  const choices = { "Edit title…": onEdit, "Remove link": onRemove };
+  const chosen = useRef<Choice>(null);
   return (
     <Menu>
       <MenuTrigger
         ref={trigger}
-        aria-label={`Actions for ${name}`}
+        aria-label={label}
         className="grid size-8 shrink-0 place-items-center rounded-md text-base text-ink-muted hover:bg-hover hover:text-ink"
       >
         <span aria-hidden>⋯</span>
@@ -161,7 +162,7 @@ function LinkActions({
       <MenuContent
         align="end"
         onCloseAutoFocus={(event) => {
-          if (chosen.current === null) return;
+          if (!chosen.current || !trigger.current) return;
           event.preventDefault();
           chosen.current(trigger.current);
           chosen.current = null;

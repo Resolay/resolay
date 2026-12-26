@@ -8,7 +8,7 @@ import {
   TaskId,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
-import { describeChange, type Names } from "./changes.ts";
+import { describeChange, moveReason, type Names } from "./changes.ts";
 
 const ada = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
 const bob = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
@@ -182,5 +182,40 @@ test("a pull request reads as linked or unlinked, by its repository and number",
   ]);
   expect(describe({ pullRequest: { from: null, to: "elsewhere" } })).toEqual([
     "linked a pull request",
+  ]);
+});
+
+test.each([
+  ["draft", "is a draft"],
+  ["opened", "is open"],
+  ["review", "is in review"],
+  ["merged", "was merged"],
+] as const)("a move at the %s stage says why", (stage, words) => {
+  const url = "https://github.com/acme/web/pull/128";
+  const changes = TaskChanges.parse({
+    statusId: { from: todo, to: done },
+    pullRequest: { from: url, to: url, stage },
+  });
+  const reason = { url, name: "acme/web#128", lead: "because", words };
+  expect(moveReason(changes)).toEqual(reason);
+  expect(describeChange(changes, names)).toEqual([
+    "moved the task from Todo to Done",
+  ]);
+});
+
+test("a move without a recorded stage names the pull request alone", () => {
+  const url = "https://github.com/acme/web/pull/128";
+  const changes = TaskChanges.parse({
+    statusId: { from: todo, to: done },
+    pullRequest: { from: url, to: url },
+  });
+  expect(moveReason(changes)).toEqual({
+    url,
+    name: "acme/web#128",
+    lead: "because of",
+    words: "",
+  });
+  expect(describeChange(changes, names)).toEqual([
+    "moved the task from Todo to Done",
   ]);
 });

@@ -1,4 +1,5 @@
 import { loginRoute } from "@resolay/schema";
+import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 import { fromTheApp } from "./people.ts";
 import { expect, fromItsOwnAddress, type Locator, type Page } from "./test.ts";
 
@@ -50,12 +51,9 @@ export async function signInElsewhere(
   page: Page,
   credentials: { email: string; password: string },
 ) {
-  const status = await page.evaluate(
-    `fetch(${JSON.stringify(loginRoute.path)}, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: ${JSON.stringify(JSON.stringify(credentials))},
-    }).then((answer) => answer.status)`,
-  );
-  expect(status).toBe(200);
+  const answer = await page.request.post(loginRoute.path, {
+    data: credentials,
+    headers: { origin: serverUrl.origin, [forwardedFor]: ownAddress() },
+  });
+  expect(answer.status()).toBe(200);
 }

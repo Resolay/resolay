@@ -1,4 +1,5 @@
-import { z } from "@hono/zod-openapi";
+import type { z } from "@hono/zod-openapi";
+import { brandedId } from "./branded-id.ts";
 
-export const StatusId = z.uuid().brand<"StatusId">().openapi("StatusId");
+export const StatusId = brandedId("StatusId");
 export type StatusId = z.infer<typeof StatusId>;
