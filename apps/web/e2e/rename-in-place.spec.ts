@@ -1,0 +1,268 @@
+import { randomBytes } from "node:crypto";
+import {
+  createLabelGroupRoute,
+  createLabelRoute,
+  createTaskRoute,
+  createTeamRoute,
+  deleteLabelRoute,
+  listLabelsRoute,
+  listStatusesRoute,
+  setProjectMemberRoute,
+} from "@resolay/schema";
+import { admin, serverUrl } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block" });
+
+const color = "#5e6ad2";
+
+async function newTeam() {
+  const { api, project } = await workspace();
+  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  const owner = await newReader(api, project);
+  const member = await newReader(api, project);
+  const team = await owner.api.request(createTeamRoute, {
+    body: {
+      key: `N${suffix}`,
+      name: `Quarry ${suffix}`,
+      visibility: "private",
+    },
+  });
+  const { key, id: projectId } = team;
+  await owner.api.request(setProjectMemberRoute, {
+    params: { key, actorId: member.user.id },
+    body: { role: "member" },
+  });
+  const newLabel = (name: string) =>
+    owner.api.request(createLabelRoute, { body: { name, color, projectId } });
+  const statuses = async () =>
+    (await owner.api.request(listStatusesRoute, { params: { key } })).data;
+  const names = async () => {
+    const query = { project: key };
+    const labels = await owner.api.requestAll(listLabelsRoute, { query });
+    return [...(await statuses()), ...labels].map(({ name }) => name);
+  };
+  return { api, owner, member, team, suffix, newLabel, statuses, names };
+}
+
+const nameOf = (page: Page, name: string) =>
+  page.getByRole("button", { name: `Rename ${name}`, exact: true });
+const fieldOf = (page: Page, name: string) =>
+  page.getByRole("textbox", { name: `Name of ${name}`, exact: true });
+
+function renamesFrom(page: Page): unknown[] {
+  const sent: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.postDataJSON());
+  });
+  return sent;
+}
+
+for (const [input, width] of [
+  ["keyboard", 1280],
+  ["mouse", 1280],
+  ["keyboard", 390],
+  ["mouse", 390],
+] as const) {
+  test(`at ${width} pixels a status and a label renamed with the ${input} show their new names on a task that another person has open`, async ({
+    page,
+    browser,
+  }) => {
+    const { owner, member, team, newLabel, statuses } = await newTeam();
+    const todo = (await statuses()).find(({ name }) => name === "Todo");
+    const label = await newLabel("Fragile");
+    const { task } = await owner.api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        title: "Lift the slab",
+        statusId: todo?.id,
+        labelIds: [label.id],
+      },
+    });
+    const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+    const other = await elsewhere.newPage();
+    await signIn(other, member.credentials);
+    await other.goto(`/tasks/${task.identifier}`);
+    const property = (name: string) =>
+      other.getByRole("button", { name, exact: true });
+    await expect(property("Status: Todo")).toBeVisible();
+    await expect(property("Labels: Fragile")).toBeVisible();
+
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, owner.credentials);
+    await page.goto(`/teams/${team.key}/settings#statuses`);
+    for (const [before, after] of [
+      ["Todo", "Up next"],
+      ["Fragile", "Handle with care"],
+    ] as const) {
+      const field = fieldOf(page, before);
+      if (input === "keyboard") {
+        await nameOf(page, before).focus();
+        await page.keyboard.press("Enter");
+        await expect(field).toBeFocused();
+        await page.keyboard.type(after);
+        await expectNoHorizontalScroll(page);
+        await page.keyboard.press("Enter");
+        await expect(nameOf(page, after)).toBeFocused();
+      } else {
+        await nameOf(page, before).click();
+        await field.fill(after);
+        await page.getByRole("heading", { name: "Settings", level: 1 }).click();
+        await expect(nameOf(page, after)).toBeVisible();
+      }
+      await expect(field).toHaveCount(0);
+      await expectNoHorizontalScroll(page);
+    }
+    await expect(property("Status: Up next")).toBeVisible({ timeout: 15_000 });
+    await expect(property("Labels: Handle with care")).toBeVisible();
+    await elsewhere.close();
+  });
+}
+
+test("a name in use is refused beside the field, which keeps the text, and Esc brings the old name back", async ({
+  page,
+}) => {
+  const { api, owner, team, suffix, newLabel, names } = await newTeam();
+  await newLabel("Fragile");
+  await newLabel("Heavy");
+  const everywhere = await api.request(createLabelRoute, {
+    body: { name: `Shared ${suffix}`, color },
+  });
+  try {
+    const before = await names();
+    await signIn(page, owner.credentials);
+    await page.goto(`/teams/${team.key}/settings#statuses`);
+    const sent = renamesFrom(page);
+    for (const [name, taken] of [
+      ["Todo", "Done"],
+      ["Fragile", "Heavy"],
+      ["Fragile", everywhere.name],
+    ] as const) {
+      const field = fieldOf(page, name);
+      await nameOf(page, name).click();
+      await field.fill(taken);
+      await field.press("Enter");
+      const refusal = page.getByRole("alert");
+      await expect(refusal).toHaveText("Name already in use here");
+      await expect(field).toHaveAccessibleDescription(
+        "Name already in use here",
+      );
+      await expect(field).toBeFocused();
+      const tries = sent.length;
+      await field.press("Tab");
+      await expect(field).not.toBeFocused();
+      await expect(field).toHaveValue(taken);
+      await expect(refusal).toBeVisible();
+      expect(sent).toHaveLength(tries);
+      await field.press("Escape");
+      await expect(nameOf(page, name)).toBeFocused();
+      await expect(refusal).toHaveCount(0);
+    }
+    expect(sent).toHaveLength(3);
+    expect(await names()).toEqual(before);
+
+    await nameOf(page, "Todo").click();
+    await fieldOf(page, "Todo").fill("Done");
+    await fieldOf(page, "Todo").press("Enter");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await fieldOf(page, "Todo").fill("Up next");
+    await fieldOf(page, "Todo").press("Tab");
+    await expect(nameOf(page, "Up next")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await api.request(deleteLabelRoute, { params: { id: everywhere.id } });
+  }
+});
+
+test("a label may take the name of a label group", async ({ page }) => {
+  const { owner, team, newLabel } = await newTeam();
+  await owner.api.request(createLabelGroupRoute, {
+    body: { name: "Weight", projectId: team.id },
+  });
+  await newLabel("Heavy");
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings#labels`);
+  await nameOf(page, "Heavy").click();
+  await fieldOf(page, "Heavy").fill("Weight");
+  await fieldOf(page, "Heavy").press("Enter");
+  await expect(nameOf(page, "Weight")).toBeFocused();
+});
+
+test("a workspace label is renamed by a workspace admin alone, and a name that a team label has is refused without changing that label", async ({
+  page,
+  browser,
+}) => {
+  const { api, owner, team, suffix, newLabel, names } = await newTeam();
+  await newLabel(`Fragile ${suffix}`);
+  const { id, name } = await api.request(createLabelRoute, {
+    body: { name: `Shared ${suffix}`, color },
+  });
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  try {
+    await signIn(page, owner.credentials);
+    await page.goto(`/teams/${team.key}/settings#labels`);
+    await nameOf(page, name).click();
+    await fieldOf(page, name).fill(`Common ${suffix}`);
+    await fieldOf(page, name).press("Enter");
+    await expect(page.getByRole("alert")).toHaveText(/\S/);
+    await expect(fieldOf(page, name)).toHaveValue(`Common ${suffix}`);
+    expect(await names()).toContain(name);
+
+    const asAdmin = await elsewhere.newPage();
+    await signIn(asAdmin, admin);
+    await asAdmin.goto(`/teams/${team.key}/settings#labels`);
+    await nameOf(asAdmin, name).click();
+    const field = fieldOf(asAdmin, name);
+    await field.fill(`Fragile ${suffix}`);
+    await field.press("Enter");
+    await expect(asAdmin.getByRole("alert")).toContainText(
+      "Project labels use this name.",
+    );
+    expect(await names()).toEqual(
+      expect.arrayContaining([name, `Fragile ${suffix}`]),
+    );
+    await field.fill(`Common ${suffix}`);
+    await field.press("Enter");
+    await expect(nameOf(asAdmin, `Common ${suffix}`)).toBeFocused();
+  } finally {
+    await elsewhere.close();
+    await api.request(deleteLabelRoute, { params: { id } });
+  }
+});
+
+test("Esc, an empty name and an unchanged name keep the old name and send nothing", async ({
+  page,
+}) => {
+  const { owner, team } = await newTeam();
+  await signIn(page, owner.credentials);
+  await page.goto(`/teams/${team.key}/settings#statuses`);
+  const sent = renamesFrom(page);
+  for (const [text, key] of [
+    ["Up next", "Escape"],
+    ["  ", "Enter"],
+    ["Todo ", "Enter"],
+  ] as const) {
+    await nameOf(page, "Todo").press("Enter");
+    await fieldOf(page, "Todo").fill(text);
+    await page.keyboard.press(key);
+    await expect(nameOf(page, "Todo")).toBeFocused();
+  }
+  await page.reload();
+  await expect(nameOf(page, "Todo")).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test("a member who does not manage the team finds no name to change", async ({
+  page,
+}) => {
+  const { member, team } = await newTeam();
+  await signIn(page, member.credentials);
+  await page.goto(`/teams/${team.key}/settings#statuses`);
+  await expect(page.getByRole("alert")).toHaveText(
+    "Only team owners and workspace admins manage this team's settings.",
+  );
+  await expect(page.getByRole("button", { name: /^Rename / })).toHaveCount(0);
+});
