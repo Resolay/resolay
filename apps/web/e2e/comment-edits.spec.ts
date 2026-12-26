@@ -47,10 +47,13 @@ async function ownComment(page: Page, inThread = false) {
         : [],
     )[0];
   };
+  await page.clock.install();
   await signIn(page, reader.credentials);
   await page.goto(path);
   return { api, team, reader, id, path, save, stored };
 }
+
+const nextQuestion = (page: Page) => page.clock.fastForward(5_000);
 
 const editor = (page: Page) =>
   page.getByRole("textbox", { name: "Edit comment" });
@@ -96,6 +99,7 @@ for (const { choice, result } of [
     await editor(other).fill(friday);
     await button(other, "Save").click();
     await expect(editor(other)).toHaveCount(0);
+    await nextQuestion(page);
 
     await expect(own(page).getByRole("alert")).toContainText(changed);
     await expect(own(page).getByRole("alert")).toContainText(friday);
@@ -148,6 +152,7 @@ test("an open editor without typed text shows a newer text, and saving then keep
   const { save, stored } = await ownComment(page);
   await startEdit(page);
   await save(friday);
+  await nextQuestion(page);
   await expect(editor(page)).toHaveText(friday);
   await expect(own(page).getByRole("alert")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+End");
@@ -182,6 +187,8 @@ for (const { place, inThread, width, height } of [
     await visitMyTasks(page);
     await save(friday);
     await page.goBack();
+    await expect(editor(page)).toHaveText(two);
+    await nextQuestion(page);
     await expect(own(page).getByRole("alert")).toContainText(friday);
     await page.reload();
     await expect(editor(page)).toHaveText(two);
