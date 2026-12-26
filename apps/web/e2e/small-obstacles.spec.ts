@@ -100,6 +100,58 @@ for (const narrow of [false, true])
     await expect(next).toBeFocused();
   });
 
+test("Back uses the archive result before the team list is read again", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  const task = await newTask("Archive the press");
+  const other = await newTask("Keep the press");
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const taskLink = linkOf(page, task);
+  await taskLink.click();
+  const archive = async () => {
+    await page.getByRole("button", { name: "Task actions" }).click();
+    await page.getByRole("menuitem", { name: "Archive task" }).click();
+  };
+  const archivePath = `**/api/v1/tasks/${task.identifier}/archive`;
+  await page.route(archivePath, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: "The archive was refused.",
+      },
+    }),
+  );
+  await archive();
+  await expect(page.getByText("The archive was refused.")).toBeVisible();
+  await page.goBack();
+  await expect(taskLink).toBeVisible();
+  await taskLink.click();
+  await page.unroute(archivePath);
+
+  const list = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    if (!new URL(route.request().url()).searchParams.has("project"))
+      return route.fallback();
+    await list.promise;
+    await route.continue();
+  });
+  try {
+    await archive();
+    await expect(page.getByText("This task is archived.")).toBeVisible();
+    await page.goBack();
+    await expect(linkOf(page, other)).toBeVisible();
+    await expect(taskLink).toHaveCount(0);
+  } finally {
+    list.resolve();
+  }
+});
+
 test("F far down a list shows the filter menu, and Esc goes back to the same place", async ({
   page,
 }) => {

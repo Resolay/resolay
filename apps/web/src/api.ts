@@ -347,6 +347,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
     }),
+    select: (rows) => rows.filter((task) => task.archivedAt === null),
   });
 }
 
@@ -361,6 +362,7 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
+    select: (rows) => rows.filter((task) => task.archivedAt === null),
   });
 }
 
@@ -435,6 +437,7 @@ export function viewTasksQuery(view: SavedView) {
         await tasks.requestAll(listTasksRoute, { query, signal }),
       );
     }),
+    select: (rows) => rows.filter((task) => task.archivedAt === null),
     retry: (failures, error) =>
       (failures === 0 && isProblem(error, "validation")) ||
       shouldRetry(failures, error),
@@ -1197,5 +1200,6 @@ export function outcomeTasksQuery(
         signal,
       }),
     ),
+    select: (rows) => rows.filter((task) => !!task.archivedAt === archived),
   });
 }
