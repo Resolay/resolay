@@ -502,18 +502,20 @@ for (const width of [1440, 390]) {
         const placed: { center: number; name: number }[] = [];
         for (const name of [/^Inbox/, "My tasks", world.project.name]) {
           placed.push(
-            await nav.getByRole("link", { name }).evaluate((link) => {
-              const icon = link.firstElementChild;
-              if (icon === null) throw new Error("The link has an icon");
-              const { left, right } = icon.getBoundingClientRect();
-              const words = document.createRange();
-              words.setStartAfter(icon);
-              words.setEndAfter(link.childNodes[1] ?? icon);
-              return {
-                center: (left + right) / 2,
-                name: words.getBoundingClientRect().left,
-              };
-            }),
+            await nav
+              .getByRole("link", { name, exact: typeof name === "string" })
+              .evaluate((link) => {
+                const icon = link.firstElementChild;
+                if (icon === null) throw new Error("The link has an icon");
+                const { left, right } = icon.getBoundingClientRect();
+                const words = document.createRange();
+                words.setStartAfter(icon);
+                words.setEndAfter(link.childNodes[1] ?? icon);
+                return {
+                  center: (left + right) / 2,
+                  name: words.getBoundingClientRect().left,
+                };
+              }),
           );
         }
         expect(placed).toEqual(placed.map(() => placed[0]));
