@@ -6,7 +6,22 @@ import {
   ViewFilter,
 } from "@resolay/schema";
 import { type Display, displayViews } from "./display-options.ts";
-import { filtersFromSearch, type TaskFilters } from "./task-filters.ts";
+import {
+  filterKeys,
+  filtersFromSearch,
+  type TaskFilters,
+} from "./task-filters.ts";
+
+export const viewFilterOf = (filters: TaskFilters): ViewFilter =>
+  ViewFilter.parse(
+    filterKeys
+      .filter((field) => filters[field].length > 0)
+      .map((field) => ({
+        field,
+        operator: filters.not.includes(field) ? "isNot" : "is",
+        values: filters[field],
+      })),
+  );
 
 export function filtersOfView(
   conditions: readonly ViewCondition[],
