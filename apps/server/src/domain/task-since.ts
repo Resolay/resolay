@@ -8,7 +8,8 @@ export type Standing = {
   awaitsHolder: boolean;
 };
 
-type Place = Pick<Task, "statusId" | "holderId"> & Pick<Standing, "statusType">;
+export type Place = Pick<Task, "statusId" | "holderId"> &
+  Pick<Standing, "statusType">;
 
 export function standingAfter(
   before: (Place & Standing) | null,
@@ -35,10 +36,10 @@ export function standingAfter(
   };
 }
 
-export function withTimes(
-  task: Task,
+export function withTimes<Shown extends Pick<Task, "isBlocked" | "archivedAt">>(
+  task: Shown,
   { statusType, statusSince, holderSince, awaitsHolder }: Standing,
-): Task {
+) {
   const isPlanned = statusType === "unstarted" || statusType === "started";
   return {
     ...task,

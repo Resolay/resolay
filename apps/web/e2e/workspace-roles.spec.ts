@@ -138,7 +138,7 @@ test("an admin who is not an owner manages members and agents, sees no owner-onl
   await expect(
     page
       .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: team.name }),
+      .getByRole("link", { name: team.name, exact: true }),
   ).toBeVisible();
   expect((await noa.api.request(getProjectRoute, { params })).myRole).toBe(
     "member",

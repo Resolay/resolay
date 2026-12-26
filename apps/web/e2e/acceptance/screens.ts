@@ -680,6 +680,15 @@ export const screens: readonly Screen[] = [
     },
   },
   {
+    id: "settings-preferences",
+    title: "Settings > Preferences",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/settings/account/preferences", "Preferences");
+    },
+  },
+  {
     id: "settings-notifications",
     title: "Settings > Notifications",
     areas: ["settings"],

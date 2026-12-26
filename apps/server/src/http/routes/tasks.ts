@@ -9,9 +9,12 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
+  setTaskArchiveStateRoute,
   Task,
+  TaskArchiveState,
   type TaskDetail,
   type TaskRef,
   TaskWriteResult,
@@ -28,11 +31,8 @@ import {
   showTaskOutcome,
 } from "../../db/outcome-visibility.ts";
 import { callerInSnapshot } from "../../db/outcomes.ts";
-import {
-  linksOf,
-  pullRequestStateOf,
-  splitDraft,
-} from "../../db/pull-requests.ts";
+import { linksOf } from "../../db/pull-requests.ts";
+import { listTaskSpans } from "../../db/task-spans.ts";
 import {
   createTask,
   findTask,
@@ -40,6 +40,7 @@ import {
   locateCurrentTask,
   locateTask,
   setTaskArchived,
+  setTaskArchiveState,
   updateTask,
 } from "../../db/tasks.ts";
 import {
@@ -81,28 +82,28 @@ function answerHeaders(version: number, replayed: boolean) {
   return { ETag: etag(version), ...replayHeaders(replayed) };
 }
 
-async function showWriteResult(
+function showWriteResult(
   db: Database,
   caller: Caller,
   stored: TaskWriteResult,
   replayed: boolean,
 ): Promise<TaskWriteResult | null> {
-  const [shown] = await pullRequestStateOf(db, stored.task.id);
-  const body = {
-    ...stored,
-    task: {
-      ...withTeamId(stored.task),
-      ...splitDraft(shown?.state ?? null),
-    },
-  };
-  const projectReferences =
-    body.task.outcomeId || body.change?.change.changes.outcomeId;
-  if (!replayed && !projectReferences) return body;
   return db.transaction(async (tx) => {
     const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
-    if (!reader) return null;
-    if (replayed && !(await locateTask(tx, reader, body.task.id))) return null;
-    if (!projectReferences) return body;
+    const current = reader && (await findTask(tx, reader, stored.task.id));
+    if (!current) return null;
+    const { childCounts, pullRequestState, pullRequestDraft } = current;
+    const body = {
+      ...stored,
+      task: {
+        ...withTeamId(stored.task),
+        childCounts,
+        pullRequestState,
+        pullRequestDraft,
+      },
+    };
+    if (!body.task.outcomeId && !body.change?.change.changes.outcomeId)
+      return body;
     const visible = await outcomeVisibility(tx, reader);
     return {
       task: showTaskOutcome(body.task, visible),
@@ -142,6 +143,17 @@ export function registerTaskRoutes(
         : problem(c, page.problem);
     }
     return c.json({ ...page, data: page.data.map(withTeamId) }, 200);
+  });
+
+  app.openapi(withTeamQuery(listTaskSpansRoute), async (c) => {
+    const auth = await authorizeVisit(c, db);
+    if ("denied" in auth) return auth.denied;
+    const query = c.req.valid("query");
+    const page = await listTaskSpans(db, auth.caller, query, now());
+    if (!("problem" in page)) return c.json(page, 200);
+    return page.problem === "validation"
+      ? problem(c, "validation", { errors: page.errors })
+      : problem(c, page.problem);
   });
 
   app.openapi(getTaskRoute, async (c) => {
@@ -278,6 +290,30 @@ export function registerTaskRoutes(
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
+
+  app.openapi(setTaskArchiveStateRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { caller } = auth;
+    const { ref } = c.req.valid("param");
+    const { "idempotency-key": key, "if-match": ifMatch } =
+      c.req.valid("header");
+    const request = c.req.valid("json");
+    const version = expectedVersion(ifMatch);
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(c, caller.actor.id, key, request, ifMatch),
+      (tx) => setTaskArchiveState(tx, caller, ref, request.archived, version),
+      (body) => ({ status: 200, body }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const { task, changed } = TaskArchiveState.parse(run.response.body);
+    const stored = { task, change: null };
+    const shown = await showWriteResult(db, caller, stored, run.replayed);
+    if (!shown) return problem(c, "not-found");
+    const headers = answerHeaders(shown.task.version, run.replayed);
+    return c.json({ task: shown.task, changed }, 200, headers);
+  });
 
   app.openapi(getTaskGraphRoute, async (c) => {
     const auth = await authorizeVisit(c, db);

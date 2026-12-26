@@ -7,7 +7,6 @@ import type {
   Task,
   UpdateTask,
 } from "@resolay/schema";
-import { archiveTaskRoute } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -25,7 +24,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, captureSession, saveChange, showSavedTask } from "../api.ts";
+import {
+  captureSession,
+  saveArchived,
+  saveChange,
+  showSavedTask,
+} from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
@@ -43,7 +47,7 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
-import { HolderTime, heldSince, StatusTime } from "./elapsed.tsx";
+import { HolderTime, heldSince, StatusTime, Total } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, MenuIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
@@ -157,11 +161,9 @@ async function send(
   change: TaskChange,
 ) {
   if (body === "archive")
-    return api
-      .request(archiveTaskRoute, { params: { ref: seen.identifier } })
-      .then((task) => ({ before: seen, task }));
+    return { ...(await saveArchived(seen, true)), before: seen };
   const changeOf = typeof change === "function" ? change : undefined;
-  return saveChange(seen, body, changeOf);
+  return { ...(await saveChange(seen, body, changeOf)), changed: true };
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -220,13 +222,15 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const now = typeof body === "function" ? body(seen) : body;
       if (now === null) return void changed.add(task.id);
       const fields = (now === "archive" ? {} : now) as Partial<Task>;
-      const { before, task: saved } = await send(seen, now, body);
+      const at = now === "archive" && own ? { ...seen, ...own } : seen;
+      const answer = await send(at, now, body);
+      const { before, task: saved } = answer;
       const cleared = fields.assigneeId === seen.delegateId;
       const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
       written.current.set(task.id, { ...kept, version: saved.version });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
-      done.push({ before, saved });
+      if (answer.changed) done.push({ before, saved });
       showSavedTask(queryClient, saved, session, task);
     };
     const changeOne = (task: ListedTask) =>
@@ -238,9 +242,12 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
               : problemMessage(error),
           ),
       );
-    const writing = Promise.all(tasks.map(changeOne)).then(() => done);
+    const writing = Promise.all(tasks.map(changeOne)).then(() =>
+      tasks.flatMap(({ id }) => done.filter(({ saved }) => saved.id === id)),
+    );
     const undo = typeof body === "function" ? "labelIds" : body;
-    if (undo !== "archive") notice?.record(undo, writing, tasks.length > 1);
+    const step = undo === "archive" ? "archivedAt" : undo;
+    notice?.record(step, writing, tasks.length);
     await writing;
     if (!session?.isCurrent()) return changed;
     const refused = notChanged(tasks, changed, reasons);
@@ -261,6 +268,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
 const pickerTrigger =
   "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
 
+const ifLost = (go: () => void) => (e: Event) => e.defaultPrevented || go();
 function StatusPicker({
   id,
   row,
@@ -283,7 +291,7 @@ function StatusPicker({
         </MenuTrigger>
         <MenuContent
           align="start"
-          onCloseAutoFocus={() => write.followFocus(task)}
+          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
         >
           <StatusChoices
             statuses={statusChoices}
@@ -321,7 +329,7 @@ function PriorityPicker({
         </MenuTrigger>
         <MenuContent
           align="start"
-          onCloseAutoFocus={() => write.followFocus(task)}
+          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
         >
           <PriorityChoices
             current={task.priority}
@@ -384,7 +392,7 @@ const dueLooks = {
   later: { words: "due", color: "text-ink-muted" },
 };
 
-function DueDate({
+export function DueDate({
   dueOn,
   status,
   timeZone,
@@ -833,7 +841,15 @@ function GroupTitle({
           @{heading.handle}
         </span>
       ) : null}
-      <span className="shrink-0 text-ink-muted">{count}</span>
+      <span className="shrink-0 text-ink-muted">
+        {count}
+        {heading.kind === "text" && heading.oldest ? (
+          <>
+            {" · oldest "}
+            <Total past={0} since={heading.oldest} />
+          </>
+        ) : null}
+      </span>
     </h2>
   );
 }

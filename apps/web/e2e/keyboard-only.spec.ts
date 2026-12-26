@@ -350,11 +350,23 @@ test("signing in takes only keys: Tab reaches Email, the address is typed, Tab r
   await keys.expectOn("/my-tasks/assigned", "My tasks");
 });
 
-test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each, the opened page's link is marked current, and focus stays on it", async ({
+test("the first Tab shows Skip to main content and Enter focuses main; Tab reaches Inbox, My tasks, a project and its Views in the sidebar, Enter opens each, the opened page's link is marked current, and focus stays on it", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  await keys.expectOn("/my-tasks/assigned", "My tasks");
+  const skip = keys.screen.getByRole("link", { name: "Skip to main content" });
+  await keys.press("Tab");
+  await keys.expectFocusOn(skip);
   const nav = keys.screen.getByRole("navigation", { name: "Main" });
+  const teamLink = nav.getByRole("link", {
+    name: world.project.name,
+    exact: true,
+  });
+  const viewsLink = nav.getByRole("link", {
+    name: `Views of ${world.project.name}`,
+    exact: true,
+  });
   const pages = [
     {
       link: nav.getByRole("link", { name: /^Inbox/ }),
@@ -367,8 +379,13 @@ test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each
       heading: "My tasks",
     },
     {
-      link: nav.getByRole("link", { name: world.project.name, exact: true }),
+      link: teamLink,
       url: `/teams/${world.project.key}`,
+      heading: world.project.name,
+    },
+    {
+      link: viewsLink,
+      url: `/teams/${world.project.key}/views`,
       heading: world.project.name,
     },
   ];
@@ -379,6 +396,18 @@ test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each
     await expect(link).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
+  await expect(teamLink).not.toHaveAttribute("aria-current");
+
+  await keys.tabBackTo(skip);
+  await keys.press("Enter");
+  await keys.expectAt(`/teams/${world.project.key}/views`);
+  await keys.expectFocusOn(keys.screen.getByRole("main"));
+  await keys.press("Tab");
+  await keys.expectFocusOn(
+    keys.screen
+      .getByRole("main")
+      .getByRole("button", { name: "New task", exact: true }),
+  );
 });
 
 test("Tab reaches the My tasks tabs from the top of the page, Enter opens Created, Subscribed and Activity in turn, Shift+Tab goes back to Assigned, and focus stays on each opened tab", async ({
@@ -857,7 +886,7 @@ test("in the Inbox J reaches the newest notification, U marks it read and unread
   await keys.expectFocusOn(list.locator("a[data-row]").first());
 });
 
-test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
+test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Preferences, Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
   openByKeyboard,
 }) => {
   const { admin, project, driller } = await drillProject();
@@ -881,6 +910,11 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
   await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
+    {
+      name: "Preferences",
+      url: "/settings/account/preferences",
+      heading: "Preferences",
+    },
     {
       name: "Security & access",
       url: "/settings/account/security",
@@ -910,6 +944,7 @@ for (const id of [
   "project-list",
   "project-board",
   "task-detail",
+  "settings-preferences",
   "settings-security-and-access",
   "settings-api-keys",
 ]) {

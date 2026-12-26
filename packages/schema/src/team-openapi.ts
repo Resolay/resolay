@@ -112,6 +112,7 @@ export function documentTeamAliases(document: Document): Document {
 
   for (const path of [
     "/api/v1/tasks",
+    "/api/v1/task-spans",
     "/api/v1/labels",
     "/api/v1/label-groups",
     "/api/v1/view-preferences",
