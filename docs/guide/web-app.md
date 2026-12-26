@@ -59,7 +59,7 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 - Four patterns tell apart the time with an agent, with a person, waiting for a person, and with nobody. The time in a closed status counts as with nobody. Pointing at a span says who had the task, how long and since when.
 - "Over" before a time means that the span began before the days shown.
 - The first 50 tasks show at once, and **Show more** adds 50. Until all are there, the heading of a group counts them, as in **3 of 12**.
-- Below 768 pixels, each row says its last two spans in words instead.
+- Below 768 pixels there is no room for the bars. Each row names the current holder and the one before in text.
 - Labels and the time in the status do not show here. The choice between 7 and 30 days is not saved.
 - The timeline needs a connection. Without one, the page offers the list.
 

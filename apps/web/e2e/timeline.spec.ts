@@ -207,7 +207,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   }
 });
 
-test("at 390 px a row has no bars and says its last two spans in words, and screen readers still hear all of them", async ({
+test("at 390 px words for the two newest spans take the place of the bars, and screen readers still hear all of them", async ({
   page,
 }) => {
   const seeded = await seed();
