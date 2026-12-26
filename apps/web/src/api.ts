@@ -91,12 +91,7 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import {
-  liveOnlyHeader,
-  previousTaskListAddress,
-  rowContextValue,
-  savedAnswerReasonOf,
-} from "./offline.ts";
+import { savedAnswerReasonOf } from "./offline.ts";
 import {
   outcomeDetailKey,
   outcomeListsKey,
@@ -171,8 +166,6 @@ export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const session = currentSession();
   const request = requestAsSent(input, init);
-  if (previousTaskListAddress(request.url))
-    request.headers.set(liveOnlyHeader, rowContextValue);
   const person = confirmedPerson();
   if (person !== undefined && !request.url.endsWith(logoutRoute.path))
     request.headers.set("Resolay-Expected-User", person);

@@ -473,7 +473,7 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   }
 });
 
-test("My tasks opens offline from either task list address without showing saved relationships", async ({
+test("My tasks keeps saved relationships offline and can open a list saved at the previous address", async ({
   page,
   context,
   browserName,
@@ -499,27 +499,18 @@ test("My tasks opens offline from either task list address without showing saved
   const unsaved = savingOf(page);
   await signInWithTheWorker(page, reader.credentials);
   const shown = page.getByRole("link", { name: title });
-  await expect(shown).toHaveAccessibleDescription(
-    new RegExp(`Parent ${parent.identifier} 0 of 1 sub-tasks done`),
+  const relationships = new RegExp(
+    `Parent ${parent.identifier} 0 of 1 sub-tasks done`,
   );
+  await expect(shown).toHaveAccessibleDescription(relationships);
   await untilTheWorkerHasSaved(page, unsaved, ["/api/v1/tasks", "/api/v1/me"]);
-  const savedRow = (await savedApiAnswersInFull(page))
-    .filter(({ key }) => key.includes("rowContext=true"))
-    .flatMap(({ body }) => JSON.parse(body).data)
-    .find(({ id }) => id === task.id);
-  expect(savedRow).toBeDefined();
-  expect(savedRow).not.toHaveProperty("parentIdentifier");
-  expect(
-    Object.values(savedRow.childCounts).every((count) => count === 0),
-  ).toBe(true);
 
   await context.setOffline(true);
   await page.reload();
   await expect(offlineBanner(page)).toBeVisible();
-  await expect(shown).toBeVisible();
-  await expect(shown).not.toHaveAccessibleDescription(/Parent |sub-tasks done/);
+  await expect(shown).toHaveAccessibleDescription(relationships);
 
-  const legacy = await page.evaluate(async (taskId) => {
+  const legacy = await page.evaluate(async () => {
     const cache = await caches.open("resolay-api-2");
     let lists = 0;
     for (const request of await cache.keys()) {
@@ -528,15 +519,14 @@ test("My tasks opens offline from either task list address without showing saved
       const response = await cache.match(request);
       if (!response) continue;
       const answer = await response.json();
-      const row = answer.data.find(({ id }: { id: string }) => id === taskId);
-      if (row) row.childCounts.started = 1;
+      for (const row of answer.data) delete row.parentIdentifier;
       address.searchParams.delete("rowContext");
       await cache.put(address.href, Response.json(answer));
       await cache.delete(request);
       lists += 1;
     }
     return lists;
-  }, task.id);
+  });
   expect(legacy).toBeGreaterThan(0);
   await page.reload();
   await expect(offlineBanner(page)).toBeVisible();

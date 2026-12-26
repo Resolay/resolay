@@ -269,11 +269,7 @@ async function save(
       );
     }
     if (rule.kind === "task") await recordOpenedTask(cache, rule.ref);
-    const contextual = previousTaskListAddress(request.url) !== undefined;
-    await cache.put(
-      request,
-      await withoutPullRequestDetails(response, contextual),
-    );
+    await cache.put(request, await withoutPullRequestDetails(response));
   });
 }
 
