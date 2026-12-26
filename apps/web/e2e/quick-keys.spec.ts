@@ -8,17 +8,17 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ locale: "en-US", serviceWorkers: "block" });
 
 const rounds = Array.from({ length: 20 }, (_, index) => index);
 
-async function newTeam() {
+async function newTeam(visibility: "private" | "public" = "private") {
   const { api } = await workspace();
   const key = `Q${randomBytes(3).toString("hex").toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
-    body: { key, name: `Quick ${key}` },
+    body: { key, name: `Quick ${key}`, visibility },
   });
   const labels = [];
   for (const name of ["Alpha", "QA", "Support"])
@@ -231,4 +231,142 @@ test("sub-tasks take labels and a due date by keyboard, and the next one starts 
   await page.keyboard.press("Enter");
   await expect(date).toBeFocused();
   await expect(title).toHaveValue("Half a date");
+});
+
+for (const field of ["Status", "Assignee"] as const) {
+  test(`two arrows and enter at once choose the third entry of the ${field} menu`, async ({
+    page,
+  }) => {
+    const { api, project, reader } = await newTeam();
+    const { data: statuses } = await api.request(listStatusesRoute, {
+      params: { key: project.key },
+    });
+    const first = statuses.toSorted((a, b) => a.position - b.position)[0];
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title: "Sort mail", statusId: first?.id },
+    });
+    await signIn(page, reader.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    const chip = page.getByRole("button", { name: new RegExp(`^${field}: `) });
+    const menu = page.getByRole("menu");
+    await chip.press("Enter");
+    const names = await menu.getByRole("menuitem").allTextContents();
+    await page.keyboard.press("Escape");
+    await expect(chip).toBeFocused();
+    await slowDown(page);
+    for (const round of rounds) {
+      const down = round % 2 === 0;
+      const arrow = down ? "ArrowDown" : "ArrowUp";
+      await page.keyboard.press("Enter");
+      await expect(
+        menu.getByRole("menuitem", {
+          name: names[down ? 0 : 2] ?? "",
+          exact: true,
+        }),
+      ).toBeFocused();
+      await atOnce(page, [arrow, arrow, "Enter"]);
+      await expect(menu).toHaveCount(0);
+      await expect(chip, `round ${round}`).toHaveAccessibleName(
+        `${field}: ${names[down ? 2 : 0]}`,
+      );
+      await expect(chip).toBeFocused();
+    }
+  });
+}
+
+for (const [where, first, middle, last] of [
+  ["Labels menu of a task", "Alpha", "QA", "Support"],
+  ["Priority submenu of the filter", "Urgent", "High", "Medium"],
+] as const) {
+  test(`two arrows and enter at once switch the third entry of the ${where}`, async ({
+    page,
+  }) => {
+    const { api, project, reader } = await newTeam();
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title: "Sort mail" },
+    });
+    await signIn(page, reader.credentials);
+    const onTask = first === "Alpha";
+    await page.goto(
+      onTask ? `/tasks/${task.identifier}` : `/teams/${project.key}`,
+    );
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    if (onTask)
+      await page.getByRole("button", { name: /^Labels: / }).press("Enter");
+    else {
+      await page.keyboard.press("f");
+      await page
+        .getByRole("menuitem", { name: "Priority" })
+        .press("ArrowRight");
+    }
+    const entry = (name: string) =>
+      page.getByRole("menuitemcheckbox", { name, exact: true });
+    await expect(entry(first)).toBeFocused();
+    await slowDown(page);
+    for (const round of rounds) {
+      const down = round % 2 === 0;
+      const arrow = down ? "ArrowDown" : "ArrowUp";
+      const target = entry(down ? last : first);
+      await atOnce(page, [arrow, arrow, "Enter"]);
+      await expect(target, `round ${round}`).toBeFocused();
+      await expect(target, `round ${round}`).toBeChecked({
+        checked: round % 4 < 2,
+      });
+      await expect(entry(middle)).not.toBeChecked();
+    }
+    await atOnce(page, ["End", "Home", "Enter"]);
+    await expect(entry(first)).toBeFocused();
+    await expect(entry(first)).toBeChecked();
+  });
+}
+
+test("arrows and enter at once choose a person below the filter field", async ({
+  page,
+}) => {
+  const { api, project, reader } = await newTeam("public");
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Sort mail" },
+  });
+  await page.route(/\/api\/v1\/actors/, async (route) => {
+    const answer = await fetchFromItsOwnAddress(route, page.context());
+    const { data } = await answer.json();
+    const more = Array.from({ length: 55 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      kind: "human",
+      handle: `person-${index + 1}`,
+      displayName: `Person ${index + 1}`,
+      ownerId: null,
+      deactivatedAt: null,
+    }));
+    await route.fulfill({
+      json: { data: [...data, ...more], nextCursor: null },
+    });
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const chip = page.getByRole("button", { name: /^Assignee: / });
+  const menu = page.getByRole("menu");
+  const field = menu.getByRole("searchbox", { name: "Filter people" });
+  await chip.press("Enter");
+  await expect(field).toBeFocused();
+  const names = (await menu.getByRole("menuitem").allTextContents()).map(
+    (name) => name.replace(/@.*/, ""),
+  );
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(chip).toBeFocused();
+  await slowDown(page);
+  for (const round of rounds) {
+    const arrows = 3 + (round % 2);
+    await page.keyboard.press("Enter");
+    await expect(field).toBeFocused();
+    await atOnce(page, [...Array(arrows).fill("ArrowDown"), "Enter"]);
+    await expect(menu).toHaveCount(0);
+    await expect(chip, `round ${round}`).toHaveAccessibleName(
+      `Assignee: ${names[arrows - 1]}`,
+    );
+    await expect(chip).toBeFocused();
+  }
 });

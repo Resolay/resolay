@@ -1,5 +1,5 @@
 import { DropdownMenu } from "radix-ui";
-import type { ComponentProps } from "react";
+import type { ComponentProps, KeyboardEvent } from "react";
 
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
@@ -30,6 +30,26 @@ export function focusMenuStart(item: HTMLElement | null) {
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
+function moveAtOnce(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const from = event.target as HTMLElement;
+  const entries = from
+    .closest('[role="menu"]')
+    ?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([data-disabled])');
+  const items = [...(entries ?? [])];
+  const at = items.indexOf(from);
+  if (at < 0) return;
+  const to = {
+    ArrowUp: items[at - 1],
+    ArrowDown: items[at + 1],
+    Home: items[0],
+    End: items.at(-1),
+  }[event.key];
+  if (!to) return;
+  event.preventDefault();
+  to.focus();
+}
+
 export function MenuContent({
   className = "",
   ...props
@@ -39,6 +59,7 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
+        onKeyDownCapture={moveAtOnce}
         {...props}
       />
     </DropdownMenu.Portal>
