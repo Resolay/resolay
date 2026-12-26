@@ -528,7 +528,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 md:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -555,11 +555,6 @@ function TaskRow(item: ItemProps) {
         {task.identifier}
       </span>
       <StatusPicker id={ids.status} row={row} write={write} />
-      <PeekButton
-        task={task}
-        peek={item.peek}
-        className="absolute top-1 right-2 md:top-2"
-      />
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
@@ -569,7 +564,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+        className={`flex w-[calc(100%-2rem)] min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -578,6 +573,11 @@ function TaskRow(item: ItemProps) {
           {task.title}
         </span>
       </Link>
+      <PeekButton
+        task={task}
+        peek={item.peek}
+        className="absolute top-6.5 right-2 md:top-2 md:max-xl:bg-surface"
+      />
       <div className="flex w-full min-w-0 items-center gap-2 md:contents">
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />
         {taskLabels(ids.labels, item, true)}
