@@ -194,6 +194,48 @@ test("after someone else signed in nothing is sent", async () => {
 test("a refused change and one of another field leave nothing to take back", async () => {
   expect((await steps({ priority: 1 }, [])).waiting).toBe("refused");
   expect(
-    undoOf(client, UpdateTask.parse({ dueOn: null }), Promise.resolve([])),
+    undoOf(
+      client,
+      UpdateTask.parse({ title: "New title" }),
+      Promise.resolve([]),
+    ),
   ).toBeUndefined();
+});
+
+test("each task gets its own due date back while a newer date stays", async () => {
+  const dueOn = "2027-02-01";
+  const undo = await steps(
+    { dueOn },
+    ["2027-01-01", null, "2027-01-03"].map((old, index) =>
+      changed(taskOf(index + 1, { dueOn: old }), { dueOn }),
+    ),
+  );
+  const newer = taskOf(3, { dueOn: "2027-03-01", version: 3 });
+  stored.set(newer.identifier, newer);
+  await undo.request();
+  expect([...stored.values()].map((task) => task.dueOn)).toEqual([
+    "2027-01-01",
+    null,
+    newer.dueOn,
+  ]);
+  expect(undo.problem).toContain("ENG-3");
+});
+
+test("undo restores the labels removed by the change and removes the added labels, preserving a later addition", async () => {
+  const [red, blue, green, added, later] = [201, 202, 203, 204, 205].map(id);
+  const undo = await steps(
+    { labelIds: [added] },
+    [red, blue, green].map((previous, index) =>
+      changed(taskOf(index + 1, { labelIds: [previous] }), {
+        labelIds: [added],
+      }),
+    ),
+  );
+  const newer = taskOf(2, { labelIds: [added, later], version: 3 });
+  stored.set(newer.identifier, newer);
+  await undo.request();
+  expect(
+    [...stored.values()].map(({ labelIds }) => [...labelIds].sort()),
+  ).toEqual([[red], [blue, later], [green]]);
+  expect(undo.problem).toBeNull();
 });

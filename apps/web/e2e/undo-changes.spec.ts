@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  createLabelGroupRoute,
   createLabelRoute,
   createProjectRoute,
   createTaskRoute,
@@ -228,6 +229,203 @@ test("three tasks changed together get their own old values back in one step", a
     ({ priority }) => priority,
   );
   expect(priorities).toEqual([1, 3, 0]);
+});
+
+for (const layout of ["list", "board"] as const) {
+  test(`Ctrl+Z in a ${layout} restores each task's previous due date`, async ({
+    page,
+  }) => {
+    const { project, me, newTask, stored } = await team();
+    const dates = ["2027-01-01", null, "2027-01-03"];
+    const tasks = await Promise.all(
+      dates.map((dueOn, index) => newTask(`Dock ${index + 1}`, { dueOn })),
+    );
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await page.locator("main a[data-row]").first().focus();
+    await page.keyboard.press("Control+a");
+    await page.getByRole("button", { name: "Due date", exact: true }).click();
+    await page.getByLabel("Due date", { exact: true }).fill("2027-02-01");
+    await page.getByRole("button", { name: "Set due date" }).click();
+    await expect(message(page)).toContainText("Changed due date of 3 tasks");
+    await page.keyboard.press("Control+z");
+    await expect(message(page)).toHaveCount(0);
+    expect(
+      (await Promise.all(tasks.map(stored))).map(({ dueOn }) => dueOn),
+    ).toEqual(dates);
+  });
+
+  test(`Undo in a ${layout} restores each task's labels and keeps a later label`, async ({
+    page,
+  }) => {
+    const { api, project, me, mate, newTask, stored } = await team();
+    const { id: groupId } = await api.request(createLabelGroupRoute, {
+      body: { name: "Material", projectId: project.id },
+    });
+    const label = (name: string, fields: object = {}) =>
+      api.request(createLabelRoute, {
+        body: { name, color: "#aa5500", projectId: project.id, ...fields },
+      });
+    const [oak, pine, ash, steel, varnished] = await Promise.all([
+      ...["Oak", "Pine", "Ash", "Steel"].map((name) =>
+        label(name, { groupId }),
+      ),
+      label("Varnished"),
+    ]);
+    if (!oak || !pine || !ash || !steel || !varnished)
+      throw new Error("Expected labels");
+    const tasks = [
+      await newTask("Beam", { labelIds: [oak.id] }),
+      await newTask("Deck", { labelIds: [pine.id] }),
+      await newTask("Rail", { labelIds: [ash.id] }),
+    ] as const;
+    await signIn(page, me.credentials);
+    await stopFollowingChanges(page);
+    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await linkOf(page, tasks[0]).focus();
+    await page.keyboard.press("Control+a");
+    await page.getByRole("button", { name: "Labels", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Steel" }).click();
+    await page.keyboard.press("Escape");
+    await expect(message(page)).toContainText("Changed labels of 3 tasks");
+    await mate.api.request(updateTaskRoute, {
+      params: { ref: tasks[1].id },
+      body: { labelIds: [steel.id, varnished.id] },
+    });
+    await undoButton(page).click();
+    await expect(message(page)).toHaveCount(0);
+    expect(
+      (await Promise.all(tasks.map(stored))).map(({ labelIds }) =>
+        [...labelIds].sort(),
+      ),
+    ).toEqual([[oak.id], [pine.id, varnished.id].sort(), [ash.id]]);
+  });
+}
+
+test("Ctrl+Z restores the labels present before a retried change", async ({
+  page,
+}) => {
+  const { api, project, me, mate, newTask, stored } = await team();
+  const { id: groupId } = await api.request(createLabelGroupRoute, {
+    body: { name: "Material", projectId: project.id },
+  });
+  const label = (name: string, fields: object = {}) =>
+    api.request(createLabelRoute, {
+      body: { name, color: "#aa5500", projectId: project.id, ...fields },
+    });
+  const oak = await label("Oak", { groupId });
+  const steel = await label("Steel", { groupId });
+  const varnished = await label("Varnished");
+  const task = await newTask("Deck", { labelIds: [oak.id] });
+  await signIn(page, me.credentials);
+  await stopFollowingChanges(page);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).press("l");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Oak" }),
+  ).toBeChecked();
+  await mate.api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { labelIds: [oak.id, varnished.id] },
+  });
+  const conflict = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      response.url().endsWith(`/tasks/${task.identifier}`) &&
+      response.status() === 412,
+  );
+  await page.getByRole("menuitemcheckbox", { name: "Steel" }).click();
+  await conflict;
+  await page.keyboard.press("Escape");
+  await expect(message(page)).toContainText(
+    `Changed labels of ${task.identifier}`,
+  );
+  expect([...(await stored(task)).labelIds].sort()).toEqual(
+    [steel.id, varnished.id].sort(),
+  );
+  await page.keyboard.press("Control+z");
+  await expect(message(page)).toHaveCount(0);
+  expect([...(await stored(task)).labelIds].sort()).toEqual(
+    [oak.id, varnished.id].sort(),
+  );
+});
+
+test("the selection date field shows Mixed or starts with the shared date", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  const dueOn = "2027-01-01";
+  const first = await newTask("First dock", { dueOn });
+  const second = await newTask("Second dock", { dueOn });
+  const third = await newTask("Third dock");
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const openDate = () =>
+    page.getByRole("button", { name: "Due date", exact: true }).click();
+  const field = page.getByLabel("Due date", { exact: true });
+  await linkOf(page, first).press("x");
+  await linkOf(page, second).press("x");
+  await openDate();
+  await expect(field).toHaveValue(dueOn);
+  await page.keyboard.press("Escape");
+  await linkOf(page, third).press("x");
+  await openDate();
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAccessibleDescription("Mixed");
+});
+
+test("a due date changed on the task page has an Undo button", async ({
+  page,
+}) => {
+  const { me, newTask, stored } = await team();
+  const task = await newTask("Check the anchor", { dueOn: "2027-01-01" });
+  await signIn(page, me.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Clear due date" }).click();
+  await expect(message(page)).toContainText(
+    `Changed due date of ${task.identifier}`,
+  );
+  await undoButton(page).click();
+  await expect(message(page)).toHaveCount(0);
+  expect((await stored(task)).dueOn).toBe(task.dueOn);
+});
+
+test("Ctrl+Z restores the label removed on the task page", async ({ page }) => {
+  const { api, project, me, newTask, stored } = await team();
+  const label = await api.request(createLabelRoute, {
+    body: { name: "Repair", color: "#aa5500", projectId: project.id },
+  });
+  const task = await newTask("Check the anchor", { labelIds: [label.id] });
+  await signIn(page, me.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await property(page, "Labels").click();
+  await page.getByRole("menuitemcheckbox", { name: "Repair" }).click();
+  await page.keyboard.press("Escape");
+  await expect(message(page)).toContainText(
+    `Changed labels of ${task.identifier}`,
+  );
+  await page.keyboard.press("Control+z");
+  await expect(message(page)).toHaveCount(0);
+  expect((await stored(task)).labelIds).toEqual([label.id]);
+});
+
+test("task shortcuts leave a focused sub-task link alone", async ({ page }) => {
+  const { api, project, me, newTask, stored } = await team();
+  await api.request(createLabelRoute, {
+    body: { name: "Repair", color: "#aa5500", projectId: project.id },
+  });
+  const parent = await newTask("Repair the dock");
+  const child = await newTask("Check the anchor", { parentId: parent.id });
+  await signIn(page, me.credentials);
+  await page.goto(`/tasks/${parent.identifier}`);
+  const link = page.getByRole("link", { name: new RegExp(child.identifier) });
+  await link.focus();
+  for (const key of ["l", "s", "p", "a", "i"]) {
+    await page.keyboard.press(key);
+    await expect(link).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+  expect((await stored(parent)).version).toBe(parent.version);
 });
 
 test("a task that someone changed in the meantime stays, the message counts it, and the next Ctrl+Z takes the step before", async ({
