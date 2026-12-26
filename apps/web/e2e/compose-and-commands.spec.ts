@@ -1924,3 +1924,30 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
     header.getByRole("button", { name: "Command menu" }),
   ).toBeFocused();
 });
+
+test("going back in the browser closes the open command menu so it does not keep the previous page's commands", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const task = await newTask(api, garden, `Prune the hedge ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${garden.key}`);
+  await page.getByRole("link", { name: task.title }).click();
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  await expect(menu.getByRole("option", { name: "Rename task" })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(`/teams/${garden.key}`);
+  await expect(menu).toHaveCount(0);
+
+  await page.keyboard.press("Control+k");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("option", { name: "Rename task" })).toHaveCount(
+    0,
+  );
+});

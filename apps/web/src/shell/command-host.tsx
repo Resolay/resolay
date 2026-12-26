@@ -1,6 +1,11 @@
 import type { ProjectId } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -140,6 +145,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: !isAdmin,
   });
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
+  const href = useLocation({ select: (location) => location.href });
+  const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
@@ -181,6 +188,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
     current.current = { kind: "closed" };
     setOverlay(current.current);
   }
+
+  useEffect(() => {
+    if (lastHref.current === href) return;
+    lastHref.current = href;
+    if (current.current.kind !== "commandMenu") return;
+    closing.current = dismissed;
+    current.current = { kind: "closed" };
+    setOverlay(current.current);
+  }, [href]);
 
   async function settleFocus(event: Event) {
     event.preventDefault();
