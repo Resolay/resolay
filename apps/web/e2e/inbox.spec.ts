@@ -285,7 +285,11 @@ test("by mouse a row's button or a right click opens its actions, and Undo bring
 });
 
 test.describe("on a touch screen", () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.use({
+    hasTouch: true,
+    serviceWorkers: "block",
+    viewport: { width: 390, height: 844 },
+  });
 
   for (const action of ["Archive notification", "Snooze…"]) {
     test(`${action} works by touch on a task opened from the Inbox`, async ({
@@ -310,20 +314,48 @@ test.describe("on a touch screen", () => {
     });
   }
 
-  test("Comment jumps to the editor and focuses it on a phone", async ({
+  test("Comment focuses the editor without leaving the notification on a phone", async ({
     page,
   }) => {
     const { reader, assign } = await setUp();
-    await assign("Order the desks");
+    const task = await assign("Order the desks");
+    for (let index = 0; index < 8; index++) {
+      await reader.api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body: `Delivery update ${index}` },
+      });
+    }
     await untilInbox(reader, [
       { title: "Order the desks", type: "taskAssignedToYou" },
     ]);
+    const chunk = Promise.withResolvers<void>();
+    await page.route(/\/markdown-editor-[^/]+\.js$/, async (route) => {
+      await chunk.promise;
+      await route.continue();
+    });
     const row = await openInbox(page, reader);
     await row("Order the desks").tap();
     const editor = page.getByRole("textbox", { name: "Comment", exact: true });
-    await page.getByRole("link", { name: "Comment", exact: true }).tap();
+    const placeholder = page.getByText("Leave a comment…", { exact: true });
+    try {
+      await expect(page.getByText("Delivery update 7")).toBeAttached();
+      await expect(placeholder).toBeAttached();
+      await expect(placeholder).not.toBeInViewport();
+      await page
+        .locator("main header")
+        .getByRole("button", { name: "Comment", exact: true })
+        .tap();
+      await expect(placeholder).toBeInViewport();
+    } finally {
+      chunk.resolve();
+    }
     await expect(editor).toBeFocused();
     await expect(editor).toBeInViewport();
+    await expect(
+      page.getByRole("group", { name: "Notification actions" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
   });
 
   test("at 390 pixels every row shows a 44 pixel button, and each action and Undo work by touch", async ({
@@ -410,7 +442,7 @@ test.describe("while the server's answer to an Undo is held back", () => {
   test.use({ serviceWorkers: "block" });
 
   for (const outcome of ["accepted", "refused"] as const) {
-    test(`a double click on Undo sends one request, and the message goes away once it is ${outcome}`, async ({
+    test(`a double click on Undo sends one request when the restore is ${outcome}`, async ({
       page,
     }) => {
       const { reader, assign } = await setUp();
@@ -435,27 +467,24 @@ test.describe("while the server's answer to an Undo is held back", () => {
       await undo.dblclick();
       await expect(undo).toBeDisabled();
       answer.resolve();
-      await expect(undo).toHaveCount(0);
       const alert = page.getByRole("main").getByRole("alert");
       if (outcome === "accepted") {
+        await expect(undo).toHaveCount(0);
         await expect(desks).toBeFocused();
         await expect(alert).toHaveCount(0);
       } else {
-        await expect(alert).toBeVisible();
-        await expect(desks).toHaveCount(0);
         await expect(
-          page
-            .getByRole("navigation", { name: "Inbox" })
-            .getByRole("link", { name: /^Priority/ }),
-        ).toBeFocused();
+          page.getByRole("status").filter({ has: undo }),
+        ).toContainText("Not Found");
+        await expect(undo).toBeEnabled();
+        await expect(alert).toHaveCount(0);
+        await expect(desks).toHaveCount(0);
       }
       expect(sent).toBe(1);
     });
   }
 
-  test("a refused Ctrl+Z says so, and the next one tries the same step again", async ({
-    page,
-  }) => {
+  test("a refused undo offers a retry and expires", async ({ page }) => {
     const { reader, assign } = await setUp();
     await assign("Order the desks");
     await untilInbox(reader, [
@@ -464,17 +493,73 @@ test.describe("while the server's answer to an Undo is held back", () => {
     const row = await openInbox(page, reader);
     const { undo } = rowActions(page);
     const restore = "**/api/v1/notifications/*/restore";
-    await page.route(restore, (route) => route.abort());
+    await page.clock.install();
+    await page.route(restore, (route) =>
+      route.fulfill({ status: 403, json: {} }),
+    );
     await row("Order the desks").focus();
     await page.keyboard.press("Backspace");
     await expect(undo).toBeVisible();
     await page.keyboard.press("Control+z");
-    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    const status = page.getByRole("status").filter({ has: undo });
+    await expect(status).toContainText("Forbidden");
     await expect(row("Order the desks")).toHaveCount(0);
+    await undo.click();
+    await expect(status).toContainText("Forbidden");
+    await expect(undo).toBeEnabled();
+    await page.clock.fastForward(8_001);
+    await expect(undo).toHaveCount(0);
     await page.unroute(restore);
     await page.keyboard.press("Control+z");
     await expect(row("Order the desks")).toBeFocused();
   });
+});
+
+test("an expired undo shortcut is inactive outside the Inbox", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const desks = await assign("Order the desks");
+  await assign("Order lamps");
+  await untilInbox(reader, [
+    { title: "Order lamps", type: "taskAssignedToYou" },
+    { title: "Order the desks", type: "taskAssignedToYou" },
+  ]);
+  await page.clock.install();
+  const row = await openInbox(page, reader);
+  await row("Order lamps").click();
+  await page.getByRole("button", { name: "Archive notification" }).click();
+  await expect(page).toHaveURL(`/tasks/${desks.identifier}`);
+  const { undo } = rowActions(page);
+  await expect(undo).toBeVisible();
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const heading = page.getByRole("heading", {
+      name: "Order the desks",
+      level: 1,
+    });
+    const message = page.getByRole("status").filter({ has: undo });
+    await expect
+      .poll(async () => {
+        const box = await message.boundingBox();
+        const title = await heading.boundingBox();
+        return box !== null && title !== null && box.y + box.height <= title.y;
+      })
+      .toBe(true);
+  }
+  await page.clock.fastForward(8_001);
+  await expect(undo).toHaveCount(0);
+  const used = await page.evaluate(
+    () =>
+      !document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          cancelable: true,
+        }),
+      ),
+  );
+  expect(used).toBe(false);
 });
 
 test("the Undo message leaves the focus alone, stays while its button has the focus and goes away by itself", async ({

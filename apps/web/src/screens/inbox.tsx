@@ -29,7 +29,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { api, inboxQuery } from "../api.ts";
+import { api, inboxQuery, offlineMessage } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
   everyItemHasATab,
@@ -41,6 +41,8 @@ import {
   snoozeChoices,
   unreadCountOf,
 } from "../inbox.ts";
+import { problemMessage } from "../problem-message.ts";
+import { currentSession, onSessionChange } from "../session-tabs.ts";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
@@ -53,6 +55,7 @@ import { NotificationIcon } from "../ui/icons.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useOnline } from "../ui/use-online.ts";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
@@ -62,6 +65,7 @@ type Undo = {
   task: Notification["task"];
   request: () => Promise<unknown>;
   sent?: boolean;
+  waiting?: "pending" | "refused" | undefined;
 };
 
 type Opened = { id: NotificationId; tab: InboxTab };
@@ -79,43 +83,33 @@ const undoShownMs = 8000;
 
 type Change = { send: () => Promise<unknown>; undo?: Undo };
 
+const scope = { id: "notifications" };
+const notifications = { queryKey: [scope.id] };
+
 function useInboxChanges(onDone?: (undo: Undo) => void) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: ["notifications"] });
-  const scope = { id: "notifications" };
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
     onSettled: async (_answer, error, { undo }) => {
-      await refresh();
+      await queryClient.invalidateQueries(notifications);
       if (undo === undefined) return;
-      if (error !== null) undo.sent = true;
-      else if (!undo.sent) {
+      undo.waiting = error === null ? undefined : "refused";
+      if (error === null && !undo.sent) {
         notice?.show(undo);
         onDone?.(undo);
       }
     },
     scope,
   });
-  const undoing = useMutation({
-    mutationFn: ({ request }: Undo) => request(),
-    onError: (_, undo) => {
-      undo.sent = false;
-    },
-    onSettled: refresh,
-    scope,
-  });
   const send = (request: Change["send"], undo?: Undo) => {
-    if (undoing.isError) undoing.reset();
     if (undo) notice?.steps.push(undo);
     change.mutate({ send: request, ...(undo && { undo }) });
   };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
   return {
-    error: undoing.error ?? change.error,
-    undoing,
+    error: change.error,
     pending: change.isPending,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
@@ -129,13 +123,15 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       until: string | null,
     ) =>
       send(() => update(id, { snoozedUntilAt: until }), {
-        done: until === null ? "Unsnoozed" : "Snoozed",
+        done: `${until === null ? "Unsnoozed" : "Snoozed"} ${task.identifier}`,
+        waiting: "pending",
         task,
         request: () => update(id, { snoozedUntilAt }),
       }),
     archive: ({ id, task }: Notification) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
-        done: "Archived",
+        done: `Archived ${task.identifier}`,
+        waiting: "pending",
         task,
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
@@ -539,30 +535,56 @@ function SnoozeForm({
   );
 }
 
-export function InboxUndo({ children }: { children: ReactNode }) {
-  const [undo, setUndo] = useState<Undo | null>(null);
+type ShownUndo = { step: Undo; error?: string };
+export function InboxUndo({
+  children,
+  renderNotice,
+}: {
+  children: ReactNode;
+  renderNotice: (notice: ReactNode) => ReactNode;
+}) {
+  const [notice, setNotice] = useState<ShownUndo | null>(null);
   const [held, setHeld] = useState<Undo | null>(null);
-  const { undoing } = useInboxChanges();
   const steps = useRef<Undo[]>([]).current;
-
+  const online = useOnline();
+  const queryClient = useQueryClient();
+  const undoing = useMutation({
+    scope,
+    onMutate: currentSession,
+    mutationFn: async (step: Undo) => {
+      if (step.waiting !== "refused") await step.request();
+    },
+    onSettled: async (_, error, step, startedIn) => {
+      await queryClient.invalidateQueries(notifications);
+      if (error) step.sent = false;
+      if (startedIn !== currentSession()) return;
+      if (error) {
+        setHeld(null);
+        setNotice({ step, error: problemMessage(error) });
+        return;
+      }
+      flushSync(() =>
+        setNotice((shown) => (shown?.step === step ? null : shown)),
+      );
+      if (location.pathname !== "/inbox" || step.waiting === "refused") return;
+      const href = `/tasks/${step.task.identifier}`;
+      focusAfterLeaving(document.querySelector(`a[data-row][href="${href}"]`));
+    },
+  });
+  useEffect(() => onSessionChange(() => setNotice(null)), []);
   useEffect(() => {
-    if (undo === null || held === undo) return;
-    const timer = setTimeout(() => setUndo(null), undoShownMs);
+    if (online)
+      setNotice((shown) => (shown?.error === offlineMessage ? null : shown));
+  }, [online]);
+  useEffect(() => {
+    if (notice === null || held === notice.step) return;
+    const timer = setTimeout(() => setNotice(null), undoShownMs);
     return () => clearTimeout(timer);
-  }, [undo, held]);
+  }, [notice, held]);
   function takeBack(step: Undo) {
     if (step.sent) return;
     step.sent = true;
-    undoing.mutate(step, {
-      onSettled: () => {
-        flushSync(() => setUndo((shown) => (shown === step ? null : shown)));
-        if (location.pathname !== "/inbox") return;
-        const href = `/tasks/${step.task.identifier}`;
-        focusAfterLeaving(
-          document.querySelector(`a[data-row][href="${href}"]`),
-        );
-      },
-    });
+    undoing.mutate(step);
   }
 
   useKeyDown((event) => {
@@ -572,40 +594,44 @@ export function InboxUndo({ children }: { children: ReactNode }) {
       event.metaKey !== event.ctrlKey &&
       !event.shiftKey &&
       !(event.altKey || event.repeat || insideKeyOwner(event.target));
-    const step = undoKey && steps.findLast(({ sent }) => !sent);
+    const step =
+      undoKey &&
+      steps.findLast(
+        (step) =>
+          !step.sent &&
+          step.waiting !== "refused" &&
+          (location.pathname === "/inbox" ||
+            step === notice?.step ||
+            step.waiting === "pending"),
+      );
     if (!step) return;
     takeBack(step);
     event.preventDefault();
   });
 
-  function show(step: Undo) {
-    if (undoing.isError) undoing.reset();
-    setUndo(step);
-  }
   return (
-    <UndoNotice.Provider value={{ steps, show }}>
-      {children}
-      <div
-        role="status"
-        className="fixed bottom-4 left-1/2 z-30 -translate-x-1/2"
-      >
-        <ErrorAlert error={undoing.error} />
-        {undo && (
-          <div className="flex items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg">
-            {undo.done}
+    <UndoNotice.Provider value={{ steps, show: (step) => setNotice({ step }) }}>
+      {renderNotice(
+        notice && (
+          <div className="flex max-w-full items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg">
+            <span>
+              {notice.step.done}
+              {notice.error && `. ${notice.error}`}
+            </span>
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
-              disabled={undo.sent}
-              onFocus={() => setHeld(undo)}
+              disabled={notice.step.sent}
+              onFocus={() => setHeld(notice.step)}
               onBlur={() => setHeld(null)}
-              onClick={() => takeBack(undo)}
+              onClick={() => takeBack(notice.step)}
             >
               Undo
             </Button>
           </div>
-        )}
-      </div>
+        ),
+      )}
+      {children}
     </UndoNotice.Provider>
   );
 }
@@ -627,7 +653,7 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
   const [snoozing, setSnoozing] = useState(false);
   const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
   const inbox = useInboxChanges(async ({ done }) => {
-    if (!here() || done === "Unsnoozed") return;
+    if (!here() || done.startsWith("Unsnoozed ")) return;
     if (next?.readAt === null) inbox.markRead(next.id, true);
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     await navigate({

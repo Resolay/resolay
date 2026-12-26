@@ -14,6 +14,7 @@ import {
 import { meQuery, projectsQuery, workspaceQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
+import { InboxUndo } from "../screens/inbox.tsx";
 import {
   setSingleKeyShortcuts,
   shellKeyOf,
@@ -337,31 +338,41 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   return (
     <HostContext value={value}>
-      {children}
-      <div role="status" className="fixed top-4 left-1/2 z-30 -translate-x-1/2">
-        {created && (
+      <InboxUndo
+        renderNotice={(undo) => (
           <div
-            ref={notice}
-            className="flex items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg"
+            role="status"
+            className="grid justify-items-center gap-1 p-2 empty:hidden"
           >
-            {created} created
-            <Link
-              className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
-              to="/tasks/$identifier"
-              params={{ identifier: created }}
-              onClick={async (e) => {
-                if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                setCreated(undefined);
-                await navigate({ href: e.currentTarget.pathname });
-                whenNothingHasFocus(focusPageHeading);
-              }}
-            >
-              Open
-            </Link>
+            {created && (
+              <div
+                ref={notice}
+                className="flex items-center gap-3 rounded-lg border border-line bg-surface py-1 pr-1 pl-3 text-[13px] shadow-lg"
+              >
+                {created} created
+                <Link
+                  className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
+                  to="/tasks/$identifier"
+                  params={{ identifier: created }}
+                  onClick={async (e) => {
+                    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+                      return;
+                    e.preventDefault();
+                    setCreated(undefined);
+                    await navigate({ href: e.currentTarget.pathname });
+                    whenNothingHasFocus(focusPageHeading);
+                  }}
+                >
+                  Open
+                </Link>
+              </div>
+            )}
+            {undo}
           </div>
         )}
-      </div>
+      >
+        {children}
+      </InboxUndo>
       <Dialog
         open={overlay.kind !== "closed"}
         onOpenChange={(open) => {
