@@ -349,6 +349,7 @@ test("statusSince and holderSince sort the longest first, also over pages of equ
         `${query}&limit=2${cursor ? `&cursor=${cursor}` : ""}`,
       );
       visited.push(...page.data.map(({ id }) => id));
+      expect(visited.length).toBeLessThanOrEqual(tasks.length);
       cursor = page.nextCursor;
     } while (cursor);
     expect([query, visited]).toEqual([query, expected]);
@@ -368,14 +369,21 @@ test("statusSince and holderSince sort the longest first, also over pages of equ
 
 test("a held task that an earlier version stored without a time with its holder still lists by holderSince", async () => {
   const { workspace, ada, bo, by } = await team();
-  const task = await by(bo).create({ assigneeId: ada.id });
+  const tasks = [
+    await by(bo).create({ assigneeId: ada.id }),
+    await by(bo).create({ assigneeId: ada.id }),
+  ];
   await workspace.pool.query("UPDATE task SET holder_since = NULL");
-  const { data } = await listTasks(
+  const query = "holder=me&sort=holderSince&limit=1";
+  const first = await listTasks(workspace, ada.credentials, query);
+  const second = await listTasks(
     workspace,
     ada.credentials,
-    "holder=me&sort=holderSince",
+    `${query}&cursor=${first.nextCursor}`,
   );
-  expect(data).toMatchObject([{ id: task.id, holderSince: null }]);
+  expect([...first.data, ...second.data]).toMatchObject(
+    tasks.map(({ id }) => ({ id, holderSince: null })),
+  );
 });
 
 test("the waiting tasks of a team stay hidden from a person who cannot open it", async () => {
