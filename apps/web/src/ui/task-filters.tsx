@@ -46,8 +46,13 @@ type Props = {
   onChange: (next: TaskFilters) => void;
 };
 
-export const focusFilterButton = () =>
-  document.querySelector<HTMLElement>('button[aria-label="Filter"]')?.focus();
+export function focusFilterButton() {
+  const button = document.querySelector<HTMLElement>(
+    'button[aria-label="Filter"]',
+  );
+  button?.focus();
+  button?.scrollIntoView({ block: "nearest" });
+}
 
 const actorLabel = (
   a: { displayName: string; handle: string } | undefined,
@@ -146,8 +151,10 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         onCloseAutoFocus={(event) => {
           const back = place.current;
           place.current = null;
+          if (event.defaultPrevented) return;
           if (back?.at !== location.href || !back.from.isConnected) return;
           event.preventDefault();
+          if (back.from === document.body) focusFilterButton();
           back.from.focus({ preventScroll: true });
           scrollTo(0, back.y);
         }}
