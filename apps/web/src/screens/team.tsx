@@ -67,7 +67,6 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
-import { useOnline } from "../ui/use-online.ts";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
@@ -76,17 +75,11 @@ export type TeamView = { project: Project; viewType: TeamViewType };
 
 let switchedFromTab = false;
 
-const need = (part: string) => (e: unknown) => {
-  throw navigator.onLine
-    ? e
-    : new Error(`${part} are not saved for offline use.`);
-};
-
-export const loadTeam = (q: QueryClient, { key }: Project) =>
+export const loadTeam = (queryClient: QueryClient, { key }: Project) =>
   Promise.all([
-    q.ensureQueryData(statusesQuery(key)).catch(need("Team statuses")),
-    q.ensureQueryData(actorsQuery).catch(need("Workspace members")),
-    q.ensureQueryData(membersQuery(key)).catch(need("Team members")),
+    queryClient.ensureQueryData(statusesQuery(key)),
+    queryClient.ensureQueryData(actorsQuery),
+    queryClient.ensureQueryData(membersQuery(key)),
   ]);
 
 export async function loadProject(
@@ -97,7 +90,6 @@ export async function loadProject(
   await Promise.all([
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType, project: project.key }))
-      .catch(need("Display options"))
       .then((records) => {
         const { viewOrdering } = resolveDisplay(
           viewType,
@@ -224,7 +216,6 @@ export function TeamTasks({
     conditions: (statuses: readonly Status[], count?: number) => ReactNode;
   }) {
   const { project, viewType, timeZone } = results;
-  const online = useOnline();
   const { data: me } = useSuspenseQuery(meQuery);
   useComposeProject(project.id, start);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
@@ -263,14 +254,7 @@ export function TeamTasks({
           newTask={newTask}
         />
       ) : tasks.isError ? (
-        <LoadError
-          error={
-            online
-              ? tasks.error
-              : new Error("The task list is not saved for offline use.")
-          }
-          onRetry={() => void tasks.refetch()}
-        />
+        <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
       ) : (
         <div className="mx-auto max-w-248">
           <LoadingRows />

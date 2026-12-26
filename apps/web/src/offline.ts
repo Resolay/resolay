@@ -19,8 +19,6 @@ type SavedRoute = {
 };
 
 const personal: OfflineRule = { kind: "personal" };
-const teamViews = new Set(["allTasks", "activeTasks", "backlog"]);
-const teamTaskKeys = new Set(["project", "sort", "limit", "cursor"]);
 
 const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
@@ -37,19 +35,14 @@ const savedRoutes: readonly SavedRoute[] = [
     path: /^\/api\/v1\/tasks$/,
     ruleOf: (_, query) =>
       !query.has("view") &&
-      ([query.get("assignee"), query.get("delegate")].includes("me") ||
-        (query.has("project") &&
-          [...query.keys()].every((key) => teamTaskKeys.has(key))))
+      [query.get("assignee"), query.get("delegate")].includes("me")
         ? personal
         : null,
   },
   {
     path: /^\/api\/v1\/view-preferences$/,
     ruleOf: (_, query) =>
-      query.get("viewType") === "myTasks" ||
-      (query.has("project") && teamViews.has(query.get("viewType") ?? ""))
-        ? personal
-        : null,
+      query.get("viewType") === "myTasks" ? personal : null,
   },
   {
     path: /^\/api\/v1\/tasks\/([^/]+)(?:\/timeline|\/subscribers)?$/,
