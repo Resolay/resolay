@@ -360,6 +360,7 @@ const teamLinks = [
   "Active",
   "Backlog",
   "Views",
+  "Members",
   "Settings",
   "Projects",
   expect.stringMatching(/ actions$/),
