@@ -95,6 +95,7 @@ esac
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
       CI: ci ? "true" : "",
+      RESOLAY_RUN_PLACES: "0",
       GITHUB_OUTPUT: output,
       E2E_TIMEOUT: timeout ?? "30m",
       E2E_CPUS: "",
@@ -130,6 +131,23 @@ esac
     parent: existsSync(results),
   };
 }
+
+test("a run outside CI starts through clean-run, which may let it finish", () => {
+  const dir = fixture();
+  copyFileSync(join(root, "scripts/e2e.sh"), join(dir, "scripts/e2e.sh"));
+  writeFileSync(join(dir, "node"), '#!/usr/bin/env bash\necho "$*"\n', {
+    mode: 0o755,
+  });
+  const { CI: _, RESOLAY_RUN_PLACES: __, ...inherited } = process.env;
+  const { stdout } = spawnSync("bash", ["scripts/e2e.sh", "first-run"], {
+    cwd: dir,
+    env: { ...inherited, PATH: `${dir}:${process.env.PATH}` },
+    encoding: "utf8",
+  });
+  expect(stdout).toBe(
+    "scripts/clean-run.ts --let-finish scripts/e2e.sh first-run\n",
+  );
+});
 
 const nothingLeft = { left: [], files: [], parent: false };
 
