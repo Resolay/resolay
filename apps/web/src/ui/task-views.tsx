@@ -30,7 +30,7 @@ import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { currentSession } from "../session-tabs.ts";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
 import type {
   CardDrop,
   GroupHeading,
@@ -58,7 +58,10 @@ export type TaskPresentation = {
   holder: "name" | "role";
 };
 
-export type TaskChange = UpdateTask | "archive";
+export type TaskChange =
+  | UpdateTask
+  | ((seen: ListedTask) => UpdateTask | null)
+  | "archive";
 
 export type TaskWrite = {
   available: boolean;
@@ -66,7 +69,6 @@ export type TaskWrite = {
   problem: string | null;
   followFocus: (task: ListedTask) => void;
   movedByKey: (task: ListedTask) => boolean;
-  noteInput: (event: { type: string }) => void;
 };
 
 function focusIsLost(): boolean {
@@ -86,9 +88,13 @@ function focusTheTask(container: HTMLElement, task: ListedTask) {
 function focusAfterTheListMoves(
   region: RefObject<HTMLElement | null>,
   task: ListedTask,
+  heading: Element | null,
 ): MutationObserver | null {
   const container = region.current;
-  if (container === null) return null;
+  if (container === null) {
+    if (heading?.isConnected && focusIsLost()) focusPageHeading();
+    return null;
+  }
   if (focusIsLost()) focusTheTask(container, task);
   const focusedAtSettle = document.activeElement;
   const listUpdated = new MutationObserver(() => {
@@ -128,9 +134,15 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
   });
 }
 
-async function send(seen: ListedTask, body: TaskChange): Promise<Task> {
-  if (body !== "archive") return (await saveChange(seen, body)).task;
-  return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+async function send(
+  seen: ListedTask,
+  body: UpdateTask | "archive",
+  change: TaskChange,
+): Promise<Task> {
+  if (body === "archive")
+    return api.request(archiveTaskRoute, { params: { ref: seen.identifier } });
+  const changeOf = typeof change === "function" ? change : undefined;
+  return (await saveChange(seen, body, changeOf)).task;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -142,20 +154,29 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   );
   const pressed = useRef(false);
   const keyed = useRef(new Map<string, number>());
-  const noteInput = ({ type }: { type: string }) => {
-    pressed.current = type === "keydown";
-  };
+  useEffect(() => {
+    const ended = new AbortController();
+    const options = { capture: true, passive: true, signal: ended.signal };
+    const note = (event: Event) => {
+      const key = event instanceof KeyboardEvent ? event.key : "";
+      pressed.current = key !== "";
+      if (/^($|Page|Home|End|Arrow| )/.test(key)) keyed.current = new Map();
+    };
+    for (const type of ["keydown", "pointerdown", "touchmove", "wheel"])
+      document.addEventListener(type, note, options);
+    return () => ended.abort();
+  }, []);
   const movedByKey = (t: ListedTask) => keyed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
-  const followFocus = (task: ListedTask) => {
+  const followFocus = (task: ListedTask, heading = pageHeading()) => {
     followingFocus.current?.disconnect();
-    followingFocus.current = focusAfterTheListMoves(region, task);
+    followingFocus.current = focusAfterTheListMoves(region, task, heading);
   };
   const change = async (tasks: ListedTask[], body: TaskChange) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
-    const byKey = pressed.current;
-    const fields = body === "archive" ? {} : body;
+    const heading = pageHeading();
+    const byKey = pressed.current ? keyed.current : null;
     const changed = new Set<string>();
     const reasons = new Set<string>();
     setProblem(null);
@@ -166,11 +187,14 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const own = last && last.version > task.version ? last : null;
       if (!own) written.current.delete(task.id);
       const seen = { ...task, ...own, version: task.version };
-      const saved = await send(seen, body);
-      const sent = Object.entries(saved).filter(([name]) => name in fields);
-      const kept = { ...own, ...Object.fromEntries(sent) };
+      const now = typeof body === "function" ? body(seen) : body;
+      if (now === null) return void changed.add(task.id);
+      const fields = (now === "archive" ? {} : now) as Partial<Task>;
+      const saved = await send(seen, now, body);
+      const cleared = fields.assigneeId === seen.delegateId;
+      const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
       written.current.set(task.id, { ...kept, version: saved.version });
-      if (byKey) keyed.current.set(task.id, saved.version);
+      byKey?.set(task.id, saved.version);
       changed.add(task.id);
       showSavedTask(queryClient, saved, session, task);
     };
@@ -191,10 +215,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (failed.length > 0)
       setProblem((tasks.length > 1 ? summary : "") + [...reasons].join(" "));
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    if (tasks[0] && session.isCurrent()) followFocus(tasks[0]);
+    if (tasks[0] && session.isCurrent()) followFocus(tasks[0], heading);
     return changed;
   };
-  return { available, change, problem, followFocus, movedByKey, noteInput };
+  return { available, change, problem, followFocus, movedByKey };
 }
 
 const pickerTrigger =
@@ -401,13 +425,20 @@ function Holder({
       </span>
     );
   }
-  return task.delegateId === null ? null : (
+  if (task.delegateId === null) return null;
+  const name = delegatedToMe
+    ? "you"
+    : actorName(task.delegateId, "a former member");
+  return (
     <span
       id={id}
-      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      title={`Delegated to ${name}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
-      Delegated to{" "}
-      {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
+      <span className="order-1 grow basis-16 overflow-hidden whitespace-pre">
+        Delegated to{" "}
+      </span>
+      <span className="max-w-full truncate">{name}</span>
     </span>
   );
 }
@@ -728,8 +759,6 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
     <div
       ref={listRef}
       data-selecting={selection.rows.length > 0 || undefined}
-      onKeyDownCapture={write.noteInput}
-      onPointerDownCapture={write.noteInput}
       className="mt-4 grid grid-cols-1 gap-6"
       style={
         {
@@ -831,8 +860,6 @@ export function TaskBoard({
   return (
     <div
       data-selecting={selection.rows.length > 0 || undefined}
-      onKeyDownCapture={write.noteInput}
-      onPointerDownCapture={write.noteInput}
       className="mt-4 grid grid-cols-1 gap-3"
     >
       {selection.rows.length === 0 && <WriteProblem write={write} />}

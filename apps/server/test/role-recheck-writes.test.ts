@@ -53,6 +53,7 @@ const writtenTables = [
   "comment",
   "task_subscriber",
   "view_preferences",
+  "saved_view",
   "webhook_subscription",
   "webhook_delivery",
   "event",
@@ -108,6 +109,13 @@ async function setup() {
         ...hook,
         resource: "team",
         teamId: team.id,
+      })) as { id: string }
+    ).id,
+    savedView: (
+      (await created("/api/v1/views", {
+        name: "Bugs",
+        teamId: team.id,
+        shared: true,
       })) as { id: string }
     ).id,
     view: (
@@ -333,6 +341,26 @@ const writes: Write[] = [
     ({ blocked }) => `tasks/${blocked}/subscribers/me`,
   ],
   ["archiving a task", 404, "POST", ({ spare }) => `tasks/${spare}/archive`],
+  [
+    "making a saved view",
+    404,
+    "POST",
+    () => "views",
+    ({ team }) => ({ name: "New", teamId: team }),
+  ],
+  [
+    "changing a shared view",
+    404,
+    "PATCH",
+    ({ savedView }) => `views/${savedView}`,
+    () => ({ name: "Renamed" }),
+  ],
+  [
+    "deleting a shared view",
+    404,
+    "DELETE",
+    ({ savedView }) => `views/${savedView}`,
+  ],
   [
     "changing shared view preferences of a Team",
     404,

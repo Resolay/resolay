@@ -63,7 +63,7 @@ export function CheckChoice({
   onChange,
 }: {
   label: ReactNode;
-  checked: boolean;
+  checked: boolean | "indeterminate";
   onChange: (checked: boolean) => void;
 }) {
   return (

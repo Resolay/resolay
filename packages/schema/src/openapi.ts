@@ -207,6 +207,14 @@ import {
   updateViewPreferencesRoute,
 } from "./view-preferences.ts";
 import {
+  createViewRoute,
+  deleteViewRoute,
+  getViewRoute,
+  listViewsRoute,
+  updateViewRoute,
+  ViewFilter,
+} from "./views.ts";
+import {
   createWebhookRoute,
   deleteWebhookRoute,
   getWebhookRoute,
@@ -427,6 +435,11 @@ export const contractRoutes = [
   createViewPreferencesRoute,
   updateViewPreferencesRoute,
   deleteViewPreferencesRoute,
+  listViewsRoute,
+  createViewRoute,
+  getViewRoute,
+  updateViewRoute,
+  deleteViewRoute,
   listEventsRoute,
   listConnectionEventsRoute,
   listWebhooksRoute,
@@ -562,6 +575,7 @@ export function openApiDocument(): ReturnType<
   registry.register("OidcScopesInput", OidcScopesInput);
   registry.register("JitProvisioningInput", JitProvisioningInput);
   registry.register("WebhookFilterInput", WebhookFilterInput);
+  registry.register("ViewFilter", ViewFilter);
   for (const route of [
     ...contractRoutes,
     oauthTokenRoute,

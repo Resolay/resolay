@@ -18,10 +18,12 @@ export function toggledLabel(
 export function LabelChoices({
   labels,
   selected,
+  mixed = [],
   onToggle,
 }: {
   labels: readonly Label[];
   selected: readonly LabelId[];
+  mixed?: readonly LabelId[];
   onToggle: (label: Label) => void;
 }) {
   return labels.length === 0 ? (
@@ -30,7 +32,11 @@ export function LabelChoices({
     labels.map((label) => (
       <CheckChoice
         key={label.id}
-        checked={selected.includes(label.id)}
+        checked={
+          mixed.includes(label.id)
+            ? "indeterminate"
+            : selected.includes(label.id)
+        }
         onChange={() => onToggle(label)}
         label={
           <>
