@@ -1,8 +1,9 @@
 import type { ActorId, ListedTask } from "@resolay/schema";
 import { useQueries, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { actorsQuery, labelsQuery, projectsQuery } from "./api.ts";
 import type { TaskGroup, TaskRowData } from "./task-list.ts";
+import { useActorLookup } from "./ui/actor-name.tsx";
 
 export function useTaskLabels(groups: TaskGroup<TaskRowData>[], show: boolean) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -14,25 +15,6 @@ export function useTaskLabels(groups: TaskGroup<TaskRowData>[], show: boolean) {
   return ({ projectId, labelIds }: ListedTask) => {
     const labels = lists[teams.findIndex(({ id }) => id === projectId)]?.data;
     return labels?.filter(({ id }) => labelIds.includes(id)) ?? [];
-  };
-}
-
-export function useActorLookup() {
-  const { data: actors, isFetching, refetch } = useSuspenseQuery(actorsQuery);
-  const [checked, setChecked] = useState(new Set<ActorId>());
-  const missing = new Set<ActorId>();
-  useEffect(() => {
-    if (isFetching || !missing.size) return;
-    void refetch({ cancelRefetch: false }).then(() =>
-      setChecked((before) => before.union(missing)),
-    );
-  });
-  return (id: ActorId | null, fallback = "A former member") => {
-    const actor = actors.find((each) => each.id === id);
-    if (actor) return { actor, name: actor.displayName };
-    if (!id || checked.has(id)) return { name: fallback };
-    missing.add(id);
-    return { name: "…" };
   };
 }
 

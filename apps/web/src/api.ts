@@ -20,6 +20,7 @@ import {
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
+  type ListedTask,
   listActivityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
@@ -327,6 +328,8 @@ export function statusesQuery(key: ProjectKey) {
 }
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+const withoutArchived = (rows: ListedTask[]) =>
+  rows.filter((task) => task.archivedAt === null);
 
 export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
@@ -347,7 +350,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
         ? uniqueById(only)
         : mergeInSortOrder(lists, sort);
     }),
-    select: (rows) => rows.filter((task) => task.archivedAt === null),
+    select: withoutArchived,
   });
 }
 
@@ -362,7 +365,7 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
-    select: (rows) => rows.filter((task) => task.archivedAt === null),
+    select: withoutArchived,
   });
 }
 
@@ -437,7 +440,7 @@ export function viewTasksQuery(view: SavedView) {
         await tasks.requestAll(listTasksRoute, { query, signal }),
       );
     }),
-    select: (rows) => rows.filter((task) => task.archivedAt === null),
+    select: withoutArchived,
     retry: (failures, error) =>
       (failures === 0 && isProblem(error, "validation")) ||
       shouldRetry(failures, error),
@@ -1200,6 +1203,7 @@ export function outcomeTasksQuery(
         signal,
       }),
     ),
-    select: (rows) => rows.filter((task) => !!task.archivedAt === archived),
+    select: (rows: ListedTask[]) =>
+      rows.filter((task) => !!task.archivedAt === archived),
   });
 }

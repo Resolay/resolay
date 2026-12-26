@@ -624,7 +624,7 @@ function Properties({
       <Property label="Project">
         <OutcomePicker task={task} project={project} write={write} />
       </Property>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2" data-delegate>
         <Handoff
           task={task}
           mentions={mentions}
@@ -1109,10 +1109,7 @@ function Handoff(props: HandoffProps) {
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
-        <Button
-          variant={"candidates" in props ? "secondary" : "ghost"}
-          data-delegate-to={"candidates" in props || undefined}
-        >
+        <Button variant={"candidates" in props ? "secondary" : "ghost"}>
           {props.title}
         </Button>
       </DialogTrigger>
@@ -1153,9 +1150,9 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         if (candidates !== null) return;
         whenNothingHasFocus(() => {
           if (location.pathname !== path) return;
-          const next =
-            document.querySelector<HTMLElement>("[data-delegate-to]");
-          next?.focus();
+          document
+            .querySelector<HTMLElement>("[data-delegate] button")
+            ?.focus();
           if (document.activeElement === document.body) focusPageHeading();
         });
       }}

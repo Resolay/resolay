@@ -8,6 +8,7 @@ import {
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -76,6 +77,44 @@ test("a task shows the name of someone who joined while it was open", async ({
   await page.getByRole("textbox", { name: "Comment" }).fill("Check assignment");
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
+});
+
+test("fifty rows share one refresh for a former member", async ({ page }) => {
+  const { api, project, me, other, newTasks } = await team();
+  await newTasks(50, { assigneeId: other.user.id });
+  await api.request(updateUserRoute, {
+    params: { id: other.user.id },
+    body: { deactivated: true },
+  });
+  await signIn(page, me.credentials);
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/api/v1/actors?*", async (route) => {
+    const { searchParams } = new URL(route.request().url());
+    if (!searchParams.has("cursor") && ++reads === 2) await release.promise;
+    await route.continue();
+  });
+  const main = page.getByRole("main");
+  const former = main.getByText("A former member", { exact: true });
+  try {
+    await page.goto(`/teams/${project.key}?view=list`);
+    await expect(main.locator("a[data-row]")).toHaveCount(50);
+    await expect.poll(() => reads).toBe(2);
+    await expect(main.getByText("…", { exact: true })).toHaveCount(50);
+    await expect(former).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(former).toHaveCount(50);
+  await page
+    .getByRole("group", { name: "Layout" })
+    .getByRole("button", { name: "Board" })
+    .click();
+  const board = page.getByRole("region", { name: "Board" });
+  await expect(board.getByText("A former member", { exact: true })).toHaveCount(
+    50,
+  );
+  expect(reads).toBe(2);
 });
 
 for (const narrow of [false, true])
@@ -194,30 +233,54 @@ test("a task leaving a filtered list gives focus to the nearest remaining row", 
 }) => {
   const { project, me, status, newTasks, newTask } = await team();
   const todo = status("Todo").id;
-  await newTasks(28, { statusId: todo });
+  const count = 38;
+  await newTasks(count, { statusId: todo });
   await newTask("Check the press", { statusId: status("Backlog").id });
   await signIn(page, me.credentials);
   const rows = page.locator("main a[data-row]");
-  const change = async (row: typeof rows) => {
-    await row.focus();
+  const change = async () => {
     await page.keyboard.press("s");
-    await page.getByRole("menuitem", { name: "Done", exact: true }).click();
+    await page.keyboard.type("Done");
+    await expect(
+      page.getByRole("menuitem", { name: "Done", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
   };
   await page.goto(`/teams/${project.key}?status=${todo}`);
-  await expect(rows).toHaveCount(28);
-  await change(rows.nth(26));
-  await expect(rows).toHaveCount(27);
+  await expect(rows).toHaveCount(count);
+  const start = 17;
+  const paths = await rows.evaluateAll((links) =>
+    links.map((link) => link.getAttribute("href")),
+  );
+  await rows
+    .nth(start)
+    .evaluate((row) => row.scrollIntoView({ block: "center" }));
+  await rows.nth(start).focus();
+  const scroll = await scrolled(page);
+  expect(scroll).toBeGreaterThan(400);
+  for (let step = 0; step < 5; step++) {
+    await change();
+    await expect(rows).toHaveCount(count - step - 1);
+    const next = rows.and(page.locator(`[href="${paths[start + step + 1]}"]`));
+    await expect(next).toBeFocused();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    expect(await scrolled(page)).toBe(scroll);
+  }
+  await rows.nth(count - 7).focus();
+  await change();
+  await expect(rows).toHaveCount(count - 6);
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();
   expect(await scrolled(page)).toBeGreaterThan(400);
-  await change(rows.last());
-  await expect(rows).toHaveCount(26);
+  await change();
+  await expect(rows).toHaveCount(count - 7);
   await expect(rows.last()).toBeFocused();
   expect(await scrolled(page)).toBeGreaterThan(400);
 
   await page.goto(`/teams/${project.key}?status=${status("Backlog").id}`);
   await expect(rows).toHaveCount(1);
-  await change(rows.first());
+  await rows.first().focus();
+  await change();
   await expect(rows).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
