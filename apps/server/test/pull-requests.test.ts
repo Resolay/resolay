@@ -27,6 +27,7 @@ import {
   eventsOfType,
   inEvents,
   lastSeq,
+  listTasks,
   newTask,
   patchTask,
   person,
@@ -221,6 +222,44 @@ describe("pull request links on a task", () => {
       { as: alice.credentials },
     );
     expect(plain.body).not.toHaveProperty("pullRequests");
+  });
+
+  test("each page of a list counts the links of its own tasks, and a person without access to the team gets neither the tasks nor their counts", async () => {
+    const none = await taskOf();
+    const [key] = none.identifier.split("-");
+    const more = (title: string, count: number) =>
+      newTask(workspace, alice.credentials, {
+        projectId: none.projectId,
+        title,
+        pullRequests: Array.from({ length: count }, () => ({ url: address() })),
+      });
+    const two = await more("Two", 2);
+    const one = await more("One", 1);
+    const counts = (listed: Task[]) =>
+      listed.map(({ id, pullRequestCount }) => [id, pullRequestCount]);
+    const query = `project=${key}&sort=createdAt&limit=2`;
+    const first = await listTasks(workspace, alice.credentials, query);
+    expect(counts(first.data)).toEqual([
+      [none.id, 0],
+      [two.id, 2],
+    ]);
+    const second = await listTasks(
+      workspace,
+      alice.credentials,
+      `${query}&cursor=${first.nextCursor}`,
+    );
+    expect(counts(second.data)).toEqual([[one.id, 1]]);
+    expect(second.nextCursor).toBeNull();
+    const refusedToBob = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks?project=${key}`,
+      { as: bob.credentials },
+    );
+    expect(refusedToBob.status).toBe(404);
+    const seenByBob = await listTasks(workspace, bob.credentials, "limit=200");
+    const ids = seenByBob.data.map(({ id }) => id);
+    for (const { id } of [none, two, one]) expect(ids).not.toContain(id);
   });
 
   test("one write that changes a field and links answers one task.updated with the live links, one history entry for the field and one for each link", async () => {

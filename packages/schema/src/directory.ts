@@ -7,13 +7,23 @@ import {
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
+import { BooleanQuery } from "./tasks.ts";
+
+const ActorListQuery = PageQuery.extend({
+  includeDeactivated: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+  }),
+});
 
 export const listActorsRoute = createRoute({
   method: "get",
   path: "/api/v1/actors",
   operationId: "listActors",
   security: authenticated,
-  request: { query: PageQuery },
+  request: { query: ActorListQuery },
   responses: {
     200: {
       description:

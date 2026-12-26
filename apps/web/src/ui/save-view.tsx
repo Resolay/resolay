@@ -25,6 +25,7 @@ import { TextField } from "./text-field.tsx";
 type Named = { name: string; shared: boolean };
 
 type ViewFormProps = Omit<Parameters<typeof DialogContent>[0], "children"> & {
+  children?: Parameters<typeof DialogContent>[0]["children"];
   action: string;
   name?: string;
   canShare?: boolean;
@@ -36,13 +37,14 @@ type ViewFormProps = Omit<Parameters<typeof DialogContent>[0], "children"> & {
 
 export function ViewForm(p: ViewFormProps) {
   const { action, name, canShare, alert, onSubmit, ...rest } = p;
-  const { blocked, saving, ...dialog } = rest;
+  const { blocked, saving, children, ...dialog } = rest;
   return (
     <DialogContent {...dialog}>
       <form
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           const entered = new FormData(event.currentTarget);
           const name = String(entered.get("name")).trim();
           const form = event.currentTarget;
@@ -69,12 +71,13 @@ export function ViewForm(p: ViewFormProps) {
           </SelectField>
         )}
         {alert && <FormAlert>{alert}</FormAlert>}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <DialogClose asChild>
             <Button variant="ghost" disabled={saving}>
               Cancel
             </Button>
           </DialogClose>
+          {children}
           <Button variant="primary" type="submit" disabled={blocked || saving}>
             {saving ? "Saving…" : action}
           </Button>
@@ -86,7 +89,11 @@ export function ViewForm(p: ViewFormProps) {
 
 type Shown = TeamView & { filters: TaskFilters; display: Display };
 
-export function SaveView({ project, viewType, filters, display }: Shown) {
+export const goneText = (gone: string[]) =>
+  `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`;
+
+export function SaveView(p: Shown & { label?: string }) {
+  const { project, viewType, filters, display, label = "Save view" } = p;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useSuspenseQuery(meQuery);
@@ -135,7 +142,7 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
     requestAnimationFrame(focusPageHeading);
   };
   usePageCommands("View", () => [
-    { id: "save-view", label: "Save view", shortcut: "Alt+V", run: open },
+    { id: "save-view", label, shortcut: "Alt+V", run: open },
   ]);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const { altKey, code, ctrlKey, metaKey, shiftKey } = event;
@@ -151,7 +158,8 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
   }, []);
   const back = () => {
     const from = opener.current;
-    if (from instanceof HTMLElement && from.matches("main *")) from.focus();
+    const kept = "main *, [role=dialog] *";
+    if (from instanceof HTMLElement && from.matches(kept)) from.focus();
     else focusFilterButton();
   };
   return (
@@ -160,19 +168,19 @@ export function SaveView({ project, viewType, filters, display }: Shown) {
         variant="ghost"
         className="h-7 px-2 text-xs"
         aria-keyshortcuts="Alt+V"
-        title="Save view (Alt+V)"
+        title={`${label} (Alt+V)`}
         onClick={() => open()}
       >
-        Save view
+        {label}
       </Button>
       <ViewForm
-        title="Save view"
-        action="Save view"
+        title={label}
+        action={label}
         name=""
         canShare={project.myRole !== null || me.workspaceRole === "owner"}
         alert={
           gone.length > 0
-            ? `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`
+            ? goneText(gone)
             : reused
               ? "This view was saved the first time. You find it under Views."
               : error && problemMessage(error)

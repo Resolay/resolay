@@ -1252,6 +1252,9 @@ export const task = pgTable(
     canceledAt: instant(),
     archivedAt: instant(),
     pullRequestStage: text().$type<PullRequestStage>(),
+    statusSince: instant().notNull().defaultNow(),
+    holderSince: instant(),
+    awaitsHolder: boolean().notNull().default(false),
   },
   (table) => [
     foreignKey({

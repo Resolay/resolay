@@ -16,7 +16,7 @@ import {
   secretKey,
   send,
 } from "./client.ts";
-import type { FakeGitHubRequest } from "./fake-github.ts";
+import type { FakeGitHubAnswer, FakeGitHubRequest } from "./fake-github.ts";
 import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
 import {
   ageList,
@@ -46,6 +46,9 @@ const web = "https://github.com/acme/web/pull/7";
 const sha = (letter: string) => letter.repeat(40);
 const repositoryPath =
   /^\/repos\/([^/]+)\/([^/]+)\/(pulls|commits)\/([^/?]+)(?:\/([a-z-]+))?/;
+const reviewLogin = (user: number) => `reviewer-${user}-who-stays-on-github`;
+const permissionPath = (user: number) =>
+  `/repos/acme/web/collaborators/${reviewLogin(user)}/permission`;
 
 type Review = { user: number; state: string; association?: string };
 type Run = { status: string; conclusion: string | null };
@@ -102,7 +105,7 @@ function bodyOf(pull: HostedPull, repositoryId: number, part: string) {
   }
   if (part === "reviews") {
     return pull.reviews.map(({ user, state, association = "MEMBER" }) => ({
-      user: { id: user, login: "reviewer-who-stays-on-github" },
+      user: { id: user, login: reviewLogin(user) },
       state,
       author_association: association,
       body: "A review comment that stays on GitHub",
@@ -242,6 +245,11 @@ async function readerWithGitHub() {
 }
 
 type Setup = Awaited<ReturnType<typeof readerWithGitHub>>;
+
+const permissionRequests = ({ hosted }: Setup) =>
+  hosted.github.requests
+    .filter(({ path }) => path.endsWith("/permission"))
+    .map(({ path, grant }) => ({ path, grant }));
 
 const detailsOf = async (setup: Setup, task: Task, as?: Credentials) =>
   (await setup.linkOf(task, as))?.details;
@@ -435,6 +443,240 @@ test.each([
     expect(await detailsOf(setup, task)).toMatchObject(expected);
   },
 );
+
+test.each([
+  ["CONTRIBUTOR", "write", "custom-role"],
+  ["NONE", "admin", "admin"],
+])(
+  "an approval reported as %s counts with repository permission %s",
+  async (association, permission, role_name) => {
+    const setup = await readerWithGitHub();
+    const { github } = setup.hosted;
+    const answer = github.answer;
+    github.answer = (request) =>
+      request.path === permissionPath(1)
+        ? { status: 200, body: { permission, role_name, user: { id: 1 } } }
+        : answer(request);
+    setup.change({
+      reviews: [
+        { user: 1, state: "CHANGES_REQUESTED", association },
+        { ...approved, association },
+        { user: 2, state: "COMMENTED", association },
+      ],
+    });
+
+    const task = await readOnce(setup);
+
+    expect(await detailsOf(setup, task)).toMatchObject({ review: "approved" });
+    for (let pass = 0; pass < 2; pass += 1) {
+      expect(await setup.read()).toBe(true);
+      expect(await detailsOf(setup, task)).toMatchObject({
+        review: "approved",
+      });
+    }
+    expect(permissionRequests(setup)).toEqual([
+      {
+        path: permissionPath(1),
+        grant: {
+          repository_ids: [42],
+          permissions: {
+            metadata: "read",
+            pull_requests: "read",
+            checks: "read",
+            statuses: "read",
+          },
+        },
+      },
+    ]);
+  },
+);
+
+test.each([403, 404])(
+  "read access and a permission lookup that answers %i leave the usual review and check results",
+  async (status) => {
+    const setup = await readerWithGitHub();
+    const { github } = setup.hosted;
+    const answer = github.answer;
+    let refused = true;
+    github.answer = (request) => {
+      if (request.path === permissionPath(1)) {
+        return {
+          status: 200,
+          body: { permission: "read", role_name: "triage", user: { id: 1 } },
+        };
+      }
+      if (request.path === permissionPath(2)) {
+        return refused
+          ? { status }
+          : {
+              status: 200,
+              body: {
+                permission: "write",
+                role_name: "maintain",
+                user: { id: 2 },
+              },
+            };
+      }
+      return answer(request);
+    };
+    const task = await readOnce(setup);
+    const reviews = [
+      { ...approved, association: "CONTRIBUTOR" },
+      { user: 2, state: "CHANGES_REQUESTED", association: "NONE" },
+      { user: 2, state: "APPROVED", association: "NONE" },
+    ];
+    setup.change({
+      title: "Add export options",
+      requestedReviewers: 1,
+      runs: [passed],
+      reviews,
+    });
+
+    expect(await setup.read()).toBe(true);
+    expect(await detailsOf(setup, task)).toMatchObject({
+      title: "Add export options",
+      review: "requested",
+      checks: "passing",
+    });
+    refused = false;
+
+    expect(await setup.read()).toBe(true);
+    expect(await detailsOf(setup, task)).toMatchObject({ review: "requested" });
+    expect(permissionRequests(setup).map(({ path }) => path)).toEqual([
+      permissionPath(1),
+      permissionPath(2),
+    ]);
+
+    setup.change({ reviews: [...reviews, { user: 2, state: "COMMENTED" }] });
+    expect(await setup.read()).toBe(true);
+    expect(await detailsOf(setup, task)).toMatchObject({ review: "approved" });
+  },
+);
+
+test("a permission timeout preserves the decision and retries the same reviews without emitting an event", async () => {
+  const setup = await readerWithGitHub();
+  const { github } = setup.hosted;
+  const answer = github.answer;
+  github.answer = (request) => {
+    if (request.path === permissionPath(2)) {
+      return { status: 200, body: { permission: "write", user: { id: 2 } } };
+    }
+    if (request.path === permissionPath(3)) return { status: 404 };
+    return answer(request);
+  };
+  const changes = { user: 2, state: "CHANGES_REQUESTED", association: "NONE" };
+  setup.change({ reviews: [approved, changes] });
+  const task = await readOnce(setup);
+  const details = await detailsOf(setup, task);
+  expect(details).toMatchObject({ review: "changesRequested" });
+  const before = await setup.row();
+  setup.change({
+    reviews: [
+      approved,
+      changes,
+      { user: 3, state: "APPROVED", association: "NONE" },
+    ],
+  });
+  const as = setup.reader.github.as;
+  const timedOut = vi.fn(
+    async () => ({ kind: "failed", error: "timeout" }) as const,
+  );
+  const client = vi
+    .spyOn(setup.reader.github, "as")
+    .mockImplementation((app) => {
+      const request = as(app);
+      return Object.assign(
+        (...args: Parameters<typeof request>) =>
+          args[1].path === permissionPath(2) ? timedOut() : request(...args),
+        { kept: request.kept },
+      );
+    });
+
+  expect(await setup.read()).toBe(true);
+  expect(timedOut).toHaveBeenCalledOnce();
+  expect(permissionRequests(setup).map(({ path }) => path)).toEqual([
+    permissionPath(2),
+  ]);
+  expect(await detailsOf(setup, task)).toEqual(details);
+  expect(await setup.row()).toMatchObject({ etags: before.etags, minutes: 5 });
+  expect(await setup.updates()).toEqual([]);
+  client.mockRestore();
+
+  expect(await setup.read()).toBe(true);
+  expect(permissionRequests(setup).map(({ path }) => path)).toEqual([
+    permissionPath(2),
+    permissionPath(2),
+    permissionPath(3),
+  ]);
+  expect(await detailsOf(setup, task)).toMatchObject({
+    review: "changesRequested",
+  });
+  expect(await setup.updates()).toEqual([]);
+});
+
+test.each<FakeGitHubAnswer>([
+  { status: 502 },
+  { status: 403, headers: { "retry-after": "60" } },
+])(
+  "a failed permission read ($status) keeps the last successful read",
+  async (failure) => {
+    const setup = await readerWithGitHub();
+    setup.change({ reviews: [approved] });
+    const task = await readOnce(setup);
+    const details = await detailsOf(setup, task);
+    const { github } = setup.hosted;
+    const answer = github.answer;
+    github.answer = (request) =>
+      request.path === permissionPath(2) ? failure : answer(request);
+    setup.change({
+      merged: true,
+      state: "closed",
+      reviews: [{ user: 2, state: "CHANGES_REQUESTED", association: "NONE" }],
+    });
+
+    expect(await setup.read()).toBe(true);
+    expect(permissionRequests(setup)).toHaveLength(1);
+    expect(await detailsOf(setup, task)).toEqual(details);
+    expect(await setup.row()).toMatchObject({ minutes: 5 });
+    expect(await setup.updates()).toEqual([]);
+  },
+);
+
+test.each([
+  [
+    "a full page of ambiguous reviews",
+    Array.from({ length: 100 }, () => ({ ...approved, association: "NONE" })),
+  ],
+  [
+    "a dismissal of an earlier approval",
+    [approved, { ...approved, association: "NONE", state: "DISMISSED" }],
+  ],
+] as const)(
+  "%s leaves no decision and needs no permission lookup",
+  async (_label, reviews) => {
+    const setup = await readerWithGitHub();
+    setup.change({ reviews: [...reviews] });
+    const task = await readOnce(setup);
+
+    expect(await detailsOf(setup, task)).toMatchObject({ review: "none" });
+    expect(permissionRequests(setup)).toEqual([]);
+  },
+);
+
+test("a reused login does not count another person's permission", async () => {
+  const setup = await readerWithGitHub();
+  const { github } = setup.hosted;
+  const answer = github.answer;
+  github.answer = (request) =>
+    request.path === permissionPath(1)
+      ? { status: 200, body: { permission: "write", user: { id: 2 } } }
+      : answer(request);
+  setup.change({ reviews: [{ ...approved, association: "NONE" }] });
+  const task = await readOnce(setup);
+
+  expect(await detailsOf(setup, task)).toMatchObject({ review: "none" });
+  expect(permissionRequests(setup)).toHaveLength(1);
+});
 
 test.each([
   ["an open pull request is read again in 5 minutes", {}, 5],

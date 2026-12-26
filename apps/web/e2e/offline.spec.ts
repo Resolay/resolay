@@ -363,6 +363,42 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   await expect(offlineBanner(page)).toBeHidden();
 });
 
+test("the command menu looks up a task number without saving or using a saved answer", async ({
+  browserName,
+  context,
+  page,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Label the storage boxes" },
+  });
+  const path = `/api/v1/tasks/${task.identifier}`;
+  await signInWithTheWorker(page, reader.credentials);
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  const option = menu.getByRole("option", {
+    name: `${task.identifier} ${task.title}`,
+  });
+  const search = async () => {
+    await page.keyboard.press("Control+k");
+    await menu.getByRole("combobox").pressSequentially(String(task.number));
+  };
+  await search();
+  await expect(option).toBeVisible();
+  await page.keyboard.press("Escape");
+  const saving = savingOf(page);
+  await untilTheWorkerHasSaved(page, saving, ["/api/v1/me"]);
+  expect(await savedApiAnswers(page)).not.toContain(path);
+
+  expect(await answerTo(page, path)).toMatchObject({ status: 200 });
+  await untilTheWorkerHasSaved(page, saving, [path]);
+  await context.setOffline(true);
+  await search();
+  await expect(menu.getByText(/Couldn't search tasks/)).toBeVisible();
+  await expect(option).toHaveCount(0);
+});
+
 test("the app opens offline with a team list that an earlier version saved without a visibility", async ({
   page,
   context,
@@ -523,7 +559,7 @@ test("a page whose list is refused because the session ended clears the person's
   await signInWithTheWorker(page, reader.credentials);
   await expect
     .poll(() => savedOutsideTheAppShell(page))
-    .toContain("/api/v1/me");
+    .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/labels"]));
 
   await page.context().clearCookies();
   await page.getByRole("link", { name: "Projects", exact: true }).click();

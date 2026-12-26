@@ -85,6 +85,7 @@ import { SignInAgain } from "./screens/sign-in-again.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { loadProject, loadTeam, ProjectScreen } from "./screens/team.tsx";
+import { TeamMembersScreen } from "./screens/team-members.tsx";
 import {
   loadProjectSettings,
   ProjectSettingsScreen,
@@ -374,6 +375,8 @@ function teamViewRoute<Path extends string>(
 const viewsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/views/{-$id}",
+  validateSearch: ({ draft }: Record<string, unknown>): { draft?: unknown } =>
+    draft === undefined ? {} : { draft },
   loader: async ({ context: { queryClient, project }, params: { id } }) => {
     if (!project) return;
     await Promise.all([
@@ -387,6 +390,18 @@ const viewsRoute = createRoute({
     const { project } = projectRoute.useRouteContext();
     const { id } = viewsRoute.useParams();
     return <ViewsScreen projectId={project?.id ?? null} id={id} />;
+  },
+});
+
+const teamMembersRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/members",
+  loader: ({ context: { queryClient, project } }) =>
+    project && loadTeam(queryClient, project),
+  component: function TeamMembersRoute() {
+    return (
+      <TeamMembersScreen id={projectRoute.useRouteContext().project?.id} />
+    );
   },
 });
 
@@ -706,6 +721,7 @@ const routeTree = rootRoute.addChildren([
       teamViewRoute("/active", "activeTasks"),
       teamViewRoute("/backlog", "backlog"),
       viewsRoute,
+      teamMembersRoute,
     ]),
     legacyProjectRoute,
     taskRoute,
