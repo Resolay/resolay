@@ -342,7 +342,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         renderNotice={(undo) => (
           <div
             role="status"
-            className="grid justify-items-center gap-1 p-2 empty:hidden"
+            className="pointer-events-none fixed inset-x-0 top-4 z-40 grid justify-items-center gap-1 px-2 [&>*]:pointer-events-auto"
           >
             {created && (
               <div

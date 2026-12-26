@@ -673,6 +673,7 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
     else if (!inbox.pending) inbox.archive({ ...item, id });
   });
   if (!item) return null;
+  const shortcuts = singleKeyShortcutsOn();
   return (
     <>
       <fieldset
@@ -680,10 +681,16 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
         className="flex flex-wrap gap-2 any-pointer-coarse:[&_button]:h-11"
         disabled={inbox.pending}
       >
-        <Button onClick={() => inbox.archive({ ...item, id })}>
+        <Button
+          title={shortcuts ? "Archive notification (Backspace)" : undefined}
+          aria-keyshortcuts={shortcuts ? "Backspace" : undefined}
+          onClick={() => inbox.archive({ ...item, id })}
+        >
           Archive notification
         </Button>
         <Button
+          title={shortcuts ? "Snooze notification (H)" : undefined}
+          aria-keyshortcuts={shortcuts ? "H" : undefined}
           onClick={(event) => {
             from.current = event.currentTarget;
             setSnoozing(true);

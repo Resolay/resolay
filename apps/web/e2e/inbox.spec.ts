@@ -302,7 +302,14 @@ test.describe("on a touch screen", () => {
       ]);
       const row = await openInbox(page, reader);
       await row("Order the desks").tap();
-      await page.getByRole("button", { name: action, exact: true }).tap();
+      const trigger = page.getByRole("button", { name: action, exact: true });
+      const key = action === "Snooze…" ? "H" : "Backspace";
+      await expect(trigger).toHaveAttribute("aria-keyshortcuts", key);
+      await expect(trigger).toHaveAttribute(
+        "title",
+        new RegExp(`\\(${key}\\)$`),
+      );
+      await trigger.tap();
       const { oneHour, undo } = rowActions(page);
       if (action === "Snooze…") await oneHour.tap();
       await expect(page).toHaveURL("/inbox");
@@ -534,18 +541,8 @@ test("an expired undo shortcut is inactive outside the Inbox", async ({
   await expect(undo).toBeVisible();
   for (const width of [390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
-    const heading = page.getByRole("heading", {
-      name: "Order the desks",
-      level: 1,
-    });
     const message = page.getByRole("status").filter({ has: undo });
-    await expect
-      .poll(async () => {
-        const box = await message.boundingBox();
-        const title = await heading.boundingBox();
-        return box !== null && title !== null && box.y + box.height <= title.y;
-      })
-      .toBe(true);
+    await expect(message).toBeInViewport();
   }
   await page.clock.fastForward(8_001);
   await expect(undo).toHaveCount(0);
@@ -560,6 +557,53 @@ test("an expired undo shortcut is inactive outside the Inbox", async ({
       ),
   );
   expect(used).toBe(false);
+});
+
+test("archiving near the end of a long Inbox shows Undo without moving the rows", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const titles = Array.from(
+    { length: 18 },
+    (_, index) => `Check shipment ${index + 1}`,
+  );
+  for (const title of titles) await assign(title);
+  await untilInbox(
+    reader,
+    titles.toReversed().map((title) => ({
+      title,
+      type: "taskAssignedToYou",
+    })),
+  );
+  await page.setViewportSize({ width: 1024, height: 560 });
+  await page.clock.install();
+  const row = await openInbox(page, reader);
+  const archived = row("Check shipment 4");
+  const staying = row("Check shipment 5");
+  await archived.evaluate((element) => {
+    const height = element.getBoundingClientRect().height;
+    window.scrollTo(
+      0,
+      document.documentElement.scrollHeight - innerHeight - height * 1.5,
+    );
+    element.focus({ preventScroll: true });
+  });
+  await expect(archived).toBeInViewport();
+  const position = () =>
+    staying.evaluate((element) => ({
+      scroll: window.scrollY,
+      row: element.getBoundingClientRect().top,
+    }));
+  const before = await position();
+  expect(before.scroll).toBeGreaterThan(0);
+  await page.keyboard.press("Backspace");
+  await expect(archived).toHaveCount(0);
+  const { undo } = rowActions(page);
+  await expect(undo).toBeInViewport();
+  expect(await position()).toEqual(before);
+  await page.clock.fastForward(8_001);
+  await expect(undo).toHaveCount(0);
+  expect(await position()).toEqual(before);
 });
 
 test("the Undo message leaves the focus alone, stays while its button has the focus and goes away by itself", async ({
@@ -865,9 +909,12 @@ test("with single-key shortcuts off, buttons stay available and Backspace leaves
   await expect(
     page.getByRole("heading", { name: "Order the desks", level: 1 }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Archive notification" }),
-  ).toBeVisible();
+  for (const name of ["Archive notification", "Snooze…"]) {
+    const trigger = page.getByRole("button", { name, exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).not.toHaveAttribute("aria-keyshortcuts", /./);
+    await expect(trigger).not.toHaveAttribute("title", /./);
+  }
   const archives: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith("/archive")) archives.push(request.url());
