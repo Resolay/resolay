@@ -1,7 +1,7 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { actorsQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
@@ -44,10 +44,16 @@ type Props = {
   filters: TaskFilters;
   statuses: readonly Status[];
   onChange: (next: TaskFilters) => void;
+  children?: ReactNode;
 };
 
-export const focusFilterButton = () =>
-  document.querySelector<HTMLElement>('button[aria-label="Filter"]')?.focus();
+export function focusFilterButton() {
+  const button = document.querySelector<HTMLElement>(
+    'button[aria-label="Filter"]',
+  );
+  button?.focus();
+  button?.scrollIntoView({ block: "nearest" });
+}
 
 const actorLabel = (
   a: { displayName: string; handle: string } | undefined,
@@ -146,8 +152,10 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         onCloseAutoFocus={(event) => {
           const back = place.current;
           place.current = null;
+          if (event.defaultPrevented) return;
           if (back?.at !== location.href || !back.from.isConnected) return;
           event.preventDefault();
+          if (back.from === document.body) focusFilterButton();
           back.from.focus({ preventScroll: true });
           scrollTo(0, back.y);
         }}
@@ -184,14 +192,12 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   );
 }
 
-export function TaskFilterChips(p: Props & { count: number | undefined }) {
-  const { projectKey, filters, statuses, count, onChange } = p;
-  const labels = useLabels(projectKey);
+export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
+  const labels = useLabels(key);
   const { data: actors } = useSuspenseQuery(actorsQuery);
-  if (!hasFilters(filters)) return null;
   const dupes = duplicateNames(actors);
-  const nameOf: Record<FilterKey, (v: string) => string> = {
-    status: (v) => statuses.find((s) => s.id === v)?.name ?? "Unknown status",
+  const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
+    status: (v) => statuses.find((s) => s.id === v)?.name,
     assignee: (v) =>
       v === "me"
         ? "Me"
@@ -206,10 +212,30 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       v === "none"
         ? "No label"
         : labels
-          ? (labels.find((l) => l.id === v)?.name ?? "Unknown label")
+          ? labels.find((l) => l.id === v)?.name
           : "…",
     due: (v) => dueText[v] ?? v,
   };
+  const valuesOf = (f: TaskFilters, k: FilterKey) =>
+    f[k].map((v) => nameOf[k](v) ?? `Unknown ${k}`).join(", ");
+  const conditionsOf = (f: TaskFilters) =>
+    fields
+      .filter(([k]) => f[k].length > 0)
+      .map(
+        ([k, label]) =>
+          `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
+      );
+  const goneIn = (f: TaskFilters) =>
+    fields.flatMap(([k]) =>
+      f[k].some((v) => nameOf[k](v) === undefined) ? `Unknown ${k}` : [],
+    );
+  return { valuesOf, conditionsOf, goneIn };
+}
+
+export function TaskFilterChips(p: Props & { count: number | undefined }) {
+  const { projectKey, filters, statuses, count, onChange } = p;
+  const { valuesOf } = useFilterWords(projectKey, statuses);
+  if (!hasFilters(filters)) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
     focusFilterButton();
@@ -236,9 +262,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
             >
               {isNot(k) ? "is not" : "is"}
             </button>{" "}
-            <span className="min-w-0 truncate">
-              {filters[k].map(nameOf[k]).join(", ")}
-            </span>
+            <span className="min-w-0 truncate">{valuesOf(filters, k)}</span>
             <button
               type="button"
               aria-label={`Remove ${label} filter`}
@@ -256,6 +280,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       >
         Clear filters
       </Button>
+      {p.children}
       {count === undefined ? null : (
         <span role="status" className="sr-only">
           {`${count} ${count === 1 ? "task" : "tasks"}`}

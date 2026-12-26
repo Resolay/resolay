@@ -16,6 +16,7 @@ import {
   getTaskRoute,
   getTaskTimelineRoute,
   getTotpRoute,
+  getViewRoute,
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
@@ -51,6 +52,7 @@ import {
   listTokensRoute,
   listUsersRoute,
   listViewPreferencesRoute,
+  listViewsRoute,
   listWebhooksRoute,
   logoutRoute,
   meRoute,
@@ -62,6 +64,7 @@ import {
   previewInviteRoute,
   previewSignInLinkRoute,
   problemType,
+  type SavedView,
   type Task,
   type TaskDetail,
   TaskField,
@@ -95,6 +98,7 @@ import {
   readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
+import { displayOf, isKnownList, isKnownView } from "./saved-view.ts";
 import {
   confirmedPerson,
   confirmThePerson,
@@ -357,6 +361,83 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
         }),
       ),
     ),
+  });
+}
+
+export class ReloadNeeded extends Error {
+  override message = "Reload to use this view.";
+}
+
+const clientFor = (understands: (answer: unknown) => boolean) =>
+  createClient({
+    fetch: async (input, init) => {
+      const response = await apiFetch(input, init);
+      if (!response.ok) return response;
+      const answer = await response
+        .clone()
+        .json()
+        .catch(() => null);
+      if (savedAnswerReasonOf(response) !== null || !understands(answer))
+        throw new ReloadNeeded();
+      return response;
+    },
+  });
+
+const readAgain = {
+  refetchInterval: () => (navigator.onLine ? 30_000 : false),
+  refetchOnReconnect: "always",
+} as const;
+
+export function viewsQuery(team?: ProjectKey) {
+  return queryOptions({
+    queryKey: ["views", "of", team ?? null],
+    queryFn: ({ signal }) =>
+      clientFor(isKnownList).requestAll(listViewsRoute, {
+        query: { team, limit: 200 },
+        signal,
+      }),
+    ...readAgain,
+  });
+}
+
+export function viewQuery(id: string) {
+  return queryOptions({
+    queryKey: ["views", id],
+    queryFn: async ({ signal }) => {
+      try {
+        const client = clientFor(isKnownView);
+        return await client.request(getViewRoute, { params: { id }, signal });
+      } catch (error) {
+        if (isProblem(error, "not-found") || isProblem(error, "validation"))
+          return null;
+        throw error;
+      }
+    },
+    ...readAgain,
+  });
+}
+
+export function viewTasksQuery(view: SavedView) {
+  const { id, version } = view;
+  const sort = sortOf[displayOf(view).viewOrdering];
+  return queryOptions({
+    queryKey: ["tasks", "view", id, version, sort],
+    queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
+      const tasks = clientFor((answer) => {
+        const named = (answer as { view?: Partial<SavedView> } | null)?.view;
+        if (named?.id !== id) return false;
+        if (named.version !== version)
+          void client.invalidateQueries(viewQuery(id));
+        return true;
+      });
+      const query = { view: id, sort, limit: 200 };
+      return uniqueById(
+        await tasks.requestAll(listTasksRoute, { query, signal }),
+      );
+    }),
+    retry: (failures, error) =>
+      (failures === 0 && isProblem(error, "validation")) ||
+      shouldRetry(failures, error),
   });
 }
 
@@ -1000,7 +1081,9 @@ export async function signedInUser(
 }
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
-  const clientError = error instanceof ProblemError && error.status < 500;
+  const clientError =
+    error instanceof ReloadNeeded ||
+    (error instanceof ProblemError && error.status < 500);
   const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
 }
