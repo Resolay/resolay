@@ -302,6 +302,14 @@ function TeamViewTabs({ project }: { project: Project }) {
       >
         Views
       </Link>
+      <Link
+        to="/teams/$key/members"
+        params={{ key: project.key }}
+        activeOptions={{ includeSearch: false }}
+        className={headerLink}
+      >
+        Members
+      </Link>
     </fieldset>
   );
 }
