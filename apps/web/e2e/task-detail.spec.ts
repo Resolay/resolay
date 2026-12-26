@@ -14,7 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -538,6 +538,7 @@ test("a property change waits for the server: two quick changes both save, a cha
     .toBe(2);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
+  const followAgain = await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { priority: 1 },
@@ -552,6 +553,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   await expect(
     properties(page).getByRole("button", { name: "Status: Todo" }),
   ).toBeVisible();
+  await followAgain();
 
   await choose("Status", "Todo", "In Progress");
   await expect(
