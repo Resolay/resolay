@@ -312,7 +312,8 @@ describe("Discord escaping", () => {
       "1. one\n 2. two",
       "1\\. one\n 2\\. two",
     ],
-  ])("escapes %s", (_, body, description) => {
+  ])("escapes %s", (_, text, description) => {
+    const body = `\`\`\`\`\n${text}\n\`\`\`\``;
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
       description,
     );
@@ -352,6 +353,9 @@ const hostileTexts = [
   "<!here>",
   "<https://x|y>",
   "[y](https://x)",
+  "\\[y](https://x)",
+  "&lt;!channel&gt;",
+  "`<@123>`",
 ];
 
 const placements = {
@@ -403,14 +407,65 @@ describe.each(Object.entries(placements))(
 );
 
 describe("excerpts", () => {
-  test("cuts a 501-character note to 500 and links the ellipsis to the task", () => {
+  test("cuts a 501-character note to 500 with an ellipsis, which links to the task on Discord", () => {
     const body = "a".repeat(501);
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
-      `${"a".repeat(500)}[…](${taskUrl})`,
+      `${"a".repeat(499)}[…](${taskUrl})`,
     );
     expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(
-      `${"a".repeat(500)}<${taskUrl}|…>`,
+      `${"a".repeat(499)}…`,
     );
+  });
+
+  test.each([
+    ["bold", "a **b** c", "a b c", "a b c"],
+    ["a link", "[notes](https://a.example/x)", "notes", "notes"],
+    ["inline code", "run `a*b`", "run a\\*b", "run a*b"],
+    ["a code block", "```\na < b\n- c\n```", "a \\< b\n\\- c", "a &lt; b\n- c"],
+    [
+      "the indentation and inner spaces of code",
+      "```\nif x:\n\n    a  = 1\n```\n`c  d`",
+      "if x:\n\n    a  = 1\nc  d",
+      "if x:\n\n    a  = 1\nc  d",
+    ],
+    [
+      "an image without a description",
+      "![](https://a.example/x)",
+      "Image",
+      "Image",
+    ],
+    ["a list", "- one\n- two", "one\ntwo", "one\ntwo"],
+    ["a table", "|a|b|\n|-|-|\n|c|d|", "a b\nc d", "a b\nc d"],
+    ["a quote", "> one\n\ntwo", "one\ntwo", "one\ntwo"],
+    ["mentions", "@bob see ENG-7", "@bob see ENG-7", "@bob see ENG-7"],
+    ["an HTML comment", "one <!-- x --> two", "one two", "one two"],
+    ["an image", "![Chart](https://a.example/x)", "Chart", "Chart"],
+  ])("shows %s as text", (_, body, discord, slack) => {
+    for (const shown of [commented(body), delegation({ note: body })]) {
+      expect(discordMessage(shown).embeds[0]?.description).toBe(discord);
+      expect(slackMessage(shown).blocks[1]?.text.text).toBe(slack);
+    }
+  });
+
+  test("Slack gets the text as plain text without emoji, so it reads no marks in it", () => {
+    const text = "*a* _b_ ~c~ `d` :tada: <!here> & e";
+    expect(slackMessage(commented(`\`\`${text}\`\``)).blocks[1]).toEqual({
+      type: "section",
+      text: {
+        type: "plain_text",
+        text: "*a* _b_ ~c~ `d` :tada: &lt;!here&gt; &amp; e",
+        emoji: false,
+      },
+    });
+  });
+
+  test("a note cut inside a link shows the link's text without its address", () => {
+    const body = `One\n\n${"a".repeat(480)}\n\n[Notes about the release](https://a.example/${"b".repeat(1000)})`;
+    const text = `One\n${"a".repeat(480)}\nNotes about th`;
+    expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
+      `${text}[…](${taskUrl})`,
+    );
+    expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(`${text}…`);
   });
 
   test("keeps a 500-character note whole", () => {
@@ -420,17 +475,17 @@ describe("excerpts", () => {
   });
 
   test("counts code points, so an emoji at the boundary stays whole", () => {
-    const body = `${"a".repeat(499)}😀😀`;
+    const body = `${"a".repeat(498)}😀😀😀`;
     expect(discordMessage(commented(body)).embeds[0]?.description).toBe(
-      `${"a".repeat(499)}😀[…](${taskUrl})`,
+      `${"a".repeat(498)}😀[…](${taskUrl})`,
     );
     expect(slackMessage(commented(body)).blocks[1]?.text.text).toBe(
-      `${"a".repeat(499)}😀<${taskUrl}|…>`,
+      `${"a".repeat(498)}😀…`,
     );
   });
 
-  test.each(["", " \n\n "])(
-    "leaves a comment with a blank body %j out",
+  test.each(["", " \n\n ", "<!-- hidden -->", "---\n\n> "])(
+    "leaves a comment without text, %j, out",
     (body) => {
       expect(discordMessage(commented(body)).embeds[0]).not.toHaveProperty(
         "description",

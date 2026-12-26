@@ -1,4 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { ActivityStatus, Excerpt } from "./activity.ts";
 import { ActorSummary } from "./actors.ts";
 import {
   authenticated,
@@ -6,6 +7,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
   bodyTooLargeResponse,
@@ -22,10 +24,7 @@ import {
   TaskSummary,
 } from "./tasks.ts";
 
-export const NotificationId = z
-  .uuid()
-  .brand<"NotificationId">()
-  .openapi("NotificationId");
+export const NotificationId = brandedId("NotificationId");
 export type NotificationId = z.infer<typeof NotificationId>;
 
 export const NotificationType = z
@@ -122,6 +121,10 @@ export const Notification = z
     readAt: z.iso.datetime().nullable().openapi({
       description: "Null while the group has an unread notification.",
     }),
+    unreadMention: z.boolean().optional().openapi({
+      description:
+        "`true` while the group has an unread notification of a mention.",
+    }),
     snoozedUntilAt: z.iso.datetime().nullable().openapi({
       description:
         "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",
@@ -138,6 +141,10 @@ export const Notification = z
         excerpt: z.string().openapi({
           description: `The comment's Markdown, cut to ${commentExcerptLength} characters. Empty once the comment is deleted.`,
         }),
+        text: Excerpt.optional().openapi({
+          description:
+            "The comment's text on one line, without Markdown marks and with an ellipsis if shortened. Empty once the comment is deleted.",
+        }),
       })
       .nullable(),
     pullRequest: PullRequestLink.pick({
@@ -149,8 +156,12 @@ export const Notification = z
       .optional()
       .openapi({
         description:
-          "The linked pull request for a pull request notification, or `null`.",
+          "The linked pull request for a pull request notification, the pull request that changed the status for a status notification, or `null`.",
       }),
+    status: ActivityStatus.nullable().optional().openapi({
+      description:
+        "The status that `pullRequest` moved the task to. `null` for any other notification, when the caller cannot read the status, and once the event is past the event retention.",
+    }),
   })
   .openapi("Notification", {
     description:
@@ -327,6 +338,21 @@ export const archiveNotificationRoute = createRoute({
   },
 });
 
+export const restoreNotificationRoute = createRoute({
+  method: "post",
+  path: "/api/v1/notifications/{id}/restore",
+  operationId: "restoreNotification",
+  security: authenticated,
+  request: { params: notificationParams },
+  responses: {
+    ...archiveNotificationRoute.responses,
+    204: {
+      description:
+        "The notifications of this task that were archived together with this one are back in the inbox. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived.",
+    },
+  },
+});
+
 export const readAllNotificationsRoute = createRoute({
   method: "post",
   path: "/api/v1/notifications/read-all",
@@ -398,7 +424,7 @@ export const subscribeToTaskRoute = createRoute({
     403: missingScopeResponse,
     404: taskNotFound,
     422: problemResponse(
-      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
+      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor a workspace owner.",
     ),
   },
 });

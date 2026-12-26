@@ -48,7 +48,7 @@ export function ListHeader({
           <h1 className="text-base font-semibold text-ink">{title}</h1>
           {note}
         </div>
-        <div className="ml-auto flex flex-wrap justify-end gap-2">
+        <div className="ml-auto flex flex-wrap justify-end gap-2 max-lg:gap-1.5">
           {controls}
           <NewTask context={newTask} />
         </div>

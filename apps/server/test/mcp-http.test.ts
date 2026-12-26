@@ -40,7 +40,7 @@ import {
 } from "./fixtures.ts";
 import { toolCall } from "./mcp-client.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
-import { newTask, person, readTask } from "./task-fixtures.ts";
+import { newTask, person, readTask, statusIdOf } from "./task-fixtures.ts";
 
 const legacyReadTools = [
   "get_task",
@@ -587,11 +587,13 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       projectId: project.id,
       outcomeId: shared.id,
       title: "Visible",
+      statusId: await statusIdOf(workspace, project.key, "started"),
     });
     await newTask(workspace, workspace.admin, {
       projectId: hidden.id,
       outcomeId: shared.id,
       title: "Hidden",
+      statusId: await statusIdOf(workspace, hidden.key, "completed"),
     });
     const token = await personalToken(workspace, workspace.admin, [
       ...scopesHeldBy("admin"),
@@ -618,12 +620,14 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
           teams: { id: string }[];
           leadTeamId: unknown;
           taskCounts: Record<string, number>;
+          progress: number;
         };
         expect(item.teams.map(({ id }) => id)).toEqual([project.id]);
         expect(item.leadTeamId).toBeNull();
         expect(Object.values(item.taskCounts).reduce((a, b) => a + b, 0)).toBe(
           1,
         );
+        expect(item.progress).toBe(0.25);
       }
       if (endpoint === "/mcp") {
         const rest = await send(
@@ -1716,5 +1720,131 @@ test("an MCP workspace admin reads and moves a task and its Project link only af
   expect(await readTask(workspace, admin, task.id)).toMatchObject({
     projectId: target.id,
     outcomeId: outcome.id,
+  });
+});
+
+test("HTTP /mcp and CLI stdio enforce ifMatch contention, idempotencyKey replay, ignored-arg warnings, booleans, and spaced include", {
+  timeout: 20_000,
+}, async () => {
+  const { workspace, project, asMia } = await team();
+  const url = await listen(workspace.app);
+  const http = await overHttp(url, asMia.secret);
+  const stdio = await connected(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["--conditions=@resolay/source", cliMain, "mcp"],
+      env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
+      stderr: "pipe",
+    }),
+  );
+
+  for (const [label, client] of [
+    ["http", http],
+    ["stdio", stdio],
+  ] as const) {
+    const createKey = `create-${label}`;
+    const first = await call(client, "save_task", {
+      teamId: project.id,
+      title: `Task via ${label}`,
+      idempotencyKey: createKey,
+    });
+    expect(first.isError).toBeFalsy();
+    const firstTask = TaskWriteResult.parse(first.structuredContent).task;
+
+    const replay = await call(client, "save_task", {
+      teamId: project.id,
+      title: `Task via ${label}`,
+      idempotencyKey: createKey,
+    });
+    expect(replay.isError).toBeFalsy();
+    expect(TaskWriteResult.parse(replay.structuredContent).task.id).toBe(
+      firstTask.id,
+    );
+
+    const conflict = await call(client, "save_task", {
+      teamId: project.id,
+      title: `Other via ${label}`,
+      idempotencyKey: createKey,
+    });
+    expect(conflict.isError).toBe(true);
+    expect(conflict.structuredContent).toMatchObject({
+      status: 422,
+      type: problemType("idempotency-key-reused"),
+    });
+
+    const commentKey = `comment-${label}`;
+    const c1 = await call(client, "save_comment", {
+      taskId: firstTask.identifier,
+      body: `Note via ${label}`,
+      idempotencyKey: commentKey,
+    });
+    const c2 = await call(client, "save_comment", {
+      taskId: firstTask.identifier,
+      body: `Note via ${label}`,
+      idempotencyKey: commentKey,
+    });
+    expect(c1.isError).toBeFalsy();
+    expect(c2.isError).toBeFalsy();
+    expect((c2.structuredContent as { id: string }).id).toBe(
+      (c1.structuredContent as { id: string }).id,
+    );
+
+    const listed = await call(client, "list_tasks", {
+      open: true,
+      blocked: false,
+      assignedTo: "me",
+    });
+    expect(listed.isError).toBeFalsy();
+    expect(
+      (listed.structuredContent as Record<string, unknown>).warning,
+    ).toBeUndefined();
+    expect(listed.content[1]).toEqual({
+      type: "text",
+      text: expect.stringContaining("assignedTo"),
+    });
+
+    const fetched = await call(client, "get_task", {
+      id: firstTask.identifier,
+      include: "comments, graph",
+    });
+    expect(fetched.isError).toBeFalsy();
+    expect(fetched.structuredContent).toMatchObject({
+      id: firstTask.id,
+      comments: expect.any(Array),
+      graph: expect.any(Object),
+    });
+  }
+
+  const shared = TaskWriteResult.parse(
+    (
+      await call(http, "save_task", {
+        teamId: project.id,
+        title: "Contended task",
+      })
+    ).structuredContent,
+  ).task;
+
+  const [httpAttempt, stdioAttempt] = await Promise.all([
+    call(http, "save_task", {
+      id: shared.identifier,
+      ifMatch: shared.version,
+      title: "Updated over HTTP",
+    }),
+    call(stdio, "save_task", {
+      id: shared.identifier,
+      ifMatch: shared.version,
+      title: "Updated over stdio",
+    }),
+  ]);
+  const winners = [httpAttempt, stdioAttempt].filter((r) => !r.isError);
+  const losers = [httpAttempt, stdioAttempt].filter((r) => r.isError);
+  expect(winners).toHaveLength(1);
+  expect(losers).toHaveLength(1);
+  const winningVersion = TaskWriteResult.parse(winners[0]?.structuredContent)
+    .task.version;
+  expect(losers[0]?.structuredContent).toMatchObject({
+    status: 412,
+    type: problemType("precondition-failed"),
+    version: winningVersion,
   });
 });

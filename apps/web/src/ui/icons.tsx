@@ -1,4 +1,5 @@
 import type { NotificationType, PullRequestDetails } from "@resolay/schema";
+import type { Due } from "../due.ts";
 
 function LineIcon({
   d,
@@ -51,15 +52,36 @@ const pullRequestShapes: Record<PullRequestDetails["state"], string> = {
 
 export function PullRequestIcon({
   state,
+  draft,
 }: {
   state: PullRequestDetails["state"] | null | undefined;
+  draft?: boolean | undefined;
 }) {
   return (
     <LineIcon
-      className={state === "open" ? "text-accent-text" : ""}
-      d={pullRequestShapes[state ?? "open"]}
+      className={state === "open" && !draft ? "text-accent-text" : ""}
+      d={
+        draft
+          ? `${unmerged}M11.5 3v1m0 3v1`
+          : pullRequestShapes[state ?? "open"]
+      }
     />
   );
+}
+
+const dueShapes: Record<Due, string> = {
+  overdue: "M8 2.5 14 13H2zM8 6.5v3M8 11.25v.01",
+  soon: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3l2 1.5",
+  later: "M3 3.5h10v10H3zM3 6.5h10M5.5 2v2.5m5-2.5v2.5",
+};
+
+export function DueIcon({ due }: { due: Due }) {
+  return <LineIcon className="size-3.5" d={dueShapes[due]} />;
+}
+
+export function BlockedIcon() {
+  const d = "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5zM5.5 8h5";
+  return <LineIcon className="size-3.5" d={d} />;
 }
 
 const verdictShapes = {

@@ -36,7 +36,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await bob.getByLabel("Handle").fill(member.handle);
   await bob.getByLabel("Password").fill(member.password);
   await bob.getByRole("button", { name: "Create account" }).click();
-  await expect(bob.getByText("No open tasks you hold")).toBeVisible();
+  await expect(
+    bob.getByText("No open tasks assigned or delegated to you"),
+  ).toBeVisible();
 
   const ada = await (await browser.newContext()).newPage();
   await signIn(ada, admin);
@@ -83,6 +85,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     newTask.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
   await newTask.getByRole("button", { name: "Create task" }).click();
+  await ada.getByRole("link", { name: "Open", exact: true }).click();
   await expect(ada).toHaveURL(new RegExp(`/tasks/${project.key}-\\d+$`));
   const identifier = new URL(ada.url()).pathname.split("/").at(-1) ?? "";
   await expect(
@@ -90,7 +93,8 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   ).toBeVisible();
 
   await ada.getByRole("button", { name: "Labels" }).click();
-  await ada.getByRole("menuitem", { name: "Web" }).click();
+  await ada.getByRole("menuitemcheckbox", { name: "Web" }).click();
+  await ada.keyboard.press("Escape");
   await expect(ada.getByRole("button", { name: "Labels" })).toContainText(
     "Web",
   );
@@ -149,7 +153,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   const link = bob.getByRole("link", { name: identifier });
   await expect(link).toContainText("Write the launch notes");
   await expect(bob.getByRole("listitem").filter({ has: link })).toContainText(
-    "Delegate",
+    "Delegated to you",
   );
   await link.click();
   await bob.getByLabel("Comment").fill("The copy reads well.");

@@ -1,0 +1,69 @@
+import type { ListedTask } from "@resolay/schema";
+import { useEffect, useEffectEvent, useState } from "react";
+import { flushSync } from "react-dom";
+import {
+  composing,
+  insideKeyOwner,
+  shellKeyOf,
+  singleKeyShortcutsOn,
+} from "../shell-keys.ts";
+import type { TaskGroup, TaskRowData } from "../task-list.ts";
+import type { TaskChange, TaskWrite } from "./task-views.tsx";
+import { rowLinkAt } from "./use-row-navigation.ts";
+
+export function rowAt(target: EventTarget | null, rows: TaskRowData[]) {
+  const path = rowLinkAt<HTMLAnchorElement>(target)?.pathname;
+  return rows.find(({ task }) => path === `/tasks/${task.identifier}`);
+}
+
+const idsOf = (rows: TaskRowData[]) => new Set(rows.map(({ task }) => task.id));
+
+export function useTaskSelection(
+  groups: TaskGroup<TaskRowData>[],
+  followFocus: (task: ListedTask) => void,
+) {
+  const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
+  const every = groups.flatMap((group) => group.rows);
+  const shown = every.filter(({ task }) => task.archivedAt === null);
+  const rows = shown.filter(({ task }) => ids?.has(task.id));
+  if (ids && rows.length < ids.size) setIds(idsOf(rows));
+  const toggle = (id: string) =>
+    setIds((before) => new Set(before).symmetricDifference(new Set([id])));
+  const extend = (links: HTMLElement[]) => {
+    const added = links.flatMap((link) => rowAt(link, shown) ?? []);
+    setIds((before) => new Set(before).union(idsOf(added)));
+  };
+  const clear = () => {
+    flushSync(() => setIds(new Set()));
+    if (rows[0]) followFocus(rows[0].task);
+  };
+  const change = async (write: TaskWrite, body: TaskChange) => {
+    const tasks = rows.map(({ task }) => task);
+    const changed = await write.change(tasks, body);
+    if (changed.size < tasks.length)
+      setIds((now) => new Set(now).difference(changed));
+    return changed.size === tasks.length;
+  };
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || composing(event)) return;
+    if (insideKeyOwner(event.target)) return;
+    const row = rowAt(event.target, shown);
+    const all =
+      event.key.toLowerCase() === "a" &&
+      event.metaKey !== event.ctrlKey &&
+      !(event.shiftKey || event.altKey);
+    if (event.key === "Escape" && rows.length > 0) clear();
+    else if (all && rowAt(event.target, every)) setIds(idsOf(shown));
+    else if (row && shellKeyOf(event, singleKeyShortcutsOn) === "select")
+      toggle(row.task.id);
+    else return;
+    event.preventDefault();
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+  return { ids, rows, toggle, extend, clear, change };
+}
+
+export type TaskSelection = ReturnType<typeof useTaskSelection>;

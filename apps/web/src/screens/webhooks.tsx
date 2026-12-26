@@ -41,6 +41,7 @@ import {
   webhooksQuery,
 } from "../api.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
+import { useComposeProject } from "../shell/command-host.tsx";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CustomHeadersField } from "../ui/custom-headers-field.tsx";
@@ -148,6 +149,7 @@ export function TeamWebhookScreen({
   const { data: me } = useSuspenseQuery(meQuery);
   const project =
     projectId === null ? undefined : projectById(projects, projectId);
+  useComposeProject(project?.id);
   const webhookId = WebhookId.safeParse(id);
   return project && managesProject(project, me) && webhookId.success ? (
     <TeamWebhookOrNotFound

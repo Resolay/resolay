@@ -6,6 +6,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { DisabledReason, type EventType } from "./events.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
@@ -21,10 +22,7 @@ import {
 } from "./projects.ts";
 import { egressBlockedResponse } from "./webhooks.ts";
 
-export const ChatIntegrationId = z
-  .uuid()
-  .brand<"ChatIntegrationId">()
-  .openapi("ChatIntegrationId");
+export const ChatIntegrationId = brandedId("ChatIntegrationId");
 export type ChatIntegrationId = z.infer<typeof ChatIntegrationId>;
 
 export const ChatTarget = z.enum(["discord", "slack"]).openapi("ChatTarget");

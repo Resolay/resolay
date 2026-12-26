@@ -9,7 +9,13 @@ const at = "2026-12-06T10:00:00.000Z";
 const me = "0190f6a0-0000-7000-8000-00000000000a";
 
 test.each([
-  ["holder", [{ holder: "me", open: "true", sort: "priority" }]],
+  [
+    "holder",
+    [
+      { assignee: "me", open: "true", sort: "priority" },
+      { delegate: "me", open: "true", sort: "priority" },
+    ],
+  ],
   [
     "assigneeOrDelegate",
     [
@@ -36,7 +42,10 @@ test("showing completed tasks drops the open filter, and the ordering picks the 
       showCompletedTasks: "all",
       viewOrdering: "dateUpdated",
     }),
-  ).toEqual([{ holder: "me", sort: "-updatedAt" }]);
+  ).toEqual([
+    { assignee: "me", sort: "-updatedAt" },
+    { delegate: "me", sort: "-updatedAt" },
+  ]);
 });
 
 test("statuses are needed only for the projects of listed tasks", () => {

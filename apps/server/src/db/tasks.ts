@@ -111,6 +111,7 @@ import {
   pullRequestStateOf,
   saveLinks,
   saveStage,
+  splitDraft,
   stageOf,
   wasRemoved,
 } from "./pull-requests.ts";
@@ -202,11 +203,14 @@ type TaskRow = Awaited<
 const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
 
 const pullRequestStateColumn = (db: Queryable) =>
-  sql<Task["pullRequestState"]>`(${pullRequestStateOf(db, task.id)})`;
+  sql<string | null>`(${pullRequestStateOf(db, task.id)})`;
 
-export function toTask(row: TaskRow & Pick<Task, "pullRequestState">): Task {
+export function toTask(
+  row: TaskRow & { pullRequestState?: string | null },
+): Task {
   return Task.parse({
     ...row,
+    ...splitDraft(row.pullRequestState),
     identifier: `${row.key}-${row.number}`,
     isBlocked: blockedState(row.statusType, row.waitsOnBlocker),
     childCounts: { ...noChildren, ...row.childCounts },
@@ -1246,7 +1250,8 @@ export async function followStages(
     const statusId = statusForStage(before.task, last, stage, chosen, statuses);
     if (!statusId) continue;
     const by = await systemWriter(tx);
-    const extra = { movedBy: link.url };
+    const { url, stage: at } = link;
+    const extra = { movedBy: { from: url, to: url, stage: at } };
     events.push(
       ...(await writeTaskOrThrow(
         tx,
@@ -1476,6 +1481,14 @@ function sortKeyOf(
         cursorKey: z.int(),
         keyOf: (row) => (row.priority === 0 ? 5 : row.priority),
         param: (key) => sql`${key}::integer`,
+      };
+    case "priorityDueOn":
+      return {
+        expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
+        cursorKey: z.string().regex(/^[1-5](?:1|0\d{4}-\d{2}-\d{2})$/),
+        keyOf: (row) =>
+          `${row.priority === 0 ? 5 : row.priority}${row.dueOn === null ? "1" : `0${row.dueOn}`}`,
+        param: (key) => sql`${key}::text COLLATE "C"`,
       };
     case "myActivityAt":
       return (
@@ -1710,7 +1723,12 @@ async function taskPage(
           : sql`${isBlockedColumn} = ${query.blocked}`,
         query.pullRequestState === undefined
           ? undefined
-          : eq(pullRequestState, query.pullRequestState),
+          : inArray(
+              pullRequestState,
+              query.pullRequestState === "open"
+                ? ["open", "draft"]
+                : [query.pullRequestState],
+            ),
         query.pullRequest === undefined
           ? undefined
           : linksTo(query.pullRequest),
