@@ -175,11 +175,9 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           new URLSearchParams(window.location.search).get("tasksTeam"),
       )?.id ?? null,
   );
-  const labelsKey = `projectLabels:${me.id}:${outcome.id}`;
   const [display, setDisplay] = useState<Display>(() => ({
     ...resolveDisplay("myTasks", storedDisplay([]), untouched),
     showCompletedTasks: "all",
-    fieldLabels: localStorage.getItem(labelsKey) !== "false",
   }));
   const [expanded, setExpanded] = useState(false);
   const visibleIds = outcome.teams.map((team) => team.id);
@@ -333,10 +331,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     display,
     saved: true,
     hasPersonal: false,
-    change: <Key extends keyof Display>(key: Key, value: Display[Key]) => {
-      if (key === "fieldLabels") localStorage.setItem(labelsKey, String(value));
-      setDisplay((current) => ({ ...current, [key]: value }));
-    },
+    change: <Key extends keyof Display>(key: Key, value: Display[Key]) =>
+      setDisplay((current) => ({ ...current, [key]: value })),
     setAsDefault: () => {},
     resetToDefault: () => {},
   };

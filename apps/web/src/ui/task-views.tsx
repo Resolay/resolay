@@ -385,45 +385,43 @@ type ItemProps = {
   onOpen: ReturnType<typeof useReturnFocus>;
 };
 
-function TaskLabels({ id, labels }: { id: string; labels: readonly Label[] }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [width, setWidth] = useState(0);
-  const hasLabels = labels.length > 0;
-  useLayoutEffect(() => {
-    if (!ref.current || !hasLabels) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(entry?.contentRect.width ?? 0),
-    );
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [hasLabels]);
-  const count = Math.max(1, Math.floor((width - 24) / 64));
-  if (!hasLabels) return <span id={id} hidden />;
+function taskLabels(id: string, item: ItemProps, inRow = false) {
+  const { row, labels, presentation } = item;
+  if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
+    return <span id={id} hidden />;
+  const size = inRow ? "w-28 shrink-[16] md:w-48 lg:w-64" : "";
+  const names = inRow ? "text-[0px] @min-[6rem]:text-xs" : "";
   return (
-    <span id={id} ref={ref} data-labels className="min-w-0 text-xs">
+    <span id={id} className={`@container h-4 min-w-12 text-xs ${size}`}>
       <span className="sr-only">
         {labels.map(({ name }) => name).join(", ")}
       </span>
-      <span aria-hidden className="flex items-center gap-1">
-        {labels.slice(0, count).map(({ id, name, color }) => (
+      <span aria-hidden className="flex gap-1">
+        {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
             key={id}
             title={name}
-            className="truncate rounded border-l-4 pl-1"
+            className={`h-4 max-w-28 truncate rounded border-l-4 pl-1 ${names} ${inRow && index ? "max-lg:hidden" : ""}`}
             style={{ borderColor: color }}
           >
             {name}
           </span>
         ))}
-        {labels.length > count && (
-          <span className="shrink-0">+{labels.length - count}</span>
+        {inRow && labels.length > 1 && (
+          <span className="shrink-0 lg:hidden">+{labels.length - 1}</span>
+        )}
+        {labels.length > 2 && (
+          <span className={inRow ? "shrink-0 max-lg:hidden" : "shrink-0"}>
+            +{labels.length - 2}
+          </span>
         )}
       </span>
     </span>
   );
 }
 
-function TaskRow({ row, labels, presentation, write, onOpen }: ItemProps) {
+function TaskRow(item: ItemProps) {
+  const { row, presentation, write, onOpen } = item;
   const { task } = row;
   const ids = useRowIds();
   return (
@@ -445,7 +443,7 @@ function TaskRow({ row, labels, presentation, write, onOpen }: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-24 md:flex-1 [&>[data-labels]]:ml-2 [&>[data-labels]]:w-2/5 [&>[data-labels]]:max-w-48 [&>[data-labels]]:shrink-0 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-40 md:flex-1 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -453,14 +451,16 @@ function TaskRow({ row, labels, presentation, write, onOpen }: ItemProps) {
         >
           {task.title}
         </span>
-        <TaskLabels id={ids.labels} labels={labels} />
       </Link>
-      <Holder id={ids.holder} row={row} presentation={presentation} inRow />
-      <TaskPropertySummary
-        id={ids.summary}
-        row={row}
-        presentation={presentation}
-      />
+      <div className="flex w-full min-w-0 items-center gap-2 md:contents">
+        <Holder id={ids.holder} row={row} presentation={presentation} inRow />
+        {taskLabels(ids.labels, item, true)}
+        <TaskPropertySummary
+          id={ids.summary}
+          row={row}
+          presentation={presentation}
+        />
+      </div>
     </li>
   );
 }
@@ -476,7 +476,7 @@ function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
 function TaskCard(
   props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
 ) {
-  const { row, labels, presentation, write, onOpen, active, onDrag } = props;
+  const { row, presentation, write, onOpen, active, onDrag } = props;
   const { task } = row;
   const ids = useRowIds();
   return (
@@ -520,7 +520,7 @@ function TaskCard(
           {task.title}
         </span>
       </Link>
-      <TaskLabels id={ids.labels} labels={labels} />
+      {taskLabels(ids.labels, props)}
       <div className="flex items-center gap-1.5">
         {presentation.fields.fieldPriority ? (
           <PriorityPicker id={ids.priority} task={task} write={write} />

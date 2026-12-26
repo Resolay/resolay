@@ -130,6 +130,112 @@ function board(page: Page) {
   return page.getByRole("region", { name: "Board" });
 }
 
+test("a crowded row at 768 pixels makes room for the title before label names", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Maintenance");
+  const reader = await newReader(api, project, "Delegated to Morgan");
+  const blocker = await newTask(api, project, "Approve the parts order");
+  const status = await statusesOf(api, project);
+  const long = "W".repeat(50);
+  const { id } = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: long, color: "#3445a6" },
+  });
+  const second = await api.request(createLabelRoute, {
+    body: { projectId: project.id, name: "Workshop", color: "#a33e75" },
+  });
+  await reader.api.request(createViewPreferencesRoute, {
+    body: {
+      viewType: "allTasks",
+      project: project.key,
+      type: "user",
+      preferences: { taskGrouping: "none" },
+    },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Maintenance schedule for the north workshop",
+      assigneeId: reader.user.id,
+      priority: 1,
+      statusId: status("In Progress"),
+      dueOn: "2030-12-31",
+      blockedBy: [blocker.id],
+      labelIds: [id, second.id],
+      pullRequests: [1, 2, 3].map((number) => ({
+        url: `https://github.com/example/workshop/pull/${number}`,
+      })),
+    },
+  });
+  await page.setViewportSize({ width: 768, height: 844 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  const item = taskItem(page, task);
+  await expect(item.getByRole("link")).toHaveAccessibleDescription(
+    /W{50}.*Workshop/,
+  );
+  expect(
+    (await item.getByText(task.title, { exact: true }).boundingBox())?.width,
+  ).toBeGreaterThanOrEqual(160);
+  await expect(item.getByTitle(long, { exact: true })).toHaveCSS(
+    "font-size",
+    "0px",
+  );
+  await expect(item.getByText("+1", { exact: true })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+});
+
+test.describe("labels arriving after tasks", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a label lookup does not move the task below a labeled card", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Studio");
+    const reader = await newReader(api, project);
+    const label = await api.request(createLabelRoute, {
+      body: { projectId: project.id, name: "Sound", color: "#3445a6" },
+    });
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: "Tune the stage piano",
+        priority: 1,
+        labelIds: [label.id],
+      },
+    });
+    const next = await newTask(api, project, "Inspect the stage steps");
+    await signIn(page, reader.credentials);
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === "/api/v1/labels",
+      async (route) => {
+        held.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+    );
+    await page.goto(`/teams/${project.key}?view=board`);
+    const item = taskItem(page, task);
+    const following = taskItem(page, next);
+    try {
+      await held.promise;
+      await expect(item).toBeVisible();
+      await expect(following).toBeVisible();
+      const before = await following.boundingBox();
+      expect((await item.boundingBox())?.y).toBeLessThan(before?.y ?? 0);
+      release.resolve();
+      await expect(item.getByTitle("Sound", { exact: true })).toBeVisible();
+      expect(await following.boundingBox()).toEqual(before);
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
 test("labels fit a narrow task row and board card and can be hidden across reloads", async ({
   page,
 }) => {
@@ -163,7 +269,7 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
   await expect(first).toBeVisible();
   await expect(first).toHaveAttribute("title", long);
   await expect(first).toHaveCSS("text-overflow", "ellipsis");
-  await expect(item.getByText(/^\+\d+$/)).toBeVisible();
+  await expect(item.getByText("+9", { exact: true })).toBeVisible();
   const link = item.getByRole("link", { name: task.identifier });
   await expect(link).toHaveAccessibleDescription(
     new RegExp(`${long}.*Label 9`),
@@ -190,12 +296,12 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
   await page.keyboard.press("Escape");
   await expect(board(page)).toBeVisible();
   await expect(first).toBeVisible();
-  await expect(item.getByText("+7", { exact: true })).toBeVisible();
+  await expect(item.getByText("+8", { exact: true })).toBeVisible();
   await expect(first).toHaveCSS("border-left-color", "rgb(52, 69, 166)");
   await expectNoHorizontalScroll(page);
 });
 
-test("My tasks and the project page show each team's labels and keep the display choice", async ({
+test("My tasks saves the label choice and the project page resets it on reload", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -239,7 +345,9 @@ test("My tasks and the project page show each team's labels and keep the display
     );
     await expect(field).toHaveAttribute("aria-checked", "true");
     await field.click();
-    if (path.startsWith("/my-tasks"))
+    const saves = path.startsWith("/my-tasks");
+    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(0);
+    if (saves)
       await expect
         .poll(() => personalOptions(reader, "myTasks"))
         .toMatchObject({ fieldLabels: false });
@@ -247,10 +355,12 @@ test("My tasks and the project page show each team's labels and keep the display
     await expect(
       main(page).getByText("Order wood supplies", { exact: true }),
     ).toBeVisible();
-    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(0);
+    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(
+      saves ? 0 : 1,
+    );
     await expect(
       option(await openDisplay(page), "Display properties", "Labels"),
-    ).toHaveAttribute("aria-checked", "false");
+    ).toHaveAttribute("aria-checked", String(!saves));
   }
 });
 
@@ -637,7 +747,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
   await expect(
     menu.getByRole("menuitem", { name: "Set as default" }),
   ).toBeFocused();
-  for (const name of ["Assignee", "Priority", "Show empty groups"]) {
+  for (const name of ["Labels", "Assignee", "Priority", "Show empty groups"]) {
     await page.keyboard.press("ArrowUp");
     await expect(
       menu.getByRole("menuitemcheckbox", { name, exact: true }),
