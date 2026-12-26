@@ -99,6 +99,7 @@ export function SaveView(p: Shown & { label?: string }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const gone = useFilterWords(project.key, statuses).goneIn(filters);
+  const tooMany = Object.values(filters).some((values) => values.length > 100);
   const [isOpen, setOpen] = useState(false);
   const [key, setKey] = useState(idempotencyKey);
   const opener = useRef<Element>(null);
@@ -179,13 +180,15 @@ export function SaveView(p: Shown & { label?: string }) {
         name=""
         canShare={project.myRole !== null || me.workspaceRole === "owner"}
         alert={
-          gone.length > 0
-            ? goneText(gone)
+          tooMany || gone.length > 0
+            ? tooMany
+              ? "A condition holds at most 100 values."
+              : goneText(gone)
             : reused
               ? "This view was saved the first time. You find it under Views."
               : error && problemMessage(error)
         }
-        blocked={gone.length > 0}
+        blocked={tooMany || gone.length > 0}
         saving={isPending}
         onSubmit={(named) => save.mutate(named, { onSuccess: openSaved })}
         onCloseAutoFocus={back}

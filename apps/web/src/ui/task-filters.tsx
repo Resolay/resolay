@@ -46,6 +46,7 @@ type Props = {
   filters: TaskFilters;
   statuses: readonly Status[];
   onChange: (next: TaskFilters) => void;
+  saved?: boolean;
   start?: string;
   children?: ReactNode;
 };
@@ -70,6 +71,7 @@ const useLabels = (k: ProjectKey) =>
 
 export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { projectKey, filters, statuses, onChange, tasks } = p;
+  const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: members } = useSuspenseQuery(membersQuery(projectKey));
   const { data: actors } = useSuspenseQuery(everyActorQuery);
@@ -168,14 +170,22 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
+                aria-describedby={full(k) ? `limit-${k}` : undefined}
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
                 className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
               >
+                {full(k) && (
+                  <p id={`limit-${k}`} className="sticky top-0 bg-surface p-2">
+                    A condition holds at most 100 values.
+                  </p>
+                )}
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem
                     key={v}
                     checked={filters[k].includes(v)}
+                    disabled={full(k) && !filters[k].includes(v)}
+                    className="data-disabled:opacity-50"
                     onCheckedChange={() =>
                       onChange(toggleFilter(filters, k, v))
                     }

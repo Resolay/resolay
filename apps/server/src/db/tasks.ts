@@ -1539,22 +1539,15 @@ type ListedRow = TaskRow & {
 type SortKey = {
   expression: SQL;
   cursorKey: z.ZodType<string | number>;
-  keyOf: (row: ListedRow) => string | number;
+  instant?: true;
   param: (key: string | number) => SQL;
 };
 
-function instantKey(
-  expression: SQL,
-  instantOf: (row: ListedRow) => Date | null,
-): SortKey {
+function instantKey(expression: SQL): SortKey {
   return {
     expression,
+    instant: true,
     cursorKey: z.iso.datetime(),
-    keyOf: (row) => {
-      const instant = instantOf(row);
-      if (instant === null) throw new Error("A sorted task has no sort key");
-      return instant.toISOString();
-    },
     param: (key) => sql`${key}::timestamptz`,
   };
 }
@@ -1569,39 +1562,28 @@ function sortKeyOf(
 ): SortKey | null {
   switch (name) {
     case "updatedAt":
-      return instantKey(sql`${task.updatedAt}`, (row) => row.updatedAt);
+      return instantKey(sql`${task.updatedAt}`);
     case "createdAt":
-      return instantKey(sql`${task.createdAt}`, (row) => row.createdAt);
+      return instantKey(sql`${task.createdAt}`);
     case "priority":
       return {
         expression: sql`(CASE WHEN ${task.priority} = 0 THEN 5 ELSE ${task.priority} END)`,
         cursorKey: z.int(),
-        keyOf: (row) => (row.priority === 0 ? 5 : row.priority),
         param: (key) => sql`${key}::integer`,
       };
     case "priorityDueOn":
       return {
         expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
         cursorKey: z.string().regex(/^[1-5](?:1|0\d{4}-\d{2}-\d{2})$/),
-        keyOf: (row) =>
-          `${row.priority === 0 ? 5 : row.priority}${row.dueOn === null ? "1" : `0${row.dueOn}`}`,
         param: (key) => sql`${key}::text COLLATE "C"`,
       };
     case "myActivityAt":
-      return (
-        activity && instantKey(sql`${activity.at}`, (row) => row.myActivityAt)
-      );
+      return activity && instantKey(sql`${activity.at}`);
     case "statusSince":
-      return instantKey(
-        sql`${task.statusSince}`,
-        ({ since }) => since.statusSince,
-      );
+      return instantKey(sql`${task.statusSince}`);
     case "holderSince":
       return held
-        ? instantKey(
-            sql`coalesce(${task.holderSince}, ${task.statusSince})`,
-            ({ since }) => since.holderSince ?? since.statusSince,
-          )
+        ? instantKey(sql`coalesce(${task.holderSince}, ${task.statusSince})`)
         : null;
     case "finishedAt": {
       const none = descending ? "-infinity" : "infinity";
@@ -2038,6 +2020,9 @@ export async function taskPage(
         >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`,
       }),
       pullRequestState,
+      cursorValue: key.instant
+        ? sql<string>`to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+        : sql<string | number>`${page.sortKey}`,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
         task.updatedAt,
       ),
@@ -2055,7 +2040,7 @@ export async function taskPage(
         ? Buffer.from(
             JSON.stringify({
               sort: query.sort,
-              key: key.keyOf(last),
+              key: last.cursorValue,
               id: last.id,
               view: view?.paged,
             }),
