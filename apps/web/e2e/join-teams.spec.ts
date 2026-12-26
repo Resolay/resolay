@@ -34,8 +34,12 @@ test("a workspace owner finds a private team under Teams, joins it after the not
   });
   await signIn(page, admin.credentials);
   const sidebar = page.getByRole("navigation", { name: "Main" });
-  await expect(sidebar.getByRole("link", { name: project.name })).toBeVisible();
-  await expect(sidebar.getByRole("link", { name: team.name })).toHaveCount(0);
+  await expect(
+    sidebar.getByRole("link", { name: project.name, exact: true }),
+  ).toBeVisible();
+  await expect(
+    sidebar.getByRole("link", { name: team.name, exact: true }),
+  ).toHaveCount(0);
 
   await sidebar.getByRole("link", { name: "Browse teams" }).click();
   await expect(page).toHaveURL("/teams");
@@ -57,7 +61,7 @@ test("a workspace owner finds a private team under Teams, joins it after the not
     sidebar.getByRole("heading", { name: "Exploring" }),
   ).toBeVisible();
   await expect(
-    sidebar.getByRole("link", { name: team.name }),
+    sidebar.getByRole("link", { name: team.name, exact: true }),
   ).toHaveAccessibleDescription("Private team");
   const main = page.getByRole("main");
   await expect(main.getByRole("link", { name: "Settings" })).toBeVisible();
@@ -100,7 +104,9 @@ test("a workspace owner finds a private team under Teams, joins it after the not
   await expect(sidebar.getByRole("heading", { name: "Exploring" })).toHaveCount(
     0,
   );
-  await expect(sidebar.getByRole("link", { name: team.name })).toBeVisible();
+  await expect(
+    sidebar.getByRole("link", { name: team.name, exact: true }),
+  ).toBeVisible();
   const members = await owner.api.requestAll(listProjectMembersRoute, {
     params: { key: team.key },
   });
@@ -173,7 +179,7 @@ test("a person who has not joined a public team sees Join and no Settings, and t
     sidebar.getByRole("heading", { name: "Exploring" }),
   ).toBeVisible();
   await expect(
-    sidebar.getByRole("link", { name: team.name }),
+    sidebar.getByRole("link", { name: team.name, exact: true }),
   ).toHaveAccessibleDescription("");
   await expect(
     main.getByRole("button", { name: `Join ${team.name}` }),
@@ -190,7 +196,9 @@ test("a person who has not joined a public team sees Join and no Settings, and t
   await expect(sidebar.getByRole("heading", { name: "Exploring" })).toHaveCount(
     0,
   );
-  await expect(sidebar.getByRole("link", { name: team.name })).toHaveCount(0);
+  await expect(
+    sidebar.getByRole("link", { name: team.name, exact: true }),
+  ).toHaveCount(0);
   const rows = page
     .getByRole("region", { name: "Teams you can join" })
     .getByRole("listitem");
@@ -221,7 +229,7 @@ test("a person who has not joined a public team sees Join and no Settings, and t
     0,
   );
   await expect(
-    sidebar.getByRole("link", { name: team.name }),
+    sidebar.getByRole("link", { name: team.name, exact: true }),
   ).toHaveAccessibleDescription("");
 
   await api.request(updateTeamRoute, {
@@ -230,6 +238,6 @@ test("a person who has not joined a public team sees Join and no Settings, and t
   });
   await page.reload();
   await expect(
-    sidebar.getByRole("link", { name: team.name }),
+    sidebar.getByRole("link", { name: team.name, exact: true }),
   ).toHaveAccessibleDescription("Private team");
 });
