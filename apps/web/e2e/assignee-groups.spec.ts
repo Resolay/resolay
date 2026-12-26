@@ -310,6 +310,7 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
     .click();
   await dialog.getByRole("textbox", { name: "Title" }).fill("Water the beds");
   await dialog.getByRole("button", { name: "Create task" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL(/\/tasks\/[A-Z0-9]+-\d+$/);
   const identifier = page.url().split("/").at(-1) ?? "";
   await expect.poll(() => assigneeOf(identifier)).toBe(bea.id);

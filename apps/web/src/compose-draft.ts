@@ -1,6 +1,7 @@
 import type {
   ActorId,
   CreateTask,
+  LabelId,
   Outcome,
   OutcomeId,
   Priority,
@@ -21,6 +22,7 @@ export type ComposeDraft = {
   statusId: StatusId | null;
   priority: Priority;
   assigneeId: ActorId | null;
+  labelIds: LabelId[];
   dueOn: string | null;
 };
 
@@ -38,6 +40,7 @@ export const emptyDraft: ComposeDraft = {
   statusId: null,
   priority: 0,
   assigneeId: null,
+  labelIds: [],
   dueOn: null,
 };
 
@@ -57,7 +60,10 @@ export function forgetComposeDraft(): void {
 }
 
 export function hasContent(draft: ComposeDraft): boolean {
-  return `${draft.title}${draft.description}${draft.dueOn ?? ""}`.trim() !== "";
+  return (
+    draft.labelIds.length > 0 ||
+    `${draft.title}${draft.description}${draft.dueOn ?? ""}`.trim() !== ""
+  );
 }
 
 export function inProject(
@@ -71,6 +77,7 @@ export function inProject(
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,
+    labelIds: [],
     assigneeId:
       draft.assigneeId !== null &&
       (projectId === null || activeMemberIds?.has(draft.assigneeId) === false)
@@ -96,6 +103,7 @@ export const fieldOrder = [
   "statusId",
   "priority",
   "assigneeId",
+  "labelIds",
 ] as const;
 
 export type ComposeField = (typeof fieldOrder)[number];
@@ -112,6 +120,8 @@ export function missingFields(draft: ComposeDraft): ComposeProblems {
 const fieldOfRefusal = [
   ["actor-not-member", "assigneeId"],
   ["status-not-in-project", "statusId"],
+  ["label-not-in-project", "labelIds"],
+  ["labels-share-group", "labelIds"],
   ["team-not-in-outcome", "outcomeId"],
   ["outcome-archived", "outcomeId"],
 ] as const satisfies readonly (readonly [ProblemSlug, ComposeField])[];
@@ -152,6 +162,7 @@ export function createBody(
     title: draft.title,
     description: draft.description,
     priority: draft.priority,
+    ...(draft.labelIds.length === 0 ? {} : { labelIds: draft.labelIds }),
     ...(outcomeId === null ? {} : { outcomeId }),
     ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
