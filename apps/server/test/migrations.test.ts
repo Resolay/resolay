@@ -1434,7 +1434,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const added: Record<string, string> = {
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
-    task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'search_text', lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8))",
+    task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
     web_session:
       "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
     project: `'{"visibility":"private"}'::jsonb`,
@@ -2586,11 +2586,22 @@ test("migration 0059 populates search_text for existing tasks and keeps inserts 
     "INSERT INTO task (id, project_id, number, title, description, status_id, creator_id) VALUES ($1, $2, 2, 'ｶﾞｲﾄﾞ', '', $3, $4)",
     [added?.id, project?.id, status?.id, person?.id],
   );
+  const {
+    rows: [plain],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO task_alias (project_id, number, task_id) VALUES ($1, 3, uuidv7()) RETURNING task_id AS id",
+    [project?.id],
+  );
+  await pool.query(
+    "INSERT INTO task (id, project_id, number, title, description, status_id, creator_id) VALUES ($1, $2, 3, 'Plain task', '', $3, $4)",
+    [plain?.id, project?.id, status?.id, person?.id],
+  );
   const { rows } = await pool.query<{ number: number; search_text: string }>(
     "SELECT number, search_text FROM task ORDER BY number",
   );
   expect(rows).toEqual([
-    { number: 1, search_text: "カート確認 abc123" },
-    { number: 2, search_text: "ガイド " },
+    { number: 1, search_text: "ｶｰﾄ確認 ａｂｃ１２３\nカート確認 abc123" },
+    { number: 2, search_text: "ｶﾞｲﾄﾞ \nガイド " },
+    { number: 3, search_text: "plain task " },
   ]);
 });

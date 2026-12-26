@@ -1221,7 +1221,7 @@ export const task = pgTable(
     searchText: text()
       .notNull()
       .generatedAlwaysAs(
-        sql`lower(normalize(title || ' ' || description, NFKC) collate pg_c_utf8)`,
+        sql`CASE WHEN normalize(title || ' ' || description, NFKC) = title || ' ' || description THEN lower((title || ' ' || description) collate pg_c_utf8) ELSE lower((title || ' ' || description) collate pg_c_utf8) || chr(10) || lower(normalize(title || ' ' || description, NFKC) collate pg_c_utf8) END`,
       ),
     statusId: uuid().notNull().$type<StatusId>(),
     priority: smallint().notNull().default(0),

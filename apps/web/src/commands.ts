@@ -15,25 +15,26 @@ export type CommandGroup = {
 };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const fold = (value: string) => value.normalize("NFKC").toLowerCase();
 
 function wordsOf(query: string): string[] {
   return query.split(/\s+/).filter(Boolean);
 }
 
 export function splitAtMatches(text: string, query: string): string[] {
-  const pattern = wordsOf(fold(query))
+  const pattern = wordsOf(query.normalize("NFKC"))
     .sort((a, b) => b.length - a.length)
     .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
     .join("|");
   if (pattern === "") return [text];
   const segments = [...graphemes.segment(text)];
-  const folded = segments.map(({ segment }) => fold(segment));
+  const normalized = segments.map(({ segment }) => segment.normalize("NFKC"));
   const spans = segments.flatMap(({ segment, index }, i) =>
-    Array(folded[i]?.length ?? 0).fill([index, index + segment.length]),
+    Array(normalized[i]?.length ?? 0).fill([index, index + segment.length]),
   ) as [number, number][];
   const ranges: [number, number][] = [];
-  for (const match of folded.join("").matchAll(new RegExp(pattern, "g"))) {
+  for (const match of normalized
+    .join("")
+    .matchAll(new RegExp(pattern, "giu"))) {
     const [start] = spans[match.index] ?? [0];
     const [, end] = spans[match.index + match[0].length - 1] ?? [0, start];
     const previous = ranges.at(-1);
@@ -54,12 +55,12 @@ export function matchingCommands(
   groups: readonly CommandGroup[],
   query: string,
 ): CommandGroup[] {
-  const words = wordsOf(fold(query));
+  const words = wordsOf(query.toLowerCase());
   return groups
     .map((group) => ({
       ...group,
       commands: group.commands.filter((command) => {
-        const label = fold(command.label);
+        const label = command.label.toLowerCase();
         return words.every((word) => label.includes(word));
       }),
     }))

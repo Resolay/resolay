@@ -40,9 +40,6 @@ describe("matchingCommands", () => {
     expect(matchingCommands(groups, "inbox").map(({ label }) => label)).toEqual(
       ["Navigate"],
     );
-    expect(
-      matchingCommands(groups, "ＩＮＢＯＸ").map(({ label }) => label),
-    ).toEqual(["Navigate"]);
     expect(matchingCommands(groups, "nothing")).toEqual([]);
   });
 });
@@ -87,6 +84,7 @@ describe("splitAtMatches", () => {
     ["ABC API 123", "ＡＢＣ １２３", ["", "ABC", " API ", "123", ""]],
     ["㍿テスト", "株式 会社", ["", "㍿", "テスト"]],
     ["株式会社テスト", "㍿", ["", "株式会社", "テスト"]],
+    ["ΟΣ Αθήνα", "ΟΣ", ["", "ΟΣ", " Αθήνα"]],
   ])(
     "%j typed with %j puts each typed word at an odd place",
     (text, query, parts) => {

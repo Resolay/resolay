@@ -1581,19 +1581,22 @@ function linksTo(url: string): SQL {
 }
 
 function searchCondition(q: string): SQL | undefined {
-  const normalized = q.normalize("NFKC");
-  const terms = normalized.trim().split(/\s+/);
-  const wholeWords =
-    terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(normalized);
+  const text = sql`${task.title} || ' ' || ${task.description}`;
+  const terms = q.split(/\s+/);
+  const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
   const patterns = terms
     .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
     .join(" ");
-  const words = sql`to_tsvector('simple', ${task.searchText}) @@ websearch_to_tsquery('simple', ${normalized})`;
+  const normalized = q.normalize("NFKC");
+  const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
   const identifier = TaskIdentifier.safeParse(normalized);
   return or(
     wholeWords
       ? undefined
       : sql`${task.searchText} like all (string_to_array(lower((${patterns}) collate pg_c_utf8), ' '))`,
+    wholeWords || normalized === q
+      ? undefined
+      : sql`(normalize(${q}, NFKC) <> ${q} and ${task.searchText} like all (string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')))`,
     wholeWords
       ? words
       : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,

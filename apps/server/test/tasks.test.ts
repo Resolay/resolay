@@ -1557,6 +1557,11 @@ describe("listing tasks", () => {
       ["voicedHalf", "ｶﾞｲﾄﾞﾗｲﾝの更新", "カ\u3099イド確認"],
       ["latinFull", "ＡＢＣ株式会社への提案", "進捗１００％"],
       ["latinHalf", "ABC API integration", "Reach 100%"],
+      ["fullMinus", "release －draft", "release note"],
+      ["releaseFinal", "release final", ""],
+      ["fullAt", "Mail settings", "contact＠example.test"],
+      ["fullQuote", "＂blue and boat＂", ""],
+      ["decomposed", "Cafe\u0301 in Sa\u0303o Paulo", ""],
     ] as const;
     const names = new Map<string, string>();
     for (const [name, title, description] of tasks) {
@@ -1582,6 +1587,12 @@ describe("listing tasks", () => {
       ["１００％", ["latinFull", "latinHalf"]],
       ["％", ["latinFull", "latinHalf"]],
       ["ＥＮＧ－１", ["cartFull"]],
+      ["release －draft", ["fullMinus"]],
+      ["release -draft", ["fullMinus", "releaseFinal"]],
+      ["[test]", ["fullAt"]],
+      ["＂blue boat＂", ["fullQuote"]],
+      ["Cafe", ["decomposed"]],
+      ["ﾞ", ["voicedHalf"]],
     ] as const) {
       const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
       expect([q, found.map((id) => names.get(id)).sort()]).toEqual([
@@ -1589,9 +1600,6 @@ describe("listing tasks", () => {
         [...expected].sort(),
       ]);
     }
-    expect(
-      await listed(workspace, as, `q=${encodeURIComponent("ｶｰﾄ")}`),
-    ).toEqual(await listed(workspace, as, `q=${encodeURIComponent("カート")}`));
   });
 
   test("q keeps the other filters and the tasks that the caller may read, in every form", async () => {

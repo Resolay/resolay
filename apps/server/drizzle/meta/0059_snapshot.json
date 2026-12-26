@@ -1,5 +1,5 @@
 {
-  "id": "9e34186d-b62b-4cc6-af2c-ff69c801a2cc",
+  "id": "815dddad-adc1-47af-a6c0-442be96bc186",
   "prevId": "2e7d14fd-0fc6-4de9-8dad-4c48ff88eb10",
   "version": "7",
   "dialect": "postgresql",
@@ -5284,7 +5284,7 @@
           "primaryKey": false,
           "notNull": true,
           "generated": {
-            "as": "lower(normalize(title || ' ' || description, NFKC) collate pg_c_utf8)",
+            "as": "CASE WHEN normalize(title || ' ' || description, NFKC) = title || ' ' || description THEN lower((title || ' ' || description) collate pg_c_utf8) ELSE lower((title || ' ' || description) collate pg_c_utf8) || chr(10) || lower(normalize(title || ' ' || description, NFKC) collate pg_c_utf8) END",
             "type": "stored"
           }
         },
