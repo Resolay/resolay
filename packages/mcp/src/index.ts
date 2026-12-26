@@ -287,6 +287,7 @@ export function createMcpServer(
     holderSince,
     isWaiting,
     myActivityAt,
+    parentIdentifier,
   }: ListedTask) => ({
     identifier,
     title,
@@ -297,6 +298,7 @@ export function createMcpServer(
     holderSince,
     isWaiting,
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
+    ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
   });
 
   register(
@@ -313,7 +315,7 @@ export function createMcpServer(
         ),
       }),
     },
-    ({ open, blocked, waiting, archived, compact, ...query }) =>
+    ({ open, blocked, waiting, archived, compact, rowContext, ...query }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -322,6 +324,7 @@ export function createMcpServer(
             blocked: flag(blocked),
             waiting: flag(waiting),
             archived: flag(archived),
+            rowContext: flag(rowContext),
           },
         });
         return {

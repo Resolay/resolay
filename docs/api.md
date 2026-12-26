@@ -186,6 +186,10 @@ Workspace admins can list the events written through an app connection at `GET /
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
+## Task list relationships
+
+`GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. With this flag, `childCounts` counts readable direct children by status type, including archived children. List filters apply to the returned rows only. Without the flag, `childCounts` counts all direct children as usual.
+
 ## Activity
 
 `GET /api/v1/activity` requires `read` and returns activity on tasks you can read now, using the same visibility as the task list. Results are ordered by `at` descending, then `id` descending, and use the standard `cursor` and `limit` parameters. The UTC `at` value ends in `Z` and may carry microseconds, with up to six fractional digits. The default limit is 50 and the maximum is 200.
