@@ -292,6 +292,42 @@ describe("creating and reading tasks", () => {
     });
     expect(created.identifier).toBe("ENG-1");
   });
+
+  test("a due date in year zero is a 400 that names the field", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Valid",
+      dueOn: "0001-01-01",
+    });
+    for (const sent of [
+      await postTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Too early",
+        dueOn: "0000-01-01",
+      }),
+      await patchTask(workspace, alice.credentials, "ENG-1", {
+        dueOn: "0000-12-31",
+      }),
+    ]) {
+      expect(refused(sent, "validation").errors).toMatchObject([
+        { pointer: "/dueOn" },
+      ]);
+    }
+  });
+
+  test("an updatedAfter in year zero is a 400 that names the parameter", async () => {
+    const { workspace, alice } = await teamWorkspace();
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/tasks?updatedAfter=0000-01-01T00:00:00Z",
+      { as: alice.credentials },
+    );
+    expect(refused(sent, "validation").errors).toMatchObject([
+      { pointer: "/updatedAfter" },
+    ]);
+  });
 });
 
 describe("task numbers", () => {
@@ -1502,6 +1538,61 @@ describe("listing tasks", () => {
       ["csv <-exporter", ["export"]],
       ["exporter OR users", ["exporter", "flags", "number"]],
       ["export OR(users", ["export", "number"]],
+    ] as const) {
+      const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
+      expect([q, found.map((id) => names.get(id)).sort()]).toEqual([
+        q,
+        [...expected].sort(),
+      ]);
+    }
+  });
+
+  test("q matches katakana, voiced marks, Latin letters, and digits across half-width and full-width in both directions", async () => {
+    const { workspace, alice, eng } = await teamWorkspace();
+    const as = alice.credentials;
+    const tasks = [
+      ["cartFull", "カートの配送日時を確認", "売上１２３件"],
+      ["cartHalf", "ｶｰﾄの割引コード適用", "Order 123"],
+      ["voicedFull", "ガソリン代の精算", "ﾊﾟﾝフレット"],
+      ["voicedHalf", "ｶﾞｲﾄﾞﾗｲﾝの更新", "カ\u3099イド確認"],
+      ["latinFull", "ＡＢＣ株式会社への提案", "進捗１００％"],
+      ["latinHalf", "ABC API integration", "Reach 100%"],
+      ["fullMinus", "release －draft", "release note"],
+      ["releaseFinal", "release final", ""],
+      ["fullAt", "Mail settings", "contact＠example.test"],
+      ["fullQuote", "＂blue and boat＂", ""],
+      ["decomposed", "Cafe\u0301 in Sa\u0303o Paulo", ""],
+    ] as const;
+    const names = new Map<string, string>();
+    for (const [name, title, description] of tasks) {
+      const { identifier } = await newTask(workspace, as, {
+        projectId: eng.id,
+        title,
+        description,
+      });
+      names.set(identifier, name);
+    }
+    for (const [q, expected] of [
+      ["ｶｰﾄ", ["cartFull", "cartHalf"]],
+      ["カート", ["cartFull", "cartHalf"]],
+      ["ｶﾞ", ["voicedFull", "voicedHalf"]],
+      ["ガ", ["voicedFull", "voicedHalf"]],
+      ["カ\u3099", ["voicedFull", "voicedHalf"]],
+      ["ﾊﾟﾝ", ["voicedFull"]],
+      ["パン", ["voicedFull"]],
+      ["ＡＢＣ", ["latinFull", "latinHalf"]],
+      ["abc", ["latinFull", "latinHalf"]],
+      ["１２３", ["cartFull", "cartHalf"]],
+      ["123", ["cartFull", "cartHalf"]],
+      ["１００％", ["latinFull", "latinHalf"]],
+      ["％", ["latinFull", "latinHalf"]],
+      ["ＥＮＧ－１", ["cartFull"]],
+      ["release －draft", ["fullMinus"]],
+      ["release -draft", ["fullMinus", "releaseFinal"]],
+      ["[test]", ["fullAt"]],
+      ["＂blue boat＂", ["fullQuote"]],
+      ["Cafe", ["decomposed"]],
+      ["ﾞ", ["voicedHalf"]],
     ] as const) {
       const found = await listed(workspace, as, `q=${encodeURIComponent(q)}`);
       expect([q, found.map((id) => names.get(id)).sort()]).toEqual([

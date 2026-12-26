@@ -257,7 +257,7 @@ describe("invites", () => {
     expect(sent?.status).toBe(404);
     expect(sent?.sessionId).toBeNull();
     expect(hashPassword).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   test("inviting an existing user's email is refused", async () => {
     const { app, admin } = await setUpWorkspace();

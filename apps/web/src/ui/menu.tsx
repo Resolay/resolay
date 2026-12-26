@@ -4,6 +4,19 @@ import type { ComponentProps } from "react";
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
+export function focusMenuStart(item: HTMLDivElement | null) {
+  const menu = item?.closest<HTMLElement>('[role="menu"]');
+  if (!item || !menu) return;
+  requestAnimationFrame(() => item.focus({ preventScroll: true }));
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement === item)
+      menu.scrollTop =
+        item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+  });
+  observer.observe(menu);
+  return () => observer.disconnect();
+}
+
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
