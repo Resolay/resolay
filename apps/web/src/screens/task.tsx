@@ -85,6 +85,7 @@ import {
   focusPageHeading,
   useComposeProject,
   usePageCommands,
+  whenNothingHasFocus,
 } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import { inTurn } from "../task-writes.ts";
@@ -1108,7 +1109,10 @@ function Handoff(props: HandoffProps) {
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
-        <Button variant={"candidates" in props ? "secondary" : "ghost"}>
+        <Button
+          variant={"candidates" in props ? "secondary" : "ghost"}
+          data-delegate-to={"candidates" in props || undefined}
+        >
           {props.title}
         </Button>
       </DialogTrigger>
@@ -1140,10 +1144,21 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
       ? `${actor.displayName} (@${actor.handle})`
       : actor.displayName;
   const formRef = useRef<HTMLFormElement>(null);
+  const path = location.pathname;
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
+      onCloseAutoFocus={() => {
+        if (candidates !== null) return;
+        whenNothingHasFocus(() => {
+          if (location.pathname !== path) return;
+          const next =
+            document.querySelector<HTMLElement>("[data-delegate-to]");
+          next?.focus();
+          if (document.activeElement === document.body) focusPageHeading();
+        });
+      }}
     >
       <form
         ref={formRef}

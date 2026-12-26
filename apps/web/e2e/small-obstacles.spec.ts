@@ -78,6 +78,28 @@ test("a task shows the name of someone who joined while it was open", async ({
   await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
 });
 
+for (const narrow of [false, true])
+  test(`returning a delegation focuses ${narrow ? "the task heading" : "Delegate to"}`, async ({
+    page,
+  }) => {
+    const { me, other, newTask } = await team();
+    const task = await newTask("Check the press", {
+      assigneeId: narrow ? me.user.id : other.user.id,
+      delegateId: narrow ? other.user.id : me.user.id,
+    });
+    await signIn(page, me.credentials);
+    await page.goto(`/tasks/${task.identifier}`);
+    await page.getByRole("button", { name: "Hand back" }).click();
+    const dialog = page.getByRole("dialog", { name: "Hand back" });
+    if (narrow) await page.setViewportSize({ width: 800, height: 600 });
+    await dialog.getByRole("button", { name: "Hand back" }).click();
+    await expect(dialog).toHaveCount(0);
+    const next = narrow
+      ? page.getByRole("heading", { level: 1 })
+      : page.getByRole("button", { name: "Delegate to…" });
+    await expect(next).toBeFocused();
+  });
+
 test("F far down a list shows the filter menu, and Esc goes back to the same place", async ({
   page,
 }) => {
