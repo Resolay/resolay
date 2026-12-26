@@ -3,25 +3,29 @@ import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { actorsQuery } from "../api.ts";
 
-const checked = new WeakMap<object, Set<ActorId>>();
+const checked = new WeakMap<object, Map<ActorId, Promise<unknown> | null>>();
 export function useActorLookup() {
   const { data: actors, isFetching, refetch } = useSuspenseQuery(actorsQuery);
   const query = useQueryClient().getQueryCache().find(actorsQuery);
   const missing = new Set<ActorId>();
   useEffect(() => {
     if (!query || !missing.size) return;
-    const seen = checked.get(query) ?? new Set<ActorId>();
-    if (!missing.difference(seen).size) return;
-    checked.set(query, seen.union(missing));
+    const seen = checked.get(query) ?? new Map();
+    const ids = [...missing].filter((id) => !seen.has(id));
+    if (!ids.length) return;
     void refetch({ cancelRefetch: false });
+    for (const id of ids) seen.set(id, query.promise ?? null);
+    checked.set(query, seen);
   });
   return (id: ActorId | null, fallback = "A former member") => {
     const actor = actors.find((each) => each.id === id);
     if (actor) return { actor, name: actor.displayName };
-    if (!id || (query && checked.get(query)?.has(id)))
-      return { name: id && isFetching ? "…" : fallback };
-    missing.add(id);
-    return { name: "…" };
+    const read = id && query ? checked.get(query)?.get(id) : undefined;
+    const pending = isFetching && query?.promise;
+    if (id && read === undefined) missing.add(id);
+    return {
+      name: id && (read === undefined || read === pending) ? "…" : fallback,
+    };
   };
 }
 

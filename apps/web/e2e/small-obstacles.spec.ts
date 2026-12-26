@@ -86,12 +86,19 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
     params: { id: other.user.id },
     body: { deactivated: true },
   });
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
   await signIn(page, me.credentials);
   const release = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
   let reads = 0;
   await page.route("**/api/v1/actors?*", async (route) => {
     const { searchParams } = new URL(route.request().url());
-    if (!searchParams.has("cursor") && ++reads === 2) await release.promise;
+    if (!searchParams.has("cursor")) {
+      reads++;
+      if (reads === 2) await release.promise;
+      if (reads === 3) await refresh.promise;
+    }
     await route.continue();
   });
   const main = page.getByRole("main");
@@ -106,36 +113,49 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
     release.resolve();
   }
   await expect(former).toHaveCount(50);
-  await page
-    .getByRole("group", { name: "Layout" })
-    .getByRole("button", { name: "Board" })
-    .click();
+  const layout = page.getByRole("group", { name: "Layout" });
+  await layout.getByRole("button", { name: "Board" }).click();
   const board = page.getByRole("region", { name: "Board" });
   await expect(board.getByText("A former member", { exact: true })).toHaveCount(
     50,
   );
   expect(reads).toBe(2);
+  await page.clock.setFixedTime(now + 31_000);
+  try {
+    await layout.getByRole("button", { name: "List" }).click();
+    await expect.poll(() => reads).toBe(3);
+    await expect(board).toHaveCount(0);
+    await expect(former).toHaveCount(50);
+  } finally {
+    refresh.resolve();
+  }
 });
 
-for (const narrow of [false, true])
-  test(`returning a delegation focuses ${narrow ? "the task heading" : "Delegate to"}`, async ({
+for (const layout of ["wide", "narrow", "resized"] as const)
+  test(`returning a delegation restores focus in the ${layout} layout`, async ({
     page,
   }) => {
     const { me, other, newTask } = await team();
     const task = await newTask("Check the press", {
-      assigneeId: narrow ? me.user.id : other.user.id,
-      delegateId: narrow ? other.user.id : me.user.id,
+      assigneeId: layout === "wide" ? other.user.id : me.user.id,
+      delegateId: layout === "wide" ? me.user.id : other.user.id,
     });
+    if (layout === "narrow")
+      await page.setViewportSize({ width: 800, height: 600 });
     await signIn(page, me.credentials);
     await page.goto(`/tasks/${task.identifier}`);
+    if (layout === "narrow")
+      await page.getByRole("button", { name: "Properties" }).click();
     await page.getByRole("button", { name: "Hand back" }).click();
     const dialog = page.getByRole("dialog", { name: "Hand back" });
-    if (narrow) await page.setViewportSize({ width: 800, height: 600 });
+    if (layout === "resized")
+      await page.setViewportSize({ width: 800, height: 600 });
     await dialog.getByRole("button", { name: "Hand back" }).click();
     await expect(dialog).toHaveCount(0);
-    const next = narrow
-      ? page.getByRole("heading", { level: 1 })
-      : page.getByRole("button", { name: "Delegate to…" });
+    const next =
+      layout === "resized"
+        ? page.getByRole("heading", { level: 1 })
+        : page.getByRole("button", { name: "Delegate to…" });
     await expect(next).toBeFocused();
   });
 
