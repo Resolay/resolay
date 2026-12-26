@@ -2376,3 +2376,119 @@ test("a comment arriving between the page timeline load and the visit read stays
       .getByRole("link", { name: "Inbox 1 unread" }),
   ).toBeVisible();
 });
+
+test("reopening a cached task after a new comment shows the comment and marks its Inbox row read", async ({
+  page,
+}) => {
+  const { api, reader, assign } = await setUp();
+  const task = await assign("Review billing export");
+  await untilInbox(reader, [
+    { title: "Review billing export", type: "taskAssignedToYou" },
+  ]);
+
+  const row = await openInbox(page, reader);
+  const firstRead = answered(
+    page,
+    "POST",
+    new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+  );
+  await row("Review billing export").click();
+  await firstRead;
+  await expect(
+    page.getByRole("heading", { name: "Review billing export" }),
+  ).toBeVisible();
+
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Inbox" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Updated totals are ready." },
+  });
+  await untilInbox(reader, [
+    { title: "Review billing export", type: "taskNewComment" },
+  ]);
+  await expect(row("Review billing export")).toContainText(
+    "Updated totals are ready.",
+  );
+  await expect(row("Review billing export")).toContainText("Unread");
+
+  const secondRead = answered(
+    page,
+    "POST",
+    new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+  );
+  await row("Review billing export").click();
+  await secondRead;
+  await expect(page.getByText("Updated totals are ready.")).toBeVisible();
+  const [item] = await inboxOf(reader);
+  expect(item?.type).toBe("taskNewComment");
+  expect(item?.readAt).not.toBeNull();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inbox", exact: true }),
+  ).toBeVisible();
+});
+
+test("bringing a background task tab to the front after a new comment shows the comment and marks it read", async ({
+  page,
+  context,
+}) => {
+  const { api, reader, assign } = await setUp();
+  const task = await assign("Check export schedule");
+  await untilInbox(reader, [
+    { title: "Check export schedule", type: "taskAssignedToYou" },
+  ]);
+
+  await signIn(page, reader.credentials);
+  const background = await context.newPage();
+  await background.addInitScript(() => {
+    let state = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+    (window as unknown as { __bringToFront?: () => void }).__bringToFront =
+      () => {
+        state = "visible";
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+  });
+  await background.goto(`/tasks/${task.identifier}`);
+  await expect(
+    background.getByRole("heading", { name: "Check export schedule" }),
+  ).toBeVisible();
+
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Moved to 06:00 UTC." },
+  });
+  await untilInbox(reader, [
+    { title: "Check export schedule", type: "taskNewComment" },
+  ]);
+  expect((await inboxOf(reader))[0]?.readAt).toBeNull();
+
+  const readDone = answered(
+    background,
+    "POST",
+    new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+  );
+  await background.evaluate(() => {
+    (window as unknown as { __bringToFront?: () => void }).__bringToFront?.();
+  });
+  await readDone;
+  await expect(background.getByText("Moved to 06:00 UTC.")).toBeVisible();
+  const [item] = await inboxOf(reader);
+  expect(item?.type).toBe("taskNewComment");
+  expect(item?.readAt).not.toBeNull();
+  await expect(
+    background
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inbox", exact: true }),
+  ).toBeVisible();
+  await background.close();
+});
