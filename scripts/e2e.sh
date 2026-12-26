@@ -127,6 +127,6 @@ fi
 launch build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile .
 launch network create --internal "$network" >/dev/null
 launch run --name "$container" --label "resolay.e2e.run=$run" --network "$network" --init --shm-size 1g \
-  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS \
+  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS --env E2E_PART \
   --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
   "$image" /home/pwuser/resolay/docker/e2e.sh "$@"
