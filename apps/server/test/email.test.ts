@@ -597,7 +597,7 @@ describe("email digests", () => {
     const lines = [
       '<li>ada mentioned you in <a href="https://resolay.test/tasks/ENG-2">ENG-2</a> Import</li>',
       '<li>ada assigned <a href="https://resolay.test/tasks/ENG-1">ENG-1</a> Export to you</li>',
-      '<li>ada commented on <a href="https://resolay.test/tasks/ENG-1">ENG-1</a> Export<blockquote>Looks good</blockquote></li>',
+      '<li>ada commented on <a href="https://resolay.test/tasks/ENG-1">ENG-1</a> Export<blockquote style="white-space:pre-wrap">Looks good</blockquote></li>',
       '<a href="https://resolay.test/settings/account/notifications">Settings &gt; Notifications</a>',
       `<a href="https://resolay.test/email-unsubscribe?token=${token}">Unsubscribe</a>`,
     ];
@@ -2885,7 +2885,7 @@ describe("the digest's HTML part", () => {
       workspace,
       ada.credentials,
       task.id,
-      "Use <b>bold</b> & 'quotes'",
+      "Use `<b>bold</b>` & 'quotes'",
     );
     await dispatchOnce(dispatcher());
     const mail = onlyMail(receiver);
@@ -2893,7 +2893,7 @@ describe("the digest's HTML part", () => {
       `<a href="https://resolay.test/tasks/ENG-1">ENG-1</a> &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; co`,
     );
     expect(mail.html).toContain(
-      "<blockquote>Use &lt;b&gt;bold&lt;/b&gt; &amp; &#39;quotes&#39;</blockquote>",
+      `<blockquote style="white-space:pre-wrap">Use &lt;b&gt;bold&lt;/b&gt; &amp; &#39;quotes&#39;</blockquote>`,
     );
     expect(mail.html).not.toContain("<script>");
     expect(mail.html).not.toContain("<b>");
