@@ -3,10 +3,9 @@ import { type Place, standingAfter, withTimes } from "./task-since.ts";
 
 export type Entry = Omit<TaskChange, "createdAt" | "relay"> & { at: string };
 
-const unblocked = { isBlocked: false, archivedAt: null };
 const neverReopens = { entered: "canceled", left: "backlog" } as const;
 
-type Hands = Pick<Task, "assigneeId" | "delegateId">;
+type Kept = Pick<Task, "assigneeId" | "delegateId" | "archivedAt">;
 
 export function spansOf(
   task: Task,
@@ -16,12 +15,13 @@ export function spansOf(
 ): TaskSpan[] {
   const starts: (Omit<TaskSpan, "from" | "to"> & { from: number })[] = [];
   let last = null as (Place & ReturnType<typeof standingAfter>) | null;
-  const held = { assigneeId: null, delegateId: null } as Hands;
+  const kept = { assigneeId: null, delegateId: null, archivedAt: null } as Kept;
   for (const { actorId: by, at, changes } of entries) {
-    if (changes.assigneeId) held.assigneeId = changes.assigneeId.to;
-    if (changes.delegateId) held.delegateId = changes.delegateId.to;
+    if (changes.assigneeId) kept.assigneeId = changes.assigneeId.to;
+    if (changes.delegateId) kept.delegateId = changes.delegateId.to;
+    if (changes.archivedAt) kept.archivedAt = changes.archivedAt.to;
     const statusId = changes.statusId?.to ?? last?.statusId ?? task.statusId;
-    const holderId = held.delegateId ?? held.assigneeId;
+    const holderId = kept.delegateId ?? kept.assigneeId;
     const type = changes.statusId ? types.get(statusId) : last?.statusType;
     const place = { statusId, holderId };
     const standing = standingAfter(
@@ -29,10 +29,12 @@ export function spansOf(
       { ...place, statusType: type ?? neverReopens.entered },
       { by, at, pickedStatus: true },
     );
-    const moved = last?.statusId !== statusId || last.holderId !== holderId;
     last = { ...standing, ...place, statusType: type ?? neverReopens.left };
-    if (!moved) continue;
+    const unblocked = { isBlocked: false, archivedAt: kept.archivedAt };
     const { isWaiting: waiting } = withTimes(unblocked, last);
+    const open = starts.at(-1);
+    const moved = open?.statusId !== statusId || open.holderId !== holderId;
+    if (!moved && open.waiting === waiting) continue;
     starts.push({ from: Date.parse(at), ...place, waiting });
   }
   const { statusId, holderId, isWaiting: waiting = false } = task;

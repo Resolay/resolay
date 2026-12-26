@@ -5,7 +5,7 @@ import type { Caller } from "../http/caller.ts";
 import { type Database, readSnapshot } from "./client.ts";
 import { callerInSnapshot } from "./outcomes.ts";
 import { status, taskChange } from "./schema.ts";
-import { taskPage } from "./tasks.ts";
+import { taskPage, visibleTo } from "./tasks.ts";
 
 export async function listTaskSpans(
   db: Database,
@@ -33,14 +33,15 @@ export async function listTaskSpans(
       .where(
         and(
           inArray(taskId, ids),
-          sql`${changes} ?| array['statusId', 'assigneeId', 'delegateId']`,
+          sql`${changes} ?| array['statusId', 'assigneeId', 'delegateId', 'archivedAt']`,
         ),
       );
     entries.sort((a, b) => (a.id < b.id ? -1 : 1));
     const entriesOf = Map.groupBy(entries, (entry) => entry.taskId);
     const statuses = await tx
       .select({ id: status.id, type: status.type })
-      .from(status);
+      .from(status)
+      .where(visibleTo(current, status.projectId));
     const types = new Map(statuses.map((row) => [row.id, row.type]));
     const data = page.data.map((task) => ({
       taskId: task.id,

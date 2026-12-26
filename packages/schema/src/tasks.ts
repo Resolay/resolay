@@ -635,7 +635,7 @@ export const TaskListQuery = PageQuery.extend({
   }),
   activity: z.literal("me").optional().openapi({
     description:
-      "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
+      "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task.",
   }),
   label: LabelId.optional(),
   parent: TaskRef.optional().openapi({

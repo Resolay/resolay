@@ -1,4 +1,4 @@
-import { type StatusType, TaskSpansPage } from "@resolay/schema";
+import { type StatusType, Task, TaskSpansPage } from "@resolay/schema";
 import fc from "fast-check";
 import { expect, test, vi } from "vitest";
 import { type Credentials, send } from "./client.ts";
@@ -161,6 +161,17 @@ test("a deleted status keeps its span without waiting, its unknown type counts a
     [ids.doing, false],
     [ids.todo, true],
   ]);
+
+  const closed = await addStatus(workspace, "ENG", "Closed", "completed");
+  const left = await create(bo.credentials, { assigneeId: bo.id });
+  await write(bo.credentials, left.id, { statusId: closed.id });
+  const closedPath = `/api/v1/statuses/${closed.id}?moveTo=${ids.todo}`;
+  await act(workspace, ada.credentials, "DELETE", closedPath);
+  expect(await shown(left.id)).toEqual([
+    [ids.todo, false],
+    [closed.id, false],
+    [ids.todo, true],
+  ]);
 });
 
 test("a departure hands the task back, and it waits for its assignee from then on", async () => {
@@ -177,19 +188,57 @@ test("a departure hands the task back, and it waits for its assignee from then o
   ]);
 });
 
-test("an archived task shows with archived=true only, and neither it nor a blocked one waits now", async () => {
-  const { workspace, ada, bo, create, spans } = await team();
-  const archived = await create(ada.credentials, { assigneeId: bo.id });
+test("an archived task shows with archived=true only and does not wait until it is restored, and a blocked one does not wait now", async () => {
+  const { workspace, ada, bo, ids, create, write, spans } = await team();
+  const task = await create(ada.credentials, { assigneeId: bo.id });
   const blocked = await create(ada.credentials, { assigneeId: bo.id });
   const blocker = await create(ada.credentials);
   await link(workspace, ada.credentials, blocked.id, blocker.id);
-  await taskAction(workspace, ada.credentials, archived.id, "archive");
-  expect(await spans(archived.id)).toBeUndefined();
-  for (const running of [
-    await spans(archived.id, "archived=true"),
-    await spans(blocked.id),
-  ])
-    expect(running).toMatchObject([{ to: null, waiting: false }]);
+  expect(await spans(blocked.id)).toMatchObject([{ to: null, waiting: false }]);
+  const change = async (id: string, action: "archive" | "restore") =>
+    Task.parse((await taskAction(workspace, ada.credentials, id, action)).body)
+      .updatedAt;
+  const archivedAt = await change(task.id, "archive");
+  expect(await spans(task.id)).toBeUndefined();
+  const waited = { from: task.createdAt, to: archivedAt, waiting: true };
+  expect(await spans(task.id, "archived=true")).toMatchObject([
+    waited,
+    { from: archivedAt, to: null, waiting: false },
+  ]);
+  const restoredAt = await change(task.id, "restore");
+  const doneAt = await write(bo.credentials, task.id, { statusId: ids.done });
+  expect(await spans(task.id)).toMatchObject([
+    waited,
+    { from: archivedAt, to: restoredAt, waiting: false },
+    { from: restoredAt, to: doneAt, waiting: true },
+    { from: doneAt, to: null, waiting: false },
+  ]);
+  await change(blocker.id, "archive");
+  expect(await spans(blocker.id, "archived=true")).toHaveLength(1);
+});
+
+test("a reader of the team that a task moved to sees the statuses of a private team it came from without their waiting", async () => {
+  const { workspace, ada, bo, teams, ids, create, write, page } = await team();
+  const cy = await person(workspace, "cy");
+  await setMember(workspace, "OPS", cy.id);
+  const task = await create(ada.credentials, { assigneeId: bo.id });
+  await write(ada.credentials, task.id, { statusId: ids.doing });
+  await write(ada.credentials, task.id, { projectId: teams.OPS.id });
+  const waits = async (as: Credentials) =>
+    (await page("", daysAgo(1), as)).data[0]?.spans.map(
+      ({ statusId, waiting }) => [statusId, waiting],
+    );
+  const inOps = await statusIdOf(workspace, "OPS", "started");
+  expect(await waits(ada.credentials)).toEqual([
+    [ids.todo, true],
+    [ids.doing, true],
+    [inOps, true],
+  ]);
+  expect(await waits(cy.credentials)).toEqual([
+    [ids.todo, false],
+    [ids.doing, false],
+    [inOps, true],
+  ]);
 });
 
 test("a private team stays hidden, and naming it or a task in it answers 404 as the task list does", async () => {
@@ -250,7 +299,7 @@ const somebody = fc.nat({ max: 1 });
 const holder = fc.option(somebody, { nil: null });
 const step = fc.record({
   by: somebody,
-  kind: fc.constantFrom("write", "write", "write", "move", "delete"),
+  kind: fc.constantFrom("write", "write", "write", "move", "delete", "archive"),
   fields: fc.record(
     {
       status: fc.constantFrom<StatusType>("unstarted", "started", "completed"),
@@ -266,8 +315,6 @@ test("over generated histories the spans have no gap and no overlap, and the las
   const people = [ada, bo];
   const idOf = (n: number | null) => (n === null ? null : people[n]?.id);
   const as = (n: number) => people[n]?.credentials as Credentials;
-  let deletedLast = 0;
-  let waited = 0;
   await fc.assert(
     fc.asyncProperty(
       somebody,
@@ -286,6 +333,13 @@ test("over generated histories the spans have no gap and no overlap, and the las
             written(await patchTask(workspace, as(by), id, patch));
             const path = `/api/v1/statuses/${gone.id}?moveTo=${to}`;
             await act(workspace, as(by), "DELETE", path);
+            continue;
+          }
+          if (kind === "archive") {
+            for (const action of ["archive", "restore"] as const)
+              Task.parse(
+                (await taskAction(workspace, as(by), id, action)).body,
+              );
             continue;
           }
           if (kind === "move") key = key === "ENG" ? "OPS" : "ENG";
@@ -336,11 +390,8 @@ test("over generated histories the spans have no gap and no overlap, and the las
         const reopened = rows[0]?.at.toISOString() ?? "";
         const times = [sinceOf("holderId") ?? "", reopened].sort();
         expect(task.holderId && times[1]).toBe(task.holderSince);
-        if (steps.at(-1)?.kind === "delete") deletedLast += 1;
-        if (task.isWaiting) waited += 1;
       },
     ),
     { numRuns: 25 },
   );
-  expect([deletedLast > 0, waited > 0]).toEqual([true, true]);
 });

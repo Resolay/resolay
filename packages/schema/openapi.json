@@ -23603,10 +23603,10 @@
               "enum": [
                 "me"
               ],
-              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`."
+              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task."
             },
             "required": false,
-            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
+            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task.",
             "name": "activity",
             "in": "query"
           },
@@ -24252,10 +24252,10 @@
               "enum": [
                 "me"
               ],
-              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`."
+              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task."
             },
             "required": false,
-            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
+            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. The task list then adds `myActivityAt` to each task.",
             "name": "activity",
             "in": "query"
           },
@@ -24445,6 +24445,15 @@
             "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
             "name": "since",
             "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": false,
+            "name": "team",
+            "in": "query",
+            "description": "Alias for project. Use one name per request."
           }
         ],
         "responses": {
