@@ -2387,6 +2387,16 @@ test("reopening a cached task after a new comment shows the comment and marks it
   ]);
 
   const row = await openInbox(page, reader);
+  let timelineGets = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "GET" &&
+      new URL(request.url()).pathname ===
+        `/api/v1/tasks/${task.identifier}/timeline`
+    ) {
+      timelineGets += 1;
+    }
+  });
   const firstRead = answered(
     page,
     "POST",
@@ -2397,6 +2407,7 @@ test("reopening a cached task after a new comment shows the comment and marks it
   await expect(
     page.getByRole("heading", { name: "Review billing export" }),
   ).toBeVisible();
+  expect(timelineGets).toBe(1);
 
   await page
     .getByRole("navigation", { name: "Main" })

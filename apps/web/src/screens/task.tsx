@@ -329,7 +329,9 @@ function useReadTaskNotifications(
 ) {
   const queryClient = useQueryClient();
   const marked = useRef(false);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(
+    () => document.visibilityState === "visible",
+  );
   const { mutate } = useMutation({
     scope: { id: "notifications" },
     mutationFn: (eventSeq: number) =>
@@ -345,23 +347,21 @@ function useReadTaskNotifications(
     },
   });
   useEffect(() => {
+    if (ready) return;
     let active = true;
-    const start = () => {
+    const onVisible = () => {
       if (marked.current || document.visibilityState !== "visible") return;
-      document.removeEventListener("visibilitychange", start);
+      document.removeEventListener("visibilitychange", onVisible);
       void refetch().then(({ isError }) => {
         if (active && !isError) setReady(true);
       });
     };
-    start();
-    if (document.visibilityState !== "visible") {
-      document.addEventListener("visibilitychange", start);
-    }
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
-      document.removeEventListener("visibilitychange", start);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refetch]);
+  }, [ready, refetch]);
   useEffect(() => {
     if (
       !ready ||
