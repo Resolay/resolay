@@ -102,11 +102,11 @@ test("Assigned shows every open task whose assignee or delegate the person is an
   const toOther = `Delegated to ${other.user.displayName}`;
   await expect(item(handedOn)).toContainText(toOther);
   await expect(row(handedOn)).toHaveAccessibleDescription(
-    new RegExp(`${toOther} With ${other.user.displayName}, now`),
+    new RegExp(`Held since \\w+day, .* ${toOther}$`),
   );
   await expect(item(delegated)).toContainText("Delegated to you");
   await expect(row(delegated)).toHaveAccessibleDescription(
-    /Delegated to you With /,
+    /Held since \w+day, .* Delegated to you$/,
   );
   await expect(item(assigned)).not.toContainText(/Delegate|Assignee/);
   await expect(row(assigned)).not.toHaveAccessibleDescription(

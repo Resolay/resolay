@@ -11,38 +11,47 @@ import type { TaskRowData } from "../task-list.ts";
 import { useActorLookup } from "./actor-name.tsx";
 import { DetailDisclosure } from "./detail-properties.tsx";
 import { WaitingIcon } from "./icons.tsx";
-import { everyTenSeconds, shownTime } from "./when.tsx";
+import { everyTenSeconds } from "./when.tsx";
 
 type Row = Pick<TaskRowData, "task" | "status">;
 type Place = { id?: string; className?: string; inWords?: boolean };
 
+const startFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: "long",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 function Since({
   at,
   who,
-  waits,
+  spoken,
+  waits = "",
   id,
   className = "",
   inWords = false,
 }: Place & {
   at: string;
   who: string;
-  waits?: boolean;
+  spoken: string;
+  waits?: string;
 }) {
   const shown = useSyncExternalStore(everyTenSeconds, () =>
     elapsed(millisecondsSince(at)),
   );
+  const since = `since ${startFormat.format(new Date(at))}${waits && `. ${waits}`}`;
   const lasting = shown === "now" ? "just now" : `for ${shown}`;
   return (
     <span
       id={id}
-      title={`${who} since ${shownTime(at)}`}
-      className={`flex pointer-fine:relative pointer-fine:z-10 shrink-0 items-center gap-1 whitespace-nowrap text-xs ${waits ? "text-ink" : "text-ink-muted"} ${className}`}
+      title={`${who} ${since}`}
+      className={`relative z-10 flex shrink-0 pointer-coarse:pointer-events-none items-center gap-1 whitespace-nowrap text-xs ${waits ? "text-ink" : "text-ink-muted"} ${className}`}
     >
       {waits && <WaitingIcon />}
-      <span aria-hidden>{inWords ? lasting : shown}</span>
-      <span className="sr-only">
-        {waits === undefined ? `${who} ${lasting}` : `${who}, ${shown}`}
-      </span>
+      <span aria-hidden={!inWords}>{inWords ? lasting : shown}</span>
+      <span className="sr-only">{inWords ? waits : `${spoken} ${since}`}</span>
     </span>
   );
 }
@@ -60,17 +69,20 @@ export function HolderTime({
   const { task } = row;
   const { actor, name } = useActorLookup()(task.holderId, "a former member");
   const at = heldSince(row);
-  const waits = task.isWaiting === true && actor?.kind === "human";
+  const waiting = task.isWaiting && actor?.kind === "human";
+  const waits = waiting ? `Waits for ${name}` : "";
   if (at === null || (onlyWaiting && !waits)) return null;
-  const who = `${waits ? "Waits for" : "With"} ${name}`;
-  return <Since at={at} who={who} waits={waits} {...place} />;
+  const who = `With ${name}`;
+  const spoken = onlyWaiting ? who : "Held";
+  return <Since {...place} {...{ at, who, spoken, waits }} />;
 }
 
 export function StatusTime({ row, ...place }: Place & { row: Row }) {
   const { task, status } = row;
   if (!task.statusSince) return null;
   const who = status?.name ?? "Unknown status";
-  return <Since at={task.statusSince} who={who} {...place} />;
+  const spoken = "In this status";
+  return <Since {...place} {...{ at: task.statusSince, who, spoken }} />;
 }
 
 function Total({ past, since }: StatusTotal) {

@@ -575,7 +575,7 @@ function Properties({
             aria-label={`Status: ${statusName}`}
           >
             <StatusDot status={status} />
-            {statusName}
+            <span className="min-w-0 wrap-anywhere">{statusName}</span>
           </MenuTrigger>
           <MenuContent align="start">
             <StatusChoices
