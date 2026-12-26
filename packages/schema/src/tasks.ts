@@ -978,7 +978,7 @@ export const TaskSpansQuery = TaskListQuery.extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z
     .string()
-    .transform((value) => [...new Set(value.split(","))])
+    .transform((value) => value.split(","))
     .pipe(z.array(TaskId).max(maxSpannedTasks))
     .optional()
     .openapi({

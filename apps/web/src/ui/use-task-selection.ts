@@ -39,7 +39,8 @@ export function useTaskSelection(
   const range = useRef<Range | null>(null);
   const every = groups.flatMap((group) => group.rows);
   const shown = every.filter(({ task }) => task.archivedAt === null);
-  const rows = shown.filter(({ task }) => ids?.has(task.id));
+  const selected = shown.filter(({ task }) => ids?.has(task.id));
+  const rows = [...new Map(selected.map((row) => [row.task.id, row])).values()];
   useLayoutEffect(() => {
     if (!ids || rows.length === ids.size) return;
     const kept = idsOf(rows);

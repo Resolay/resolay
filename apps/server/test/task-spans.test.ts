@@ -276,8 +276,16 @@ test("ids takes 1 to 50 task IDs and nothing beside since", async () => {
   const since = `since=${daysAgo(1)}`;
   const many = (count: number) =>
     Array.from({ length: count }, () => crypto.randomUUID()).join();
+  const repeated = (count: number) => Array(count).fill(id).join();
   await page(`ids=${many(50)}`);
-  for (const query of ["ids=", "ids=ENG-1", `ids=${id},`, `ids=${many(51)}`]) {
+  expect((await page(`ids=${repeated(50)}`)).data).toHaveLength(1);
+  for (const query of [
+    "ids=",
+    "ids=ENG-1",
+    `ids=${id},`,
+    `ids=${many(51)}`,
+    `ids=${repeated(51)}`,
+  ]) {
     const { errors } = refused(
       await request(`${since}&${query}`),
       "validation",
