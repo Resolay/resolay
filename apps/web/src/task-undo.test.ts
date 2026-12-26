@@ -6,7 +6,7 @@ import {
 } from "@resolay/schema";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { meQuery } from "./api.ts";
+import { apiFetch, meQuery } from "./api.ts";
 import { undoOf, type Written } from "./task-undo.ts";
 
 const id = (last: number) =>
@@ -56,6 +56,10 @@ const signInAs = (person: number) =>
 let stored: Map<string, ListedTask>;
 let writes: [string, unknown][];
 let networkFails: string[];
+let archiveState: (
+  id: string,
+  request: Request,
+) => Response | Promise<Response>;
 
 beforeEach(() => {
   signInAs(102);
@@ -68,6 +72,11 @@ beforeEach(() => {
     pathname: "/teams/ENG",
   });
   vi.stubGlobal("fetch", async (request: Request) => {
+    const [last, taskId = ""] = new URL(request.url).pathname
+      .split("/")
+      .reverse();
+    if (last === "archive-state") return archiveState(taskId, request);
+    if (last === "me") return Response.json({});
     const identifier = new URL(request.url).pathname.split("/").at(-1) ?? "";
     const task = stored.get(identifier);
     if (!task) throw new Error(`No task ${identifier}`);
@@ -238,4 +247,63 @@ test("undo restores the labels removed by the change and removes the added label
     [...stored.values()].map(({ labelIds }) => [...labelIds].sort()),
   ).toEqual([[red], [blue, later], [green]]);
   expect(undo.problem).toBeNull();
+});
+
+const refusal = (slug: "precondition-failed" | "not-found", status: number) =>
+  Response.json(
+    { type: problemType(slug), title: "Refused", status },
+    { status, headers: { "content-type": problemMediaType } },
+  );
+
+async function archivedSteps(numbers: number[], asked: number) {
+  const written = numbers.map((number) =>
+    changed(taskOf(number), { archivedAt: "2026-12-26T10:00:00.000Z" }),
+  );
+  const undo = undoOf(client, "archivedAt", Promise.resolve(written), asked);
+  if (!undo) throw new Error("The archive has no undo");
+  await undo.settled;
+  const restored = (taskId: string) => {
+    const saved = written.find(({ before }) => before.id === taskId)?.saved;
+    const task = { ...saved, archivedAt: null, version: 3 };
+    return Response.json({ task, changed: true });
+  };
+  return { undo, restored };
+}
+
+test("undo of an archive sends the version after it, and counts a changed task and one of a lost team", async () => {
+  const { undo, restored } = await archivedSteps([1, 2, 3], 4);
+  expect(undo.done).toBe("Archived 3 of 4 tasks");
+  const sent: unknown[] = [];
+  archiveState = async (taskId, request) => {
+    sent.push([request.headers.get("if-match"), await request.json()]);
+    if (taskId === id(1)) return refusal("precondition-failed", 412);
+    return taskId === id(2) ? refusal("not-found", 404) : restored(taskId);
+  };
+  await undo.request();
+  expect(sent).toEqual(Array(3).fill(['"2"', { archived: false }]));
+  expect([undo.done, undo.problem]).toEqual([
+    "Restored 1 of 3",
+    "2 changed or are unavailable.",
+  ]);
+  expect(undo.task.identifier).toBe("ENG-3");
+});
+
+test("a restore without an answer is sent once more with the same key, and so is the next try", async () => {
+  const { undo, restored } = await archivedSteps([1], 1);
+  expect(undo.done).toBe("Archived ENG-1");
+  const sent: (string | null)[] = [];
+  archiveState = (taskId, { headers }) => {
+    sent.push(headers.get("idempotency-key"));
+    if (sent.length <= 2) throw new TypeError("Failed to fetch");
+    return restored(taskId);
+  };
+  await expect(undo.request()).rejects.toThrow(
+    "The change could not be confirmed.",
+  );
+  expect(sent).toHaveLength(2);
+  await apiFetch("/api/v1/me");
+  await undo.request();
+  expect(undo.problem).toBeNull();
+  expect(sent).toHaveLength(3);
+  expect(new Set(sent).size).toBe(1);
 });
