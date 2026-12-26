@@ -42,7 +42,7 @@ import type {
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
-import { ActorName, useActorText } from "./actor-name.tsx";
+import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
@@ -50,6 +50,7 @@ import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
+import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
@@ -257,6 +258,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
 const pickerTrigger =
   "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
 
+const ifLost = (go: () => void) => (e: Event) => e.defaultPrevented || go();
 function StatusPicker({
   id,
   row,
@@ -279,7 +281,7 @@ function StatusPicker({
         </MenuTrigger>
         <MenuContent
           align="start"
-          onCloseAutoFocus={() => write.followFocus(task)}
+          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
         >
           <StatusChoices
             statuses={statusChoices}
@@ -317,7 +319,7 @@ function PriorityPicker({
         </MenuTrigger>
         <MenuContent
           align="start"
-          onCloseAutoFocus={() => write.followFocus(task)}
+          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
         >
           <PriorityChoices
             current={task.priority}
@@ -460,9 +462,13 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
       >
-        {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
+        <ClippedName
+          label={
+            task.holderId === null ? "Unassigned" : actorName(task.holderId)
+          }
+        />
       </span>
     );
   }
@@ -494,6 +500,7 @@ type ItemProps = {
   write: TaskWrite;
   onOpen: ReturnType<typeof useReturnFocus>;
   selection: TaskSelection;
+  peek: ReturnType<typeof useTaskPeek>;
 };
 
 function openOrSelect({ row: { task }, onOpen, selection }: ItemProps) {
@@ -553,7 +560,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -588,6 +595,7 @@ function TaskRow(item: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
+        onKeyDown={item.peek.onRowKey(task.id)}
         className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
@@ -597,6 +605,11 @@ function TaskRow(item: ItemProps) {
           {task.title}
         </span>
       </Link>
+      <PeekButton
+        task={task}
+        peek={item.peek}
+        className="absolute top-2 right-2 max-xl:bg-surface"
+      />
       <div className="flex w-full min-w-0 items-center gap-2 md:contents">
         <Holder id={ids.holder} row={row} presentation={presentation} inRow />
         {taskLabels(ids.labels, item, true)}
@@ -621,7 +634,7 @@ function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
 function TaskCard(
   props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
 ) {
-  const { row, presentation, write, selection, active, onDrag } = props;
+  const { row, presentation, write, selection, peek, active, onDrag } = props;
   const selected = selection.ids?.has(row.task.id);
   const { task } = row;
   const ids = useRowIds();
@@ -665,6 +678,7 @@ function TaskCard(
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(props)}
+        onKeyDown={peek.onRowKey(task.id)}
         className={stretchedLink}
       >
         <span id={ids.title} className="line-clamp-2">
@@ -682,6 +696,7 @@ function TaskCard(
           row={row}
           presentation={presentation}
         />
+        <PeekButton task={task} peek={peek} className="relative ml-auto" />
       </div>
     </li>
   );
@@ -776,6 +791,7 @@ type ViewProps = {
 export function TaskList({ groups, presentation, empty }: ViewProps) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const peek = useTaskPeek(groups);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
@@ -792,6 +808,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
           write={write}
           onOpen={onOpen}
           selection={selection}
+          peek={peek}
         />
       ))}
     </ul>
@@ -820,6 +837,7 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
         ),
       )}
       <TaskKeyMenu groups={groups} write={write} selection={selection} />
+      <TaskPeek peek={peek} onOpen={onOpen} />
     </div>
   );
 }
@@ -835,6 +853,7 @@ export function TaskBoard({
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
   const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const peek = useTaskPeek(groups);
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
@@ -983,6 +1002,7 @@ export function TaskBoard({
                         write={row.task.id in moves ? lockedWrite : write}
                         onOpen={onOpen}
                         selection={selection}
+                        peek={peek}
                         active={dragging?.task.id === row.task.id}
                         onDrag={onCardDrag(row.task.id, group.key)}
                       />
@@ -1012,6 +1032,7 @@ export function TaskBoard({
         </div>
       </div>
       <TaskKeyMenu groups={groups} write={write} selection={selection} />
+      <TaskPeek peek={peek} onOpen={onOpen} />
     </div>
   );
 }
