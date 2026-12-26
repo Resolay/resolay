@@ -38,6 +38,16 @@ function blocksOf(parent: Node, lookup: MarkdownLookup): ReactNode[] {
   ));
 }
 
+function reachableWhileScrolling(box: HTMLElement | null) {
+  if (!box) return;
+  const resize = new ResizeObserver(() => {
+    if (box.scrollWidth > box.clientWidth) box.tabIndex = 0;
+    else box.removeAttribute("tabindex");
+  });
+  resize.observe(box);
+  return () => resize.disconnect();
+}
+
 function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
   switch (node.type.name) {
     case "paragraph":
@@ -52,7 +62,7 @@ function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
       return <hr />;
     case "code_block":
       return (
-        <pre>
+        <pre key={node.textContent} ref={reachableWhileScrolling}>
           <code>{node.textContent}</code>
         </pre>
       );
@@ -98,7 +108,7 @@ function Table({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
       </Cell>
     ));
   return (
-    <table>
+    <table key={node.textContent} ref={reachableWhileScrolling}>
       {header === undefined ? null : (
         <thead>
           <tr>{cells(header.row, "th")}</tr>

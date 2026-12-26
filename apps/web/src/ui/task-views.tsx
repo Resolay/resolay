@@ -1,10 +1,9 @@
-import {
-  type ActorId,
-  type ListedTask,
-  type Status,
-  type StatusId,
-  type UpdateTask,
-  updateTaskRoute,
+import type {
+  ActorId,
+  ListedTask,
+  Status,
+  StatusId,
+  UpdateTask,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, captureSession, showSavedTask } from "../api.ts";
+import { captureSession, saveChange, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
@@ -28,7 +27,6 @@ import { problemMessage } from "../problem-message.ts";
 import type {
   CardDrop,
   GroupHeading,
-  HoldingRole,
   TaskGroup,
   TaskRowData,
 } from "../task-list.ts";
@@ -120,14 +118,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const write = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
-      api.request(updateTaskRoute, {
-        params: { ref: task.identifier },
-        headers: { "if-match": `"${task.version}"` },
-        body,
-      }),
-    onSuccess: ({ task }, _, session) => {
+      saveChange(task, body),
+    onSuccess: ({ task: saved }, { task }, session) => {
       if (!session?.isCurrent()) return;
-      showSavedTask(queryClient, task, session);
+      showSavedTask(queryClient, saved, session, task);
       followFocus(task);
       setProblem(null);
     },
@@ -155,11 +149,6 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     followFocus,
   };
 }
-
-const roleLabels: Record<HoldingRole, string> = {
-  assignee: "Assignee",
-  delegate: "Delegate",
-};
 
 const pickerTrigger =
   "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
@@ -256,11 +245,11 @@ type RowIds = ReturnType<typeof useRowIds>;
 
 function describedBy(
   ids: RowIds,
-  { role }: TaskRowData,
+  { task }: TaskRowData,
   { fields, holder }: TaskPresentation,
 ): string {
   const holderShown =
-    fields.fieldAssignee && (holder === "name" || role !== null);
+    fields.fieldAssignee && (holder === "name" || task.delegateId !== null);
   return [
     fields.fieldPriority ? ids.priority : null,
     ids.status,
@@ -340,7 +329,7 @@ export function TaskPropertySummary({
 
 function Holder({
   id,
-  row: { task, role },
+  row: { task, delegatedToMe },
   presentation: { fields, holder },
   inRow = false,
 }: {
@@ -361,12 +350,13 @@ function Holder({
       </span>
     );
   }
-  return role === null ? null : (
+  return task.delegateId === null ? null : (
     <span
       id={id}
-      className={`w-18 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "shrink-0 max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : "min-w-0 truncate"}`}
+      className={`min-w-0 truncate text-xs text-ink-muted ${inRow ? "max-md:max-w-fit max-md:flex-1 md:order-1 md:max-w-48" : ""}`}
     >
-      {roleLabels[role]}
+      Delegated to{" "}
+      {delegatedToMe ? "you" : actorName(task.delegateId, "a former member")}
     </span>
   );
 }
@@ -496,9 +486,9 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
   const actorText = useActorText();
   return (heading) => {
     if (heading.kind === "status") return heading.status.name;
-    return heading.kind === "assignee" && heading.actorId
-      ? actorText(heading.actorId)
-      : heading.label;
+    if (heading.kind !== "assignee" || !heading.actorId) return heading.label;
+    const text = actorText(heading.actorId);
+    return heading.handle ? `${text} @${heading.handle}` : text;
   };
 }
 
@@ -524,6 +514,14 @@ function GroupTitle({
           heading.label
         )}
       </span>
+      {heading.kind === "assignee" && heading.handle ? (
+        <span
+          className="max-w-1/2 shrink-0 truncate"
+          title={`@${heading.handle}`}
+        >
+          @{heading.handle}
+        </span>
+      ) : null}
       <span className="shrink-0 text-ink-muted">{count}</span>
     </h2>
   );

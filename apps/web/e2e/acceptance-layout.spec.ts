@@ -376,8 +376,16 @@ for (const width of [1440, 768, 390]) {
       ],
       ["my-tasks-assigned", ["Display options"], myTasksLinks],
       ["my-tasks-activity", ["Display options"], myTasksLinks],
-      ["project-list", ["List", "Board", "Display options"], teamLinks],
-      ["project-board", ["List", "Board", "Display options"], teamLinks],
+      [
+        "project-list",
+        ["List", "Board", "Filter", "Display options"],
+        teamLinks,
+      ],
+      [
+        "project-board",
+        ["List", "Board", "Filter", "Display options"],
+        teamLinks,
+      ],
     ] as const) {
       await showScreen(
         browser,
@@ -1240,6 +1248,7 @@ for (const size of sizes.filter(
         }),
       ).toHaveCount(3);
       await check(page, "checklists");
+      await page.evaluate("window.scrollTo(0, 0)");
       await editable.first().click({ position: { x: -4, y: -4 }, force: true });
       await expect(editable.first()).toBeChecked();
 

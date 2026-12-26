@@ -16,6 +16,7 @@ import {
   startDraft,
 } from "../description-draft.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
+import { sessionEnded } from "../session-tabs.ts";
 import { inTurn } from "../task-writes.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -25,6 +26,7 @@ import {
   type MarkdownEditorHandle,
   type MentionSource,
 } from "../ui/markdown.tsx";
+import { resendWhenConnected } from "../ui/use-online.ts";
 
 const normalize = (markdown: string) =>
   serializeMarkdown(parseMarkdown(markdown));
@@ -52,6 +54,15 @@ window.addEventListener("beforeunload", (event) => {
   for (const sync of unsaved) void sync.flush();
   if (unsaved.length > 0) event.preventDefault();
 });
+
+let pressed = false;
+for (const type of ["mousedown", "mouseup", "dragend", "contextmenu"]) {
+  const track = () => {
+    pressed = type === "mousedown";
+    if (!pressed) for (const sync of syncByTask.values()) sync.left();
+  };
+  window.addEventListener(type, track, true);
+}
 
 function descriptionSync({
   taskId,
@@ -88,7 +99,10 @@ function descriptionSync({
     latest = snapshot;
     if (saving) return;
     const outcome = receiveSnapshot(draft, snapshot, text, normalize);
-    if (outcome.kind === "replace-editor") replaceEditor(outcome.markdown);
+    if (outcome.kind === "replace-editor") {
+      if (pressed || screen?.editor.current?.hasFocus()) return;
+      replaceEditor(outcome.markdown);
+    }
     settle(outcome.draft);
   };
   const send = async (save: Save): Promise<DescriptionDraft> => {
@@ -129,6 +143,7 @@ function descriptionSync({
       settle(next);
     } catch (caught) {
       error = caught instanceof Error ? caught : new Error(String(caught));
+      error = resendWhenConnected(error, () => void flush());
       settle(draft);
       return;
     } finally {
@@ -152,6 +167,7 @@ function descriptionSync({
       settle(draft);
       void flush();
     },
+    left: () => void setTimeout(() => sessionEnded() || receive(latest)),
     edited: (markdown: string) => {
       text = markdown;
       clearTimeout(timer);
@@ -201,7 +217,7 @@ export function TaskDescription({
   }, [sync, version, description]);
 
   return (
-    <section aria-label="Description">
+    <section aria-label="Description" onBlur={sync.left}>
       <MarkdownEditor
         taskEnter
         ref={editor}

@@ -33,10 +33,10 @@ type ViewSpec = {
 export const myTasksViews: Record<MyTasksView, ViewSpec> = {
   holder: {
     viewType: "myTasks",
-    filters: [{ holder: "me" }],
+    filters: [{ assignee: "me" }, { delegate: "me" }],
     empty: {
       title: "No open tasks you hold",
-      body: "Open tasks you hold as the assignee or the delegate show up here.",
+      body: "Open tasks that are with you now show up here.",
     },
   },
   assigneeOrDelegate: {
@@ -95,12 +95,12 @@ export const myTasksTabs: readonly {
   { tab: "activity", label: "Activity", path: "/my-tasks/activity" },
 ];
 
-export type AssignedSearch = { holder?: "any" };
+export type AssignedSearch = { holder?: "me" };
 
 export function assignedView({
   holder,
 }: AssignedSearch): "holder" | "assigneeOrDelegate" {
-  return holder === "any" ? "assigneeOrDelegate" : "holder";
+  return holder === "me" ? "holder" : "assigneeOrDelegate";
 }
 
 export function projectKeysOf(

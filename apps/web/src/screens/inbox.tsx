@@ -443,6 +443,9 @@ function InboxRow({
           </span>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
             <span>{inboxSentence(item)}</span>
+            {unread && item.unreadMention && item.category !== "mentions" ? (
+              <span className="font-medium text-ink">Mentioned you</span>
+            ) : null}
             {commentText ? (
               <span className="min-w-0 grow basis-32 truncate">
                 {commentText}
