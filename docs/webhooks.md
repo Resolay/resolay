@@ -67,6 +67,10 @@ A webhook can send up to 20 secret headers with every delivery, such as the `Aut
 
 `task.created` and `task.updated` include `data.object.outcomeId`, the shared project's ID or `null`. When that field changes, `task.updated` includes its old value in `data.previous.outcomeId`. The event envelope's `projectId` still identifies the task's team and determines event visibility. When a move clears a link, the event goes to the destination team. Event reads, older webhooks, and agents' webhooks replace a project ID with `null` when the reader or the webhook's owner cannot currently see that project. Team and workspace webhooks replace it when the event's Team takes no part in that project.
 
+## Sub-task counts
+
+In an event, `childCounts` holds the direct sub-tasks in the Team of the event, the same number for every reader, while `GET /tasks/{ref}` counts all that the caller can read.
+
 ## Task pull request links
 
 `task.created` and `task.updated` include `data.object.pullRequestCount`, the number of pull requests linked to the task. A write that links or unlinks a pull request or replaces a link's title raises the task's version and sends one `task.created` or `task.updated`, also when it changes fields. That event carries `data.pullRequests`, the task's links after the write, each as `{ url, title }`. `data.previous.pullRequestCount` is present only when the number changed. An event stored before the count existed answers `pullRequestCount: 0` in `data.object`, and the task in its `data.context` answers without the field.
