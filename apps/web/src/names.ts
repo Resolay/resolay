@@ -3,6 +3,7 @@ import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { everyActorQuery, labelsQuery, projectsQuery } from "./api.ts";
 import type { TaskGroup, TaskRowData } from "./task-list.ts";
+import { useActorLookup } from "./ui/actor-name.tsx";
 
 export const shownName = (
   actor: Pick<ActorSummary, "displayName" | "deactivatedAt">,
@@ -27,8 +28,10 @@ function namesOf(actors: readonly ActorSummary[]) {
   return (id: ActorId, missing = "A former member") => names.get(id) ?? missing;
 }
 
-export const useActorNames = () =>
-  namesOf(useSuspenseQuery(everyActorQuery).data);
+export function useActorNames(): (id: ActorId, missing?: string) => string {
+  const lookup = useActorLookup();
+  return (id, missing) => lookup(id, missing).name;
+}
 
 export const useLoadedActorNames = () =>
   namesOf(useQuery(everyActorQuery).data ?? []);
