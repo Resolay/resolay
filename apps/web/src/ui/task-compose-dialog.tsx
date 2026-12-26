@@ -22,6 +22,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -139,6 +140,7 @@ export function TaskComposeDialog({
   const formRef = useRef<HTMLFormElement>(null);
   const [edited, setEdited] = useState(false);
   const [partDate, setPartDate] = useState(false);
+  const [queued, setQueued] = useState(false);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -273,6 +275,7 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if (create.isPending) return;
+    setQueued(false);
     setEdited(true);
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
@@ -285,6 +288,7 @@ export function TaskComposeDialog({
 
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
+    setQueued(false);
     setEdited(true);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
@@ -339,19 +343,29 @@ export function TaskComposeDialog({
     checkingOutcomes ||
     checkingAssignee ||
     actorsFailed ||
+    teamLabels?.isPending ||
     (project !== null && (!statuses?.isSuccess || !members?.isSuccess));
   const loadingTeamOptions =
     submissionPending &&
     !create.isPending &&
     (checkingOutcomes ||
       checkingActors ||
+      teamLabels?.isPending ||
       members?.isFetching ||
       statuses?.isPending ||
       statuses?.isFetching);
 
+  const lookupFailed =
+    actorsFailed ||
+    [members, statuses, outcomes, teamLabels].some((query) => query?.isError);
+  useLayoutEffect(() => {
+    if (!queued || (loadingTeamOptions && !lookupFailed)) return;
+    setQueued(false);
+    if (!lookupFailed) formRef.current?.requestSubmit();
+  }, [queued, loadingTeamOptions, lookupFailed]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending || !session?.isCurrent() || submissionPending) return;
+    if (create.isPending || !session?.isCurrent()) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -361,6 +375,8 @@ export function TaskComposeDialog({
       formRef.current?.querySelector<HTMLInputElement>("[type=date]");
     setPartDate(date?.validity.badInput === true);
     if (date?.validity.badInput) return date.focus();
+    if (submissionPending)
+      return setQueued(Boolean(loadingTeamOptions && !lookupFailed));
     setProblems({});
     create.mutate(
       createBody(
@@ -380,6 +396,7 @@ export function TaskComposeDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
+        if (event.key === "Escape") setQueued(false);
         const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
         if (!event.ctrlKey && !event.metaKey) return;
@@ -588,7 +605,9 @@ export function TaskComposeDialog({
         </div>
         {loadingTeamOptions ? (
           <p id={loadingMessageId} role="status" className="px-4 text-xs">
-            Loading team options. Create is available when they finish.
+            {queued
+              ? "Loading team options. Your task will be created when they finish."
+              : "Loading team options. Create is available when they finish."}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">

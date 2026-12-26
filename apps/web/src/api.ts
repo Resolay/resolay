@@ -448,6 +448,10 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
       return [task.assigneeId, task.delegateId];
     if (/^(remove)?(blocks|blockedBy)$/i.test(name) && !graph?.truncated)
       return graph?.edges.filter((edge) => edge.kind === "blocks");
+    if (name === "labelIds") {
+      const labels = new Set<string>(task.labelIds);
+      return [...labels.symmetricDifference(new Set(change.labelIds))].sort();
+    }
     const field = ownFields.safeParse(name).data;
     return field && task[field];
   });
@@ -455,22 +459,27 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
   return JSON.stringify([task.projectId, task.archivedAt, values]);
 }
 
-export async function saveChange(seen: TaskDetail, body: UpdateTask) {
+export async function saveChange(
+  seen: TaskDetail,
+  change: UpdateTask,
+  changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
+) {
   const params = { ref: seen.identifier };
-  const send = ({ version }: TaskDetail) => {
+  const send = ({ version }: TaskDetail, body: UpdateTask) => {
     const headers = { "if-match": `"${version}"` };
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
-    return { ...(await send(seen)), repeated: false };
+    return { ...(await send(seen, change)), repeated: false };
   } catch (refused) {
-    const before = valuesBehind(body, seen);
+    const before = valuesBehind(change, seen);
     if (!isProblem(refused, "precondition-failed") || !before) throw refused;
     const query = { include: "graph" };
     const read = api.request(getTaskRoute, { params, query });
     const latest = await read.catch(() => null);
-    if (!latest || valuesBehind(body, latest) !== before) throw refused;
-    return { ...(await send(latest)), repeated: true };
+    const again = latest && changeOf(latest);
+    if (!again || valuesBehind(again, latest) !== before) throw refused;
+    return { ...(await send(latest, again)), repeated: true };
   }
 }
 
@@ -901,6 +910,9 @@ export function agentWebhookQuery(id: ActorId) {
         });
       } catch (error) {
         if (isProblem(error, "not-found")) return null;
+        if (isProblem(error, "workspace-owner-required")) {
+          return "owner-only" as const;
+        }
         throw error;
       }
     },

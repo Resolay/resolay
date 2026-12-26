@@ -1076,7 +1076,11 @@ test("the property chips of New task open their menus by keyboard, Escape gives 
     await expect(chip.locator("svg")).toBeVisible();
     await chip.focus();
     await page.keyboard.press("Enter");
-    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await expect(
+      property === "Assignee"
+        ? menu.getByRole("menuitem").first()
+        : menu.getByRole("menuitem", { name: current, exact: true }),
+    ).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(dialog).toBeVisible();
@@ -1084,7 +1088,11 @@ test("the property chips of New task open their menus by keyboard, Escape gives 
     await expect(chip).toHaveAccessibleName(`${property}: ${current}`);
 
     await page.keyboard.press("Enter");
-    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await expect(
+      property === "Assignee"
+        ? menu.getByRole("menuitem").first()
+        : menu.getByRole("menuitem", { name: current, exact: true }),
+    ).toBeFocused();
     await page.keyboard.type(choice);
     await expect(
       menu.getByRole("menuitem", { name: choice, exact: true }),

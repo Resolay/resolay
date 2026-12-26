@@ -188,7 +188,7 @@ function OpenTeam({ project, change }: DialogProps) {
   return (
     <DialogContent
       title={`Make ${project.name} public?`}
-      description="Everyone in the workspace can then read every task, comment and history entry of this team, older ones included, and every project it takes part in."
+      description="Everyone in the workspace can then read every task, comment and history entry of this team, older ones included, every shared view, and every project it takes part in."
     >
       <Confirmation action="Make public" reads={reads} change={change}>
         <List
