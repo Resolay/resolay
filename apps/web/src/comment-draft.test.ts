@@ -4,6 +4,7 @@ import {
   forgetCommentDrafts,
   keepCommentDraft,
   keptCommentDraft,
+  keptDetail,
   keptTaskDrafts,
   restoreCommentDraft,
 } from "./comment-draft.ts";
@@ -75,6 +76,16 @@ describe("comment draft store", () => {
       [`${firstTask}/${first}`, "A reply"],
     ]);
     expect(keptTaskDrafts(grace, firstTask)).toEqual([]);
+  });
+
+  test("reads the recipient of a hand-off note that an earlier version stored", () => {
+    const data = installMemoryStorage();
+    const slot = `${firstTask}/to` as const;
+    const drafts = { [slot]: "Yours", [`recipient/${slot}`]: grace };
+    data.set("resolay-comment-drafts", JSON.stringify({ userId: ada, drafts }));
+
+    expect(keptCommentDraft(ada, slot)).toBe("Yours");
+    expect(keptDetail(ada, slot)).toBe(grace);
   });
 
   test("deletes the first person's drafts when another person reads or writes", () => {

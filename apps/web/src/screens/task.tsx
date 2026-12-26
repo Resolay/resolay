@@ -73,7 +73,7 @@ import {
   type DraftSlot,
   keepCommentDraft,
   keptCommentDraft,
-  keptRecipient,
+  keptDetail,
   keptTaskDrafts,
   restoreCommentDraft,
 } from "../comment-draft.ts";
@@ -111,6 +111,7 @@ import {
   useMentionSource,
 } from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
@@ -1127,7 +1128,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const all = candidates ? [...candidates.members, ...candidates.others] : [];
   const empty = candidates !== null && all.length === 0;
   const duplicates = duplicateNames(all);
-  const [selectedId, setSelectedId] = useState(keptRecipient(me.id, slot));
+  const [selectedId, setSelectedId] = useState(keptDetail(me.id, slot));
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
@@ -1155,7 +1156,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           const note = textOf(form, "note").trim();
           const delegateId = candidates === null ? null : (chosenId as ActorId);
           const sent = () => {
-            const sameRecipient = keptRecipient(me.id, slot) === chosenId;
+            const sameRecipient = keptDetail(me.id, slot) === chosenId;
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
             props.onDone();
@@ -1589,6 +1590,8 @@ export function CommentCard({
   );
 }
 
+type CommentEdit = { base: string; text: string | null };
+
 function OwnComment({
   comment,
   mentions,
@@ -1601,41 +1604,78 @@ function OwnComment({
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState<"edit" | "delete" | null>(null);
-  const [body, setBody] = useState(comment.body);
+  const { authorId, id, taskId } = comment;
+  const slot: DraftSlot = `${taskId}/${id}/edit`;
+  const newest = comment.editedAt ?? comment.createdAt;
+  const [edit, setEdit] = useState<CommentEdit>(() => ({
+    base: keptDetail(authorId, slot) || newest,
+    text: keptCommentDraft(authorId, slot) || null,
+  }));
+  const [open, setOpen] = useState<"edit" | "delete" | null>(
+    edit.text === null ? null : "edit",
+  );
   const opener = useRef<HTMLElement>(null);
   const card = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  const editor = useRef<MarkdownEditorHandle>(null);
+  const hold = (next: CommentEdit) => {
+    setEdit(next);
+    keepCommentDraft(authorId, slot, [next.text ?? "", next.base]);
+  };
   const close = () => {
     setOpen(null);
+    keepCommentDraft(authorId, slot, "");
     const focused = document.activeElement ?? document.body;
     if (focused !== document.body && !form.current?.contains(focused)) return;
+    card.current ??= form.current?.closest("article") ?? null;
     (opener.current?.isConnected ? opener : card).current?.focus();
   };
+  const readAgain = () =>
+    queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
   const write = useMutation({
-    mutationFn: async (text: string | null) => {
+    onMutate: (sent) => sent && hold(sent),
+    mutationFn: async (sent: CommentEdit | null) => {
       const session = captureSession(queryClient);
-      const params = { id: comment.id };
-      if (text === null) await api.request(deleteCommentRoute, { params });
-      else
-        await api.request(updateCommentRoute, { params, body: { body: text } });
-      if (session?.isCurrent())
-        await queryClient.invalidateQueries({
-          queryKey: ["tasks", identifier],
-        });
+      const params = { id };
+      const saved = sent
+        ? await api.request(updateCommentRoute, {
+            params,
+            headers: { "if-match": `"${sent.base}"` },
+            body: { body: sent.text ?? comment.body },
+          })
+        : await api.request(deleteCommentRoute, { params });
+      if (session?.isCurrent()) await readAgain();
+      return saved;
     },
-    onSuccess: (_, text) => {
-      if (text === null || text === body) close();
+    onSuccess: (saved, sent) => {
+      const text = form.current ? edit.text : keptCommentDraft(authorId, slot);
+      if (!saved || text === sent?.text) close();
+      else if (form.current || text)
+        hold({ base: saved.editedAt ?? saved.createdAt, text });
     },
+    onError: (error) =>
+      isProblem(error, "precondition-failed") ? readAgain() : undefined,
   });
+  const outdated = open === "edit" && !write.isPending && newest > edit.base;
+  const same = edit.text?.trim() === comment.body;
+  const conflict = outdated && edit.text !== null && !same;
+  const showNewest = () => {
+    write.reset();
+    if (!same) editor.current?.setMarkdown(comment.body);
+    hold({ base: newest, text: null });
+  };
+  const follow = useEffectEvent(showNewest);
+  useEffect(() => {
+    if (outdated && !conflict) follow();
+  }, [outdated, conflict]);
   const start = (action: "edit" | "delete") => (trigger: HTMLElement) => {
     opener.current = trigger;
     card.current = trigger.closest("article");
     write.reset();
-    setBody(comment.body);
+    setEdit({ base: newest, text: null });
     setOpen(action);
   };
-  const blocked = write.isPending || body.trim() === "";
+  const blocked = write.isPending || conflict || edit.text?.trim() === "";
   return (
     <>
       <div className="-my-1 flex items-center justify-between">
@@ -1653,18 +1693,37 @@ function OwnComment({
           className="mt-1 grid gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!blocked) write.mutate(body);
+            if (!blocked) write.mutate(edit);
           }}
         >
           <MarkdownField
-            focusOnMount
+            ref={editor}
+            focusOnMount={edit.text === null}
             label="Edit comment"
-            defaultValue={comment.body}
-            onChange={setBody}
+            defaultValue={edit.text ?? comment.body}
+            onChange={(text) => {
+              const current = !write.isPending && edit.base === newest;
+              const same = text === editor.current?.normalize(comment.body);
+              hold({ ...edit, text: current && same ? null : text });
+            }}
             onSubmit={() => form.current?.requestSubmit()}
             mentions={mentions}
           />
-          <ErrorAlert error={write.error} />
+          {conflict ? (
+            <NewerVersion
+              key={newest}
+              of="comment"
+              blank={!edit.text?.trim()}
+              source={comment.body}
+              onUse={() => {
+                showNewest();
+                editor.current?.focus();
+              }}
+              onKeep={() => write.mutate({ ...edit, base: newest })}
+            />
+          ) : (
+            <ErrorAlert error={write.error} />
+          )}
           <div className="flex justify-end gap-2">
             <Button disabled={write.isPending} onClick={close}>
               Cancel
@@ -1758,8 +1817,15 @@ function UnsentComment({ taskId }: { taskId: TaskId }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const drafts = keptTaskDrafts(me.id, taskId);
   if (drafts.length === 0) return null;
+  const kinds: Record<string, string> = {
+    edit: "edit",
+    to: "note",
+    back: "note",
+  };
   const kindOf = (slot: string) =>
-    slot === taskId ? "comment" : /\/(to|back)$/.test(slot) ? "note" : "reply";
+    slot === taskId
+      ? "comment"
+      : (kinds[slot.split("/").at(-1) ?? ""] ?? "reply");
   return (
     <div className="mx-auto -mt-16 mb-8 grid max-w-xl gap-2 px-6">
       <FormAlert>{lostTask}</FormAlert>
