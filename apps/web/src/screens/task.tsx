@@ -393,7 +393,7 @@ function TaskHeader({
 }) {
   const archive = useArchive(task);
   return (
-    <header className="grid min-w-0 grid-cols-1 gap-2 lg:col-start-1 lg:row-start-1">
+    <header className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
