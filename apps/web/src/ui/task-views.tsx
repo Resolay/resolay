@@ -396,7 +396,10 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
       <span className="sr-only">
         {labels.map(({ name }) => name).join(", ")}
       </span>
-      <span aria-hidden className="flex gap-1">
+      <span
+        aria-hidden
+        className={`flex gap-1 ${inRow ? "md:justify-end" : ""}`}
+      >
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
             key={id}
