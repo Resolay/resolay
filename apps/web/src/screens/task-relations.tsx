@@ -163,7 +163,7 @@ function RelatedTasks({ task, label }: Listed) {
   return (
     <div className="text-[13px]">
       <h2 className="font-medium text-ink-muted">
-        {label} {removal ? null : `${finished} of ${total}`}
+        {label} {removal || total === 0 ? null : `${finished} of ${total}`}
       </h2>
       <ErrorAlert error={error} />
       <ul aria-label={label}>
