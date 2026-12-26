@@ -97,7 +97,7 @@ function makeTask(
     parentId: null,
     labelIds: [],
     dueOn: null,
-    holderId: overrides.assigneeId ?? null,
+    holderId: overrides.delegateId ?? overrides.assigneeId ?? null,
     creatorId: ada,
     isBlocked: false,
     childCounts: {

@@ -1746,8 +1746,9 @@ function meets(
     case "status":
       return inArray(task.statusId, condition.values);
     case "assignee":
+    case "holder":
       return inArray(
-        sql`coalesce(${task.assigneeId}::text, 'none')`,
+        sql`coalesce(${condition.field === "holder" ? task.holderId : task.assigneeId}::text, 'none')`,
         condition.values.map((value) => (value === "me" ? me : value)),
       );
     case "priority":
