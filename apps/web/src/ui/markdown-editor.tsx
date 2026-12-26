@@ -170,6 +170,7 @@ export function MarkdownEditor({
   onBlur,
   onSubmit,
   taskEnter = false,
+  focusOnMount = false,
   footer,
   ref,
 }: MarkdownEditorProps) {
@@ -194,6 +195,7 @@ export function MarkdownEditor({
     label,
     submits: onSubmit !== undefined,
     taskEnter,
+    focusOnMount,
     className:
       variant === "field"
         ? `markdown md-editor min-h-20 rounded-md px-2.5 py-2 ${fieldFocus}`
@@ -512,6 +514,7 @@ export function MarkdownEditor({
       },
     );
     view.current = editor;
+    if (initial.current.focusOnMount) editor.focus();
     const followCaret = () => {
       if (menuRef.current !== null) refreshMenu(editor);
     };

@@ -11,8 +11,9 @@
     {
       "type": "section",
       "text": {
-        "type": "mrkdwn",
-        "text": "Should archived tasks be exported too?"
+        "type": "plain_text",
+        "text": "Should archived tasks be exported too?",
+        "emoji": false
       }
     }
   ]

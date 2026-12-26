@@ -23,7 +23,7 @@ import { urlAllowed } from "./webhooks.ts";
 
 export function registerPushSubscriptionRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, secretKey, egressAllow }: AppDependencies,
+  { db, secretKey, pushEgressAllow }: AppDependencies,
 ): void {
   app.openapi(listPushSubscriptionsRoute, async (c) => {
     const auth = authorizeHuman(c, "read");
@@ -57,7 +57,7 @@ export function registerPushSubscriptionRoutes(
     const auth = authorizeSession(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
-    if (!(await urlAllowed(egressAllow, request.endpoint))) {
+    if (!(await urlAllowed(pushEgressAllow, request.endpoint))) {
       return problem(c, "egress-blocked");
     }
     if (

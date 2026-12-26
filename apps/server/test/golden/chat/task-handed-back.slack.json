@@ -11,8 +11,9 @@
     {
       "type": "section",
       "text": {
-        "type": "mrkdwn",
-        "text": "The export streams rows as it reads them."
+        "type": "plain_text",
+        "text": "The export streams rows as it reads them.",
+        "emoji": false
       }
     }
   ]

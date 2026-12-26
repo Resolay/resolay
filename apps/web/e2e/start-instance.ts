@@ -8,6 +8,8 @@ import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import { serverEntry } from "./instance.ts";
 
+const pushStandIn = new URL("push-stand-in.ts", import.meta.url).href;
+
 export function claimPort(wanted: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -71,23 +73,27 @@ function startServer(
   output: () => string;
 } {
   const chunks: string[] = [];
-  const server = spawn(process.execPath, [serverEntry, "serve"], {
-    env: {
-      ...process.env,
-      ...(extraCaCerts === undefined
-        ? {}
-        : { NODE_EXTRA_CA_CERTS: extraCaCerts }),
-      DATABASE_URL: databaseUrl,
-      RESOLAY_PUBLIC_URL: publicUrl.origin,
-      RESOLAY_SETUP_TOKEN: setupToken,
-      RESOLAY_EGRESS_ALLOW: "127.0.0.1",
-      RESOLAY_TRUSTED_PROXIES: publicUrl.hostname,
-      RESOLAY_SECRET_KEY: secretKey,
-      RESOLAY_OAUTH_CLIENT_REGISTRATION: "on",
-      PORT: String(port),
+  const server = spawn(
+    process.execPath,
+    ["--import", pushStandIn, serverEntry, "serve"],
+    {
+      env: {
+        ...process.env,
+        ...(extraCaCerts === undefined
+          ? {}
+          : { NODE_EXTRA_CA_CERTS: extraCaCerts }),
+        DATABASE_URL: databaseUrl,
+        RESOLAY_PUBLIC_URL: publicUrl.origin,
+        RESOLAY_SETUP_TOKEN: setupToken,
+        RESOLAY_EGRESS_ALLOW: "127.0.0.1",
+        RESOLAY_TRUSTED_PROXIES: publicUrl.hostname,
+        RESOLAY_SECRET_KEY: secretKey,
+        RESOLAY_OAUTH_CLIENT_REGISTRATION: "on",
+        PORT: String(port),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
     },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  );
   server.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk.toString()));
   server.stderr?.on("data", (chunk: Buffer) => {
     chunks.push(chunk.toString());

@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { Label, LabelGroup } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -36,7 +37,7 @@ import { adminOnlyResponse } from "./users.ts";
 export const EventSeq = z.number().int().min(1).openapi("EventSeq");
 export type EventSeq = z.infer<typeof EventSeq>;
 
-export const EventId = z.uuid().brand<"EventId">().openapi("EventId");
+export const EventId = brandedId("EventId");
 export type EventId = z.infer<typeof EventId>;
 
 export const SubjectType = z
@@ -65,7 +66,7 @@ const envelopeFields = {
   schemaVersion: z.literal(1),
 };
 
-export const WebhookId = z.uuid().brand<"WebhookId">().openapi("WebhookId");
+export const WebhookId = brandedId("WebhookId");
 export type WebhookId = z.infer<typeof WebhookId>;
 
 export const DisabledReason = z
