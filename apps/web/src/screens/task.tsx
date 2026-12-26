@@ -983,9 +983,10 @@ function LabelPicker({
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const applied = labels.filter((label) => task.labelIds.includes(label.id));
   function toggle(label: Label) {
-    write.mutate(({ labelIds }) => ({
+    const saved = write.mutateAsync(({ labelIds }) => ({
       labelIds: toggledLabel(labelIds, label, labels),
     }));
+    void saved.catch(() => menu.onOpenChange(false));
   }
   const shown =
     applied.length === 0

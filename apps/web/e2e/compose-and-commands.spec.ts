@@ -5,6 +5,7 @@ import {
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  deleteLabelRoute,
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
@@ -615,7 +616,12 @@ test.describe("choosing labels on a touch-capable device", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await page.keyboard.press("c");
-    await expect(chip).toHaveAccessibleName(/Labels: .+/);
+    await chip.click();
+    for (const name of ["Water", "Shade"])
+      await expect(
+        menu.getByRole("menuitemcheckbox", { name, checked: true }),
+      ).toBeVisible();
+    await page.keyboard.press("Escape");
     await team.selectOption(orchard.id);
     await team.selectOption(garden.id);
     await expect(chip).toHaveAccessibleName("Labels");
@@ -629,6 +635,38 @@ test.describe("choosing labels on a touch-capable device", () => {
       labels.map(({ id }) => id).sort(),
     );
   });
+});
+
+test("a deleted label is left out when a draft is created", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: garden.id, name: "Water", color: "#82868e" },
+  });
+  await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
+  const dialog = composer(page);
+  const chip = dialog.getByRole("button", { name: /^Labels(?::|$)/ });
+  await page.keyboard.press("c");
+  await chip.click();
+  await page.getByRole("menuitemcheckbox", { name: "Water" }).click();
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await api.request(deleteLabelRoute, { params: { id: label.id } });
+  await page.clock.fastForward(31_000);
+  const refreshed = answered(page, "GET", /^\/api\/v1\/labels$/);
+  await page.keyboard.press("c");
+  expect((await (await refreshed).json()).data).toEqual([]);
+  await expect(chip).toHaveAccessibleName("Labels");
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Water the ferns");
+  const created = answered(page, "POST", /^\/api\/v1\/tasks$/);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  expect((await created).status()).toBe(201);
 });
 
 test("a refused creation keeps everything typed and says why at the field, a second click or Enter while it is sent creates one task, closing keeps the draft until Discard, and signing out forgets it", async ({

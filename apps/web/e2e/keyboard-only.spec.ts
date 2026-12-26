@@ -643,9 +643,9 @@ test("C on a focused row opens New task, Tab reaches the properties, and creatin
   await keys.tabTo(open);
   await keys.press("Enter");
   await keys.expectAt(`/tasks/${project.key}-2`);
-  await expect(
+  await keys.expectFocusOn(
     keys.screen.getByRole("heading", { level: 1, name: title, exact: true }),
-  ).toBeVisible();
+  );
 });
 
 test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it onto the row it was opened from, C brings back the typed title, and Discard by keyboard forgets it", async ({

@@ -349,7 +349,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
               to="/tasks/$identifier"
               params={{ identifier: created }}
-              onClick={() => setCreated(undefined)}
+              onClick={async (e) => {
+                if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                setCreated(undefined);
+                await navigate({ href: e.currentTarget.pathname });
+                whenNothingHasFocus(focusPageHeading);
+              }}
             >
               Open
             </Link>

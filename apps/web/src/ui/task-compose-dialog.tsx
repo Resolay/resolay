@@ -276,6 +276,8 @@ export function TaskComposeDialog({
     mutationFn: (body: CreateTask) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
+      if (teamLabels?.isSuccess && body.labelIds)
+        body.labelIds = chosenLabels.map(({ id }) => id);
       return api.request(createTaskRoute, { body });
     },
     onSuccess: async ({ task }) => {
@@ -472,7 +474,7 @@ export function TaskComposeDialog({
               value={
                 chosenLabels.map(({ name }) => name).join(", ") || "Labels"
               }
-              disabled={!teamLabels?.isSuccess}
+              disabled={!teamLabels?.isSuccess || create.isPending}
               problem={problems.labelIds}
               retry={
                 teamLabels?.isError

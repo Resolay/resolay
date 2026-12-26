@@ -8,14 +8,9 @@ export function toggledLabel(
   labels: readonly Label[],
 ) {
   if (ids.includes(label.id)) return ids.filter((id) => id !== label.id);
+  const same = labels.filter((l) => l.groupId && l.groupId === label.groupId);
   return [
-    ...labels
-      .filter(
-        (each) =>
-          ids.includes(each.id) &&
-          (label.groupId === null || each.groupId !== label.groupId),
-      )
-      .map(({ id }) => id),
+    ...ids.filter((id) => !same.some((each) => each.id === id)),
     label.id,
   ];
 }
@@ -44,7 +39,9 @@ export function LabelChoices({
               className="size-2.5 shrink-0 rounded-full"
               style={{ backgroundColor: label.color }}
             />
-            {label.name}
+            <span className="truncate" title={label.name}>
+              {label.name}
+            </span>
           </>
         }
       />

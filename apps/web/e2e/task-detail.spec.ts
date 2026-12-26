@@ -9,6 +9,7 @@ import {
   getTaskRoute,
   listNotificationsRoute,
   type Project,
+  problemType,
   setProjectMemberRoute,
   type Task,
   updateTaskRoute,
@@ -504,6 +505,42 @@ test("while the server is slow, a description save, a status change and two labe
       name: "Labels: Lighting, Sound",
     }),
   ).toBeVisible();
+});
+
+test("a refused label change closes the menu and shows the reason once", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Studio");
+  const reader = await newReader(api, project);
+  await api.request(createLabelRoute, {
+    body: { name: "Sound", color: "#82868e", projectId: project.id },
+  });
+  const task = await newTask(api, project, "Tune the piano");
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: problemType("forbidden"),
+            status: 403,
+            title: "Forbidden",
+            detail: "This label change was refused.",
+          },
+        })
+      : route.fallback(),
+  );
+  await properties(page)
+    .getByRole("button", { name: /^Labels:/ })
+    .click();
+  await page.getByRole("menuitemcheckbox", { name: "Sound" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText(
+    "This label change was refused.",
+  );
 });
 
 test("a property change waits for the server: two quick changes both save, a change to a task that moved meanwhile is refused and shows the latest, and offline it fails with the offline message and is never sent", async ({
