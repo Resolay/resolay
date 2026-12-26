@@ -70,7 +70,9 @@ const inboxKeys: Partial<Record<string, InboxCommand>> = {
   "Alt+KeyU": "readAll",
   KeyH: "snooze",
   Backspace: "archive",
+  Delete: "archive",
   "Shift+Backspace": "archiveRead",
+  "Shift+Delete": "archiveRead",
 };
 
 export type KeyPress = Pick<
