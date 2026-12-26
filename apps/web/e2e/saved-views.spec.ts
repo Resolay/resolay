@@ -467,6 +467,7 @@ test("the list of views and an open command menu follow changes of other people,
     if (request.url().includes("/api/v1/views")) asked.push(request.url());
   });
   await page.context().setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
   await page.clock.runFor(60_000);
   const before = asked.length;
   await page.clock.runFor(120_000);
@@ -1063,6 +1064,9 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   }
   expect(await names()).toEqual(["Kept", "Lost"]);
   await page.keyboard.press("Escape");
+  await expect(
+    main(page).getByRole("button", { name: "Save view" }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.type("Changed");
   await page.keyboard.press("Enter");
