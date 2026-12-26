@@ -124,7 +124,7 @@ export const checks: Record<CheckId, Check> = {
   },
   tests: {
     cost: "fast",
-    ciCommands: ["pnpm test --maxWorkers=3"],
+    ciCommands: [`pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/2`],
     local: [["pnpm", "test", ...vitestOptions]],
     inputs: [],
   },
@@ -276,6 +276,8 @@ export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   "rmdir test-results 2>/dev/null || true",
   `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 5"`,
   `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"`,
+  `echo "part-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
