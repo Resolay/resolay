@@ -64,34 +64,20 @@ const Review = z.object({
   author_association: z.string(),
 });
 
-const Reviews = z.array(Review);
-const WritePermission = z.object({ permission: z.enum(["write", "admin"]) });
-
-async function reviewValues(
-  reviews: z.infer<typeof Reviews>,
-  canWrite: (login: string) => Promise<boolean>,
-): Promise<ReadValues> {
-  if (reviews.length >= pageSize) return { reviewDecision: "none" };
-  const allowed = new Map<number, Promise<boolean>>();
-  const eligible = await Promise.all(
-    reviews.map(async ({ user, state, author_association: by }) => {
-      if (!user || !decides.test(state)) return null;
-      if (counted.test(by)) return { user, state };
-      if (!user.login) return null;
-      const permission = allowed.get(user.id) ?? canWrite(user.login);
-      allowed.set(user.id, permission);
-      return (await permission) ? { user, state } : null;
-    }),
-  );
-  const newest = new Map<number, string>();
-  for (const review of eligible) {
-    if (review) newest.set(review.user.id, review.state);
+const Reviews = z.array(Review).transform((reviews) => {
+  const newest = new Map<number, z.infer<typeof Review>>();
+  if (reviews.length >= pageSize) return newest.values();
+  for (const review of reviews) {
+    if (review.user && decides.test(review.state)) {
+      newest.set(review.user.id, review);
+    }
   }
-  const decisions = [...newest.values()];
-  const approved = decisions.includes("APPROVED") ? "approved" : "none";
-  const changes = decisions.includes("CHANGES_REQUESTED");
-  return { reviewDecision: changes ? "changesRequested" : approved };
-}
+  return newest.values();
+});
+const Permission = z.object({
+  permission: z.string(),
+  user: z.object({ id: z.number().int() }).nullable(),
+});
 
 const Run = z.object({ status: z.string(), conclusion: z.string().nullable() });
 
@@ -220,15 +206,18 @@ export async function readDuePullRequest(
   const ask = async <Schema extends z.ZodType>(
     at: string,
     schema: Schema,
-    key = at,
+    key: string | null = at,
   ) => {
     if (refused.length > 0) return null;
-    const etag = row.etags[key] ?? null;
-    const path = `/repos/${owner}/${name}${at}`;
-    const answer = await github({ path, etag });
-    etags[key] = (answer.kind === "answered" ? answer.etag : etag) ?? "";
-    if (answer.kind === "unchanged") return null;
-    const ok = answer.kind === "answered" && answer.status === 200;
+    const etag = key === null ? null : (row.etags[key] ?? null);
+    const answer = await github({ path: `/repos/${owner}/${name}${at}`, etag });
+    const code = answer.kind === "answered" ? answer.status : 0;
+    if (key === null && (code === 403 || code === 404)) return null;
+    if (key !== null) {
+      etags[key] = (answer.kind === "answered" ? answer.etag : etag) ?? "";
+      if (answer.kind === "unchanged") return null;
+    }
+    const ok = answer.kind === "answered" && code === 200;
     const parsed = schema.safeParse(ok ? answer.body : null);
     if (!parsed.success) refused.push(answer);
     return parsed.success ? parsed.data : null;
@@ -242,24 +231,37 @@ export async function readDuePullRequest(
   if (first?.kind === "redirected" || code === 200) await listRepositories();
   const commit = `/commits/${pull?.headSha ?? row.headSha}`;
   const pages = `?per_page=${pageSize}`;
-  const reviewKey = "reviewDecision";
-  const reviews = await ask(`${pulls}/reviews${pages}`, Reviews, reviewKey);
+  const reviews = await ask(
+    `${pulls}/reviews${pages}`,
+    Reviews,
+    "reviewDecision",
+  );
+  const decisions = new Set<string>();
+  for (const { user, state, author_association: by } of reviews ?? []) {
+    if (state === "DISMISSED") continue;
+    if (counted.test(by)) {
+      decisions.add(state);
+      continue;
+    }
+    if (!user?.login) continue;
+    const at = `/collaborators/${encodeURIComponent(user.login)}/permission`;
+    const answer = await ask(at, Permission, null);
+    if (refused.length > 0) break;
+    if (
+      answer?.user?.id === user.id &&
+      /^(write|admin)$/.test(answer.permission)
+    ) {
+      decisions.add(state);
+    }
+  }
+  const approved = decisions.has("APPROVED") ? "approved" : "none";
+  const changes = decisions.has("CHANGES_REQUESTED");
+  const review: ReadValues | null = reviews && {
+    reviewDecision: changes ? "changesRequested" : approved,
+  };
   const runs = await ask(`${commit}/check-runs${pages}`, CheckRuns);
   const status = await ask(`${commit}/status`, Status);
   const failed = refused.length > 0 && !missing;
-  const review =
-    reviews && !failed
-      ? await reviewValues(reviews, async (login) => {
-          delete etags[reviewKey];
-          const path = `/repos/${owner}/${name}/collaborators/${encodeURIComponent(login)}/permission`;
-          const answer = await github({ path });
-          return (
-            answer.kind === "answered" &&
-            answer.status === 200 &&
-            WritePermission.safeParse(answer.body).success
-          );
-        })
-      : null;
   const read = missing
     ? noDetails
     : { ...pull, ...review, ...runs, ...status, etags };
