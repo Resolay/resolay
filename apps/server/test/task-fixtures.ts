@@ -101,8 +101,13 @@ export function written(sent: Sent, status = 200): TaskWriteResult {
   return TaskWriteResult.parse(sent.body);
 }
 
-export const inEvents = ({ pullRequestState, ...task }: Partial<Task> = {}) =>
-  task;
+export const inEvents = ({
+  pullRequestState,
+  statusSince,
+  holderSince,
+  isWaiting,
+  ...task
+}: Partial<Task> = {}) => task;
 
 export function refused(
   sent: Sent,

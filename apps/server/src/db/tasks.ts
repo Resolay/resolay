@@ -72,6 +72,7 @@ import {
   namesReadAtMost,
   type TaskNames,
 } from "../domain/task-ids-in-pull-request.ts";
+import { type Standing, withTimes } from "../domain/task-since.ts";
 import {
   applyTaskPatch,
   archiveTask,
@@ -154,6 +155,8 @@ const waitsOnBlocker = sql<boolean>`exists(select 1 from ${dependency} as edge j
 
 export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed', 'canceled') and ${waitsOnBlocker})`;
 
+const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and ${status.type} in ('unstarted', 'started') and not ${waitsOnBlocker})`;
+
 const taskColumns = {
   id: task.id,
   projectId: task.projectId,
@@ -185,6 +188,11 @@ const taskColumns = {
   completedAt: task.completedAt,
   canceledAt: task.canceledAt,
   archivedAt: task.archivedAt,
+  since: {
+    statusSince: task.statusSince,
+    holderSince: task.holderSince,
+    awaitsHolder: task.awaitsHolder,
+  },
 };
 
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
@@ -228,6 +236,15 @@ export function toTask(
     canceledAt: isoOrNull(row.canceledAt),
     archivedAt: isoOrNull(row.archivedAt),
   });
+}
+
+function standingOf({ statusType, since }: TaskRow): Standing {
+  return {
+    statusType,
+    statusSince: since.statusSince.toISOString(),
+    holderSince: isoOrNull(since.holderSince),
+    awaitsHolder: since.awaitsHolder,
+  };
 }
 
 const nodeColumns = {
@@ -299,7 +316,7 @@ export async function findTask(
     { pullRequestState: pullRequestStateColumn(db) },
     caller,
   ).where(and(refCondition(ref), visibleTo(caller)));
-  return row ? toTask(row) : null;
+  return row ? withTimes(toTask(row), standingOf(row)) : null;
 }
 
 export async function locateTask(
@@ -438,10 +455,14 @@ function dependentsOf(
   );
 }
 
-type LoadedTask = { task: Task; waitsOnBlocker: boolean };
+type LoadedTask = { task: Task; standing: Standing; waitsOnBlocker: boolean };
 
 function toLoaded(row: TaskRow): LoadedTask {
-  return { task: toTask(row), waitsOnBlocker: row.waitsOnBlocker };
+  return {
+    task: toTask(row),
+    standing: standingOf(row),
+    waitsOnBlocker: row.waitsOnBlocker,
+  };
 }
 
 async function graphContext(
@@ -726,7 +747,7 @@ const dateOrNull = (iso: string | null) =>
 
 async function saveTaskWrite(
   tx: Transaction,
-  { task: after, change, handoff, events }: TaskWrite,
+  { task: after, standing, change, handoff, events }: TaskWrite,
   by: Writer,
   target: TaskTarget["kind"],
 ): Promise<void> {
@@ -748,6 +769,9 @@ async function saveTaskWrite(
     updatedAt: new Date(after.updatedAt),
     completedAt: dateOrNull(after.completedAt),
     canceledAt: dateOrNull(after.canceledAt),
+    statusSince: new Date(standing.statusSince),
+    holderSince: dateOrNull(standing.holderSince),
+    awaitsHolder: standing.awaitsHolder,
   };
   const place = {
     projectId: after.projectId,
@@ -838,11 +862,15 @@ async function writeTask(
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
+  const { task: stored, standing } = before;
   return applyAndSave(
     tx,
-    destination
-      ? { kind: "update", task: before.task, destination }
-      : { kind: "update", task: before.task },
+    {
+      kind: "update",
+      task: stored,
+      standing,
+      ...(destination && { destination }),
+    },
     patch,
     by,
     members,
@@ -1357,7 +1385,7 @@ export async function setTaskArchived(
       .where(eq(task.id, after.id));
     await insertTaskChanges(tx, [change]);
   }
-  return { result: after, events };
+  return { result: withTimes(after, before.standing), events };
 }
 
 export function delegatesNotJoined(tx: Transaction, team: SQL) {
@@ -1477,6 +1505,7 @@ type SortName = Exclude<TaskSort, `-${string}`>;
 function sortKeyOf(
   name: SortName,
   activity: MyActivity | null,
+  held: boolean,
 ): SortKey | null {
   switch (name) {
     case "updatedAt":
@@ -1502,13 +1531,25 @@ function sortKeyOf(
       return (
         activity && instantKey(sql`${activity.at}`, (row) => row.myActivityAt)
       );
+    case "statusSince":
+      return instantKey(
+        sql`${task.statusSince}`,
+        ({ since }) => since.statusSince,
+      );
+    case "holderSince":
+      return held
+        ? instantKey(
+            sql`coalesce(${task.holderSince}, ${task.statusSince})`,
+            ({ since }) => since.holderSince ?? since.statusSince,
+          )
+        : null;
   }
 }
 
-function sortOf(sort: TaskSort, activity: MyActivity | null) {
+function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
   const descending = sort.startsWith("-");
   const name = (descending ? sort.slice(1) : sort) as SortName;
-  const key = sortKeyOf(name, activity);
+  const key = sortKeyOf(name, activity, held);
   return key && { descending, key };
 }
 
@@ -1559,9 +1600,10 @@ function decodeTaskCursor(
 }
 
 function toListedTask(row: ListedRow): ListedTask {
+  const shown = withTimes(toTask(row), standingOf(row));
   return row.myActivityAt === null
-    ? toTask(row)
-    : { ...toTask(row), myActivityAt: row.myActivityAt.toISOString() };
+    ? shown
+    : { ...shown, myActivityAt: row.myActivityAt.toISOString() };
 }
 
 async function locateNamedTasks<Name extends string>(
@@ -1725,7 +1767,8 @@ async function taskPage(
   const reader = caller.actor;
   const activity =
     query.activity === undefined ? null : myActivity(db, reader.id);
-  const sorted = sortOf(query.sort, activity);
+  const held = query.waiting === true || query.holder !== undefined;
+  const sorted = sortOf(query.sort, activity, held);
   if (!sorted) {
     return {
       problem: "validation",
@@ -1733,7 +1776,7 @@ async function taskPage(
         {
           in: "query",
           pointer: "/sort",
-          detail: `\`${query.sort}\` sorts only with \`activity\`.`,
+          detail: `\`${query.sort}\` sorts only with ${query.sort.endsWith("holderSince") ? "`waiting=true` or `holder`" : "`activity`"}.`,
         },
       ],
     };
@@ -1819,6 +1862,9 @@ async function taskPage(
         query.blocked === undefined
           ? undefined
           : sql`${isBlockedColumn} = ${query.blocked}`,
+        query.waiting === undefined
+          ? undefined
+          : sql`${isWaitingColumn} = ${query.waiting}`,
         query.pullRequestState === undefined
           ? undefined
           : inArray(

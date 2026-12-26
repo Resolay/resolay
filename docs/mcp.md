@@ -39,6 +39,8 @@ To work through a saved view, find its ID with `list_views` and pass it to `list
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
+When a person must act on a task, hand it over with `save_task`: set `delegateId` to `null` or to that person, and say in `handoffNote` what you need. A review status alone names nobody. `list_tasks` with `holder`, `waiting`, and `sort` set to `holderSince` answers what [waits longest](api.md#since-when-and-for-whom-a-task-waits) for one person or agent. With `compact`, each task keeps `holderSince` and `isWaiting`.
+
 ### Safe task updates and retries
 
 To update a task without overwriting a concurrent change, read its `version` with `get_task` and pass it as `ifMatch` to `save_task` along with `id`. If the task stays visible and another write changed it before the version check, `save_task` returns a `412` tool error carrying the current `version`; read the task again before retrying with the new `version`.

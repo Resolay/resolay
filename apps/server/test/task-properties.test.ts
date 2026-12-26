@@ -17,6 +17,7 @@ import {
 } from "@resolay/schema";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
+import type { Standing } from "../src/domain/task-since.ts";
 import {
   applyTaskPatch,
   departurePatch,
@@ -310,6 +311,7 @@ function run(
     };
   };
   let task: Task | null = null;
+  let standing: Standing | null = null;
   const history: TaskChange[] = [];
   const pending = [...steps];
   let attempt: Attempt | null = {
@@ -331,7 +333,7 @@ function run(
               creatorId: by.id,
             },
           }
-        : { kind: "update", task: before },
+        : { kind: "update", task: before, standing: standing as Standing },
       patch,
       by,
       members,
@@ -347,7 +349,13 @@ function run(
     }
     const written: TaskWrite =
       "problem" in outcome
-        ? { task: before as Task, change: null, handoff: null, events: [] }
+        ? {
+            task: before as Task,
+            standing: standing as Standing,
+            change: null,
+            handoff: null,
+            events: [],
+          }
         : outcome;
     const { task: after, change, handoff, events } = written;
     const changed = changedFields(before, after);
@@ -394,6 +402,7 @@ function run(
       ]);
     }
     task = after;
+    standing = written.standing;
     checkInvariants(after, history);
     attempt = null;
     while (!attempt && pending.length > 0) {
@@ -462,7 +471,7 @@ describe("applyTaskPatch properties", () => {
           );
           if ("problem" in base) throw new Error(base.problem);
           const outcome = applyTaskPatch(
-            { kind: "update", task: base.task },
+            { kind: "update", task: base.task, standing: base.standing },
             patch,
             by,
             new Set(members),
