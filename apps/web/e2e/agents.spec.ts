@@ -383,7 +383,7 @@ test("at 390 pixels wide an agent's access token table exposes its rows and cell
   ).toBe(true);
 });
 
-test("an admin who is not an owner opens an agent that is in a private team they have not joined, revokes its token, renames and deactivates it, and is told that the webhook and the secret are the owner's, while any other refusal of the webhook stays an error", async ({
+test("an admin who is not an owner opens an agent that is in a private team they have not joined, revokes its token, renames and deactivates it, and is told who can use the webhook and the secret, while any other refusal of the webhook stays an error", async ({
   page,
 }) => {
   const { api, agent } = await agentWithToken("Closed");
@@ -413,14 +413,14 @@ test("an admin who is not an owner opens an agent that is in a private team they
 
   const webhook = page.getByRole("region", { name: "Webhook" });
   await expect(webhook).toContainText(
-    "Only a workspace owner can see or change the webhook of this agent.",
+    "Only a workspace owner, or an admin who has joined every private team of this agent, can see or change its webhook.",
   );
   await expect(webhook.getByRole("textbox")).toHaveCount(0);
   await expect(webhook.getByRole("button")).toHaveCount(0);
   const clientId = page.getByRole("region", { name: "Client ID" });
   await expect(clientId).toContainText(agent.clientId);
   await expect(clientId).toContainText(
-    "Only a workspace owner can rotate the secret of this agent.",
+    "Only a workspace owner, or an admin who has joined every private team of this agent, can rotate its secret.",
   );
   await expect(
     clientId.getByRole("button", { name: "Rotate secret" }),
@@ -446,7 +446,7 @@ test("an admin who is not an owner opens an agent that is in a private team they
   await expect(
     page.getByRole("heading", { level: 1, name: displayName }),
   ).toBeVisible();
-  await expect(webhook).toContainText("Only a workspace owner");
+  await expect(webhook).toContainText("Only a workspace owner,");
 
   await page.route(/\/webhook$/, (route) =>
     route.fulfill({

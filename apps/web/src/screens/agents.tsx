@@ -286,7 +286,8 @@ function ClientId({ agent }: { agent: Agent }) {
       </div>
       {webhook === "owner-only" ? (
         <p className="text-[13px] text-ink-muted">
-          Only a workspace owner can rotate the secret of this agent.
+          Only a workspace owner, or an admin who has joined every private team
+          of this agent, can rotate its secret.
         </p>
       ) : null}
       {rotate.data === undefined ? null : (
@@ -506,7 +507,8 @@ function Webhook({ agent }: { agent: Agent }) {
     return (
       <Section title="Webhook">
         <p className="text-[13px] text-ink-muted">
-          Only a workspace owner can see or change the webhook of this agent.
+          Only a workspace owner, or an admin who has joined every private team
+          of this agent, can see or change its webhook.
         </p>
       </Section>
     );
