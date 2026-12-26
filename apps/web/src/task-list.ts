@@ -1,12 +1,16 @@
 import type {
   ActorId,
+  ActorSummary,
   ListedTask,
   Priority,
+  ProjectMember,
   Status,
   StatusType,
   Task,
   TaskSort,
   TeamViewType,
+  TeamVisibility,
+  UpdateTask,
 } from "@resolay/schema";
 import type { Grouping } from "./display-options.ts";
 import { priorities } from "./ui/priority.tsx";
@@ -58,8 +62,40 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 
 export type GroupHeading =
   | { kind: "status"; status: Status }
+  | { kind: "statusType"; type: StatusType; label: string }
   | { kind: "priority"; priority: Priority; label: string }
+  | {
+      kind: "assignee";
+      actorId: ActorId | null;
+      label: string;
+      startable: boolean;
+      assignable: boolean;
+    }
   | { kind: "text"; label: string };
+
+export type CardDrop = UpdateTask | "same" | "refused";
+
+export function cardDropWrite(
+  { task, statusChoices }: Pick<TaskRowData, "task" | "statusChoices">,
+  h: GroupHeading | null,
+): CardDrop {
+  if (!h || h.kind === "text") return "refused";
+  if (h.kind === "priority")
+    return h.priority === task.priority ? "same" : { priority: h.priority };
+  if (h.kind === "assignee")
+    return h.actorId === task.assigneeId
+      ? "same"
+      : h.assignable
+        ? { assigneeId: h.actorId }
+        : "refused";
+  const hit = statusChoices.filter(
+    (s) =>
+      s.projectId === task.projectId &&
+      (h.kind === "status" ? s.id === h.status.id : s.type === h.type),
+  );
+  if (hit.some((s) => s.id === task.statusId)) return "same";
+  return hit.length === 1 && hit[0] ? { statusId: hit[0].id } : "refused";
+}
 
 export type TaskGroup<Row> = {
   key: string;
@@ -116,9 +152,17 @@ export function taskRows(
   }));
 }
 
+type AssigneeContext = {
+  me: ActorId;
+  actors: readonly ActorSummary[];
+  members: readonly ProjectMember[];
+  visibility: TeamVisibility;
+};
+
 export type GroupContext = {
   statuses: readonly Status[];
   activityDate: Intl.DateTimeFormat;
+  assignee?: AssigneeContext;
 };
 
 export const localActivityDate = new Intl.DateTimeFormat(undefined, {
@@ -168,7 +212,7 @@ type GroupedRow = Pick<TaskRowData, "task" | "status">;
 export function groupRows<Row extends GroupedRow>(
   rows: readonly Row[],
   grouping: Grouping,
-  { statuses, activityDate }: GroupContext,
+  { statuses, activityDate, assignee }: GroupContext,
 ): TaskGroup<Row>[] {
   switch (grouping) {
     case "status":
@@ -183,7 +227,7 @@ export function groupRows<Row extends GroupedRow>(
       return [
         ...statusTypeGroups.map(({ type, label }) => ({
           key: type,
-          heading: { kind: "text", label } as const,
+          heading: { kind: "statusType", type, label } as const,
           rows: rows.filter((row) => row.status?.type === type),
         })),
         {
@@ -198,11 +242,48 @@ export function groupRows<Row extends GroupedRow>(
         heading: { kind: "priority", priority, label },
         rows: rows.filter((row) => row.task.priority === priority),
       }));
+    case "assignee":
+      return assignee ? groupByAssignee(rows, assignee) : [];
     case "activityDate":
       return groupByActivityDate(rows, activityDate);
     case "none":
       return [{ key: "all", heading: null, rows: [...rows] }];
   }
+}
+
+function groupByAssignee<Row extends GroupedRow>(
+  rows: readonly Row[],
+  { me, actors, members, visibility }: AssigneeContext,
+): TaskGroup<Row>[] {
+  const byId = new Map(actors.map((actor) => [actor.id, actor]));
+  const active = new Set(
+    members.flatMap(({ actor }) => (actor.deactivatedAt ? [] : [actor.id])),
+  );
+  const visits = (id: ActorId) => {
+    const actor = byId.get(id);
+    return (
+      visibility === "public" && actor?.kind === "human" && !actor.deactivatedAt
+    );
+  };
+  const name = (id: ActorId) => byId.get(id)?.displayName ?? "A former member";
+  const assigned = rows.flatMap(({ task }) => task.assigneeId ?? []);
+  const ids = [...new Set([...active, ...assigned])].sort(
+    (a, b) =>
+      Number(b === me) - Number(a === me) ||
+      name(a).localeCompare(name(b)) ||
+      compare(a, b),
+  );
+  return [...ids, null].map((actorId) => ({
+    key: actorId ?? "unassigned",
+    heading: {
+      kind: "assignee",
+      actorId,
+      label: actorId ? name(actorId) : "No assignee",
+      startable: !actorId || active.has(actorId),
+      assignable: !actorId || active.has(actorId) || visits(actorId),
+    },
+    rows: rows.filter((row) => row.task.assigneeId === actorId),
+  }));
 }
 
 function groupByActivityDate<Row extends GroupedRow>(

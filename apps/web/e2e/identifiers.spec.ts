@@ -86,6 +86,9 @@ test("a task moved to another project takes that project's next number, and its 
   const actions = page.getByRole("menu", { name: "Task actions" });
   await expect(actions.getByRole("menuitem")).toHaveText([
     "Move to team…",
+    "Set parent…",
+    "Add blocker…",
+    "Add blocked task…",
     "Copy git branch name",
     "Archive task",
   ]);

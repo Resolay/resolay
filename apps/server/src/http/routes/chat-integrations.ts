@@ -9,6 +9,7 @@ import {
   listMyChatIntegrationsRoute,
   listProjectChatIntegrationsRoute,
   listTeamChatIntegrationsRoute,
+  type ProjectId,
   pingChatIntegrationRoute,
   updateChatIntegrationRoute,
   withTeamId,
@@ -95,6 +96,7 @@ async function managedBy(
   db: Queryable,
   caller: Caller,
   id: ChatIntegrationId,
+  held?: ProjectId[],
 ): Promise<IntegrationRow | null> {
   const [row] = await db
     .select()
@@ -109,6 +111,7 @@ async function managedBy(
     caller,
     eq(project.id, row.projectId),
     "manage",
+    held,
   );
   return "problem" in lookup ? null : row;
 }
@@ -123,10 +126,9 @@ async function holdChatChannel(
     .from(chatIntegration)
     .where(eq(chatIntegration.id, id));
   if (!row) return null;
-  if (row.projectId !== null) {
-    await holdMembership(tx, [row.projectId], caller.actor.id);
-  }
-  return managedBy(tx, caller, id);
+  const teamIds = row.projectId === null ? [] : [row.projectId];
+  const held = await holdMembership(tx, teamIds, caller.actor.id);
+  return managedBy(tx, caller, id, held);
 }
 
 export function registerChatIntegrationRoutes(
@@ -201,14 +203,15 @@ export function registerChatIntegrationRoutes(
       const projectId = lookup.found.row.id;
       const created = await db.transaction(async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
-        await holdMembership(tx, [projectId], caller.actor.id);
-        const held = await projectFor(
+        const held = await holdMembership(tx, [projectId], caller.actor.id);
+        const managed = await projectFor(
           tx,
           caller,
           eq(project.id, projectId),
           "manage",
+          held,
         );
-        if ("problem" in held) return held;
+        if ("problem" in managed) return managed;
         return insert(tx, {
           target: request.target,
           url: request.url,

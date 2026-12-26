@@ -1,6 +1,8 @@
 import {
+  type ActorId,
   type ListedTask,
   type Status,
+  type StatusId,
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -9,10 +11,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   type CSSProperties,
+  type DragEvent,
   type ReactNode,
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -22,14 +26,16 @@ import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import type {
+  CardDrop,
   GroupHeading,
   HoldingRole,
   TaskGroup,
   TaskRowData,
 } from "../task-list.ts";
-import { identifierWidth } from "../task-list.ts";
+import { cardDropWrite, identifierWidth } from "../task-list.ts";
+import { ActorName, useActorText } from "./actor-name.tsx";
 import { FormAlert } from "./form-alert.tsx";
-import { DueIcon, PullRequestIcon } from "./icons.tsx";
+import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -46,7 +52,7 @@ export type TaskPresentation = {
 
 type TaskWrite = {
   available: boolean;
-  change: (task: ListedTask, body: UpdateTask) => void;
+  change: (task: ListedTask, body: UpdateTask) => Promise<void>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
 };
@@ -86,6 +92,19 @@ function focusAfterTheListMoves(
   });
   listUpdated.observe(container, { childList: true, subtree: true });
   return listUpdated;
+}
+
+function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+  const row = document.activeElement?.closest("li") ?? null;
+  const focused =
+    region.current?.contains(row) &&
+    row?.querySelector("a[data-row]")?.getAttribute("href");
+  useLayoutEffect(() => {
+    if (focused && focusIsLost())
+      region.current
+        ?.querySelector<HTMLElement>(`a[href="${focused}"]`)
+        ?.focus({ preventScroll: true });
+  });
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
@@ -128,7 +147,9 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   });
   return {
     available,
-    change: (task, body) => write.mutate({ task, body }),
+    change: async (task, body) => {
+      await write.mutateAsync({ task, body }).catch(() => {});
+    },
     problem,
     followFocus,
   };
@@ -284,18 +305,29 @@ export function TaskPropertySummary({
         </span>
       )}
       {task.isBlocked ? (
-        <span className="shrink-0 text-xs text-danger">Blocked</span>
+        <span
+          title="Blocked"
+          className="relative z-10 flex shrink-0 items-center text-danger"
+        >
+          <BlockedIcon />
+          <span className="sr-only">Blocked</span>
+        </span>
       ) : null}
       {task.dueOn === null ? null : (
         <DueDate dueOn={task.dueOn} status={status} />
       )}
       {task.pullRequestCount === 0 ? null : (
         <span className="flex shrink-0 items-center gap-0.5 text-xs text-ink-muted">
-          <PullRequestIcon state={task.pullRequestState} />
+          <PullRequestIcon
+            state={task.pullRequestState}
+            draft={task.pullRequestDraft}
+          />
           {task.pullRequestCount}
           <span className="sr-only">
             {task.pullRequestCount === 1 ? " pull request" : " pull requests"}
-            {task.pullRequestState ? `, ${task.pullRequestState}` : null}
+            {task.pullRequestState
+              ? `, ${task.pullRequestDraft ? "draft" : task.pullRequestState}`
+              : null}
           </span>
         </span>
       )}
@@ -387,11 +419,39 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
   );
 }
 
-function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
+type BoardDrag = { id: string; from: string; over: string | null };
+
+function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
+  if (!drop || drop === "same") return undefined;
+  if (drop === "refused") return over ? "refused-over" : "refused";
+  return over ? "accept" : undefined;
+}
+
+function TaskCard(
+  props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
+) {
+  const { row, presentation, write, onOpen, active, onDrag } = props;
   const { task } = row;
   const ids = useRowIds();
   return (
-    <li className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted">
+    <li
+      draggable={write.available}
+      data-dragging={active ? "" : undefined}
+      onDragStart={(e) => {
+        const src = e.target;
+        if (!write.available || !(src instanceof Element)) return;
+        if (src !== e.currentTarget && !src.matches("a[data-row]")) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.containsNode(src, true)) return;
+        const url = new URL(`/tasks/${task.identifier}`, location.href).href;
+        e.dataTransfer.effectAllowed = "all";
+        e.dataTransfer.setData("text/uri-list", url);
+        e.dataTransfer.setData("text/plain", url);
+        onDrag(true);
+      }}
+      onDragEnd={() => onDrag(false)}
+      className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40"
+    >
       <div className="flex min-w-0 items-center gap-2">
         <span
           id={ids.identifier}
@@ -429,8 +489,14 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
   );
 }
 
-function headingLabel(heading: GroupHeading): string {
-  return heading.kind === "status" ? heading.status.name : heading.label;
+function useHeadingLabel(): (heading: GroupHeading) => string {
+  const actorText = useActorText();
+  return (heading) => {
+    if (heading.kind === "status") return heading.status.name;
+    return heading.kind === "assignee" && heading.actorId
+      ? actorText(heading.actorId)
+      : heading.label;
+  };
 }
 
 function GroupTitle({
@@ -441,30 +507,41 @@ function GroupTitle({
   count: number;
 }) {
   return (
-    <h2 className="flex items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
+    <h2 className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
       {heading.kind === "status" ? <StatusDot status={heading.status} /> : null}
       {heading.kind === "priority" ? (
         <PriorityIcon priority={heading.priority} decorative />
       ) : null}
-      <span className="text-ink">{headingLabel(heading)}</span>
-      <span className="text-ink-muted">{count}</span>
+      <span className="min-w-0 truncate text-ink">
+        {heading.kind === "status" ? (
+          heading.status.name
+        ) : heading.kind === "assignee" && heading.actorId ? (
+          <ActorName id={heading.actorId} />
+        ) : (
+          heading.label
+        )}
+      </span>
+      <span className="shrink-0 text-ink-muted">{count}</span>
     </h2>
   );
 }
 
-function NewTaskIn({
-  status,
-  onNewTaskIn,
-}: {
-  status: Status;
-  onNewTaskIn: (status: Status) => void;
-}) {
+type NewTaskStart = { statusId: StatusId } | { assigneeId: ActorId | null };
+
+function startOf(heading: GroupHeading): NewTaskStart | null {
+  if (heading.kind === "status") return { statusId: heading.status.id };
+  return heading.kind === "assignee" && heading.startable
+    ? { assigneeId: heading.actorId }
+    : null;
+}
+
+function NewTaskIn({ name, onClick }: { name: string; onClick: () => void }) {
   return (
     <button
       type="button"
-      aria-label={`New task in ${status.name}`}
-      title={`New task in ${status.name}`}
-      onClick={() => onNewTaskIn(status)}
+      aria-label={`New task in ${name}`}
+      title={`New task in ${name}`}
+      onClick={onClick}
       className="grid size-6 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
     >
       <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
@@ -494,6 +571,8 @@ export function TaskList({ groups, presentation, empty }: ViewProps) {
   const listRef = useRowNavigation<HTMLDivElement>();
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
+  useFocusOnTheMovedRow(listRef);
+  const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
     <ul className={rowsStyle}>
       {group.rows.map((row) => (
@@ -538,12 +617,47 @@ export function TaskBoard({
   presentation,
   empty,
   onNewTaskIn,
-}: ViewProps & { onNewTaskIn?: ((status: Status) => void) | undefined }) {
+}: ViewProps & {
+  onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
+}) {
+  const headingLabel = useHeadingLabel();
   const boardRef = useRowNavigation<HTMLElement>("column");
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
   const write = useTaskWrite(boardRef);
+  useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
+  const [drag, setDrag] = useState<BoardDrag | null>(null);
+  const [moves, setMoves] = useState<Readonly<Record<string, string>>>({});
+  const rows = groups.flatMap((g) => g.rows);
+  const keys = new Set(groups.map((g) => g.key));
+  const dest = (id: string) => (keys.has(moves[id] ?? "") ? moves[id] : null);
+  const shown = groups.map((g) => ({
+    ...g,
+    rows: [
+      ...g.rows.filter((r) => (dest(r.task.id) ?? g.key) === g.key),
+      ...rows.filter((r) => dest(r.task.id) === g.key && !g.rows.includes(r)),
+    ],
+  }));
+  const from = drag && groups.find((g) => g.key === drag.from);
+  const dragging = from?.rows.find((r) => r.task.id === drag?.id);
+  const stale = drag !== null && !dragging;
+  const edgeSpeed = useRef(0);
+  const lockedWrite = { ...write, available: false };
+  const left = (e: DragEvent) =>
+    !e.currentTarget.contains(e.relatedTarget as Node | null);
+  const onCardDrag = (id: string, fromKey: string) => (on: boolean) =>
+    setDrag(on ? { id, from: fromKey, over: null } : null);
+  useEffect(() => {
+    if (!dragging) return void (stale && setDrag(null));
+    const timer = window.setInterval(() => {
+      if (boardRef.current) boardRef.current.scrollLeft += edgeSpeed.current;
+    }, 16);
+    return () => {
+      clearInterval(timer);
+      edgeSpeed.current = 0;
+    };
+  }, [stale, dragging, boardRef]);
   useEffect(() => {
     const board = boardRef.current;
     const lanes = lanesRef.current;
@@ -580,18 +694,53 @@ export function TaskBoard({
           aria-label="Board"
           data-scroll-restoration-id="task-board"
           data-overflow={`${overflow.start ? "start" : ""} ${overflow.end ? "end" : ""}`.trim()}
+          onDragOver={(e) => {
+            if (!dragging || !boardRef.current) return;
+            const { left, right } = boardRef.current.getBoundingClientRect();
+            edgeSpeed.current =
+              e.clientX - left < 72 ? -12 : right - e.clientX < 72 ? 12 : 0;
+          }}
+          onDragLeave={(e) => {
+            if (left(e)) edgeSpeed.current = 0;
+          }}
           className="overflow-x-auto pb-4"
         >
           <div ref={lanesRef} className="flex w-max items-start gap-3">
-            {groups.map((group) => {
+            {shown.map((group) => {
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
+              const start = group.heading && startOf(group.heading);
+              const drop = dragging && cardDropWrite(dragging, group.heading);
+              const over = drag?.over === group.key;
+              const onTarget = (e: DragEvent) => {
+                if (!drop) return;
+                const ok = typeof drop !== "string";
+                if (ok) e.preventDefault();
+                e.dataTransfer.dropEffect = ok ? "move" : "none";
+                if (!over) setDrag((d) => d && { ...d, over: group.key });
+              };
               return (
                 <section
                   key={group.key}
                   aria-label={label}
                   data-row-column
-                  className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2"
+                  data-drop-state={dropStateOf(drop, over)}
+                  onDragEnter={onTarget}
+                  onDragOver={onTarget}
+                  onDragLeave={(e) =>
+                    over && left(e) && setDrag((d) => d && { ...d, over: null })
+                  }
+                  onDrop={(e) => {
+                    if (!dragging || !drop || typeof drop === "string") return;
+                    e.preventDefault();
+                    const { task } = dragging;
+                    setDrag(null);
+                    setMoves((m) => ({ ...m, [task.id]: group.key }));
+                    void write
+                      .change(task, drop)
+                      .finally(() => setMoves(({ [task.id]: _, ...r }) => r));
+                  }}
+                  className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2 data-[drop-state=accept]:bg-tint data-[drop-state=accept]:outline-2 data-[drop-state=accept]:outline-dashed data-[drop-state=accept]:outline-focus data-[drop-state=accept]:-outline-offset-2 data-[drop-state=refused]:opacity-50 data-[drop-state=refused-over]:bg-danger-surface/60 data-[drop-state=refused-over]:opacity-60 data-[drop-state=refused-over]:outline-2 data-[drop-state=refused-over]:outline-dotted data-[drop-state=refused-over]:outline-danger data-[drop-state=refused-over]:-outline-offset-2"
                 >
                   {group.heading === null ? null : (
                     <div className="flex items-center justify-between gap-2">
@@ -599,10 +748,10 @@ export function TaskBoard({
                         heading={group.heading}
                         count={group.rows.length}
                       />
-                      {group.heading.kind === "status" && onNewTaskIn ? (
+                      {start && onNewTaskIn ? (
                         <NewTaskIn
-                          status={group.heading.status}
-                          onNewTaskIn={onNewTaskIn}
+                          name={label}
+                          onClick={() => onNewTaskIn(start)}
                         />
                       ) : null}
                     </div>
@@ -613,8 +762,10 @@ export function TaskBoard({
                         key={row.task.id}
                         row={row}
                         presentation={presentation}
-                        write={write}
+                        write={row.task.id in moves ? lockedWrite : write}
                         onOpen={onOpen}
+                        active={dragging?.task.id === row.task.id}
+                        onDrag={onCardDrag(row.task.id, group.key)}
                       />
                     ))}
                   </ul>

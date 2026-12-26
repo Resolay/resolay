@@ -1,9 +1,10 @@
-import { ActorId, TaskId } from "@resolay/schema";
+import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   forgetCommentDrafts,
   keepCommentDraft,
   keptCommentDraft,
+  keptTaskDrafts,
   restoreCommentDraft,
 } from "./comment-draft.ts";
 
@@ -57,6 +58,23 @@ describe("comment draft store", () => {
     keepCommentDraft(ada, secondTask, "");
     expect(keptCommentDraft(ada, secondTask)).toBe("");
     expect(data.size).toBe(0);
+  });
+
+  test("keeps a reply apart from the new comment and from other threads, and lists what one task has", () => {
+    installMemoryStorage();
+    const [first, second] = [41, 42].map((end) =>
+      CommentId.parse(`01938f3e-0000-7000-8000-0000000000${end}`),
+    ) as [CommentId, CommentId];
+    keepCommentDraft(ada, `${firstTask}/${first}`, "A reply");
+    keepCommentDraft(ada, secondTask, "Elsewhere");
+
+    expect(keptCommentDraft(ada, `${firstTask}/${first}`)).toBe("A reply");
+    expect(keptCommentDraft(ada, `${firstTask}/${second}`)).toBe("");
+    expect(keptCommentDraft(ada, firstTask)).toBe("");
+    expect(keptTaskDrafts(ada, firstTask)).toEqual([
+      [`${firstTask}/${first}`, "A reply"],
+    ]);
+    expect(keptTaskDrafts(grace, firstTask)).toEqual([]);
   });
 
   test("deletes the first person's drafts when another person reads or writes", () => {

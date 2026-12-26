@@ -64,6 +64,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
 
@@ -287,6 +288,7 @@ function ProjectTaskHeader({
               >
                 Projects
               </Link>
+              {project.myRole === null ? null : <LeaveTeam team={project} />}
             </div>
           </>
         }
@@ -311,6 +313,8 @@ function ProjectTaskResults({
   onClearFilters: (() => void) | undefined;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
   const onBoard = display.layout === "board";
@@ -342,6 +346,7 @@ function ProjectTaskResults({
   const allGroups = groupRows(rows, grouping, {
     statuses: groupStatuses,
     activityDate: localActivityDate,
+    assignee: { me: me.id, actors, members, visibility: project.visibility },
   });
   const groups =
     showEmptyGroups && (onBoard || tasks.length > 0)
@@ -358,9 +363,7 @@ function ProjectTaskResults({
         groups={groups}
         presentation={presentation}
         empty={empty}
-        onNewTaskIn={(status) =>
-          openComposer({ projectId: project.id, statusId: status.id })
-        }
+        onNewTaskIn={(start) => openComposer({ ...newTask, ...start })}
       />
     );
   }

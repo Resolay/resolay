@@ -11,8 +11,9 @@
     {
       "type": "section",
       "text": {
-        "type": "mrkdwn",
-        "text": "Export the visible columns only."
+        "type": "plain_text",
+        "text": "Export the visible columns only.",
+        "emoji": false
       }
     }
   ]

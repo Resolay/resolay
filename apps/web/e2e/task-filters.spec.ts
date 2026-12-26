@@ -5,6 +5,7 @@ import {
   createTaskRoute,
   listStatusesRoute,
   setProjectMemberRoute,
+  updateProjectRoute,
 } from "@resolay/schema";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -334,7 +335,11 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Priority" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Urgent" }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
 
@@ -482,6 +487,10 @@ test("assignee menu includes non-member assignees on team tasks and disambiguate
   await expect(activeFilters(page)).toContainText(
     `Assignee: Sam Lee @${samOutsider.handle}`,
   );
+  await api.request(updateProjectRoute, {
+    params: { key },
+    body: { visibility: "private" },
+  });
 });
 
 test("selected assignee with no remaining team task stays in the Assignee menu so it can be unchecked alone", async ({
@@ -533,7 +542,7 @@ test.describe("at 390 pixels by touch", () => {
     await signIn(page, reader.credentials);
     await open(page, `/teams/${project.key}`);
 
-    await page.getByRole("button", { name: "Filter" }).tap();
+    await page.getByRole("button", { name: "Filter", exact: true }).tap();
     await page.getByRole("menuitem", { name: "Priority" }).tap();
     await page.getByRole("menuitemcheckbox", { name: "Urgent" }).tap();
     await page.keyboard.press("Escape");

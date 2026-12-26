@@ -29,6 +29,7 @@ import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
 import {
+  holdManagedTeam,
   holdMembership,
   holdTeamForVisibility,
   lockTeams,
@@ -201,14 +202,16 @@ export function registerProjectRoutes(
       | { problem: "project-key-taken" | "status-not-in-project" }
       | Project
     >(db, async (tx) => {
-      const delegates =
+      const held =
         visibility === undefined
-          ? []
+          ? null
           : await holdTeamForVisibility(tx, auth.caller, team, visibility);
       if (visibility === undefined) await holdCallerRole(tx, auth.caller);
-      const lookup = await projectFor(tx, auth.caller, team, "manage", {
-        lock: change.key === undefined ? "no key update" : "update",
-      });
+      const strength = change.key === undefined ? "no key update" : "update";
+      const lookup =
+        held?.lookup ??
+        (await holdManagedTeam(tx, auth.caller, team, strength));
+      const delegates = held?.delegates ?? [];
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
       const own = await statusesOf(tx, before.id);
@@ -333,14 +336,16 @@ export function registerProjectRoutes(
         | { member: ProjectMember; added: boolean }
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller, [actorId]);
-        const find = () => projectFor(tx, caller, projectKeyIs(key), "manage");
+        const find = (held?: ProjectId[]) =>
+          projectFor(tx, caller, projectKeyIs(key), "manage", held);
         const seen = await find();
         if ("problem" in seen) return { result: seen, events: [] };
         await lockTaskGraph(tx);
-        if (actorId !== me.id) {
-          await holdMembership(tx, [seen.found.row.id], caller.actor.id);
-        }
-        const lookup = await find();
+        const held =
+          actorId === me.id
+            ? undefined
+            : await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+        const lookup = await find(held);
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
         const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -417,14 +422,16 @@ export function registerProjectRoutes(
         async (tx) => {
           const caller = await holdCallerRole(tx, auth.caller, [actorId]);
           const need = actorId === me.id ? "read" : "manage";
-          const find = () => projectFor(tx, caller, projectKeyIs(key), need);
+          const find = (held?: ProjectId[]) =>
+            projectFor(tx, caller, projectKeyIs(key), need, held);
           const seen = await find();
           if ("problem" in seen) return { result: seen, events: [] };
           await lockTaskGraph(tx);
-          if (actorId !== me.id) {
-            await holdMembership(tx, [seen.found.row.id], caller.actor.id);
-          }
-          const lookup = await find();
+          const held =
+            actorId === me.id
+              ? undefined
+              : await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+          const lookup = await find(held);
           if ("problem" in lookup) return { result: lookup, events: [] };
           const projectId = lookup.found.row.id;
           const [removed] = await tx

@@ -120,6 +120,7 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
+  const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const [partDate, setPartDate] = useState(false);
@@ -144,26 +145,28 @@ export function TaskComposeDialog({
     statuses?.data?.find(
       ({ id }) => id === (startingStatusId ?? draft.statusId),
     )?.id ?? null;
+  const chosenAssigneeId =
+    columnAssignee === undefined ? draft.assigneeId : columnAssignee;
   const actors = useQuery(actorsQuery);
   const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const assigneeOutsideMembers =
-    draft.assigneeId !== null &&
+    chosenAssigneeId !== null &&
     project?.visibility === "public" &&
     members?.isSuccess === true &&
-    !assigneeGroups.members.some(({ id }) => id === draft.assigneeId);
+    !assigneeGroups.members.some(({ id }) => id === chosenAssigneeId);
   const checkingActors =
     assigneeOutsideMembers && (actors.isPending || actors.isFetching);
   const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
-    draft.assigneeId !== null &&
+    chosenAssigneeId !== null &&
     (members?.isPending || members?.isFetching || checkingActors);
   const assigneeId =
     members?.isSuccess &&
     !checkingAssignee &&
     [...assigneeGroups.members, ...assigneeGroups.others].some(
-      ({ id }) => id === draft.assigneeId,
+      ({ id }) => id === chosenAssigneeId,
     )
-      ? draft.assigneeId
+      ? chosenAssigneeId
       : null;
   const outcomes = useQuery({
     ...outcomesQuery(me.id, project?.key),
@@ -186,6 +189,7 @@ export function TaskComposeDialog({
 
   useEffect(() => {
     if (
+      columnAssignee !== undefined ||
       !members?.isSuccess ||
       checkingAssignee ||
       actorsFailed ||
@@ -199,6 +203,7 @@ export function TaskComposeDialog({
         : current,
     );
   }, [
+    columnAssignee,
     members?.isSuccess,
     checkingAssignee,
     actorsFailed,
@@ -247,12 +252,14 @@ export function TaskComposeDialog({
 
   const edit: Edit = (patch) => {
     if ("statusId" in patch) setStartingStatusId(undefined);
+    if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft((current) => ({ ...current, ...patch }));
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
     setStartingStatusId(undefined);
+    setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
   }
@@ -439,7 +446,7 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
-              draft={{ ...draft, statusId }}
+              draft={{ ...draft, statusId, assigneeId: chosenAssigneeId }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
