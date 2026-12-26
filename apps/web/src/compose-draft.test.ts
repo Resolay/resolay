@@ -16,6 +16,7 @@ import {
   emptyDraft,
   firstProblem,
   forgetComposeDraft,
+  hasContent,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -38,6 +39,8 @@ const draft: ComposeDraft & { projectId: ProjectId } = {
   statusId: todo,
   priority: 2,
   assigneeId: ada,
+  labelIds: [],
+  dueOn: "2026-12-31",
 };
 
 function status(name: string, type: Status["type"], position: number): Status {
@@ -119,6 +122,16 @@ describe("problems", () => {
     expect(refusedFields(refused)).toEqual({ title: "Too long." });
   });
 
+  test("a refused due date lands on Due date", () => {
+    const refused = new ProblemError({
+      type: problemType("validation"),
+      title: "Validation failed",
+      status: 400,
+      errors: [{ in: "body", pointer: "/dueOn", detail: "Too early." }],
+    } as never);
+    expect(refusedFields(refused)).toEqual({ dueOn: "Too early." });
+  });
+
   test("an assignee who left the project lands on Assignee, and a status of another project on Status", () => {
     const left = new ProblemError({
       type: problemType("actor-not-member"),
@@ -148,7 +161,10 @@ describe("problems", () => {
 describe("createBody", () => {
   test("sends a status and an assignee only when chosen, so the server's default status applies otherwise", () => {
     expect(
-      createBody({ ...draft, statusId: null, assigneeId: null }, []),
+      createBody(
+        { ...draft, statusId: null, assigneeId: null, dueOn: null },
+        [],
+      ),
     ).toEqual({
       projectId: garden,
       title: "Water the ferns",
@@ -158,6 +174,7 @@ describe("createBody", () => {
     expect(createBody(draft, [])).toMatchObject({
       statusId: todo,
       assigneeId: ada,
+      dueOn: "2026-12-31",
     });
   });
 
@@ -166,6 +183,11 @@ describe("createBody", () => {
     expect(createBody(linked, [{ id: outcome }]).outcomeId).toBe(outcome);
     expect(createBody(linked, [])).not.toHaveProperty("outcomeId");
   });
+});
+
+test("a draft holding only a due date has content to discard", () => {
+  expect(hasContent(emptyDraft)).toBe(false);
+  expect(hasContent({ ...emptyDraft, dueOn: "2026-12-31" })).toBe(true);
 });
 
 describe("the kept draft", () => {

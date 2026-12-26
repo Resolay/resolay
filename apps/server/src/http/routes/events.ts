@@ -59,25 +59,32 @@ export function registerEventRoutes(
   app.openapi(listEventsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { after, types, limit } = c.req.valid("query");
+    const { after, types, limit, changesOnly } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
-        const visible = visibleCondition(viewer);
+        const asked = and(
+          gt(event.seq, after),
+          visibleCondition(viewer),
+          typePatternCondition(event.type, types),
+        );
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
           .from(eventLogHead);
         const [oldest] = await tx.select({ seq: min(event.seq) }).from(event);
+        const headSeq = head?.lastSeq ?? 0;
+        const oldestSeq = oldest?.seq ?? null;
+        if (changesOnly === "true") {
+          const pruned = prunedPast(after, oldestSeq, headSeq);
+          const next = tx.select({ seq: event.seq }).from(event).where(asked);
+          const changed =
+            pruned || (await next.orderBy(asc(event.seq)).limit(1)).length > 0;
+          return { data: [], lastSeq: headSeq, changed };
+        }
         const rows = await tx
           .select()
           .from(event)
-          .where(
-            and(
-              gt(event.seq, after),
-              visible,
-              typePatternCondition(event.type, types),
-            ),
-          )
+          .where(asked)
           .orderBy(asc(event.seq))
           .limit(limit);
         const visibleOutcome = await outcomeVisibility(tx, {
@@ -98,12 +105,13 @@ export function registerEventRoutes(
         return {
           data: shown((id, teamId) => teamNow.get(id) === teamId),
           lastRow: rows.at(-1),
-          headSeq: head?.lastSeq ?? 0,
-          oldestSeq: oldest?.seq ?? null,
+          headSeq,
+          oldestSeq,
         };
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
+    if (page.changed !== undefined) return c.json(page, 200);
     if (prunedPast(after, page.oldestSeq, page.headSeq)) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }

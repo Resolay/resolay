@@ -13,6 +13,7 @@ import {
   updateNotificationRoute,
 } from "@resolay/schema";
 import { controlHits, smallestHitArea } from "./acceptance/hit-area.ts";
+import { dateFieldStops } from "./acceptance/keyboard.ts";
 import {
   appliesTo,
   openPageAs,
@@ -353,7 +354,14 @@ test("at 390 pixels Tab visits a task row's priority, status and title in the or
 });
 
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
-const teamLinks = ["All", "Active", "Backlog", "Settings", "Projects"];
+const teamLinks = [
+  "All",
+  "Active",
+  "Backlog",
+  "Settings",
+  "Projects",
+  expect.stringMatching(/ actions$/),
+];
 
 for (const width of [1440, 768, 390]) {
   test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same edges and heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
@@ -368,8 +376,16 @@ for (const width of [1440, 768, 390]) {
       ],
       ["my-tasks-assigned", ["Display options"], myTasksLinks],
       ["my-tasks-activity", ["Display options"], myTasksLinks],
-      ["project-list", ["List", "Board", "Display options"], teamLinks],
-      ["project-board", ["List", "Board", "Display options"], teamLinks],
+      [
+        "project-list",
+        ["List", "Board", "Filter", "Display options"],
+        teamLinks,
+      ],
+      [
+        "project-board",
+        ["List", "Board", "Filter", "Display options"],
+        teamLinks,
+      ],
     ] as const) {
       await showScreen(
         browser,
@@ -453,7 +469,7 @@ for (const width of [1440, 768, 390]) {
             const gaps = inLinks
               .slice(1)
               .map(({ left }, index) => left - (inLinks[index]?.right ?? 0));
-            expect(gaps).toEqual([4, 4, expect.any(Number), 4]);
+            expect(gaps).toEqual([4, 4, expect.any(Number), 4, 4]);
             expect(gaps[2]).toBeGreaterThanOrEqual(12);
           }
         },
@@ -699,17 +715,23 @@ for (const width of [768, 1440, 390]) {
       await expect(row).toContainText(commenter.displayName);
       await expect(row).toContainText("Snoozed until");
       await expect(row).toContainText(task.identifier);
-      const times: string[] = [];
-      for (const [name, at] of [
-        ["the time of the mention", snoozed.createdAt],
-        ["the time the snooze ends", snoozed.snoozedUntilAt],
-      ]) {
-        const time = row.locator(`time[datetime="${at}"]`);
-        await expect(time, `the row shows ${name}`).toBeVisible();
-        times.push(((await time.textContent()) ?? "").trim());
-      }
       await page.evaluate("document.fonts.ready.then(() => true)");
       await expect(async () => {
+        const times: string[] = [];
+        for (const [name, at] of [
+          ["the time of the mention", snoozed.createdAt],
+          ["the time the snooze ends", snoozed.snoozedUntilAt],
+        ]) {
+          const time = row.locator(`time[datetime="${at}"]`);
+          await expect(time, `the row shows ${name}`).toBeVisible();
+          times.push(
+            await time.evaluate(
+              (shown) =>
+                (shown.querySelector("[aria-hidden]") ?? shown).textContent ??
+                "",
+            ),
+          );
+        }
         const shown = await row.evaluate(shownTextBoxes);
         expect(
           shown.texts.map(({ label }) => label),
@@ -892,11 +914,18 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expectShownAboveTheFooter(title);
       const projectField = dialog.getByLabel("Project", { exact: true });
       await expect(projectField).toBeEnabled();
+      const labels = dialog.getByRole("button", {
+        name: "Labels",
+        exact: true,
+      });
+      await expect(labels).toBeEnabled();
       for (const field of [
         description,
         propertyChip(dialog, "Status"),
         propertyChip(dialog, "Priority"),
         propertyChip(dialog, "Assignee"),
+        labels,
+        ...Array<Locator>(dateFieldStops).fill(dialog.getByLabel("Due date")),
         projectField,
         ...footer,
       ]) {
@@ -1225,6 +1254,7 @@ for (const size of sizes.filter(
         }),
       ).toHaveCount(3);
       await check(page, "checklists");
+      await page.evaluate("window.scrollTo(0, 0)");
       await editable.first().click({ position: { x: -4, y: -4 }, force: true });
       await expect(editable.first()).toBeChecked();
 

@@ -4,6 +4,22 @@ import type { ComponentProps } from "react";
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
 
+export function focusMenuStart(item: HTMLDivElement | null) {
+  const menu = item?.closest<HTMLElement>('[role="menu"]');
+  if (!item || !menu) return;
+  requestAnimationFrame(() => item.focus({ preventScroll: true }));
+  const observer = new ResizeObserver(() => {
+    if (document.activeElement === item)
+      menu.scrollTop =
+        item.offsetTop - (menu.clientHeight - item.offsetHeight) / 2;
+  });
+  observer.observe(menu);
+  return () => observer.disconnect();
+}
+
+export const menuSurface =
+  "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
+
 export function MenuContent({
   className = "",
   ...props
@@ -12,7 +28,7 @@ export function MenuContent({
     <DropdownMenu.Portal>
       <DropdownMenu.Content
         sideOffset={4}
-        className={`z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg ${className}`}
+        className={`${menuSurface} ${className}`}
         {...props}
       />
     </DropdownMenu.Portal>
@@ -20,14 +36,36 @@ export function MenuContent({
 }
 
 export const menuItem =
-  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
+  "flex h-8 cursor-default select-none items-center gap-2 overflow-hidden rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
 
 export function MenuItem({
   className = "",
+  current = false,
   ...props
-}: ComponentProps<typeof DropdownMenu.Item>) {
+}: ComponentProps<typeof DropdownMenu.Item> & { current?: boolean }) {
   return (
-    <DropdownMenu.Item className={`${menuItem} ${className}`} {...props} />
+    <DropdownMenu.Item
+      aria-current={current || undefined}
+      className={`${menuItem} aria-[current]:after:ml-auto aria-[current]:after:pl-2 aria-[current]:after:content-['✓'/''] ${className}`}
+      {...props}
+    />
+  );
+}
+
+export function MenuCheckboxItem({
+  className = "",
+  children,
+  ...props
+}: ComponentProps<typeof DropdownMenu.CheckboxItem>) {
+  return (
+    <DropdownMenu.CheckboxItem
+      onSelect={keepMenuOpen}
+      className={`${menuItem} ${className}`}
+      {...props}
+    >
+      <MenuItemCheck />
+      {children}
+    </DropdownMenu.CheckboxItem>
   );
 }
 

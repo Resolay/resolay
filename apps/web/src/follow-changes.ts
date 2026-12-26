@@ -1,0 +1,47 @@
+import { listEventsRoute } from "@resolay/schema";
+import {
+  focusManager,
+  type Query,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
+import { api } from "./api.ts";
+import { taskWritesUnderWay } from "./task-writes.ts";
+
+const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: false };
+const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/i;
+const openOverlay =
+  ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-state="open"], [data-link-popover]';
+
+const isBusy = (client: QueryClient) =>
+  !navigator.onLine ||
+  !focusManager.isFocused() ||
+  client.isMutating() > 0 ||
+  taskWritesUnderWay() ||
+  settingsPage.test(location.pathname) ||
+  document.querySelector(openOverlay) !== null;
+
+const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
+  /^(tasks|projects|joinable-teams|notifications)$/.test(`${subject}`) &&
+  part !== "connection-events";
+
+export const changesQuery = queryOptions({
+  queryKey: ["changes"],
+  queryFn: async ({ client, queryKey }) => {
+    const held = client.getQueryData<typeof unknown>(queryKey) ?? unknown;
+    if (isBusy(client)) return held;
+    const { lastSeq, changed = false } = await api.request(listEventsRoute, {
+      query: { after: held.lastSeq, changesOnly: "true" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (isBusy(client)) return held;
+    const filters = { predicate: isFollowed };
+    if (changed || held.readOnceMore)
+      void client.invalidateQueries(filters, { cancelRefetch: !changed });
+    return { lastSeq, readOnceMore: changed || held === unknown };
+  },
+  retry: false,
+  refetchInterval: ({ state }) => (state.status === "error" ? 60_000 : 5_000),
+  refetchOnWindowFocus: "always",
+  refetchOnReconnect: "always",
+});

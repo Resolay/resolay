@@ -13,6 +13,8 @@ const teamMessages: Partial<Record<ProblemSlug, string>> = {
   "status-not-in-project": "A task's status belongs to the task's team",
   "label-not-in-project":
     "A task's labels are workspace-wide or of the task's team",
+  "task-tree-cycle": "These tasks would contain each other.",
+  "dependency-cycle": "These tasks would wait for each other.",
 };
 
 export function problemMessage(error: Error): string {

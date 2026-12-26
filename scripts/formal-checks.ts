@@ -129,6 +129,10 @@ export const inventory = {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
+  "inbox-restore": {
+    actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
+    invariants: ["restoreMatchesArchive"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -172,9 +176,40 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "repeated-writes": {
+    actions: [
+      "changeByOther",
+      "choose",
+      "readPage",
+      "beginWrite",
+      "send",
+      "readLatest",
+      "repeat",
+    ],
+    invariants: ["unseenChangeStays"],
+  },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
     invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
+  },
+  "sub-task-queue": {
+    actions: [
+      "enterTitle",
+      "sendNext",
+      "reachServer",
+      "receiveAnswer",
+      "loseAnswer",
+      "sendAgain",
+    ],
+    invariants: [
+      "noSubTaskIsMadeTwice",
+      "everyTypedTitleIsAccountedFor",
+      "titlesAreSavedInTheOrderTyped",
+    ],
+  },
+  "label-writes": {
+    actions: ["chooseLabel", "saveLabel"],
+    invariants: ["savedLabelsFollowChoices"],
   },
   visibility: {
     actions: [
@@ -207,6 +242,33 @@ export const inventory = {
       "commitRemoval",
     ],
     invariants: ["delegateCanReadTeam"],
+  },
+  "team-changes": {
+    actions: [
+      "holdMembership",
+      "decide",
+      "commitChange",
+      "joinAsAdmin",
+      "lockMembershipForRemoval",
+      "lockMembershipForDemotion",
+      "commitMembership",
+    ],
+    invariants: ["changeWrittenByTeamAdmin"],
+  },
+  subscribers: {
+    actions: [
+      "beginSubscribe",
+      "lockRole",
+      "lockMembership",
+      "decide",
+      "commitSubscribe",
+      "lockRoleForChange",
+      "commitRoleChange",
+      "join",
+      "lockMembershipForRemoval",
+      "commitRemoval",
+    ],
+    invariants: ["subscribedPersonCouldRead"],
   },
   "content-read": {
     actions: [
@@ -543,6 +605,11 @@ export const checks = {
     minimumStates: 170,
     singleWorker: true,
   },
+  "formal/inbox-restore.tla.ts": {
+    inventory: inventory["inbox-restore"],
+    minimumStates: 330,
+    singleWorker: true,
+  },
   "formal/inbox.tla.ts": {
     inventory: inventory.inbox,
     minimumStates: 2000,
@@ -572,10 +639,24 @@ export const checks = {
     minimumStates: 450,
     singleWorker: true,
   },
+  "formal/repeated-writes.tla.ts": {
+    inventory: inventory["repeated-writes"],
+    minimumStates: 2000,
+    singleWorker: true,
+  },
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
     singleWorker: true,
+  },
+  "formal/sub-task-queue.tla.ts": {
+    inventory: inventory["sub-task-queue"],
+    minimumStates: 400,
+    singleWorker: true,
+  },
+  "formal/label-writes.tla.ts": {
+    inventory: inventory["label-writes"],
+    minimumStates: 10,
   },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
@@ -585,6 +666,16 @@ export const checks = {
   "formal/team-writes.tla.ts": {
     inventory: inventory["team-writes"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/team-changes.tla.ts": {
+    inventory: inventory["team-changes"],
+    minimumStates: 40,
+    singleWorker: true,
+  },
+  "formal/subscribers.tla.ts": {
+    inventory: inventory.subscribers,
+    minimumStates: 90,
     singleWorker: true,
   },
   "formal/content-read.tla.ts": {
@@ -1047,6 +1138,12 @@ export const checks = {
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
   ),
+  "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
+    "inbox-restore",
+    "restoreMatchesArchive",
+    "arrive arrive viewGroup archiveViewed restore(0)",
+    valueIs("wrongRestore", true),
+  ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
     "newArrivalsStayUnread",
@@ -1144,6 +1241,25 @@ export const checks = {
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
   ),
+  "formal/mutants/repeated-writes-no-comparison.tla.ts": mutant(
+    "repeated-writes",
+    "unseenChangeStays",
+    "send readLatest repeat",
+    valueIs("unseenChangeLost", true),
+  ),
+  "formal/mutants/repeated-writes-no-version.tla.ts": mutant(
+    "repeated-writes",
+    "unseenChangeStays",
+    "send readLatest changeByOther(*) repeat",
+    valueIs("unseenChangeLost", true),
+  ),
+  "formal/mutants/repeated-writes-show-repeated-save.tla.ts": mutant(
+    "repeated-writes",
+    "unseenChangeStays",
+    "repeat beginWrite send",
+    valueIs("unseenChangeLost", true),
+    valueIs("savedByRepeat", true),
+  ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
     "endedSessionAnswersStayDeleted",
@@ -1158,6 +1274,32 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
+    "sub-task-queue",
+    "noSubTaskIsMadeTwice",
+    "enterTitle sendNext reachServer(0) loseAnswer(0) sendAgain(0) sendNext reachServer(1)",
+    valueIs("made", 0, 0, "title"),
+    valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/sub-task-queue-drop-unsaved.tla.ts": mutant(
+    "sub-task-queue",
+    "everyTypedTitleIsAccountedFor",
+    "enterTitle sendNext loseAnswer(0)",
+    valueIs("typed", 1),
+  ),
+  "formal/mutants/sub-task-queue-no-wait.tla.ts": mutant(
+    "sub-task-queue",
+    "titlesAreSavedInTheOrderTyped",
+    "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
+    valueIs("made", 1, 0, "title"),
+    valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
+    "label-writes",
+    "savedLabelsFollowChoices",
+    "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
+    valueIs("version", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
@@ -1234,6 +1376,29 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("joined", false),
     valueIs("delegated", true),
+  ),
+  "formal/mutants/team-changes-unheld-row.tla.ts": mutant(
+    "team-changes",
+    "changeWrittenByTeamAdmin",
+    "holdMembership joinAsAdmin decide lockMembershipForRemoval commitMembership commitChange",
+    valueIs("role", "none"),
+    valueIs("writtenAs", "none"),
+  ),
+  "formal/mutants/subscribers-read-before-lock.tla.ts": mutant(
+    "subscribers",
+    "subscribedPersonCouldRead",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole lockMembership decide commitSubscribe",
+    valueIs("owner", false),
+    valueIs("joined", false),
+    valueIs("admittedReader", false),
+  ),
+  "formal/mutants/subscribers-free-read.tla.ts": mutant(
+    "subscribers",
+    "subscribedPersonCouldRead",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole lockMembership join decide lockMembershipForRemoval commitRemoval commitSubscribe",
+    valueIs("owner", false),
+    valueIs("joined", false),
+    valueIs("admittedReader", false),
   ),
   "formal/mutants/content-read-unchecked.tla.ts": mutant(
     "content-read",
@@ -1515,6 +1680,13 @@ export const checks = {
     valueIs("sent", "old", 0, "headersFor"),
     valueIs("sent", "new", 1, "url"),
     valueIs("sent", null, 1, "headersFor"),
+  ),
+  "formal/coverage/repeated-writes-repeat-saved.tla.ts": cover(
+    "repeated-writes",
+    "RepeatSaved",
+    "beginWrite send readLatest repeat",
+    valueIs("savedByRepeat", true),
+    valueIs("unseenChangeLost", false),
   ),
   "formal/coverage/in-flight-later-claim-during-earlier.tla.ts": cover(
     "in-flight",

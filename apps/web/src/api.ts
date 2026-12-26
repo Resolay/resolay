@@ -63,8 +63,12 @@ import {
   previewSignInLinkRoute,
   problemType,
   type Task,
+  type TaskDetail,
+  TaskField,
   type TaskSort,
+  type UpdateTask,
   type User,
+  updateTaskRoute,
   type WebhookId,
 } from "@resolay/schema";
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
@@ -324,7 +328,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
-    queryKey: [...myTasksQueryKey, view, sort, display.showCompletedTasks],
+    queryKey: [...myTasksQueryKey, requests],
     queryFn: keepingNewerShownTasks(async ({ signal }) => {
       const lists = await Promise.all(
         requests.map((query) =>
@@ -417,11 +421,13 @@ export function showSavedTask(
   queryClient: QueryClient,
   saved: Task,
   session: Session,
+  before = saved,
 ) {
   if (!session?.isCurrent()) return;
-  invalidateOutcomeProgress(queryClient, session, saved.outcomeId);
+  for (const id of new Set([saved.outcomeId, before.outcomeId]))
+    invalidateOutcomeProgress(queryClient, session, id);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
-    shown === undefined ? shown : { ...shown, ...saved },
+    !shown || shown.version >= saved.version ? shown : { ...shown, ...saved },
   );
   const cache = queryClient.getQueryCache();
   for (const query of cache.findAll({ queryKey: ["tasks"] })) {
@@ -431,6 +437,40 @@ export function showSavedTask(
     const rows = withNewerVersions<Task>(data, [saved], "id", "version");
     queryClient.setQueryData(query.queryKey, rows, { updatedAt });
     if (isInvalidated) query.invalidate();
+  }
+}
+
+const ownFields = TaskField.exclude(["title", "description"]);
+
+function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
+  const values = Object.keys(change).map((name) => {
+    if (/^(assigneeId|delegateId|handoffNote)$/.test(name))
+      return [task.assigneeId, task.delegateId];
+    if (/^(remove)?(blocks|blockedBy)$/i.test(name) && !graph?.truncated)
+      return graph?.edges.filter((edge) => edge.kind === "blocks");
+    const field = ownFields.safeParse(name).data;
+    return field && task[field];
+  });
+  if (values.includes(undefined)) return null;
+  return JSON.stringify([task.projectId, task.archivedAt, values]);
+}
+
+export async function saveChange(seen: TaskDetail, body: UpdateTask) {
+  const params = { ref: seen.identifier };
+  const send = ({ version }: TaskDetail) => {
+    const headers = { "if-match": `"${version}"` };
+    return api.request(updateTaskRoute, { params, headers, body });
+  };
+  try {
+    return { ...(await send(seen)), repeated: false };
+  } catch (refused) {
+    const before = valuesBehind(body, seen);
+    if (!isProblem(refused, "precondition-failed") || !before) throw refused;
+    const query = { include: "graph" };
+    const read = api.request(getTaskRoute, { params, query });
+    const latest = await read.catch(() => null);
+    if (!latest || valuesBehind(body, latest) !== before) throw refused;
+    return { ...(await send(latest)), repeated: true };
   }
 }
 
