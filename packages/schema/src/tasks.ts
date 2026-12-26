@@ -768,7 +768,9 @@ export const TaskReadQuery = z.object({
   include: z
     .string()
     .optional()
-    .transform((value) => (value ? [...new Set(value.split(","))] : []))
+    .transform((value) =>
+      value ? [...new Set(value.split(",").map((s) => s.trim()))] : [],
+    )
     .pipe(z.array(TaskInclude))
     .openapi({
       type: "string",
