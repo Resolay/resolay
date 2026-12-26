@@ -191,6 +191,7 @@ for (const width of widths)
     await row.getByRole("link").focus();
     await page.keyboard.press("Enter");
     await expect(heading(page)).toHaveText("Overdue bugs");
+    await expect(heading(page)).toBeFocused();
     await expect(page).toHaveURL(`/teams/${key}/views/${overdue.id}`);
     await expect(tab(page)).toHaveAttribute("aria-current", "page");
     await expect(taskLink(page, late)).toBeVisible();
@@ -211,6 +212,8 @@ for (const width of widths)
     expect(asked[0]?.searchParams.get("sort")).toBe("-createdAt");
     await expectWholeText(page);
     await page.screenshot({ path: testInfo.outputPath("view.png") });
+    await page.goBack();
+    await expect(row.getByRole("link")).toBeFocused();
     await page.context().close();
   });
 
@@ -374,9 +377,7 @@ test("an open view follows changes of other people, and says so when it is delet
       filter: [{ field: "label", operator: "is", values: ["none"] }],
     },
   });
-  await change(plain.identifier, [bug.id]);
-  await task("Chain", { labelIds: [bug.id] });
-  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(30_000);
   await expect(heading(page)).toHaveText("No label");
   await expect(taskLink(page, shown)).toBeVisible();
   await expect(taskLink(page, plain)).toHaveCount(0);
@@ -392,11 +393,53 @@ test("an open view follows changes of other people, and says so when it is delet
   await page.goto(`/teams/${key}/views/${id}`);
   await taskLink(page, shown).focus();
   await ben.api.request(deleteViewRoute, { params: { id } });
-  await task("Dinghy");
-  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(30_000);
   await expect(page.getByText(notFound)).toBeVisible();
   await expect(main(page).getByRole("listitem")).toHaveCount(0);
   await expect(heading(page)).toBeFocused();
+});
+
+test("the list of views and an open command menu follow changes of other people, but not without a connection", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id, name } = await view(ben, `Bugs ${key}`);
+  const share = (shared: boolean) =>
+    ben.api.request(updateViewRoute, { params: { id }, body: { shared } });
+  await page.clock.install();
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  const link = main(page).getByRole("link", { name });
+  await expect(link).toBeVisible();
+  await share(false);
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("No views yet.")).toBeVisible();
+  await share(true);
+  await page.clock.fastForward(30_000);
+  await expect(link).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  await expect(menu.getByRole("option")).toHaveText([`Go to view: ${name}`]);
+  await share(false);
+  await page.clock.fastForward(30_000);
+  await expect(menu.getByRole("option", { name })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("No views yet.")).toBeVisible();
+
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/views")) asked.push(request.url());
+  });
+  await page.context().setOffline(true);
+  await page.clock.runFor(60_000);
+  const before = asked.length;
+  await page.clock.runFor(120_000);
+  expect(asked).toHaveLength(before);
+  await share(true);
+  await page.context().setOffline(false);
+  await expect(link).toBeVisible();
 });
 
 const notFound = "This view does not exist, or you cannot open it.";

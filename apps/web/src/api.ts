@@ -383,6 +383,11 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
     },
   });
 
+const readAgain = {
+  refetchInterval: () => (navigator.onLine ? 30_000 : false),
+  refetchOnReconnect: "always",
+} as const;
+
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
     queryKey: ["views", "of", team ?? null],
@@ -391,6 +396,7 @@ export function viewsQuery(team?: ProjectKey) {
         query: { team, limit: 200 },
         signal,
       }),
+    ...readAgain,
   });
 }
 
@@ -407,6 +413,7 @@ export function viewQuery(id: string) {
         throw error;
       }
     },
+    ...readAgain,
   });
 }
 

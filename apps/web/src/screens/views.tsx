@@ -6,7 +6,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import {
   projectById,
   projectsQuery,
@@ -19,6 +19,7 @@ import {
 import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { displayOf, filtersOfView } from "../saved-view.ts";
+import { whenNothingHasFocus } from "../shell/command-host.tsx";
 import { teamViews } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -26,6 +27,7 @@ import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { useFilterWords } from "../ui/task-filters.tsx";
+import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { NotFound } from "./not-found.tsx";
 import { ProjectTaskHeader, TeamTasks } from "./team.tsx";
 
@@ -121,6 +123,8 @@ function ViewList({ project }: { project: Project }) {
   const actorName = useActorNames();
   const today = calendarDay(new Date());
   const { key } = project;
+  const onOpen = useReturnFocus();
+  useEffect(() => whenNothingHasFocus, []);
   if (!views.data || stops(views.error)) {
     const reload = "Reload to see these views.";
     return <NotShown project={project} query={views} reload={reload} />;
@@ -131,6 +135,7 @@ function ViewList({ project }: { project: Project }) {
         <Link
           to="/teams/$key/views/{-$id}"
           params={{ key, id: view.id }}
+          onClick={(click) => onOpen(view.id, click)}
           className="font-medium"
         >
           {view.name}
