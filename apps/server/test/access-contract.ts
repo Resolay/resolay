@@ -234,6 +234,7 @@ export const accessContract = defineAccessContract({
     publicAccess(200),
   ),
   getMe: operation("get /api/v1/me", read),
+  updateMe: operation("patch /api/v1/me", sessionRead),
   listPersonalAccessTokens: operation("get /api/v1/me/tokens", peopleRead),
   createPersonalAccessToken: operation("post /api/v1/me/tokens", sessionRead),
   revokePersonalAccessToken: operation(
@@ -401,11 +402,16 @@ export const accessContract = defineAccessContract({
   restoreOutcome: operation("post /api/v1/outcomes/{id}/restore", writeTasks),
   listActivity: operation("get /api/v1/activity", read),
   listTasks: operation("get /api/v1/tasks", read),
+  listTaskSpans: operation("get /api/v1/task-spans", read),
   createTask: operation("post /api/v1/tasks", writeTasks),
   getTask: operation("get /api/v1/tasks/{ref}", read),
   updateTask: operation("patch /api/v1/tasks/{ref}", writeTasks),
   archiveTask: operation("post /api/v1/tasks/{ref}/archive", writeTasks),
   restoreTask: operation("post /api/v1/tasks/{ref}/restore", writeTasks),
+  setTaskArchiveState: operation(
+    "post /api/v1/tasks/{ref}/archive-state",
+    writeTasks,
+  ),
   createDependency: operation(
     "post /api/v1/tasks/{ref}/dependencies",
     writeTasks,
@@ -906,6 +912,10 @@ async function seedAccessResources(
     projectId: project.id,
     title: "Task to archive",
   });
+  const untouched = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Untouched task",
+  });
   const taskToUnsubscribe = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Task to unsubscribe",
@@ -1220,6 +1230,7 @@ async function seedAccessResources(
     archivedOutcome,
     task,
     taskToArchive,
+    untouched,
     taskToUnsubscribe,
     archived,
     blocker,
@@ -1535,6 +1546,7 @@ function requestFixtures(
     finishSamlIdentityLink: { params: saml },
     getSamlServiceProviderMetadata: { params: saml },
     getMe: {},
+    updateMe: { body: { displayName: "Updated name" } },
     listPersonalAccessTokens: { query: {} },
     createPersonalAccessToken: { body: { name: "New key", scopes: ["read"] } },
     revokePersonalAccessToken: { params: { id: r.personalKey.id } },
@@ -1691,6 +1703,7 @@ function requestFixtures(
     restoreOutcome: { params: { id: r.archivedOutcome.id } },
     listActivity: { query: { actorId: r.operatorId, kind: ["created"] } },
     listTasks: { query: {} },
+    listTaskSpans: { query: { since: new Date().toISOString() } },
     createTask: { headers: {}, body: { title: "Probe task", projectId } },
     getTask: { params: { ref }, query: {} },
     updateTask: {
@@ -1700,6 +1713,11 @@ function requestFixtures(
     },
     archiveTask: { params: { ref: r.taskToArchive.id }, headers: {} },
     restoreTask: { params: { ref: r.archived.id }, headers: {} },
+    setTaskArchiveState: {
+      params: { ref: r.untouched.id },
+      headers: { "idempotency-key": "archive-state", "if-match": '"1"' },
+      body: { archived: false },
+    },
     createDependency: {
       params: { ref },
       headers: {},
