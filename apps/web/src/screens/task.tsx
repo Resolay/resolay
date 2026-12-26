@@ -374,6 +374,12 @@ function TaskHeader({
             </li>
           </ol>
         </nav>
+        <a
+          href="#new-comment"
+          className="inline-flex h-8 items-center text-[13px] text-ink-muted underline any-pointer-coarse:h-11 lg:hidden"
+        >
+          Comment
+        </a>
         <TaskActions
           key={task.id}
           task={task}
@@ -1841,6 +1847,11 @@ export function CommentForm({
   return (
     <form
       ref={form}
+      id={reply ? undefined : "new-comment"}
+      tabIndex={reply ? undefined : -1}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) editor.current?.focus();
+      }}
       className={reply ? "grid gap-2" : "mt-6 grid gap-2"}
       onSubmit={(event) => {
         event.preventDefault();

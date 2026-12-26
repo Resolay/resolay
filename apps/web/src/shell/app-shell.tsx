@@ -38,6 +38,7 @@ import {
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { changesQuery } from "../follow-changes.ts";
+import { InboxUndo } from "../screens/inbox.tsx";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
@@ -138,7 +139,9 @@ export function AppShell() {
           <SessionEndBanner />
           <TwoFactorBanner />
           <main>
-            <Outlet />
+            <InboxUndo>
+              <Outlet />
+            </InboxUndo>
           </main>
         </div>
       </div>
