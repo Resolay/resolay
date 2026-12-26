@@ -200,7 +200,6 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       const { before, task: saved } = await send(seen, now, body);
       const cleared = fields.assigneeId === seen.delegateId;
       const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
-      if (fields.labelIds) kept.labelIds = saved.labelIds;
       written.current.set(task.id, { ...kept, version: saved.version });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
