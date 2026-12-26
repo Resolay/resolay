@@ -40,6 +40,7 @@ describe("shellKeyOf", () => {
     ["l", {}, "labels"],
     ["I", {}, "take"],
     ["x", {}, "select"],
+    [" ", {}, "peek"],
   ])("%s with %o opens %s", (key, modifiers, action) => {
     expect(shellKeyOf(press(key, modifiers), on)).toBe(action);
   });
@@ -59,6 +60,10 @@ describe("shellKeyOf", () => {
     ["k", { ctrlKey: true, altKey: true }],
     ["k", { ctrlKey: true, metaKey: true }],
     ["k", {}],
+    [" ", { repeat: true }],
+    [" ", { shiftKey: true }],
+    [" ", { ctrlKey: true }],
+    [" ", { keyCode: 229 }],
   ])("%s with %o is left to the page and the browser", (key, modifiers) => {
     expect(shellKeyOf(press(key, modifiers), on)).toBeNull();
   });
@@ -78,8 +83,9 @@ describe("shellKeyOf", () => {
     expect(shellKeyOf(press("k", { ctrlKey: true, target }), on)).toBeNull();
   });
 
-  test("with single-key shortcuts off, C does nothing and Ctrl+K still opens the command menu", () => {
+  test("with single-key shortcuts off, C and Space do nothing and Ctrl+K still opens the command menu", () => {
     expect(shellKeyOf(press("c"), off)).toBeNull();
+    expect(shellKeyOf(press(" "), off)).toBeNull();
     expect(shellKeyOf(press("k", { ctrlKey: true }), off)).toBe("commandMenu");
   });
 });
