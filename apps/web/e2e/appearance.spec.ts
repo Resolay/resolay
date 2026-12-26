@@ -85,6 +85,20 @@ test("a page in the dark appearance prints in the colors of the system", async (
     .toBe(looks.light.canvas);
 });
 
+test("a stored value that is no choice counts as the system", async ({
+  page,
+}) => {
+  await page.goto("/sign-in");
+  await page.evaluate(() =>
+    localStorage.setItem("resolay.appearance", "sepia"),
+  );
+  await page.reload();
+  for (const system of systems) {
+    await page.emulateMedia({ colorScheme: system });
+    await expectLook(page, system);
+  }
+});
+
 test("a choice in one tab shows in another open tab, also in its field", async ({
   page,
   context,

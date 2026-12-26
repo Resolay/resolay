@@ -14,8 +14,7 @@ export function themes(source: string): { light: Tokens; dark: Tokens } {
   if (light === undefined || dark === undefined) {
     throw new Error("styles.css needs a light and a dark :root block");
   }
-  const tokens = declarations(light);
-  return { light: tokens, dark: new Map([...tokens, ...declarations(dark)]) };
+  return { light: declarations(light), dark: declarations(dark) };
 }
 
 type Rgb = [number, number, number];
