@@ -133,6 +133,16 @@ export const inventory = {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
   },
+  "mention-answers": {
+    actions: [
+      "mention",
+      "beginAnswer",
+      "commitAnswer",
+      "beginFanOut",
+      "commitFanOut",
+    ],
+    invariants: ["answeredMentionsAreRead", "openMentionsStayUnread"],
+  },
   inbox: {
     actions: [
       "appendEvent",
@@ -187,6 +197,16 @@ export const inventory = {
       "repeat",
     ],
     invariants: ["unseenChangeStays"],
+  },
+  "comment-edits": {
+    actions: [
+      "passMillisecond",
+      "showComment",
+      "requestSave",
+      "lockComment",
+      "commitSave",
+    ],
+    invariants: ["unseenTextStays"],
   },
   "saved-answers": {
     actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
@@ -610,6 +630,11 @@ export const checks = {
     minimumStates: 330,
     singleWorker: true,
   },
+  "formal/mention-answers.tla.ts": {
+    inventory: inventory["mention-answers"],
+    minimumStates: 4100,
+    singleWorker: true,
+  },
   "formal/inbox.tla.ts": {
     inventory: inventory.inbox,
     minimumStates: 2000,
@@ -642,6 +667,11 @@ export const checks = {
   "formal/repeated-writes.tla.ts": {
     inventory: inventory["repeated-writes"],
     minimumStates: 2000,
+    singleWorker: true,
+  },
+  "formal/comment-edits.tla.ts": {
+    inventory: inventory["comment-edits"],
+    minimumStates: 700,
     singleWorker: true,
   },
   "formal/saved-answers.tla.ts": {
@@ -1144,6 +1174,18 @@ export const checks = {
     "arrive arrive viewGroup archiveViewed restore(0)",
     valueIs("wrongRestore", true),
   ),
+  "formal/mutants/mention-answers-only-with-reply.tla.ts": mutant(
+    "mention-answers",
+    "answeredMentionsAreRead",
+    "mention(*) beginAnswer(*) commitAnswer beginFanOut commitFanOut",
+    valueIs("rows", false, 0, "read"),
+  ),
+  "formal/mutants/mention-answers-later-mention.tla.ts": mutant(
+    "mention-answers",
+    "openMentionsStayUnread",
+    "beginAnswer(*) commitAnswer mention(*) beginFanOut commitFanOut",
+    valueIs("rows", true, 0, "read"),
+  ),
   "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
     "inbox",
     "newArrivalsStayUnread",
@@ -1259,6 +1301,20 @@ export const checks = {
     "repeat beginWrite send",
     valueIs("unseenChangeLost", true),
     valueIs("savedByRepeat", true),
+  ),
+  "formal/mutants/comment-edits-read-before-lock.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("saved", 2),
+  ),
+  "formal/mutants/comment-edits-same-moment.tla.ts": mutant(
+    "comment-edits",
+    "unseenTextStays",
+    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
+    valueIs("unseenTextLost", true),
+    valueIs("comment", 0, "at"),
   ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",

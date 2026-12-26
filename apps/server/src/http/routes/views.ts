@@ -29,6 +29,8 @@ import {
 } from "../idempotency.ts";
 import { problem } from "../problem.ts";
 
+const staleTitle = "The view changed since the version in If-Match";
+
 const etag = ({ version }: SavedView) => ({ ETag: `"${version}"` });
 
 export function registerViewRoutes(
@@ -90,7 +92,7 @@ export function registerViewRoutes(
       return problem(c, refusal.problem, { errors: refusal.errors });
     if (refusal.problem === "precondition-failed")
       return problem(c, refusal.problem, {
-        title: "The view changed since the version in If-Match",
+        title: staleTitle,
         version: refusal.version,
       });
     return problem(c, refusal.problem);
@@ -100,10 +102,17 @@ export function registerViewRoutes(
     const auth = authorizeWrite(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
+    const version = expectedVersion(c.req.valid("header")["if-match"]);
     const run = await transactRefusable(db, (tx) =>
-      deleteView(tx, auth.caller, id),
+      deleteView(tx, auth.caller, id, version),
     );
-    if ("refusal" in run) return problem(c, run.refusal.problem);
-    return c.body(null, 204);
+    if ("result" in run) return c.body(null, 204);
+    const { refusal } = run;
+    return refusal.problem === "precondition-failed"
+      ? problem(c, refusal.problem, {
+          title: staleTitle,
+          version: refusal.version,
+        })
+      : problem(c, refusal.problem);
   });
 }
