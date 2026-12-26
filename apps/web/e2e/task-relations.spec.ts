@@ -105,7 +105,7 @@ async function chooseTask(page: Page, task: Task) {
   ).toHaveAttribute("aria-selected", "true");
 }
 
-test("a task links to its parent and lists its sub-tasks with status, assignee and how many are finished, hidden ones included", async ({
+test("a task links to its parent and lists its sub-tasks with status, assignee and how many of the readable ones are finished, hidden ones included", async ({
   page,
 }) => {
   const { newProject, newTask, reader, statusId } = await team();
@@ -126,7 +126,7 @@ test("a task links to its parent and lists its sub-tasks with status, assignee a
   const shown = await open(page, task);
 
   await expect(
-    shown.section.getByRole("heading", { name: "Sub-tasks 2 of 5" }),
+    shown.section.getByRole("heading", { name: "Sub-tasks 2 of 4" }),
   ).toBeVisible();
   await expect(shown.subtasks.getByRole("listitem")).toHaveCount(5);
   await expect(shown.subtasks.getByRole("link")).toHaveCount(4);
@@ -153,6 +153,24 @@ test("a task links to its parent and lists its sub-tasks with status, assignee a
   await expect(shown.add).toBeVisible();
   await page.getByRole("link", { name: "Plant the trees" }).click();
   await expect(page).toHaveURL(`/tasks/${task.identifier}`);
+});
+
+test("the heading of sub-tasks that the reader cannot open has no progress", async ({
+  page,
+}) => {
+  const { newProject, newTask, reader } = await team();
+  const elsewhere = await newProject("Closed");
+  const task = await newTask("Mend the fence");
+  await newTask("Out of sight", {
+    parentId: task.id,
+    projectId: elsewhere.id,
+  });
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  await expect(shown.subtasks.getByRole("listitem")).toHaveText([
+    "A task you cannot see",
+  ]);
+  await expect(shown.section.getByRole("heading")).toHaveText(["Sub-tasks"]);
 });
 
 test("sub-tasks are added one after another with the team, priority, project and own assignment of the parent, and without its labels", async ({
