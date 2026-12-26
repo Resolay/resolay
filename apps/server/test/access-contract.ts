@@ -437,6 +437,10 @@ export const accessContract = defineAccessContract({
     "post /api/v1/notifications/{id}/archive",
     peopleWriteTasks,
   ),
+  restoreNotification: operation(
+    "post /api/v1/notifications/{id}/restore",
+    peopleWriteTasks,
+  ),
   readAllNotifications: operation(
     "post /api/v1/notifications/read-all",
     peopleWriteTasks,
@@ -1708,6 +1712,7 @@ function requestFixtures(
     listNotifications: { query: {} },
     updateNotification: { params: { id: r.inbox.id }, body: { read: true } },
     archiveNotification: { params: { id: r.archive.id } },
+    restoreNotification: { params: { id: r.archive.id } },
     readAllNotifications: {
       body: { upToId: r.readAllNotification.notification.id },
     },

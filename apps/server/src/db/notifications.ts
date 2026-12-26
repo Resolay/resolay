@@ -134,7 +134,7 @@ export async function skipEmailNotYetSent(
   );
 }
 
-export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
+export const archivedNow = { archivedAt: sql`now()` };
 
 export type InboxFilter = {
   unreadOnly: boolean;
@@ -340,6 +340,21 @@ export async function archiveGroup(
   named: NamedNotification,
 ): Promise<void> {
   await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
+}
+
+export async function restoreGroup(
+  db: Queryable,
+  reader: Actor,
+  id: NotificationId,
+): Promise<void> {
+  await updateInIdOrder(
+    db,
+    and(
+      eq(notification.userId, reader.id as ActorId),
+      sql`(${notification.taskId}, ${notification.archivedAt}) = (SELECT named.task_id, named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
+    ),
+    { archivedAt: null },
+  );
 }
 
 function inTab(tab: InboxTab, eventSeq: number): SQL {
