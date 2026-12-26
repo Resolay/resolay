@@ -1,8 +1,12 @@
 import { randomBytes } from "node:crypto";
 import {
+  archiveTaskRoute,
   createAgentRoute,
   createCommentRoute,
+  createProjectRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
+  listEventsRoute,
   listStatusesRoute,
   type Priority,
   type Project,
@@ -372,4 +376,158 @@ test("the tabs are links in tab order: Tab and Shift+Tab move between them, Ente
 
   await page.getByRole("switch", { name: "Only what I hold" }).click();
   await expect(page.getByText("No open tasks you hold")).toBeVisible();
+});
+
+const day = 24 * 60 * 60 * 1000;
+
+async function ownTeam() {
+  const { api } = await workspace();
+  const key = `W${suffix().toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Harbor ${key}` },
+  });
+  const reader = await newReader(api, project);
+  const status = async (type: StatusType) =>
+    (await statusOfType(api, project, type)).id;
+  const give = async (title: string, type: StatusType, body: object = {}) =>
+    (
+      await api.request(createTaskRoute, {
+        body: {
+          projectId: project.id,
+          title,
+          statusId: await status(type),
+          assigneeId: reader.user.id,
+          ...body,
+        },
+      })
+    ).task;
+  return { api, reader, give };
+}
+
+const waitingGroup = (page: Page) =>
+  page.getByRole("region", { name: "Waiting for you", exact: true });
+
+for (const width of [1280, 390])
+  test(`Assigned starts with the tasks that wait for the person, the keys work across its groups, and the group goes with its last task at ${width} px`, async ({
+    page,
+  }) => {
+    const { api, reader, give } = await ownTeam();
+    const oldest = await give("Count the buoys", "unstarted", { priority: 4 });
+    const newer = await give("Mend the net", "started", { priority: 1 });
+    const blocker = await give("Order the rope", "unstarted", {
+      assigneeId: null,
+    });
+    const blocked = await give("Splice the rope", "unstarted", {
+      blockedBy: [blocker.id],
+    });
+    const backlog = await give("Paint the hull", "backlog");
+    const closed = await give("Sweep the quay", "completed");
+    const archived = await give("Test the horn", "unstarted");
+    await api.request(archiveTaskRoute, {
+      params: { ref: archived.identifier },
+    });
+    const display = (preferences: object) =>
+      reader.api.request(createViewPreferencesRoute, {
+        body: { type: "user", viewType: "myTasks", preferences } as never,
+      });
+    await page.setViewportSize({ width, height: 844 });
+    await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
+    await signIn(page, reader.credentials);
+    const group = waitingGroup(page);
+    const heading = group.getByRole("heading", { level: 2 });
+    const row = ({ identifier }: Task) =>
+      page.getByRole("main").getByRole("link", { name: identifier });
+    const below = [blocked, backlog, closed];
+
+    for (const preferences of [
+      { taskGrouping: "statusType", viewOrdering: "priority" },
+      { taskGrouping: "priority", orderByTimeInStatus: true },
+      { taskGrouping: "none", viewOrdering: "dateCreated" },
+    ]) {
+      await display({ showCompletedTasks: "all", ...preferences });
+      await page.reload();
+      await expect(heading).toHaveText(/^Waiting for you2 · oldest [23] days$/);
+      await expect(group.locator("[data-row]")).toContainText([
+        oldest.title,
+        newer.title,
+      ]);
+      await expect(rows(page)).toHaveCount(5);
+      for (const task of below) await expect(row(task)).toHaveCount(1);
+      await expect(row(archived)).toHaveCount(0);
+    }
+    await expectNoHorizontalScroll(page);
+    await display({ showCompletedTasks: "none", taskGrouping: "statusType" });
+    await page.reload();
+    await expect(rows(page)).toHaveCount(4);
+    await expect(row(closed)).toHaveCount(0);
+
+    await row(oldest).focus();
+    await page.keyboard.press("j");
+    await expect(row(newer)).toBeFocused();
+    await page.keyboard.press("j");
+    await expect(row(blocked)).toBeFocused();
+    await page.keyboard.press("k");
+    await page.keyboard.press("Space");
+    const peek = page.getByRole("dialog", {
+      name: `Peek at ${newer.identifier}`,
+    });
+    await expect(peek).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(peek).toHaveCount(0);
+    await expect(row(newer)).toBeFocused();
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(page.locator("main li[data-selected]")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("main li[data-selected]")).toHaveCount(0);
+
+    const choose = async (name: string) => {
+      await page.keyboard.press("s");
+      await page.getByRole("menuitem", { name }).click();
+    };
+    await row(oldest).focus();
+    await choose("In Progress");
+    await expect(heading).toHaveText(/^Waiting for you1 · oldest [23] days$/);
+    await expect(
+      page
+        .getByRole("region", { name: "In Progress", exact: true })
+        .getByRole("link", { name: oldest.identifier }),
+    ).toBeFocused();
+    await row(newer).focus();
+    await choose("Done");
+    await expect(group).toHaveCount(0);
+    await expect(row(newer)).toHaveCount(0);
+    await expect(row(backlog)).toBeFocused();
+    await row(oldest).focus();
+    await choose("Done");
+    await expect(row(oldest)).toHaveCount(0);
+    await expect(row(backlog)).toBeFocused();
+  });
+
+test("a task that somebody hands over shows in Waiting for you within one reading, also when the list of changes names nothing", async ({
+  page,
+}) => {
+  const { api, reader, give } = await ownTeam();
+  const task = await give("Polish the brass", "started", { assigneeId: null });
+  const { lastSeq } = await reader.api.request(listEventsRoute, {
+    query: { after: Number.MAX_SAFE_INTEGER, changesOnly: "true" },
+  });
+  await page.route("**/api/v1/events?*", (route) =>
+    route.fulfill({ json: { data: [], lastSeq, changed: false } }),
+  );
+  await page.clock.install();
+  await signIn(page, reader.credentials);
+  await expect(
+    page.getByText("No open tasks assigned or delegated to you"),
+  ).toBeVisible();
+  const readOnceMore = page.waitForResponse(/\/tasks\?assignee=me/);
+  await page.clock.fastForward(5_000);
+  await readOnceMore;
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { assigneeId: reader.user.id },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(waitingGroup(page).getByRole("listitem")).toContainText([
+    task.title,
+  ]);
 });
