@@ -316,7 +316,7 @@ function TaskDetailView({
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <TaskRelations task={task} />
+        <TaskRelations task={task} project={project} />
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties
@@ -1436,9 +1436,12 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
   const agents = useQuery({ ...agentsQuery, enabled: open });
   const bothRead = users.data !== undefined && agents.data !== undefined;
   const nameOf = (id: ActorId) =>
-    [...(users.data ?? []), ...(agents.data ?? [])].find(
-      (actor) => actor.id === id,
-    )?.displayName ?? names.actor(id, bothRead ? undefined : id);
+    names.actor(
+      id,
+      [...(users.data ?? []), ...(agents.data ?? [])].find(
+        (actor) => actor.id === id,
+      )?.displayName ?? (bothRead ? undefined : id),
+    );
   const events = list.isError
     ? undefined
     : list.data?.pages.flatMap((page) => page.data);
