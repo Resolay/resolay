@@ -7,6 +7,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
   bodyTooLargeResponse,
@@ -23,10 +24,7 @@ import {
   TaskSummary,
 } from "./tasks.ts";
 
-export const NotificationId = z
-  .uuid()
-  .brand<"NotificationId">()
-  .openapi("NotificationId");
+export const NotificationId = brandedId("NotificationId");
 export type NotificationId = z.infer<typeof NotificationId>;
 
 export const NotificationType = z
@@ -403,7 +401,7 @@ export const subscribeToTaskRoute = createRoute({
     403: missingScopeResponse,
     404: taskNotFound,
     422: problemResponse(
-      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
+      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor a workspace owner.",
     ),
   },
 });

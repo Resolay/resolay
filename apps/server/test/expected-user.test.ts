@@ -84,6 +84,19 @@ describe("a request that names the person its page shows", () => {
     expect(await tokenOwners(workspace)).toEqual([ada.id]);
   });
 
+  test("the header takes the ID of the session's person in upper case and refuses a value that is not an ID", async () => {
+    const { workspace, ada } = await twoPeople();
+    const own = { ...ada, id: ada.id.toUpperCase() };
+    const read = await readMe(workspace, ada.credentials, pageOf(own));
+    expect([read.status, read.body]).toMatchObject([200, { id: ada.id }]);
+    const invalid = await readMe(
+      workspace,
+      ada.credentials,
+      pageOf({ ...ada, id: "ada" }),
+    );
+    refusedWith(invalid, 409, "session-user-changed");
+  });
+
   test("a request without the header is processed as the person of the session", async () => {
     const { workspace, grace } = await twoPeople();
     const read = await readMe(workspace, grace.credentials, {});

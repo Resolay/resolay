@@ -40,7 +40,7 @@ import {
 } from "./fixtures.ts";
 import { toolCall } from "./mcp-client.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
-import { newTask, person, readTask } from "./task-fixtures.ts";
+import { newTask, person, readTask, statusIdOf } from "./task-fixtures.ts";
 
 const legacyReadTools = [
   "get_task",
@@ -587,11 +587,13 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       projectId: project.id,
       outcomeId: shared.id,
       title: "Visible",
+      statusId: await statusIdOf(workspace, project.key, "started"),
     });
     await newTask(workspace, workspace.admin, {
       projectId: hidden.id,
       outcomeId: shared.id,
       title: "Hidden",
+      statusId: await statusIdOf(workspace, hidden.key, "completed"),
     });
     const token = await personalToken(workspace, workspace.admin, [
       ...scopesHeldBy("admin"),
@@ -618,12 +620,14 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
           teams: { id: string }[];
           leadTeamId: unknown;
           taskCounts: Record<string, number>;
+          progress: number;
         };
         expect(item.teams.map(({ id }) => id)).toEqual([project.id]);
         expect(item.leadTeamId).toBeNull();
         expect(Object.values(item.taskCounts).reduce((a, b) => a + b, 0)).toBe(
           1,
         );
+        expect(item.progress).toBe(0.25);
       }
       if (endpoint === "/mcp") {
         const rest = await send(

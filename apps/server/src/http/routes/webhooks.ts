@@ -20,7 +20,7 @@ import { and, asc, desc, eq, gt, lt, lte, min, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { actsAsWorkspaceAdmin, isWorkspaceAdmin } from "../../auth/scopes.ts";
-import { credentialsOpenTo } from "../../db/agents.ts";
+import { credentialsOpenTo, managesCredentials } from "../../db/agents.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import { holdMembership } from "../../db/held-teams.ts";
@@ -157,15 +157,16 @@ function authorizeWebhooks(c: Context<AppEnv>) {
 
 type WebhookScope = { teamId: ProjectId | null } | { webhookId: string };
 
-async function teamOfWebhook(
-  tx: Transaction,
-  id: string,
-): Promise<ProjectId | null> {
+async function targetOfWebhook(tx: Transaction, id: string) {
+  const { teamId, ownerId, ownerKind } = webhookSubscription;
   const [row] = await tx
-    .select({ teamId: webhookSubscription.teamId })
+    .select({ teamId, ownerId, ownerKind })
     .from(webhookSubscription)
     .where(eq(webhookSubscription.id, id));
-  return row?.teamId ?? null;
+  return {
+    teamId: row?.teamId ?? null,
+    agentId: row?.ownerKind === "agent" ? row.ownerId : null,
+  };
 }
 
 async function holdWebhookCaller(
@@ -178,12 +179,14 @@ async function holdWebhookCaller(
   if (!row || row.deactivatedAt !== null) {
     throw new HTTPException(403);
   }
-  const teamId =
-    "teamId" in scope ? scope.teamId : await teamOfWebhook(tx, scope.webhookId);
+  const { teamId, agentId } =
+    "teamId" in scope
+      ? { ...scope, agentId: null }
+      : await targetOfWebhook(tx, scope.webhookId);
   if (teamId) await holdMembership(tx, [teamId], caller.actor.id);
   const stillAdmin = isWorkspaceAdmin(caller.actor) && row.role === "admin";
   const user = toUser(row);
-  return stillAdmin
+  const held: Caller = stillAdmin
     ? { ...caller, actor: user, owner: row.owner }
     : {
         ...caller,
@@ -191,6 +194,11 @@ async function holdWebhookCaller(
         owner: false,
         authority: "member",
       };
+  if (agentId && actsAsWorkspaceAdmin(held) && !held.owner) {
+    const open = await managesCredentials(tx, held, agentId, "lock");
+    if (!open) return { ...held, authority: "member" };
+  }
+  return held;
 }
 
 function ownedBy(caller: Caller) {

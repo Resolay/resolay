@@ -11,6 +11,7 @@ import {
   prepareEmailAtStart,
 } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
+import { parseEgressAllow } from "./events/egress.ts";
 import { githubLink } from "./github/client.ts";
 import { startReader } from "./github/reader.ts";
 import { createApp } from "./http/app.ts";
@@ -47,6 +48,7 @@ export async function serve(config: Config): Promise<void> {
   }
 
   const { secretKey, egressAllow, trustedProxies } = config;
+  const pushEgressAllow = parseEgressAllow(undefined);
   await preparePushKeys(db, secretKey);
 
   const webApp = await loadWebApp(builtWebAppIndex());
@@ -71,6 +73,7 @@ export async function serve(config: Config): Promise<void> {
           publicUrl: config.publicUrl,
           secretKey,
           egressAllow,
+          pushEgressAllow,
           email:
             config.email &&
             emailDelivery(config.email, emailDigestDelaySeconds),
@@ -88,6 +91,7 @@ export async function serve(config: Config): Promise<void> {
             trustedProxies,
             secretKey,
             egressAllow,
+            pushEgressAllow,
             github,
             listRepositories,
             webApp,

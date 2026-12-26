@@ -13,6 +13,7 @@ import { inboxCap } from "../src/events/inbox.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
+  addUser,
   agentToken,
   createProject,
   personalToken,
@@ -776,6 +777,40 @@ describe("subscriptions", () => {
     expect(after.rows).toEqual(before.rows);
   });
 
+  test("a workspace owner who has not joined a private team can be subscribed, and an admin who is not an owner cannot", async () => {
+    const { workspace, ada } = await team();
+    const owner = await addUser(workspace, "olga", "admin");
+    const admin = await addUser(
+      workspace,
+      "abel",
+      "admin",
+      "abel@example.test",
+      false,
+    );
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const path = `/api/v1/tasks/${task.id}/subscribers`;
+    const subscribed = await act(
+      workspace,
+      ada.credentials,
+      "PUT",
+      `${path}/${owner.id}`,
+    );
+    expect(subscribed.status, subscribed.text).toBe(204);
+    refused(
+      await act(workspace, ada.credentials, "PUT", `${path}/${admin.id}`),
+      "actor-not-member",
+    );
+    const listed = await act(workspace, ada.credentials, "GET", path);
+    expect(
+      page(ActorSummary)
+        .parse(listed.body)
+        .data.map(({ id }) => id),
+    ).toEqual([ada.id, owner.id].toSorted());
+  });
+
   test("an unsubscribed person is subscribed again by a later mention", async () => {
     const { workspace, ada, bob } = await team();
     const task = await newTask(workspace, ada.credentials, {
@@ -883,6 +918,53 @@ describe("the inbox", () => {
       [...first.data, ...second.data].map((each) => each.task.title),
     ).toEqual(["Three", "Two", "One"]);
     expect(second.nextCursor).toBeNull();
+  });
+
+  test("paging and marking all read go on from a notification whose team the reader left", async () => {
+    const { workspace, ada, bob } = await team();
+    const ops = await createProject(workspace, ada.credentials, "OPS");
+    await setMember(workspace, "OPS", bob.id);
+    for (const [projectId, title] of [
+      [engId(workspace), "Older"],
+      [ops.id, "Hidden"],
+    ]) {
+      await newTask(workspace, ada.credentials, {
+        projectId,
+        title,
+        assigneeId: bob.id,
+      });
+    }
+    const read = async (query: string) =>
+      NotificationPage.parse(
+        (
+          await act(
+            workspace,
+            bob.credentials,
+            "GET",
+            `/api/v1/notifications?${query}`,
+          )
+        ).body,
+      );
+    await fanOut(database(workspace.pool));
+    const first = await read("limit=1");
+    expect(first.data.map((each) => each.task.title)).toEqual(["Hidden"]);
+    await act(
+      workspace,
+      ada.credentials,
+      "DELETE",
+      `/api/v1/projects/OPS/members/${bob.id}`,
+    );
+    const next = await read(`limit=1&cursor=${first.nextCursor}`);
+    expect(next.data.map((each) => each.task.title)).toEqual(["Older"]);
+    const marked = await act(
+      workspace,
+      bob.credentials,
+      "POST",
+      "/api/v1/notifications/read-all",
+      { upToId: first.data[0]?.id },
+    );
+    expect(marked.status).toBe(204);
+    expect((await read("unreadOnly=true")).data).toEqual([]);
   });
 
   test("marking read and unread changes the whole group, and unreadOnly keeps unread groups", async () => {

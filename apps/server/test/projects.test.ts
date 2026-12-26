@@ -48,6 +48,29 @@ async function events(workspace: Workspace, types: string) {
 }
 
 describe("projects", () => {
+  test("a member leaves a team, and creates a task in one, with IDs in upper case", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    await setMember(workspace, "ENG", mia.id);
+    const created = await send(workspace.app, "POST", "/api/v1/tasks", {
+      as: mia.credentials,
+      body: { projectId: eng.id.toUpperCase(), title: "Export" },
+    });
+    expect(created.status, created.text).toBe(201);
+    expect(created.body).toMatchObject({ task: { projectId: eng.id } });
+    const left = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/teams/ENG/members/${mia.id.toUpperCase()}`,
+      { as: mia.credentials },
+    );
+    expect(left.status, left.text).toBe(204);
+    expect(
+      (await members(workspace, "ENG")).map(({ actor }) => actor.id),
+    ).not.toContain(mia.id);
+  });
+
   test("a NUL character in a project name or a task search gets 400 validation that names the body or the query", async () => {
     const workspace = await setUpWorkspace();
     const as = workspace.admin;

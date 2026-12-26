@@ -208,6 +208,33 @@ export const inventory = {
     ],
     invariants: ["delegateCanReadTeam"],
   },
+  "team-changes": {
+    actions: [
+      "holdMembership",
+      "decide",
+      "commitChange",
+      "joinAsAdmin",
+      "lockMembershipForRemoval",
+      "lockMembershipForDemotion",
+      "commitMembership",
+    ],
+    invariants: ["changeWrittenByTeamAdmin"],
+  },
+  subscribers: {
+    actions: [
+      "beginSubscribe",
+      "lockRole",
+      "lockMembership",
+      "decide",
+      "commitSubscribe",
+      "lockRoleForChange",
+      "commitRoleChange",
+      "join",
+      "lockMembershipForRemoval",
+      "commitRemoval",
+    ],
+    invariants: ["subscribedPersonCouldRead"],
+  },
   "content-read": {
     actions: [
       "checkAccess",
@@ -585,6 +612,16 @@ export const checks = {
   "formal/team-writes.tla.ts": {
     inventory: inventory["team-writes"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/team-changes.tla.ts": {
+    inventory: inventory["team-changes"],
+    minimumStates: 40,
+    singleWorker: true,
+  },
+  "formal/subscribers.tla.ts": {
+    inventory: inventory.subscribers,
+    minimumStates: 90,
     singleWorker: true,
   },
   "formal/content-read.tla.ts": {
@@ -1234,6 +1271,29 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("joined", false),
     valueIs("delegated", true),
+  ),
+  "formal/mutants/team-changes-unheld-row.tla.ts": mutant(
+    "team-changes",
+    "changeWrittenByTeamAdmin",
+    "holdMembership joinAsAdmin decide lockMembershipForRemoval commitMembership commitChange",
+    valueIs("role", "none"),
+    valueIs("writtenAs", "none"),
+  ),
+  "formal/mutants/subscribers-read-before-lock.tla.ts": mutant(
+    "subscribers",
+    "subscribedPersonCouldRead",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole lockMembership decide commitSubscribe",
+    valueIs("owner", false),
+    valueIs("joined", false),
+    valueIs("admittedReader", false),
+  ),
+  "formal/mutants/subscribers-free-read.tla.ts": mutant(
+    "subscribers",
+    "subscribedPersonCouldRead",
+    "beginSubscribe lockRoleForChange commitRoleChange lockRole lockMembership join decide lockMembershipForRemoval commitRemoval commitSubscribe",
+    valueIs("owner", false),
+    valueIs("joined", false),
+    valueIs("admittedReader", false),
   ),
   "formal/mutants/content-read-unchecked.tla.ts": mutant(
     "content-read",
