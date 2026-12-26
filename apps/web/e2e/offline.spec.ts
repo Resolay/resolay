@@ -219,7 +219,9 @@ function savedOutsideTheAppShell(page: Page): Promise<string[]> {
     const paths = [];
     for (const name of await caches.keys()) {
       for (const request of await (await caches.open(name)).keys()) {
-        paths.push(new URL(request.url).pathname);
+        const path = new URL(request.url).pathname;
+        if (path !== "/appearance.js" || !name.startsWith("resolay-precache-"))
+          paths.push(path);
       }
     }
     return paths.filter((path) => path !== "/index.html" && !path.startsWith("/assets/"));
@@ -746,6 +748,29 @@ test("the worker deletes the saved answers of an earlier version when it takes o
   await untilControlled(page);
 
   expect(await page.evaluate("caches.keys()")).not.toContain("resolay-api");
+});
+
+test("the worker replaces the appearance script of an earlier version when it takes over", async ({
+  page,
+}) => {
+  await page.goto("/favicon.svg");
+  await page.evaluate(`caches.open("resolay-precache-earlier").then((cache) =>
+    cache.put("/appearance.js", new Response("earlier")))`);
+
+  await page.goto("/sign-in");
+  await untilControlled(page);
+
+  const served = await page.request.get("/appearance.js");
+  expect(
+    await page.evaluate(`(async () => {
+      const copies = [];
+      for (const name of await caches.keys()) {
+        const copy = await (await caches.open(name)).match("/appearance.js");
+        if (copy !== undefined) copies.push(await copy.text());
+      }
+      return copies;
+    })()`),
+  ).toEqual([await served.text()]);
 });
 
 test("a pull request that the app reads shows its address and typed title only while offline, and no saved answer holds its title or state", async ({
