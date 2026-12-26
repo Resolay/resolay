@@ -219,8 +219,25 @@ export const inventory = {
     invariants: ["unseenTextStays"],
   },
   "saved-answers": {
-    actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
-    invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
+    actions: [
+      "requestList",
+      "answerArrives",
+      "earlierListArrives",
+      "readBody",
+      "endSession",
+      "receive401",
+      "failCleanup",
+      "restart",
+      "losePersonRequest",
+      "runNextWrite",
+    ],
+    invariants: [
+      "endedSessionAnswersStayDeleted",
+      "laterAnswerIsNotReplaced",
+      "olderListStaysOut",
+      "cleanupPrecedesUse",
+      "lostPersonRequestShowsNothing",
+    ],
   },
   "sub-task-queue": {
     actions: [
@@ -1367,6 +1384,27 @@ export const checks = {
     "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/saved-answers-arrival-order.tla.ts": mutant(
+    "saved-answers",
+    "olderListStaysOut",
+    "requestList answerArrives earlierListArrives readBody(1) runNextWrite",
+    valueIs("saved", 1),
+    valueIs("lateList", 1),
+  ),
+  "formal/mutants/saved-answers-forget-cleanup.tla.ts": mutant(
+    "saved-answers",
+    "cleanupPrecedesUse",
+    "endSession failCleanup restart losePersonRequest",
+    valueIs("cleanupFailed", true),
+    valueIs("shown", true),
+  ),
+  "formal/mutants/saved-answers-ignore-401.tla.ts": mutant(
+    "saved-answers",
+    "lostPersonRequestShowsNothing",
+    "receive401 losePersonRequest",
+    valueIs("unauthorized", true),
+    valueIs("shown", true),
   ),
   "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
     "sub-task-queue",

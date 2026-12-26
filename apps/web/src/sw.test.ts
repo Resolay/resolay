@@ -152,7 +152,18 @@ function cacheStorage() {
     open: vi.fn(async () => cache),
     delete: vi.fn(async () => cache.clear()),
   };
-  return { cache, caches };
+  const files = new Set<string>();
+  const storage = {
+    getDirectory: async () => ({
+      getFileHandle: async (name: string, { create = false } = {}) => {
+        if (create) files.add(name);
+        if (!files.has(name)) throw new DOMException("", "NotFoundError");
+        return { name };
+      },
+      removeEntry: async (name: string) => files.delete(name),
+    }),
+  };
+  return { cache, caches, storage };
 }
 
 function bodyThatEndsLater(text: string) {
@@ -172,7 +183,7 @@ function bodyThatEndsLater(text: string) {
 
 async function browser(
   locks: keyof typeof lockManagers = "working",
-  { cache, caches } = cacheStorage(),
+  { cache, caches, storage } = cacheStorage(),
 ) {
   const push = browserPush();
   const registration = { pushManager: push.pushManager };
@@ -298,10 +309,8 @@ async function browser(
   });
   vi.stubGlobal("__PRECACHE__", { name: "precache", urls: [] });
   vi.stubGlobal("caches", caches);
-  const worker = "./sw.ts";
-  await import(worker);
-
   vi.stubGlobal("navigator", {
+    storage,
     onLine: true,
     userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
     ...lockManagers[locks](),
@@ -311,9 +320,15 @@ async function browser(
       getRegistration,
     },
   });
+  const worker = "./sw.ts";
+  await import(worker);
   vi.stubGlobal("location", { href: `${origin}/`, origin });
   vi.stubGlobal("window", { PushManager: {}, Notification: {} });
-  vi.stubGlobal("fetch", send);
+  vi.stubGlobal("fetch", (input: Request | string, init?: RequestInit) =>
+    typeof input === "string"
+      ? answer(new Request(new URL(input, origin), init))
+      : send(input, init),
+  );
   vi.stubEnv("PROD", true);
   const { pushManagerOn, removeDevice, renewPushAtStart, turnOnPush } =
     await import("./browser-push.ts");
@@ -331,6 +346,7 @@ async function browser(
     push,
     cache,
     caches,
+    storage,
     server,
     answer,
     getRegistration,
@@ -387,9 +403,9 @@ afterEach(() => {
 
 type Device = Awaited<ReturnType<typeof browser>>;
 
-function restartTheWorker({ cache, caches }: Device): Promise<Device> {
+function restartTheWorker({ cache, caches, storage }: Device): Promise<Device> {
   vi.resetModules();
-  return browser("working", { cache, caches });
+  return browser("working", { cache, caches, storage });
 }
 
 async function adaSignedIn(
@@ -945,6 +961,163 @@ describe.each(sessionEnds)("saved answers when $how", ({ endSession }) => {
     expect(await restarted.projectsShownOffline()).toBeNull();
     expect(device.cache.savedOfThePerson()).toEqual([]);
   });
+});
+
+test("a cleanup that could not open or delete the cache finishes after a restart", async () => {
+  const device = await adaSignedIn();
+  await device.openProjects();
+  await device.failures();
+  device.caches.open.mockRejectedValue(cacheUnavailable);
+  device.caches.delete.mockRejectedValue(cacheUndeletable);
+  await device.signOut();
+  expect(await device.failures()).toEqual([cacheUndeletable]);
+
+  device.caches.open.mockReset();
+  device.caches.delete.mockReset();
+  const restarted = await restartTheWorker(device);
+
+  expect(await restarted.personShownOffline()).toBeNull();
+  expect(await restarted.projectsShownOffline()).toBeNull();
+  expect(device.cache.savedOfThePerson()).toEqual([]);
+});
+
+test.each(["/api/v1/projects", "/api/v1/activity"])(
+  "a 401 on %s ends offline access even when the next person request is lost",
+  async (path) => {
+    const device = await adaSignedIn();
+    await device.openProjects();
+    await device.failures();
+    device.server.signedIn = null;
+    device.answer.mockResolvedValueOnce(new Response(null, { status: 401 }));
+
+    expect((await device.open(path)).status).toBe(401);
+
+    expect(await device.personShownOffline()).toBeNull();
+    expect(await device.projectsShownOffline()).toBeNull();
+    expect(await device.failures()).toEqual([]);
+  },
+);
+
+test("the team list requested last determines which teams remain offline", async () => {
+  const device = await adaSignedIn();
+  const before = { data: [{ id: "garden" }] };
+  device.answer.mockResolvedValueOnce(Response.json(before));
+  await device.openProjects();
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open("/api/v1/tasks/GAR-1");
+  await device.failures();
+  const late = holdNext(device.answer, async () => Response.json(before));
+  const first = device.openProjects();
+  await late.reached;
+  const newer = bodyThatEndsLater(JSON.stringify({ data: [] }));
+  device.answer.mockResolvedValueOnce(new Response(newer.body));
+  await device.openProjects();
+
+  late.release();
+  await first;
+  newer.end();
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.projectsShownOffline()).toEqual({ data: [] });
+  expect(device.cache.savedOfThePerson()).not.toContain("/api/v1/tasks/GAR-1");
+});
+
+test.each(["open", "write"])(
+  "a team list that the cache cannot %s leaves no personal answers after a restart",
+  async (failure) => {
+    const device = await adaSignedIn();
+    device.answer.mockResolvedValueOnce(
+      Response.json({ data: [{ id: "garden" }] }),
+    );
+    await device.openProjects();
+    await device.failures();
+    if (failure === "open")
+      device.caches.open.mockRejectedValue(cacheUnavailable);
+    else device.cache.put.mockRejectedValue(cacheUnavailable);
+    device.caches.delete.mockRejectedValue(cacheUndeletable);
+
+    await device.openProjects();
+    await device.failures();
+    if (failure === "write")
+      expect(device.cache.savedOfThePerson()).toEqual([]);
+    device.caches.open.mockReset();
+    device.cache.put.mockReset();
+    device.caches.delete.mockReset();
+    const restarted = await restartTheWorker(device);
+
+    expect(await restarted.personShownOffline()).toBeNull();
+    expect(await restarted.projectsShownOffline()).toBeNull();
+    expect(device.cache.savedOfThePerson()).toEqual([]);
+  },
+);
+
+test("a failed comparison after a cleanup retry keeps other answers out", async () => {
+  const device = await adaSignedIn();
+  device.caches.open.mockRejectedValue(cacheUnavailable);
+  device.caches.delete.mockRejectedValue(cacheUndeletable);
+  await device.signIn("grace");
+  await device.failures();
+  device.caches.open.mockReset();
+  device.caches.delete.mockReset();
+  device.cache.match.mockRejectedValueOnce(cacheUnavailable);
+
+  await device.openTheApp();
+  await device.failures();
+  await device.openProjects();
+  await device.failures();
+
+  expect(device.cache.savedOfThePerson()).toEqual([]);
+});
+
+test("a late person answer cannot confirm the person after a newer comparison failed", async () => {
+  const device = await adaSignedIn();
+  const late = holdNext(device.answer, async () =>
+    Response.json({ id: "ada", kind: "human" }),
+  );
+  const first = device.openTheApp();
+  await late.reached;
+  device.server.signedIn = "grace";
+  device.cache.match.mockRejectedValueOnce(cacheUnavailable);
+  await device.openTheApp();
+  await device.failures();
+
+  late.release();
+  await first;
+  await device.failures();
+
+  expect(await device.personShownOffline()).toBeNull();
+});
+
+test("a person signing in during a comparison keeps their first answers", async () => {
+  const device = await adaSignedIn();
+  device.server.signedIn = "grace";
+  const comparing = holdNext(device.cache.match);
+  await device.openTheApp();
+  await comparing.reached;
+
+  await device.signIn("katherine");
+  await device.openTheApp();
+  await device.openProjects();
+  comparing.release();
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.personShownOffline()).toBe("katherine");
+  expect(await device.projectsShownOffline()).toEqual({ data: [] });
+});
+
+test("the next person is saved while the cache is still available", async () => {
+  const device = await adaSignedIn();
+  device.server.signedIn = "grace";
+  device.caches.open
+    .mockResolvedValueOnce(device.cache)
+    .mockResolvedValueOnce(device.cache)
+    .mockRejectedValueOnce(cacheUnavailable);
+
+  await device.openTheApp();
+  await device.failures();
+  device.caches.open.mockReset();
+
+  expect(await device.personShownOffline()).toBe("grace");
 });
 
 test("a restarted worker shows the person and their saved answers offline", async () => {
