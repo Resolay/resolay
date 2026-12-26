@@ -227,20 +227,22 @@ function useNames(task: TaskDetail): Names {
   };
 }
 
-type TaskChange = (seen: TaskDetail) => UpdateTask;
+type TaskChange = (seen: TaskDetail, ownDueVersion: number) => UpdateTask;
 
 export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
+  const ownDueVersion = useRef(0);
   const write = useMutation({
     mutationFn: (change: TaskChange) => {
       const session = captureSession(queryClient);
       return inTurn(task.id, async () => {
         const seen =
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
-        const body = change(seen);
+        const body = change(seen, ownDueVersion.current);
         try {
           const written = await saveChange(seen, body);
+          if ("dueOn" in body) ownDueVersion.current = written.task.version;
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -525,7 +527,13 @@ function Properties({
         <DueDateField
           dueOn={task.dueOn}
           {...pickerState("due")}
-          onChange={(dueOn) => write.mutate(() => ({ dueOn }))}
+          onChange={(dueOn, base) =>
+            write.mutate((seen, own) => {
+              if (![base, dueOn].includes(seen.dueOn) && seen.version !== own)
+                throw new Error("The due date changed while you were editing.");
+              return { dueOn };
+            })
+          }
         />
       </Property>
       <Property label="Assignee" underTitle={underTitle}>
@@ -616,9 +624,10 @@ function DueDateField({
   dueOn: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChange: (dueOn: string | null) => void;
+  onChange: (dueOn: string | null, base: string | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [base, setBase] = useState(dueOn);
   const shown =
     dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
   if (open) {
@@ -629,18 +638,19 @@ function DueDateField({
         aria-label="Due date"
         className={pickerTrigger}
         defaultValue={dueOn ?? ""}
+        onFocus={() => setBase(dueOn)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== "Escape") return;
           event.preventDefault();
           const input = event.currentTarget;
-          if (event.key === "Escape") input.value = input.defaultValue;
+          if (event.key === "Escape") input.value = base ?? "";
           flushSync(() => input.blur());
           trigger.current?.focus();
         }}
         onBlur={({ currentTarget: input }) => {
           onOpenChange(false);
-          if (!input.validity.badInput && input.value !== input.defaultValue)
-            onChange(input.value || null);
+          if (!input.validity.badInput && input.value !== (base ?? ""))
+            onChange(input.value || null, base);
         }}
       />
     );
@@ -663,7 +673,7 @@ function DueDateField({
           className="hit-area shrink-0 px-2"
           onClick={() => {
             trigger.current?.focus();
-            onChange(null);
+            onChange(null, dueOn);
           }}
         >
           ×
@@ -1113,6 +1123,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!event.currentTarget.querySelector('[role="textbox"]')) return;
           if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
