@@ -7,7 +7,7 @@ import {
   StatusId,
 } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   type ComposeDraft,
   createBody,
@@ -190,17 +190,88 @@ describe("createBody", () => {
   });
 });
 
+function installMemoryStorage() {
+  const data = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+  });
+  return data;
+}
+
 describe("the kept draft", () => {
-  test("lasts until it is forgotten", () => {
-    keepComposeDraft(ada, draft);
-    expect(keptComposeDraft(ada)).toBe(draft);
+  afterEach(() => {
     forgetComposeDraft();
-    expect(keptComposeDraft(ada)).toEqual(emptyDraft);
+    vi.unstubAllGlobals();
+  });
+
+  test("lasts in sessionStorage until it is forgotten", () => {
+    const data = installMemoryStorage();
+    keepComposeDraft(ada, draft);
+    expect(keptComposeDraft(ada)).toEqual(draft);
+    expect(data.has("resolay-compose-draft")).toBe(true);
+    forgetComposeDraft();
+    expect(data.size).toBe(0);
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
   });
 
   test("discards the draft and its project when the user changes", () => {
+    const data = installMemoryStorage();
     keepComposeDraft(ada, { ...draft, outcomeId: outcome });
-    expect(keptComposeDraft(grace)).toEqual(emptyDraft);
-    expect(keptComposeDraft(ada)).toEqual(emptyDraft);
+    expect(keptComposeDraft(grace)).toBe(emptyDraft);
+    expect(data.size).toBe(0);
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
+  });
+
+  test("forgets another person's draft while keeping the same person's draft", () => {
+    const data = installMemoryStorage();
+    keepComposeDraft(ada, draft);
+    forgetComposeDraft(ada);
+    expect(keptComposeDraft(ada)).toEqual(draft);
+    forgetComposeDraft(grace);
+    expect(data.size).toBe(0);
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
+  });
+
+  test("treats unparseable or malformed stored data as empty", () => {
+    const data = installMemoryStorage();
+    data.set("resolay-compose-draft", "{not json");
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
+    data.set(
+      "resolay-compose-draft",
+      JSON.stringify({ userId: ada, drafts: null }),
+    );
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
+  });
+
+  test("keeps the draft in memory when sessionStorage is full or blocked", () => {
+    const refuse = () => {
+      throw new DOMException("Storage refused", "QuotaExceededError");
+    };
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      setItem: refuse,
+      removeItem: () => {},
+    });
+    expect(() => keepComposeDraft(ada, draft)).not.toThrow();
+    expect(keptComposeDraft(ada)).toEqual(draft);
+    forgetComposeDraft();
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
+
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+    expect(() => keepComposeDraft(ada, draft)).not.toThrow();
+    expect(keptComposeDraft(ada)).toEqual(draft);
+    expect(keptComposeDraft(grace)).toBe(emptyDraft);
+    expect(keptComposeDraft(ada)).toBe(emptyDraft);
   });
 });
