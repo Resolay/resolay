@@ -2059,3 +2059,26 @@ test("Save goes away for someone who has left the team, and a link that cannot b
     390,
   );
 });
+
+test("a view that moves to the other section before the next frame keeps the focus on its button", async ({
+  page,
+}) => {
+  const { key, ada, view } = await seed();
+  await view(ada, "Bugs", { shared: false });
+  await signIn(page, ada.credentials);
+  await page.goto(`/teams/${key}/views`);
+  await expect(listed(page, "Personal")).toHaveText(["Bugs"]);
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    const held: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    window.addEventListener("late-frame", () => {
+      window.requestAnimationFrame = frame;
+      for (const callback of held) frame(callback);
+    });
+  });
+  await choose(page, "Bugs", "Share with the team");
+  await expect(listed(page, "Shared")).toHaveText(["Bugs"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("late-frame")));
+  await expect(actions(page, "Bugs")).toBeFocused();
+});
