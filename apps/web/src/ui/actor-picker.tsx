@@ -2,7 +2,7 @@ import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { composing } from "../shell-keys.ts";
 import { duplicateNames } from "../team-actors.ts";
-import { MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
+import { focusMenuStart, MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
 
 type Listed = { id: ActorId; displayName: string; handle: string };
 const limit = 50;
@@ -31,14 +31,10 @@ export function ActorChoices({
   const gone = current && !all.some(({ id }) => id === current);
   const searchable = query !== "" || gone || all.length > limit;
   const duplicates = duplicateNames([...actors, ...others]);
-  useEffect(() => {
-    if (searchable) return inputRef.current?.focus();
-    startRef.current?.focus({ preventScroll: true });
-    const frame = requestAnimationFrame(() =>
-      startRef.current?.scrollIntoView({ block: "nearest" }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [searchable]);
+  useEffect(
+    () => focusMenuStart(searchable ? inputRef.current : startRef.current),
+    [searchable],
+  );
   const q = query.trim().toLowerCase();
   const hit = (a: Listed) =>
     !q || `${a.displayName} ${a.handle}`.toLowerCase().includes(q);
