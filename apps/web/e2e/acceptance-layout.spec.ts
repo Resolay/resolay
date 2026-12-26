@@ -376,8 +376,16 @@ for (const width of [1440, 768, 390]) {
       ],
       ["my-tasks-assigned", ["Display options"], myTasksLinks],
       ["my-tasks-activity", ["Display options"], myTasksLinks],
-      ["project-list", ["List", "Board", "Display options"], teamLinks],
-      ["project-board", ["List", "Board", "Display options"], teamLinks],
+      [
+        "project-list",
+        ["List", "Board", "Filter", "Display options"],
+        teamLinks,
+      ],
+      [
+        "project-board",
+        ["List", "Board", "Filter", "Display options"],
+        teamLinks,
+      ],
     ] as const) {
       await showScreen(
         browser,
@@ -707,17 +715,23 @@ for (const width of [768, 1440, 390]) {
       await expect(row).toContainText(commenter.displayName);
       await expect(row).toContainText("Snoozed until");
       await expect(row).toContainText(task.identifier);
-      const times: string[] = [];
-      for (const [name, at] of [
-        ["the time of the mention", snoozed.createdAt],
-        ["the time the snooze ends", snoozed.snoozedUntilAt],
-      ]) {
-        const time = row.locator(`time[datetime="${at}"]`);
-        await expect(time, `the row shows ${name}`).toBeVisible();
-        times.push(((await time.textContent()) ?? "").trim());
-      }
       await page.evaluate("document.fonts.ready.then(() => true)");
       await expect(async () => {
+        const times: string[] = [];
+        for (const [name, at] of [
+          ["the time of the mention", snoozed.createdAt],
+          ["the time the snooze ends", snoozed.snoozedUntilAt],
+        ]) {
+          const time = row.locator(`time[datetime="${at}"]`);
+          await expect(time, `the row shows ${name}`).toBeVisible();
+          times.push(
+            await time.evaluate(
+              (shown) =>
+                (shown.querySelector("[aria-hidden]") ?? shown).textContent ??
+                "",
+            ),
+          );
+        }
         const shown = await row.evaluate(shownTextBoxes);
         expect(
           shown.texts.map(({ label }) => label),
@@ -1240,6 +1254,7 @@ for (const size of sizes.filter(
         }),
       ).toHaveCount(3);
       await check(page, "checklists");
+      await page.evaluate("window.scrollTo(0, 0)");
       await editable.first().click({ position: { x: -4, y: -4 }, force: true });
       await expect(editable.first()).toBeChecked();
 

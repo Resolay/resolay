@@ -13,6 +13,7 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
   type Task,
+  type TeamVisibility,
   updateProjectRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -248,6 +249,215 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+async function teamOf(api: Client, name: string, visibility: TeamVisibility) {
+  const key = `K${suffix().toUpperCase()}`;
+  return api.request(createProjectRoute, {
+    body: { key, name: `${name} ${key}`, visibility },
+  });
+}
+
+test("away from a team, C focuses the title and preselects the first public team joined, then the team last used by that person, and typing changes neither", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const closed = await teamOf(api, "Closed", "private");
+  const orchard = await teamOf(api, "Orchard", "public");
+  const reader = await newReader(api, closed);
+  const other = await newReader(api, closed);
+  for (const person of [reader, other]) await join(api, orchard, person);
+  const dialog = composer(page);
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  const team = dialog.getByRole("combobox", { name: "Team" });
+  const create = dialog.getByRole("button", { name: "Create task" });
+  try {
+    await signIn(page, reader.credentials);
+    await visit(page, "/my-tasks/assigned");
+    await page.keyboard.press("c");
+    await page.keyboard.type("Closed gate order", { delay: 70 });
+    await expect(title).toHaveValue("Closed gate order");
+    await expect(team).toHaveValue(orchard.id);
+    await team.selectOption(closed.id);
+    await expect(create).toBeEnabled();
+    await create.click();
+    await page.getByRole("link", { name: "Open", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Closed gate order" }),
+    ).toBeVisible();
+
+    await visit(page, "/inbox");
+    await page.keyboard.press("c");
+    await page.keyboard.type("Orchard", { delay: 70 });
+    await expect(title).toHaveValue("Orchard");
+    await expect(team).toHaveValue(closed.id);
+    await dialog.getByRole("button", { name: "Discard" }).click();
+
+    await api.request(removeProjectMemberRoute, {
+      params: { key: closed.key, actorId: reader.user.id },
+    });
+    await visit(page, "/inbox");
+    await page.keyboard.press("c");
+    await expect(title).toBeFocused();
+    await expect(team).toHaveValue(orchard.id);
+    await page.keyboard.press("Escape");
+
+    await (await openWorkspaceMenu(page))
+      .getByRole("menuitem", { name: "Sign out" })
+      .click();
+    await expect(page).toHaveURL(/\/sign-in/);
+    await signIn(page, other.credentials);
+    await visit(page, "/inbox");
+    await page.keyboard.press("c");
+    await expect(team).toHaveValue(orchard.id);
+  } finally {
+    await api.request(updateProjectRoute, {
+      params: { key: orchard.key },
+      body: { visibility: "private" },
+    });
+  }
+});
+
+test("a typed draft whose team is gone opens without a team, and an empty one starts with a team", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const closed = await teamOf(api, "Closed", "private");
+  const orchard = await teamOf(api, "Orchard", "public");
+  const reader = await newReader(api, closed);
+  await join(api, orchard, reader);
+  const dialog = composer(page);
+  const team = dialog.getByRole("combobox", { name: "Team" });
+  try {
+    await signIn(page, reader.credentials);
+    await visit(page, "/my-tasks/assigned");
+    await page.keyboard.press("c");
+    await team.selectOption(closed.id);
+    await dialog.getByRole("textbox", { name: "Title" }).fill("Private plan");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await api.request(removeProjectMemberRoute, {
+      params: { key: closed.key, actorId: reader.user.id },
+    });
+    await expect(
+      page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: closed.name }),
+    ).toHaveCount(0, { timeout: 20_000 });
+    await page.keyboard.press("c");
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Private plan",
+    );
+    await expect(team).toHaveValue("");
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await page.keyboard.press("c");
+    await expect(team).toHaveValue(orchard.id);
+  } finally {
+    await api.request(updateProjectRoute, {
+      params: { key: orchard.key },
+      body: { visibility: "private" },
+    });
+  }
+});
+
+test("without a usable browser storage New task opens away from a team, and a created task closes it", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await signIn(page, reader.credentials);
+  await page.addInitScript(`
+    for (const name of ["getItem", "setItem"]) {
+      const real = Storage.prototype[name];
+      Storage.prototype[name] = function (key, ...rest) {
+        if (key.startsWith("resolay.last-team.")) throw new DOMException("Refused");
+        return real.call(this, key, ...rest);
+      };
+    }
+  `);
+  await visit(page, "/inbox");
+  await page.keyboard.press("c");
+  const dialog = composer(page);
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Weed the beds");
+  await dialog.getByRole("combobox", { name: "Team" }).selectOption(garden.id);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("link", { name: "Open", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Weed the beds" }),
+  ).toBeVisible();
+});
+
+test("Ctrl+Enter and Meta+Enter create the task from every field of New task, once, and not while an input method composes", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await signIn(page, reader.credentials);
+  const dialog = composer(page);
+  const fields: [string, string, Locator][] = [
+    ["Title", "Control", dialog.getByRole("textbox", { name: "Title" })],
+    [
+      "Description",
+      "Meta",
+      dialog.getByRole("textbox", { name: "Description" }),
+    ],
+    ["Due date", "Control", dialog.getByLabel("Due date")],
+    ["Team", "Meta", dialog.getByRole("combobox", { name: "Team" })],
+    ["Priority", "Control", propertyChip(dialog, "Priority")],
+    ["Project", "Meta", dialog.getByRole("combobox", { name: "Project" })],
+    [
+      "Labels",
+      "Control",
+      dialog.getByRole("button", { name: "Labels", exact: true }),
+    ],
+  ];
+  for (const [name, modifier, field] of fields) {
+    await visit(page, `/teams/${garden.key}`);
+    await page.keyboard.press("c");
+    await page.keyboard.type(`From ${name}`);
+    await expect(
+      dialog.getByRole("button", { name: "Create task" }),
+    ).toBeEnabled();
+    if (name === "Due date") {
+      await field.focus();
+      await page.keyboard.type("03012027");
+      await expect(field).toHaveValue("2027-03-01");
+    }
+    await field.focus();
+    if (name === "Description") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.imeSetComposition", {
+        text: "かだい",
+        selectionStart: 3,
+        selectionEnd: 3,
+      });
+      await page.keyboard.press("Control+Enter");
+      await cdp.send("Input.insertText", { text: "課題" });
+      await expect(field).toHaveText("課題");
+    }
+    for (const init of ["Title", "Description", "Due date"].includes(name)
+      ? [{ isComposing: true }, { keyCode: 229 }]
+      : [])
+      await field.dispatchEvent("keydown", {
+        key: "Enter",
+        ctrlKey: true,
+        ...init,
+      });
+    await dialog.getByRole("textbox", { name: "Title" }).fill(`By ${name}`);
+    await field.focus();
+    await page.keyboard.press(`${modifier}+Enter`);
+    await expect(page.getByText(`By ${name}`, { exact: true })).toBeVisible();
+  }
+  const { data } = await api.request(listTasksRoute, {
+    query: { project: garden.key, sort: "createdAt" },
+  });
+  expect(data.map(({ title }) => title)).toEqual(
+    fields.map(([name]) => `By ${name}`),
+  );
+  expect(data[2]?.dueOn).toBe("2027-03-01");
 });
 
 test("the Enter that confirms a conversion in the title of New task creates nothing", async ({
@@ -543,9 +753,10 @@ test("New task stays on the list or board, restores focus and offers a link to t
   await visit(page, "/inbox");
   await page.getByRole("button", { name: "Create new task" }).click();
   const projectField = dialog.getByRole("combobox", { name: "Team" });
-  await expect(projectField).toBeFocused();
-  await expect(projectField).toHaveValue("");
-  await dialog.getByRole("textbox", { name: "Title" }).fill("Mulch the beds");
+  await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
+  await expect(projectField).toHaveValue(garden.id);
+  await page.keyboard.type("Mulch the beds");
+  await projectField.selectOption("");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog.getByText("Choose a team.")).toBeVisible();
   await expect(projectField).toHaveAttribute("aria-invalid", "true");
@@ -1402,7 +1613,7 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
   const header = page.getByRole("banner");
   await header.getByRole("button", { name: "Create new task" }).click();
   const dialog = composer(page);
-  await expect(dialog.getByRole("combobox", { name: "Team" })).toBeFocused();
+  await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog.getByText("Choose a team.")).toBeVisible();
   const sideways = () =>

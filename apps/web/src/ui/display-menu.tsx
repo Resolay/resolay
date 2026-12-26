@@ -80,11 +80,12 @@ export function CheckChoice({
 }
 
 const fields: readonly {
-  key: "fieldPriority" | "fieldAssignee";
+  key: "fieldPriority" | "fieldAssignee" | "fieldLabels";
   label: string;
 }[] = [
   { key: "fieldPriority", label: "Priority" },
   { key: "fieldAssignee", label: "Assignee" },
+  { key: "fieldLabels", label: "Labels" },
 ];
 
 export function LayoutSwitch({
@@ -122,7 +123,7 @@ export function DisplayTrigger() {
     <MenuTrigger
       aria-label="Display options"
       title="Display options"
-      className={buttonStyles("secondary")}
+      className={`${buttonStyles("secondary")} max-lg:w-7 max-lg:px-0`}
     >
       <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
         <path

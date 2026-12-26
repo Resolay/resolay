@@ -4086,11 +4086,12 @@
           "-createdAt",
           "priority",
           "-priority",
+          "priorityDueOn",
           "myActivityAt",
           "-myActivityAt"
         ],
         "default": "-updatedAt",
-        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction."
+        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction."
       },
       "TaskWriteResult": {
         "type": "object",
@@ -4849,6 +4850,10 @@
                   "$ref": "#/components/schemas/DiscussionComment"
                 },
                 "description": "With `include=comments`: the latest 20 comments that are not hand-off notes, oldest first."
+              },
+              "hasOlderComments": {
+                "type": "boolean",
+                "description": "With `include=comments`: true when the task has discussion comments older than those in `comments`."
               },
               "pullRequests": {
                 "type": "array",
@@ -5903,6 +5908,10 @@
             "format": "date-time",
             "description": "Null while the group has an unread notification."
           },
+          "unreadMention": {
+            "type": "boolean",
+            "description": "`true` while the group has an unread notification of a mention."
+          },
           "snoozedUntilAt": {
             "type": [
               "string",
@@ -6013,7 +6022,34 @@
               "repository",
               "number"
             ],
-            "description": "The linked pull request for a pull request notification, or `null`."
+            "description": "The linked pull request for a pull request notification, the pull request that changed the status for a status notification, or `null`."
+          },
+          "status": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/StatusId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              "color": {
+                "$ref": "#/components/schemas/Color"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "type",
+              "color"
+            ],
+            "description": "The status that `pullRequest` moved the task to. `null` for any other notification, when the caller cannot read the status, and once the event is past the event retention."
           }
         },
         "required": [
@@ -6498,6 +6534,9 @@
           "fieldAssignee": {
             "type": "boolean"
           },
+          "fieldLabels": {
+            "type": "boolean"
+          },
           "showEmptyGroupsList": {
             "type": "boolean"
           },
@@ -6559,6 +6598,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   },
                   "showEmptyGroupsList": {
@@ -6641,6 +6683,9 @@
                   "fieldAssignee": {
                     "type": "boolean"
                   },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -6721,6 +6766,9 @@
                   "fieldAssignee": {
                     "type": "boolean"
                   },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -6799,6 +6847,9 @@
                   },
                   "fieldAssignee": {
                     "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6861,6 +6912,9 @@
                   },
                   "fieldAssignee": {
                     "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -6922,6 +6976,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   }
                 },
@@ -6986,6 +7043,9 @@
                     "type": "boolean"
                   },
                   "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
                     "type": "boolean"
                   }
                 },
@@ -7053,6 +7113,9 @@
                 "type": "boolean"
               },
               "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
                 "type": "boolean"
               },
               "showEmptyGroupsList": {
@@ -11377,6 +11440,10 @@
               "$ref": "#/components/schemas/DiscussionComment"
             },
             "description": "The latest 20 comments that are not hand-off notes, oldest first."
+          },
+          "hasOlderComments": {
+            "type": "boolean",
+            "description": "True when the task has discussion comments older than those in `comments`."
           },
           "guidance": {
             "type": "object",
@@ -22849,10 +22916,10 @@
                   "$ref": "#/components/schemas/ActorId"
                 }
               ],
-              "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list."
+              "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now."
             },
             "required": false,
-            "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list.",
+            "description": "An actor ID, or `me`. `holder=me&open=true` lists the open tasks that are with the caller now.",
             "name": "holder",
             "in": "query"
           },
@@ -23067,7 +23134,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },

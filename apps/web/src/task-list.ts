@@ -6,13 +6,13 @@ import type {
   ProjectMember,
   Status,
   StatusType,
-  Task,
   TaskSort,
   TeamViewType,
   TeamVisibility,
   UpdateTask,
 } from "@resolay/schema";
 import type { Grouping } from "./display-options.ts";
+import { duplicateNames } from "./team-actors.ts";
 import { priorities } from "./ui/priority.tsx";
 
 export function uniqueById<Listed extends { id: string }>(
@@ -31,6 +31,8 @@ type SortKey = (task: ListedTask) => number | string;
 const updatedAt: SortKey = (task) => task.updatedAt;
 const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
+const priorityDueOn: SortKey = (task) =>
+  `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
 
 const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   updatedAt: { keyOf: updatedAt, direction: 1 },
@@ -39,6 +41,7 @@ const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   "-createdAt": { keyOf: createdAt, direction: -1 },
   priority: { keyOf: priorityRank, direction: 1 },
   "-priority": { keyOf: priorityRank, direction: -1 },
+  priorityDueOn: { keyOf: priorityDueOn, direction: 1 },
   myActivityAt: { keyOf: myActivityAt, direction: 1 },
   "-myActivityAt": { keyOf: myActivityAt, direction: -1 },
 };
@@ -68,6 +71,7 @@ export type GroupHeading =
       kind: "assignee";
       actorId: ActorId | null;
       label: string;
+      handle?: string | undefined;
       startable: boolean;
       assignable: boolean;
     }
@@ -103,13 +107,11 @@ export type TaskGroup<Row> = {
   rows: Row[];
 };
 
-export type HoldingRole = "assignee" | "delegate";
-
 export type TaskRowData = {
   task: ListedTask;
   status: Status | null;
   statusChoices: Status[];
-  role: HoldingRole | null;
+  delegatedToMe: boolean;
 };
 
 export function identifierWidth(
@@ -123,12 +125,6 @@ export function identifierWidth(
       ),
     0,
   );
-}
-
-export function holdingRole(task: Task, me: ActorId): HoldingRole | null {
-  if (task.delegateId === me) return "delegate";
-  if (task.assigneeId === me) return "assignee";
-  return null;
 }
 
 export function taskRows(
@@ -148,7 +144,7 @@ export function taskRows(
     task,
     status: statusById.get(task.statusId) ?? null,
     statusChoices: choicesByProject.get(task.projectId) ?? [],
-    role: holdingRole(task, me),
+    delegatedToMe: task.delegateId === me,
   }));
 }
 
@@ -273,12 +269,16 @@ function groupByAssignee<Row extends GroupedRow>(
       name(a).localeCompare(name(b)) ||
       compare(a, b),
   );
+  const duplicates = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
+  const handle = (id: ActorId) =>
+    duplicates.has(name(id)) ? byId.get(id)?.handle : undefined;
   return [...ids, null].map((actorId) => ({
     key: actorId ?? "unassigned",
     heading: {
       kind: "assignee",
       actorId,
       label: actorId ? name(actorId) : "No assignee",
+      handle: actorId ? handle(actorId) : undefined,
       startable: !actorId || active.has(actorId),
       assignable: !actorId || active.has(actorId) || visits(actorId),
     },

@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  BooleanQuery,
   CreateComment,
   CreateLabel,
   CreateLabelRequest,
@@ -22,7 +23,9 @@ import {
   getTaskRoute,
   getTeamRoute,
   getWorkspaceRoute,
+  IdempotencyKey,
   LabelScopeInput,
+  type ListedTask,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -84,16 +87,88 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   }
 }
 
+const strictReadTools = new Set<ToolName>(["list_outcomes", "get_outcome"]);
+
+const fieldNotes = new Map(
+  Object.entries({
+    "A comment ID from list_comments.":
+      "save_comment:parentId save_comment:id delete_comment:id",
+    "A status ID from list_task_statuses, or pass name.": "get_task_status:id",
+    "A status ID from list_task_statuses.": "status statusId",
+    "A person or agent ID from list_users.":
+      "assigneeId delegateId get_user:query",
+    "A person or agent ID from list_users, or me.":
+      "assignee delegate holder subscriber creator",
+    "A label ID from list_task_labels.": "label",
+    "Label IDs from list_task_labels.": "labelIds",
+    "A team ID from list_teams.": "projectId teamId leadTeamId",
+    "Team IDs from list_teams.": "teamIds",
+    "A task ID, or an identifier such as ENG-42.":
+      "get_task:id save_task:id taskId parent parentId ancestor",
+    "Task IDs, or identifiers such as ENG-42.":
+      "blocks blockedBy removeBlocks removeBlockedBy",
+  }).flatMap(([note, keys]) =>
+    keys.split(" ").map((key) => [key, note] as const),
+  ),
+);
+
+const trimName = (name: string) =>
+  name.length > 50 ? `${name.slice(0, 50)}…` : name;
+
+type ToolHandler = (
+  ...args: unknown[]
+) => CallToolResult | Promise<CallToolResult>;
+
+function describeFields(tool: ToolName, schema?: z.ZodObject) {
+  if (!schema) return undefined;
+  const entries = Object.entries(schema.shape).flatMap(([field, item]) => {
+    const typed = item as z.ZodType;
+    const note = fieldNotes.get(`${tool}:${field}`) ?? fieldNotes.get(field);
+    const existing =
+      typed.description ??
+      (typed instanceof z.ZodOptional
+        ? (typed.unwrap() as z.ZodType).description
+        : undefined);
+    if (!note || existing?.includes(note)) return [];
+    const text = existing ? `${existing} ${note}` : note;
+    return [[field, typed.describe(text)] as const];
+  });
+  return entries.length ? schema.extend(Object.fromEntries(entries)) : schema;
+}
+
+function withReadWarning(
+  schema: z.ZodObject | undefined,
+  handler: ToolHandler,
+): ToolCallback<z.ZodObject> {
+  const known = schema ? Object.keys(schema.shape) : [];
+  return async (args, extra) => {
+    const raw = args as Record<string, unknown>;
+    const ignored = Object.keys(raw).filter((name) => !known.includes(name));
+    const clean = Object.fromEntries(
+      known.filter((name) => name in raw).map((name) => [name, raw[name]]),
+    );
+    const result = await (schema ? handler(clean, extra) : handler(extra));
+    if (!ignored.length || result.structuredContent?.status === 404)
+      return result;
+    const more = ignored.length > 5 ? ` (+${ignored.length - 5} more)` : "";
+    const accepted = known.length
+      ? `Accepted: ${known.join(", ")}.`
+      : "Takes no arguments.";
+    const text = `Ignored unknown ${ignored.length === 1 ? "argument" : "arguments"}: ${ignored.slice(0, 5).map(trimName).join(", ")}${more}. ${accepted}`;
+    return { ...result, content: [...result.content, { type: "text", text }] };
+  };
+}
+
+const McpBoolean = z.union([z.boolean(), BooleanQuery]);
+
 const noMatchingStatus: CallToolResult = {
   content: [{ type: "text", text: "No status of the project matches." }],
   isError: true,
 };
 
-function invalid(error: z.ZodError): CallToolResult {
-  return {
-    content: [{ type: "text", text: z.prettifyError(error) }],
-    isError: true,
-  };
+function invalid(error: z.ZodError | string): CallToolResult {
+  const text = typeof error === "string" ? error : z.prettifyError(error);
+  return { content: [{ type: "text", text }], isError: true };
 }
 
 function flag(value: boolean | undefined): "true" | "false" | undefined {
@@ -157,7 +232,19 @@ export function createMcpServer(
     callback: ToolCallback<Input>,
   ): void {
     if (readOnly && writeToolScopes.has(name)) return;
-    server.registerTool(name, definition, callback);
+    const described = describeFields(name, definition.inputSchema);
+    const loose = !writeToolScopes.has(name) && !strictReadTools.has(name);
+    const inputSchema = loose
+      ? (described?.loose() ?? z.looseObject({}))
+      : described;
+    const handler = loose
+      ? withReadWarning(described, callback as ToolHandler)
+      : (callback as ToolCallback<z.ZodObject>);
+    server.registerTool(
+      name,
+      { ...definition, ...(inputSchema && { inputSchema }) },
+      handler,
+    );
   }
 
   register(
@@ -183,13 +270,38 @@ export function createMcpServer(
       }),
   );
 
+  const compactTask = ({
+    identifier,
+    title,
+    statusId,
+    priority,
+    dueOn,
+    isBlocked,
+    myActivityAt,
+  }: ListedTask) => ({
+    identifier,
+    title,
+    statusId,
+    priority,
+    dueOn,
+    isBlocked,
+    ...(myActivityAt !== undefined ? { myActivityAt } : {}),
+  });
+
   register(
     "list_tasks",
     {
       description: "List tasks that match the filters.",
-      inputSchema: TaskListInput,
+      inputSchema: TaskListInput.extend({
+        open: McpBoolean.optional(),
+        blocked: McpBoolean.optional(),
+        archived: McpBoolean.default(false),
+        compact: McpBoolean.optional().describe(
+          "When true, return only identifier, title, statusId, priority, dueOn, and isBlocked for each task, plus myActivityAt when activity is set.",
+        ),
+      }),
     },
-    ({ open, blocked, archived, ...query }) =>
+    ({ open, blocked, archived, compact, ...query }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -199,7 +311,12 @@ export function createMcpServer(
             archived: flag(archived),
           },
         });
-        return { ...page, data: page.data.map(withTeamId) };
+        return {
+          ...page,
+          data: compact
+            ? page.data.map(compactTask)
+            : page.data.map(withTeamId),
+        };
       }),
   );
 
@@ -207,22 +324,31 @@ export function createMcpServer(
     "save_task",
     {
       description:
-        "Create a task, or update the task named by `id`. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
+        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
+          ifMatch: z.int().positive(),
+          idempotencyKey: IdempotencyKey,
           ...CreateTask.shape,
           teamId: CreateTask.shape.projectId,
           ...UpdateTask.shape,
         })
         .partial(),
     },
-    ({ id, ...fields }) => {
+    ({ id, ifMatch, idempotencyKey, ...fields }) => {
       if (id === undefined) {
+        if (ifMatch !== undefined)
+          return invalid("ifMatch is only valid when updating a task with id.");
+        if (fields.projectId === undefined && fields.teamId === undefined)
+          return invalid(
+            "To create a task, supply teamId or projectId (use list_teams to find a team ID).",
+          );
         const body = CreateTaskRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
         return answer(async () => {
           const result = await client.request(createTaskRoute, {
+            headers: { "idempotency-key": idempotencyKey },
             body: body.data,
           });
           return { ...result, task: withTeamId(result.task) };
@@ -233,6 +359,10 @@ export function createMcpServer(
       return answer(async () => {
         const result = await client.request(updateTaskRoute, {
           params: { ref: id },
+          headers: {
+            "idempotency-key": idempotencyKey,
+            "if-match": ifMatch ? `"${ifMatch}"` : undefined,
+          },
           body: body.data,
         });
         return { ...result, task: withTeamId(result.task) };
@@ -259,7 +389,7 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, or edit the comment named by `id`.",
+        "Post a comment on a task, or edit the comment named by `id`. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
@@ -267,18 +397,27 @@ export function createMcpServer(
           body: NewComment.shape.body,
           type: NewComment.shape.type.unwrap(),
           parentId: NewComment.shape.parentId.unwrap(),
+          idempotencyKey: IdempotencyKey,
         })
         .partial(),
     },
-    ({ id, ...fields }) => {
+    ({ id, idempotencyKey, ...fields }) => {
       if (id === undefined) {
         const comment = NewComment.safeParse(fields);
         if (!comment.success) return invalid(comment.error);
         const { taskId, ...body } = comment.data;
         return answer(() =>
-          client.request(createCommentRoute, { params: { ref: taskId }, body }),
+          client.request(createCommentRoute, {
+            params: { ref: taskId },
+            headers: { "idempotency-key": idempotencyKey },
+            body,
+          }),
         );
       }
+      if (idempotencyKey !== undefined)
+        return invalid(
+          "idempotencyKey can only be used when creating a comment without id.",
+        );
       const body = UpdateComment.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>

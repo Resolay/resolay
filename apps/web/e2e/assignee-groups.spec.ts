@@ -349,3 +349,34 @@ test.describe("at 390 pixels by touch", () => {
     ).toHaveAccessibleName(`Assignee: ${bea.displayName}`);
   });
 });
+
+test("two people with the same display name have headings, columns and + buttons that name their handles", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const tag = randomBytes(3).toString("hex");
+  const team = await api.request(createProjectRoute, {
+    body: { key: `H${tag.toUpperCase()}`, name: `Handles ${tag}` },
+  });
+  const name = `Robin ${tag}`;
+  const reader = await newReader(api, team, name);
+  const other = await newReader(api, team, name);
+  for (const { user } of [reader, other])
+    await api.request(createTaskRoute, {
+      body: { projectId: team.id, title: "Water", assigneeId: user.id },
+    });
+  await page.setViewportSize({ width: 2400, height: 900 });
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${team.key}?view=board`);
+  await groupByAssignee(page);
+  for (const { user } of [reader, other]) {
+    const label = `${name} @${user.handle}`;
+    const lane = column(page, label);
+    await expect(lane.getByRole("heading")).toHaveText(
+      new RegExp(`^${name}\\s*@${user.handle}\\s*1$`),
+    );
+    await expect(
+      lane.getByRole("button", { name: `New task in ${label}`, exact: true }),
+    ).toBeVisible();
+  }
+});
