@@ -1261,6 +1261,80 @@ test("the command menu puts a numbered task from the current or only joined team
   await expect(commandMenu(page).getByRole("option")).toHaveCount(0);
 });
 
+test.describe("search answers arriving at different times", () => {
+  test.use({ serviceWorkers: "block" });
+  for (const early of ["text", "exact"]) {
+    test(`the command menu keeps the chosen entry when the ${early} search answer arrives first`, async ({
+      page,
+    }) => {
+      const { api } = await workspace();
+      const key = `K${suffix().toUpperCase()}`;
+      const garden = await api.request(createProjectRoute, {
+        body: { key, name: `Garden ${key}-1` },
+      });
+      const reader = await newReader(api, garden);
+      const numbered = await newTask(api, garden, "Sort the seeds");
+      const query = numbered.identifier.toLowerCase();
+      const text = await newTask(api, garden, `Check shelf ${query}`);
+      await signIn(page, reader.credentials);
+
+      const exactFirst = early === "exact";
+      const held = Promise.withResolvers<void>();
+      await page.route(
+        (url) =>
+          exactFirst
+            ? url.pathname === "/api/v1/tasks" &&
+              url.searchParams.get("q") === query
+            : url.pathname === `/api/v1/tasks/${numbered.identifier}`,
+        async (route) => {
+          await held.promise;
+          await route.fallback();
+        },
+      );
+      await page.keyboard.press("Control+k");
+      const menu = commandMenu(page);
+      const field = menu.getByRole("combobox");
+      const exact = menu.getByRole("option", {
+        name: `${numbered.identifier} ${numbered.title}`,
+      });
+      const team = menu.getByRole("option", { name: `Go to ${garden.name}` });
+      const ordinary = menu.getByRole("option", {
+        name: `${text.identifier} ${text.title}`,
+      });
+      const chosen = exactFirst ? team : ordinary;
+      try {
+        await field.pressSequentially(query);
+        await expect(exactFirst ? exact : ordinary).toBeVisible();
+        await expect(exactFirst ? ordinary : exact).toHaveCount(0);
+        await expect(menu.getByText("Searching tasks…")).toBeVisible();
+        if (exactFirst) await team.hover();
+        else await field.press("ArrowDown");
+        await expect(chosen).toHaveAttribute("aria-selected", "true");
+        held.resolve();
+        await expect(menu.getByText("Searching tasks…")).toHaveCount(0);
+        const results = menu.getByRole("option");
+        await expect(results).toHaveCount(3);
+        await expect(results.nth(0)).toHaveAccessibleName(
+          `${numbered.identifier} ${numbered.title}`,
+        );
+        await expect(results.nth(1)).toHaveAccessibleName(
+          `Go to ${garden.name}`,
+        );
+        await expect(results.nth(2)).toHaveAccessibleName(
+          `${text.identifier} ${text.title}`,
+        );
+        await expect(chosen).toHaveAttribute("aria-selected", "true");
+        await field.press("Enter");
+        await expect(page).toHaveURL(
+          exactFirst ? `/teams/${garden.key}` : `/tasks/${text.identifier}`,
+        );
+      } finally {
+        held.resolve();
+      }
+    });
+  }
+});
+
 test("the command menu opens an archived task by identifier and only shows tasks the person can read", async ({
   page,
 }) => {
@@ -1276,8 +1350,18 @@ test("the command menu opens an archived task by identifier and only shows tasks
   await page.keyboard.press("Control+k");
   const menu = commandMenu(page);
   const field = menu.getByRole("combobox");
-  await field.pressSequentially(secret.identifier.toLowerCase());
-  await expect(menu.getByText("No results")).toBeVisible();
+  const absent = async (identifier: string) => {
+    await field.press("ControlOrMeta+a");
+    await field.pressSequentially(identifier.toLowerCase());
+    await expect(menu.getByText("No results")).toBeVisible();
+    return {
+      status: await menu.getByRole("status").textContent(),
+      options: await menu.getByRole("option").allTextContents(),
+    };
+  };
+  expect(await absent(secret.identifier)).toEqual(
+    await absent(`${hidden.key}-987654321`),
+  );
   await field.press("ControlOrMeta+a");
   await field.pressSequentially(task.title);
   await expect(menu.getByText("No results")).toBeVisible();
@@ -1320,9 +1404,29 @@ for (const command of ["Hand back", "Take back"]) {
       },
     });
     await signIn(page, reader.credentials);
+    const menu = commandMenu(page);
+    if (ownTask) {
+      const other = await newReader(api, garden);
+      const { task: delegated } = await api.request(createTaskRoute, {
+        body: {
+          projectId: garden.id,
+          title: "Prepare the seed trays",
+          assigneeId: other.user.id,
+          delegateId: delegate.id,
+        },
+      });
+      await visit(page, `/tasks/${delegated.identifier}`);
+      await page.keyboard.press("Control+k");
+      await expect(
+        menu.getByRole("option", { name: "Hand back" }),
+      ).toBeVisible();
+      await expect(menu.getByRole("option", { name: "Take back" })).toHaveCount(
+        0,
+      );
+      await page.keyboard.press("Escape");
+    }
     await visit(page, `/tasks/${task.identifier}`);
     await page.keyboard.press("Control+k");
-    const menu = commandMenu(page);
     await expect(
       menu.getByRole("option", { name: "Delegate to…" }),
     ).toBeVisible();
@@ -1347,6 +1451,46 @@ for (const command of ["Hand back", "Take back"]) {
     });
   });
 }
+
+test("the hand-off dialog stays closed when another delegate takes over after a refresh", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const original = await newReader(api, garden);
+  const next = await newReader(api, garden);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: garden.id,
+      title: "Plan the planting",
+      assigneeId: reader.user.id,
+      delegateId: original.user.id,
+    },
+  });
+  await signIn(page, reader.credentials);
+  await visit(page, `/tasks/${task.identifier}`);
+  await page.keyboard.press("Control+k");
+  await pressInTheMenu(page, "hand back", "Hand back");
+  const dialog = page.getByRole("dialog", { name: "Hand back" });
+  await expect(dialog).toBeVisible();
+  const start = Date.now();
+  const setDelegate = async (delegateId: Task["delegateId"], time: number) => {
+    await api.request(updateTaskRoute, {
+      params: { ref: task.id },
+      body: { delegateId },
+    });
+    await page.clock.setFixedTime(time);
+    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  };
+  await setDelegate(null, start + 31_000);
+  await expect(dialog).toBeHidden();
+  await setDelegate(next.user.id, start + 62_000);
+  await expect(
+    page.getByRole("region", { name: "Properties", includeHidden: true }),
+  ).toContainText(next.user.displayName);
+  await expect(dialog).toBeHidden();
+});
 
 test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
   page,
@@ -1381,9 +1525,13 @@ test("the command menu finds tasks by title and by current or earlier identifier
 
   const [first] = tasks;
   if (first === undefined) throw new Error("Twelve tasks were created");
+  const exact = menu
+    .getByRole("group", { name: "Exact match" })
+    .getByRole("option");
   await menu.getByRole("combobox").fill(first.identifier);
-  await expect(found).toHaveCount(1);
-  await expect(found).toContainText(first.title);
+  await expect(exact).toHaveCount(1);
+  await expect(exact).toContainText(first.title);
+  await expect(found).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const renamed = await api.request(updateProjectRoute, {
@@ -1392,8 +1540,8 @@ test("the command menu finds tasks by title and by current or earlier identifier
   });
   await page.keyboard.press("Control+k");
   await menu.getByRole("combobox").fill(first.identifier);
-  await expect(found).toHaveCount(1);
-  await expect(found).toContainText(`${renamed.key}-`);
+  await expect(exact).toHaveCount(1);
+  await expect(exact).toContainText(`${renamed.key}-`);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: first.title })).toBeVisible();
 

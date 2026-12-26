@@ -431,6 +431,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
