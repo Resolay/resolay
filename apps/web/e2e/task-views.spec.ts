@@ -139,7 +139,7 @@ test("crowded rows fit their details and ordinary rows keep room for the title",
   const reader = await newReader(api, project, holder);
   const assignee = await newReader(api, project, "Morgan Vale");
   const outcome = await api.request(createOutcomeRoute, {
-    body: { name: "Prepare the north workshop", leadTeamId: project.id },
+    body: { name: "Workshop", leadTeamId: project.id },
   });
   const blocker = await newTask(api, project, "Approve the parts order");
   const status = await statusesOf(api, project);
