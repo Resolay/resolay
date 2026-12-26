@@ -1534,6 +1534,7 @@ type MyActivity = ReturnType<typeof myActivity>;
 type ListedRow = TaskRow & {
   myActivityAt: Date | null;
   parentIdentifier?: string | null;
+  holderActivity?: { at: string | null } | null;
 };
 
 type SortKey = {
@@ -1669,8 +1670,22 @@ function toListedTask(row: ListedRow): ListedTask {
         row.parentIdentifier,
       ),
     }),
+    ...(row.holderActivity && {
+      holderActedAt:
+        row.holderActivity.at && new Date(row.holderActivity.at).toISOString(),
+    }),
   };
 }
+
+const holderActivityColumn = sql<{ at: string | null } | null>`(
+  select json_build_object('at', greatest(
+    (select max(${taskChange.createdAt}) filter (where ${taskChange.actorId} = ${task.holderId} and ${taskChange.createdAt} >= ${task.holderSince})
+      from ${taskChange} where ${taskChange.taskId} = ${task.id}),
+    (select max(greatest(${comment.createdAt}, ${comment.editedAt})) filter (where ${comment.authorId} = ${task.holderId} and greatest(${comment.createdAt}, ${comment.editedAt}) >= ${task.holderSince})
+      from ${comment} where ${comment.taskId} = ${task.id})
+  )) from ${actor}
+  where ${actor.id} = ${task.holderId} and ${actor.kind} = 'agent' and ${notInArray(status.type, resolvedTypes)}
+)`;
 
 async function locateNamedTasks<Name extends string>(
   db: Queryable,
@@ -1828,6 +1843,11 @@ export async function taskPage(
   | { problem: "not-found" | "view-filter-unsupported" }
   | { problem: "validation"; errors: ValidationIssue[] }
 > {
+  if (query.holderActivity && query.limit > 50) {
+    const detail = "`holderActivity=true` needs a `limit` of at most 50.";
+    const errors = [{ in: "query" as const, pointer: "/limit", detail }];
+    return { problem: "validation", errors };
+  }
   const view = query.view && (await readView(db, caller, query.view, now));
   if (view?.problem) return { problem: view.problem };
   const reader = caller.actor;
@@ -2025,6 +2045,9 @@ export async function taskPage(
         parentIdentifier: sql<
           string | null
         >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`,
+      }),
+      ...(query.holderActivity && {
+        holderActivity: holderActivityColumn,
       }),
       pullRequestState,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(

@@ -288,6 +288,7 @@ export function createMcpServer(
     isWaiting,
     myActivityAt,
     parentIdentifier,
+    holderActedAt,
   }: ListedTask) => ({
     identifier,
     title,
@@ -299,6 +300,7 @@ export function createMcpServer(
     isWaiting,
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
     ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
+    ...(holderActedAt !== undefined ? { holderActedAt } : {}),
   });
 
   register(
@@ -311,11 +313,20 @@ export function createMcpServer(
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true.",
+          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true and holderActedAt when holderActivity is true.",
         ),
       }),
     },
-    ({ open, blocked, waiting, archived, compact, rowContext, ...query }) =>
+    ({
+      open,
+      blocked,
+      waiting,
+      archived,
+      compact,
+      rowContext,
+      holderActivity,
+      ...query
+    }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -325,6 +336,7 @@ export function createMcpServer(
             waiting: flag(waiting),
             archived: flag(archived),
             rowContext: flag(rowContext),
+            holderActivity: flag(holderActivity),
           },
         });
         return {
