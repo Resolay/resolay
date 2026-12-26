@@ -1,10 +1,18 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { Agent, UserSnapshot, WorkspaceRoleWithOwner } from "./actors.ts";
+import {
+  Agent,
+  DisplayName,
+  User,
+  UserSnapshot,
+  WorkspaceRoleWithOwner,
+} from "./actors.ts";
 import {
   authenticated,
+  humansOnlyResponse,
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey, ProjectRole } from "./projects.ts";
 import { Scope } from "./tokens.ts";
 
@@ -62,5 +70,38 @@ export const meRoute = createRoute({
     },
     401: unauthenticatedResponse,
     403: missingScopeResponse,
+  },
+});
+
+export const updateMeRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/me",
+  operationId: "updateMe",
+  security: authenticated,
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z
+            .object({
+              displayName: DisplayName.refine(
+                (s) => !/\p{Cc}/u.test(s),
+                "Display name cannot contain control characters.",
+              ),
+            })
+            .openapi("UpdateMe"),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "The updated person.",
+      content: { "application/json": { schema: User } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
   },
 });

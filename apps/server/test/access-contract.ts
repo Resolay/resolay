@@ -234,6 +234,7 @@ export const accessContract = defineAccessContract({
     publicAccess(200),
   ),
   getMe: operation("get /api/v1/me", read),
+  updateMe: operation("patch /api/v1/me", peopleWriteTasks),
   listPersonalAccessTokens: operation("get /api/v1/me/tokens", peopleRead),
   createPersonalAccessToken: operation("post /api/v1/me/tokens", sessionRead),
   revokePersonalAccessToken: operation(
@@ -1535,6 +1536,7 @@ function requestFixtures(
     finishSamlIdentityLink: { params: saml },
     getSamlServiceProviderMetadata: { params: saml },
     getMe: {},
+    updateMe: { body: { displayName: "Updated name" } },
     listPersonalAccessTokens: { query: {} },
     createPersonalAccessToken: { body: { name: "New key", scopes: ["read"] } },
     revokePersonalAccessToken: { params: { id: r.personalKey.id } },
