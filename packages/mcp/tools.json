@@ -604,6 +604,9 @@
               }
             ]
           },
+          "rowContext": {
+            "type": "boolean"
+          },
           "sort": {
             "default": "-updatedAt",
             "type": "string",

@@ -23749,6 +23749,20 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters."
+            },
+            "required": false,
+            "description": "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+            "name": "rowContext",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
@@ -23784,6 +23798,16 @@
                           {
                             "type": "object",
                             "properties": {
+                              "parentIdentifier": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/TaskIdentifier"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "myActivityAt": {
                                 "type": "string",
                                 "format": "date-time",
