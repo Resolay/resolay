@@ -249,8 +249,8 @@ function ApprovalDialog({ approval }: { approval?: OAuthClientApproval }) {
             </p>
             {preview.grantsEnding.grants > 0 && (
               <p>
-                {grantCount(preview.grantsEnding)} through other redirect URIs
-                end at once.
+                {grantCount(preview.grantsEnding)} through other redirect URIs{" "}
+                {preview.grantsEnding.grants === 1 ? "ends" : "end"} at once.
               </p>
             )}
             {approval?.disabled && (
@@ -466,7 +466,7 @@ function DisableApproval({ approval }: { approval: OAuthClientApproval }) {
       ? undefined
       : current.grants === 0
         ? "Nobody is connected with this document. While Only OAuth clients allowed by an admin is on, nobody can connect with it until you approve it again."
-        : `${grantCount(current)} end at once, and their tokens stop working. While Only OAuth clients allowed by an admin is on, nobody can connect with this document until you approve it again. Approving it again does not bring the connections back.`;
+        : `${grantCount(current)} ${current.grants === 1 ? "ends at once, and its" : "end at once, and their"} tokens stop working. While Only OAuth clients allowed by an admin is on, nobody can connect with this document until you approve it again. Approving it again does not bring the connections back.`;
   return (
     <Dialog
       open={open}

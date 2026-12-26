@@ -118,6 +118,7 @@ const withoutDetails = (link: object) => ({ ...link, details: null });
 
 function withoutGitHubValues(key: string, value: unknown) {
   if (key === "pullRequestState") return null;
+  if (key === "pullRequestDraft") return undefined;
   return key === "pullRequests" && Array.isArray(value)
     ? value.map(withoutDetails)
     : value;

@@ -2101,7 +2101,8 @@
               "grants",
               "people",
               "writable"
-            ]
+            ],
+            "description": "Live grants that approving the document does not end; `grantsEnding` counts the others."
           },
           "maximumAccess": {
             "type": "string",
@@ -3991,6 +3992,10 @@
             ],
             "description": "`open` while one of the linked pull requests is open, else `merged` when one is merged, else `closed`. `null` when no link shows `details`. Events leave it out."
           },
+          "pullRequestDraft": {
+            "type": "boolean",
+            "description": "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out."
+          },
           "version": {
             "type": "integer",
             "minimum": 1,
@@ -4209,6 +4214,10 @@
           },
           "changes": {
             "$ref": "#/components/schemas/TaskChanges"
+          },
+          "byServer": {
+            "type": "boolean",
+            "description": "True in a task's history when the server made the change itself, and absent otherwise."
           },
           "relay": {
             "type": "boolean",
@@ -4646,13 +4655,22 @@
                   "string",
                   "null"
                 ]
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "opened",
+                  "review",
+                  "merged"
+                ]
               }
             },
             "required": [
               "from",
               "to"
             ],
-            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status."
+            "description": "The address of a pull request that was linked, as `to`, or unlinked, as `from`, with null as the other side. Both sides hold the address when the pull request changed the status, and `stage` is where the pull request then stood."
           }
         },
         "description": "The changed fields only. `from` is null for every field of a new task. A task another reader cannot read is named by its ID only."
@@ -5960,6 +5978,11 @@
               "excerpt": {
                 "type": "string",
                 "description": "The comment's Markdown, cut to 500 characters. Empty once the comment is deleted."
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "The comment's text on one line, without Markdown marks and with an ellipsis if shortened. Empty once the comment is deleted."
               }
             },
             "required": [
@@ -17577,7 +17600,7 @@
     "/api/v1/admin/oauth-client-approvals/{id}": {
       "patch": {
         "operationId": "disableOAuthClientApproval",
-        "description": "Disable the approval or set its maximum access. Lowering the maximum narrows existing grants. Raising it leaves their access as granted.",
+        "description": "Disable the approval or set its maximum access. Lowering the maximum narrows existing grants, for a disabled approval when it is enabled again. Raising it leaves their access as granted.",
         "security": [
           {
             "bearerAuth": []
@@ -21787,7 +21810,7 @@
             }
           },
           "422": {
-            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+            "description": "The label group is visible to the caller and belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21905,7 +21928,7 @@
             }
           },
           "422": {
-            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+            "description": "The label group is visible to the caller and belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24958,7 +24981,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor the caller.",
+            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor a workspace owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25318,6 +25341,77 @@
         "responses": {
           "204": {
             "description": "The group's notifications up to this one are archived. A newer one stays in the inbox. Archiving again changes nothing."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such notification is the caller's, on a task the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/{id}/restore": {
+      "post": {
+        "operationId": "restoreNotification",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/NotificationId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The notifications of this task that were archived together with this one are back in the inbox. Each one is read or unread, and snoozed until the same time, as it was when it was archived. Nothing changes if this one is not archived."
           },
           "400": {
             "description": "The request failed validation.",
@@ -25895,7 +25989,7 @@
             }
           },
           "422": {
-            "description": "`egress-blocked`: the endpoint is not https or not an allowed destination.",
+            "description": "`egress-blocked`: the endpoint is not https or not a public address. `RESOLAY_EGRESS_ALLOW` does not apply to it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26398,7 +26492,7 @@
             }
           },
           "404": {
-            "description": "The record is another person's own, or of a project the caller cannot see.",
+            "description": "Deprecated: a later release answers `204` instead. The record is another person's own, or of a project the caller cannot see.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31330,7 +31424,7 @@
             }
           },
           "403": {
-            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`.",
+            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`. When the OAuth client's maximum access is read, the header adds `error_description=\"The maximum access of this OAuth client is read only.\"`.",
             "content": {
               "application/problem+json": {
                 "schema": {

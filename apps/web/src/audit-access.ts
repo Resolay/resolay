@@ -9,6 +9,8 @@ import {
 
 export const auditAccessDeniedKey = ["admin", "audit-access-denied"] as const;
 
+const errorsThatReadTheRole = new WeakSet<object>();
+
 function isAuditRead(key: readonly unknown[]): boolean {
   return (
     key[0] === "admin" &&
@@ -36,7 +38,7 @@ export function handleAuditQueryError(
   const alreadyDenied = previous != null && previous.userId === userId;
   client.setQueryData(auditAccessDeniedKey, { userId });
   client.removeQueries({ queryKey: ["admin", "audit-entries"] });
-  if (!alreadyDenied)
+  if (!alreadyDenied && !errorsThatReadTheRole.has(error))
     void client.invalidateQueries({ queryKey: meQuery.queryKey });
 }
 
@@ -58,6 +60,7 @@ export function refreshRoleWhenForbidden(
       auditLogShowsDenial(client))
   )
     return;
+  errorsThatReadTheRole.add(error as object);
   void client.invalidateQueries({ queryKey: meQuery.queryKey, exact: true });
 }
 

@@ -6,7 +6,6 @@ import {
   type ActivityQuery,
   ActivityStatus,
   ActorId,
-  activityExcerptLength,
   type CommentId,
   type OutcomeId,
   type ProjectId,
@@ -17,9 +16,9 @@ import {
   type ValidationIssue,
 } from "@resolay/schema";
 import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
-import MarkdownIt from "markdown-it";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
+import { lineExcerpt } from "../domain/excerpt.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, unknownCursor } from "../http/pagination.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
@@ -62,32 +61,6 @@ const storedInstant = z.iso
     (at) =>
       !at.startsWith("0000-") && /T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(at),
   );
-const parsedLength = 800;
-const tableTokenLimit = 2_000;
-const quoteLineLimit = 1_000;
-const commentOrTag =
-  /<!--[\s\S]*?-->|<\/?[a-z][a-z0-9-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
-const markdown = new MarkdownIt({ maxNesting: 20 });
-markdown.inline.ruler.at("html_inline", (state) => {
-  if (state.src[state.pos] !== "<") return false;
-  commentOrTag.lastIndex = state.pos;
-  if (!commentOrTag.test(state.src)) return false;
-  state.pos = commentOrTag.lastIndex;
-  return true;
-});
-markdown.block.ruler.push(
-  "end_table_or_quote",
-  ({ parentType, tokens, env }, _line, _end, silent) => {
-    if (!silent) return false;
-    if (parentType === "table") return tokens.length > tableTokenLimit;
-    if (parentType !== "blockquote") return false;
-    const quoteLines = Number(env.quoteLines ?? 0) + 1;
-    env.quoteLines = quoteLines;
-    return quoteLines > quoteLineLimit;
-  },
-  { alt: ["blockquote"] },
-);
-type Token = ReturnType<typeof markdown.parse>[number];
 const statusChanged = sql`${taskChange.changes} ? 'statusId'`;
 const assignmentChanged = sql`${taskChange.changes} ?| array['assigneeId', 'delegateId']`;
 const creationChange = sql`${taskChange.changes} -> 'title' -> 'from'`;
@@ -96,57 +69,6 @@ const changeKinds: Partial<Record<ActivityKind, SQL>> = {
   assignment: assignmentChanged,
   other: sql`not (${statusChanged} or ${assignmentChanged})`,
 };
-
-function inlineText(token: Token): string {
-  switch (token.type) {
-    case "softbreak":
-    case "hardbreak":
-      return " ";
-    case "text":
-    case "code_inline":
-      return token.content;
-    case "image":
-      return token.children?.map(inlineText).join("") ?? "";
-    default:
-      return "";
-  }
-}
-
-function blockText(token: Token): string {
-  switch (token.type) {
-    case "inline":
-      return token.children?.map(inlineText).join("") ?? "";
-    case "fence":
-    case "code_block":
-      return token.content;
-    default:
-      return "";
-  }
-}
-
-const cutLink = /!?\[([^[\]]*)(?:\](?:\([^)]*|\[[^\]]*)?)?$/u;
-const cutMark =
-  /(?<![\p{L}\p{N}*_~`])(\*+|_+|~~+|`+)(?=[\p{L}\p{N}])(?!.*\1)/gu;
-
-export function excerpt(body: string): string {
-  const start = [...body.slice(0, 2 * parsedLength)]
-    .slice(0, parsedLength)
-    .join("");
-  const raw = markdown
-    .parse(start, {})
-    .map(blockText)
-    .join(" ")
-    .replace(/\s+/gu, " ")
-    .trim();
-  const text =
-    start.length < body.length
-      ? raw.replace(cutLink, "$1").replace(cutMark, "").trim()
-      : raw;
-  const points = [...text];
-  return start.length === body.length && points.length <= activityExcerptLength
-    ? text
-    : `${points.slice(0, activityExcerptLength - 1).join("")}…`;
-}
 
 async function activityRows(
   tx: Transaction,
@@ -330,12 +252,12 @@ function toEntry(
       commentId: row.comment_id,
       commentType: row.comment_type,
       parentId: row.parent_id,
-      excerpt: excerpt(row.body),
+      excerpt: lineExcerpt(row.body),
     };
   }
   const handoff =
     row.comment_id !== null && row.body !== null
-      ? { id: row.comment_id, excerpt: excerpt(row.body) }
+      ? { id: row.comment_id, excerpt: lineExcerpt(row.body) }
       : null;
   if (row.kind === "created") return { ...common, kind: "created", handoff };
   const stored = { changes: TaskChanges.parse(row.changes) };

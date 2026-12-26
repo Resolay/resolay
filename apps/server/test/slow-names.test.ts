@@ -37,7 +37,10 @@ async function twoPeople() {
   await setMember(workspace, "ENG", agent.id, "admin");
   return {
     ...workspace,
-    app: appFor(workspace, { egressAllow: testNames }),
+    app: appFor(workspace, {
+      egressAllow: testNames,
+      pushEgressAllow: testNames,
+    }),
     ada: ada.credentials,
     bob: bob.credentials,
     agent,

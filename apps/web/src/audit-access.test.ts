@@ -236,3 +236,49 @@ test.each([
     expect(client.getQueryState(meQuery.queryKey)?.isInvalidated).toBe(reads);
   },
 );
+
+test("a denied users read with the audit list and types held reads the role once", async () => {
+  const { loadAuditLog } = await import("./screens/audit-log.tsx");
+  const client: QueryClient = new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        handleAuditQueryError(client, error, query.queryKey);
+        refreshRoleWhenForbidden(client, error, query.queryKey);
+      },
+    }),
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(meQuery.queryKey, {
+    id: "user",
+    role: "admin",
+    workspaceRole: "owner",
+  } as never);
+  client.setQueryData(auditEntriesQuery({}, {}).queryKey, {
+    pages: [{ data: [], nextCursor: null }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(auditEntryTypesQuery.queryKey, []);
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const request = vi
+    .spyOn(api, "requestAll")
+    .mockImplementation((async (route: { path: string }) => {
+      if (route.path.includes("users"))
+        throw new ProblemError({
+          type: "urn:resolay:problem:forbidden",
+          title: "Forbidden",
+          status: 403,
+          code: "forbidden",
+        });
+      return [];
+    }) as never);
+  try {
+    await loadAuditLog(client, {});
+    expect(client.getQueryData(auditAccessDeniedKey)).toEqual({
+      userId: "user",
+    });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  } finally {
+    request.mockRestore();
+    client.clear();
+  }
+});
