@@ -114,6 +114,15 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   );
 }
 
+export function AfterMarkdown({ children }: { children: ReactNode }) {
+  return (
+    <Suspense fallback={null}>
+      <LoadedView source="" />
+      {children}
+    </Suspense>
+  );
+}
+
 export function Markdown({ source }: { source: string }) {
   return (
     <Suspense fallback={null}>
