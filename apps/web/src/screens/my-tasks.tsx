@@ -1,7 +1,12 @@
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { useSuspenseQueries, useSuspenseQuery } from "@tanstack/react-query";
 import {
+  useQueryErrorResetBoundary,
+  useSuspenseQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import {
+  CatchBoundary,
   type ErrorComponentProps,
   Link,
   Outlet,
@@ -134,11 +139,17 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
-      <Suspense fallback={<LoadingRows />}>
-        <MyTasksDisplay key={viewType} viewType={viewType} controls={controls}>
-          <Outlet />
-        </MyTasksDisplay>
-      </Suspense>
+      <CatchBoundary getResetKey={() => viewType} errorComponent={MyTasksError}>
+        <Suspense fallback={<LoadingRows />}>
+          <MyTasksDisplay
+            key={viewType}
+            viewType={viewType}
+            controls={controls}
+          >
+            <Outlet />
+          </MyTasksDisplay>
+        </Suspense>
+      </CatchBoundary>
     </div>
   );
 }
@@ -160,23 +171,29 @@ function OnlyWhatIHold({ on }: { on: boolean }) {
   );
 }
 
-export function MyTasksError({ error }: ErrorComponentProps) {
+export function MyTasksError({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
+  const { reset: resetQueries } = useQueryErrorResetBoundary();
   const online = useOnline();
+  const retry = () => {
+    resetQueries();
+    reset();
+    void router.invalidate();
+  };
   if (!online) {
     return (
       <div className="grid justify-items-center">
         <EmptyState title="Not available offline">
           Only the tasks in Assigned are saved for offline use.
         </EmptyState>
-        <Button className="mt-4" onClick={() => router.invalidate()}>
+        <Button className="mt-4" onClick={retry}>
           Try again
         </Button>
       </div>
     );
   }
   if (isProblem(error, "not-found")) return <NotFound />;
-  return <LoadError error={error} onRetry={() => router.invalidate()} />;
+  return <LoadError error={error} onRetry={retry} />;
 }
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
