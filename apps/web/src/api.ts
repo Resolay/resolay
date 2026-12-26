@@ -910,6 +910,9 @@ export function agentWebhookQuery(id: ActorId) {
         });
       } catch (error) {
         if (isProblem(error, "not-found")) return null;
+        if (isProblem(error, "workspace-owner-required")) {
+          return "owner-only" as const;
+        }
         throw error;
       }
     },
