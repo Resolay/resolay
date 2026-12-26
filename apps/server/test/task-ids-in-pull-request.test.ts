@@ -130,9 +130,71 @@ test.each<[string, Record<string, NamedKind>]>([
     "> [a](https://resolay.example/tasks/ENG-1) Fixes ENG-2\n\nFixes ENG-42",
     { "ENG-42": "closes" },
   ],
+  ["<div>\nFixes ENG-1\n</div>\n\nFixes ENG-42", { "ENG-42": "closes" }],
+  ["<b class=x>\nFixes ENG-1\n\nFixes ENG-42", { "ENG-42": "closes" }],
+  ["a <!-- Fixes ENG-1 --> Fixes ENG-42", { "ENG-42": "closes" }],
+  ["a <?x Fixes ENG-1 ?> Fixes ENG-42", { "ENG-42": "closes" }],
+  ['a <b title="Fixes ENG-1">Fixes ENG-42</b>', { "ENG-42": "closes" }],
+  ["a <b title=Fixes\u3000ENG-1>Fixes ENG-42</b>", { "ENG-42": "closes" }],
+  ["a=1\u3000Fixes ENG-42\u3000b", { "ENG-42": "closes" }],
+  [
+    "[a=1\u3000https://tracker.example/ENG-1\u3000Fixes ENG-42](x)",
+    { "ENG-42": "closes" },
+  ],
+  [
+    "a=1\u3000Fixes https://resolay.example/tasks/ENG-42\u3000b",
+    { "ENG-42": "closes" },
+  ],
+  ["| a | b |\n| - | - |\n| Fixes ENG-42 | ENG-1 |", { "ENG-42": "closes" }],
 ])("the description %j names %j", (description, names) => {
   expect(namesIn({ description })).toEqual(names);
 });
+
+const filler = (length: number) => `${"a".repeat(length - 2)}\n\n`;
+
+test("a description of 16,384 characters is read to its end", () => {
+  const description = `${filler(16_372)}Fixes ENG-42`;
+  expect(description).toHaveLength(16_384);
+  expect(namesIn({ description })).toEqual({ "ENG-42": "closes" });
+});
+
+test.each([
+  ["a name", `${filler(16_372)}Fixes ENG-991`],
+  ["a comment", `${filler(16_360)}<!-- Fixes ENG-1 ${"b".repeat(20)} -->`],
+  ["a comment in a line", `${filler(16_360)}a <!-- Fixes ENG-1 bbbbbbbbbb -->`],
+  ["code", `${filler(16_360)}\`Fixes ENG-1 ${"b".repeat(20)}\``],
+  ["a paragraph after it", `${filler(16_384)}Fixes ENG-1`],
+])(
+  "%s that goes past 16,384 characters names no task, and the text before does",
+  (_name, end) => {
+    const description = `Fixes ENG-42\n\n${end.slice(14)}`;
+    expect(description.length).toBeGreaterThan(16_384);
+    expect(namesIn({ description })).toEqual({ "ENG-42": "closes" });
+  },
+);
+
+test.each([
+  ["wide spaces in a line", `a <a b=${"\u3000".repeat(500)}`],
+  ["wide spaces at the start", `<a b=${"\u3000".repeat(500)}`],
+  [
+    "a table with many columns",
+    `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(7_900)}`,
+  ],
+])(
+  "the work for %s is close to that for a list of the same length",
+  (_name, description) => {
+    const fastest = (text: string) =>
+      Math.min(
+        ...Array.from({ length: 10 }, () => {
+          const start = performance.now();
+          namesIn({ description: text });
+          return performance.now() - start;
+        }),
+      );
+    const list = fastest("- a\n".repeat(description.length / 4));
+    expect(fastest(description) / list).toBeLessThan(6);
+  },
+);
 
 test.each([
   ["close closes closed closing", "closes"],

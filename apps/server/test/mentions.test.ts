@@ -59,3 +59,19 @@ test("the work to find mentions grows in proportion to the text", () => {
   const short = fastest(250);
   expect(fastest(4000) / short).toBeLessThan(64);
 });
+
+test("the work to find mentions in a table with many columns is close to that in one with all cells", () => {
+  const fastest = (table: string) =>
+    Math.min(
+      ...Array.from({ length: 5 }, () => {
+        const start = performance.now();
+        mentionedHandles(`@ada\n\n${table}`);
+        return performance.now() - start;
+      }),
+    );
+  const all = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(2000)}`);
+  const missing = fastest(
+    `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(9700)}`,
+  );
+  expect(missing / all).toBeLessThan(5);
+});
