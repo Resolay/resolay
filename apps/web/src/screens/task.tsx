@@ -117,6 +117,7 @@ import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { DueDate } from "../ui/task-views.tsx";
 import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
@@ -555,6 +556,15 @@ function Properties({
   return (
     <DetailDisclosure
       label="Properties"
+      summary={
+        task.dueOn === null ? null : (
+          <DueDate
+            dueOn={task.dueOn}
+            status={status ?? null}
+            timeZone={undefined}
+          />
+        )
+      }
       expanded={expanded}
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
       error={write.error}

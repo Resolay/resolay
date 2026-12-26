@@ -4,12 +4,14 @@ import { ErrorAlert } from "./form-alert.tsx";
 
 export function DetailDisclosure({
   label,
+  summary,
   expanded,
   onToggle,
   error = null,
   children,
 }: {
   label: string;
+  summary?: ReactNode;
   expanded: boolean;
   onToggle: () => void;
   error?: Error | null;
@@ -26,7 +28,10 @@ export function DetailDisclosure({
           onClick={onToggle}
           className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
         >
-          {label}
+          <span className="flex items-center gap-2">
+            {label}
+            {expanded ? null : summary}
+          </span>
           <span aria-hidden className="text-ink-muted">
             {expanded ? "▴" : "▾"}
           </span>
