@@ -76,7 +76,7 @@ export function PriorityChoices({
   current,
   onChoose,
 }: {
-  current: Priority;
+  current: Priority | null;
   onChoose: (priority: Priority) => void;
 }) {
   return priorities.map(({ value, label }) => (
