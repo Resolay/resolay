@@ -2,6 +2,8 @@ export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
 
+export const liveOnlyHeader = "resolay-live-only";
+
 export type OfflineRule =
   | { kind: "owner" }
   | { kind: "public" }
@@ -51,7 +53,11 @@ const savedRoutes: readonly SavedRoute[] = [
 ];
 
 export function offlineRuleFor(request: OfflineRequest): OfflineRule | null {
-  if (request.method !== "GET" || request.headers.has("authorization")) {
+  if (
+    request.method !== "GET" ||
+    request.headers.has(liveOnlyHeader) ||
+    request.headers.has("authorization")
+  ) {
     return null;
   }
   const { pathname, searchParams } = new URL(request.url);
