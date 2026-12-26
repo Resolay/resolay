@@ -208,6 +208,18 @@ export const inventory = {
     ],
     invariants: ["delegateCanReadTeam"],
   },
+  "team-changes": {
+    actions: [
+      "holdMembership",
+      "decide",
+      "commitChange",
+      "joinAsAdmin",
+      "lockMembershipForRemoval",
+      "lockMembershipForDemotion",
+      "commitMembership",
+    ],
+    invariants: ["changeWrittenByTeamAdmin"],
+  },
   "content-read": {
     actions: [
       "checkAccess",
@@ -585,6 +597,11 @@ export const checks = {
   "formal/team-writes.tla.ts": {
     inventory: inventory["team-writes"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/team-changes.tla.ts": {
+    inventory: inventory["team-changes"],
+    minimumStates: 40,
     singleWorker: true,
   },
   "formal/content-read.tla.ts": {
@@ -1234,6 +1251,13 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("joined", false),
     valueIs("delegated", true),
+  ),
+  "formal/mutants/team-changes-unheld-row.tla.ts": mutant(
+    "team-changes",
+    "changeWrittenByTeamAdmin",
+    "holdMembership joinAsAdmin decide lockMembershipForRemoval commitMembership commitChange",
+    valueIs("role", "none"),
+    valueIs("writtenAs", "none"),
   ),
   "formal/mutants/content-read-unchecked.tla.ts": mutant(
     "content-read",
