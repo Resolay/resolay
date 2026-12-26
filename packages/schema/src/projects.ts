@@ -7,11 +7,12 @@ import {
   sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { brandedId } from "./branded-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { StatusId } from "./status-id.ts";
 
-export const ProjectId = z.uuid().brand<"ProjectId">().openapi("ProjectId");
+export const ProjectId = brandedId("ProjectId");
 export type ProjectId = z.infer<typeof ProjectId>;
 
 export const projectKeyPattern = /^[A-Z][A-Z0-9]{1,9}$/;

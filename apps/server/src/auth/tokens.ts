@@ -30,7 +30,7 @@ import {
   oauthClient,
   oauthGrant,
 } from "../db/schema.ts";
-import { capAccess, tokenScopesOf } from "./oauth/access.ts";
+import { type Access, capAccess, tokenScopesOf } from "./oauth/access.ts";
 import { allowedClientMaximum, readOAuthClientPolicy } from "./oauth/policy.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
@@ -74,6 +74,7 @@ export type TokenBearer = {
       kind: "oauth";
       connection: EventConnection;
       endpoint: McpEndpoint;
+      maximumAccess: Access;
     }
 );
 
@@ -393,6 +394,7 @@ export async function bearerOfToken(
       clientName: client.name,
     },
     endpoint: current.grant.endpoint,
+    maximumAccess: maximum,
   };
 }
 

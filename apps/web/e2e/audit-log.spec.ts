@@ -715,14 +715,16 @@ test("a different signed-in admin can open the audit log after entry types were 
   await denialSettled;
   await (await deniedResponse).finished();
   switched = true;
-  await signInElsewhere(page, changer.credentials);
+  await page.clock.setFixedTime(Date.now() + 62_000);
   const recoveredTypes = page.waitForResponse(
     (response) =>
       response.url().includes("/api/v1/audit-entry-types") &&
       response.status() === 200,
   );
-  await page.clock.setFixedTime(Date.now() + 62_000);
-  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await signInElsewhere(page, changer.credentials);
+  await page.waitForFunction(
+    'window.dispatchEvent(new Event("visibilitychange"))',
+  );
   await recoveredTypes;
   await expect(
     page.getByRole("heading", { name: "Audit log", level: 1 }),

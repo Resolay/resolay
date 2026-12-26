@@ -73,7 +73,7 @@ export const ActivityStatus = Status.pick({
 export type ActivityStatus = z.infer<typeof ActivityStatus>;
 
 export const activityExcerptLength = 200;
-const Excerpt = z
+export const Excerpt = z
   .string()
   .refine((text) => [...text].length <= activityExcerptLength)
   .openapi({
