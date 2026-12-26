@@ -83,6 +83,13 @@ export const taskFixture: Task = {
   version: 1,
 };
 
+export const standingFixture = {
+  statusType: "backlog",
+  statusSince: at,
+  holderSince: null,
+  awaitsHolder: false,
+} as const;
+
 export const targets: Record<PatchName, number> = {
   "assign-ada": 1,
   "assign-bob": 2,
