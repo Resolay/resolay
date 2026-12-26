@@ -130,9 +130,92 @@ test.each<[string, Record<string, NamedKind>]>([
     "> [a](https://resolay.example/tasks/ENG-1) Fixes ENG-2\n\nFixes ENG-42",
     { "ENG-42": "closes" },
   ],
+  ["<div>\nFixes ENG-1\n</div>\n\nFixes ENG-42", { "ENG-42": "closes" }],
+  ["<b class=x>\nFixes ENG-1\n\nFixes ENG-42", { "ENG-42": "closes" }],
+  ["a <!-- Fixes ENG-1 --> Fixes ENG-42", { "ENG-42": "closes" }],
+  ["a <?x Fixes ENG-1 ?> Fixes ENG-42", { "ENG-42": "closes" }],
+  ['a <b title="Fixes ENG-1">Fixes ENG-42</b>', { "ENG-42": "closes" }],
+  ["a <b title=Fixes\u3000ENG-1>Fixes ENG-42</b>", { "ENG-42": "closes" }],
+  ["a=1\u3000Fixes ENG-42\u3000b", { "ENG-42": "closes" }],
+  [
+    "[a=1\u3000https://tracker.example/ENG-1\u3000Fixes ENG-42](x)",
+    { "ENG-42": "closes" },
+  ],
+  [
+    "a=1\u3000Fixes https://resolay.example/tasks/ENG-42\u3000b",
+    { "ENG-42": "closes" },
+  ],
+  [
+    "Skip [ENG-1][進捗\u3000確認]\n\nhttps://a.example/?a=b\n\n[進捗\u3000確認]: https://resolay.example/tasks/ENG-42",
+    { "ENG-42": "skip" },
+  ],
+  [
+    "https://a.example/?a=b\n\nFixes [the\u3000export]\n\n[the\u3000export]: https://resolay.example/tasks/ENG-42",
+    { "ENG-42": "closes" },
+  ],
+  ["\\<b a=x\u3000y Fixes ENG-42>", { "ENG-42": "closes" }],
+  ["a \\<b a=x\u3000y Fixes ENG-42>", { "ENG-42": "closes" }],
+  ["| a | b |\n| - | - |\n| Fixes ENG-42 | ENG-1 |", { "ENG-42": "closes" }],
 ])("the description %j names %j", (description, names) => {
   expect(namesIn({ description })).toEqual(names);
 });
+
+const paragraph = (length: number) => `${"a".repeat(length - 2)}\n\n`;
+
+test("a description of 16,384 characters is read to its end", () => {
+  const description = `${paragraph(16_372)}Fixes ENG-42`;
+  expect(description).toHaveLength(16_384);
+  expect(namesIn({ description })).toEqual({ "ENG-42": "closes" });
+});
+
+const log = "Fixes ENG-1\n".repeat(1_400);
+
+test.each([
+  ["a name", `${paragraph(16_358)}Fixes ENG-991`],
+  ["a comment", `${paragraph(16_340)}a <!-- Fixes ENG-1 ${log}-->`],
+  ["code", `${paragraph(16_340)}\`Fixes ENG-1 ${"b".repeat(20)}\``],
+  ["a paragraph after them", `${paragraph(16_384)}Fixes ENG-1`],
+  ["a fence", `\`\`\`\n${log}\n${log}\`\`\``],
+  ["a comment of many lines", `<!--\n${log}\n${log}-->`],
+  ["an indented log", log.replaceAll("Fixes", "    Fixes")],
+])(
+  "%s past the first 16,384 characters names no task, and the blocks before do",
+  (_name, end) => {
+    const description = `Fixes ENG-42\n\n${end}`;
+    expect(description.length).toBeGreaterThan(16_384);
+    for (const written of [description, description.replaceAll("\n", "\r\n")]) {
+      expect(namesIn({ description: written })).toEqual({ "ENG-42": "closes" });
+    }
+  },
+);
+
+test("a longer description without a blank line names no task", () => {
+  const description = `Fixes ENG-42\n${"a".repeat(16_384)}`;
+  expect(namesIn({ description })).toEqual({});
+});
+
+test.each([
+  ["wide spaces in a line", `a <a b=${"\u3000".repeat(500)}`],
+  ["wide spaces at the start", `<a b=${"\u3000".repeat(500)}`],
+  [
+    "a table with many columns",
+    `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(7_900)}`,
+  ],
+])(
+  "the work for %s is close to that for a list of the same length",
+  (_name, description) => {
+    const fastest = (text: string) =>
+      Math.min(
+        ...Array.from({ length: 10 }, () => {
+          const start = performance.now();
+          namesIn({ description: text });
+          return performance.now() - start;
+        }),
+      );
+    const list = fastest("- a\n".repeat(description.length / 4));
+    expect(fastest(description) / list).toBeLessThan(6);
+  },
+);
 
 test.each([
   ["close closes closed closing", "closes"],

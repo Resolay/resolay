@@ -31,8 +31,11 @@ The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-r
 | `E2E_MEMORY`  | `4g`    | The memory that the container may use                          |
 | `E2E_TIMEOUT` | `30m`   | The deadline for the build and tests together (exit code 124)  |
 | `E2E_SHARDS`  | `1`     | The parts the tests are split into, which run at the same time |
+| `E2E_PART`    | `1/1`   | Which share of the tests to run, such as `2/4`                 |
 
 The `first run` tests set up the workspace through its setup page, so they run first. Every other project except `authentik checklist` starts after the `workspace setup` project, which creates the workspace and its first admin through the API when `first run` did not, and turns the admin's two-factor authentication off when `first run` stopped with it on. A failing first-run test therefore skips nothing else.
+
+In CI, the Chromium tests run on five runners: four share the `first run` and `workspace` projects through `E2E_PART`, and one runs the `acceptance` project. Each uses `E2E_SHARDS=2`. The check `e2e` passes only when all five pass, and **Re-run failed jobs** repeats only the failed ones and that check. Each failed runner uploads its own files, such as `e2e-failures-chromium-workspace-2`.
 
 The root commands `test`, `typecheck`, `build`, `api:check`, `formal`, `preflight` and `docs:build`, and the browser tests run through `scripts/clean-run.ts`, which gives each run its own temporary directory. After the run it ends the processes that are still in the runner's process group and removes the directory, and it fails a passing run when it had to end a process or cannot remove the directory. It does not look for processes that started a group of their own, as Postgres backends do.
 
@@ -84,6 +87,8 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 While you plan a change, run `pnpm preflight --plan <file>...` to list the checks those files need. Before you push, run `pnpm preflight`. It runs the fast checks that the changes on your branch need, uncommitted files included, and names the heavy and CI-only checks it did not run. Add `--heavy` to run the heavy checks too.
 
 To check your commits with `main` merged into them, run `git fetch origin main` and then `pnpm preflight --merged`. It names the files that conflict, or runs `pnpm typecheck` on the merged files in a temporary folder. It leaves your branch, index, and working tree as they are.
+
+In CI, `pnpm test` runs in two halves on two runners, and the second one also runs the other steps of the job. The check `check` passes only when both pass.
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. CI still runs every check on every pull request, except the Authentik checklist tests, which run [before a release](TESTING.md#the-tests-of-the-script).
 
