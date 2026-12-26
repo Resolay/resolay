@@ -287,6 +287,9 @@ export const TaskUpdatedEvent = z
         pullRequestCount: true,
         pullRequestState: true,
         pullRequestDraft: true,
+        statusSince: true,
+        holderSince: true,
+        isWaiting: true,
       })
         .partial()
         .extend({

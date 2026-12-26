@@ -48,6 +48,7 @@ import {
   timelineOf,
 } from "../../db/timeline.ts";
 import { linksInOrder } from "../../domain/pull-requests.ts";
+import { withTimes } from "../../domain/task-since.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -68,8 +69,12 @@ import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const etag = (version: number) => `"${version}"`;
 
-function writeResult({ task, change, handoff }: TaskWrite): TaskWriteResult {
-  return { task, change: change && { kind: "change", change, handoff } };
+function writeResult(write: TaskWrite): TaskWriteResult {
+  const { task, standing, change, handoff } = write;
+  return {
+    task: withTimes(task, standing),
+    change: change && { kind: "change", change, handoff },
+  };
 }
 
 function answerHeaders(version: number, replayed: boolean) {

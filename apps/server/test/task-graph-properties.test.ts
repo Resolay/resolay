@@ -336,7 +336,16 @@ function write(model: Model, id: TaskId, patch: TaskPatch): Step {
   const typeBefore = model.type(id);
   const statusMoves = patch.statusId !== undefined;
   const outcome = applyTaskPatch(
-    { kind: "update", task: before },
+    {
+      kind: "update",
+      task: before,
+      standing: {
+        statusType: typeBefore,
+        statusSince: before.createdAt,
+        holderSince: null,
+        awaitsHolder: false,
+      },
+    },
     patch,
     writer,
     new Set(),

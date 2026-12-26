@@ -209,6 +209,18 @@ export const Task = z
       description:
         "True when `pullRequestState` is `open` and every open linked pull request is a draft, and absent otherwise. Events leave it out.",
     }),
+    statusSince: z.iso.datetime().optional().openapi({
+      description:
+        "Since when the task has its status. A move to another project starts it again, because the status is a new one. Events leave it out.",
+    }),
+    holderSince: z.iso.datetime().nullable().optional().openapi({
+      description:
+        "Since when `holderId` holds the task, or since it was reopened when that was later. `null` without a holder. Events leave it out.",
+    }),
+    isWaiting: z.boolean().optional().openapi({
+      description:
+        "True while the task waits for its holder: it is `unstarted` or `started`, neither blocked nor archived, another actor or the server gave it to the holder or reopened it, and the holder has not changed its status since. Events leave it out.",
+    }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -575,11 +587,15 @@ export const taskSorts = [
   "priorityDueOn",
   "myActivityAt",
   "-myActivityAt",
+  "statusSince",
+  "-statusSince",
+  "holderSince",
+  "-holderSince",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -639,6 +655,12 @@ export const TaskListQuery = PageQuery.extend({
     type: "string",
     enum: ["true", "false"],
     description: "Keeps the tasks whose `isBlocked` matches.",
+  }),
+  waiting: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "Keeps the tasks whose `isWaiting` matches. An older server ignores this parameter, but answers `400` when `sort` is `holderSince` or `statusSince`.",
   }),
   pullRequest: PullRequestUrl.optional().openapi({
     param: {

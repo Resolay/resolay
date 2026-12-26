@@ -57,6 +57,7 @@ function task(
     priority?: Priority;
     myActivityAt?: string;
     updatedAt?: string;
+    holderSince?: string;
   } = {},
 ): ListedTask {
   return ListedTask.parse({
@@ -309,6 +310,24 @@ test("lists merged in a descending order put the latest first and break ties by 
       (merged) => merged.identifier,
     ),
   ).toEqual(["ENG-3", "ENG-2", "ENG-1"]);
+});
+
+test("lists merged by the time with the holder put the longest first, as the server does", () => {
+  const since = (day: number) => ({
+    holderSince: `2026-12-0${day}T10:00:00.000Z`,
+  });
+  const assigned = [
+    task(1, todo, mine, since(3)),
+    task(2, todo, mine, since(1)),
+  ];
+  const delegated = [task(3, todo, handedToMe, since(2))];
+  const order = (sort: "holderSince" | "-holderSince") =>
+    mergeInSortOrder([assigned, delegated], sort).map(
+      (merged) => merged.identifier,
+    );
+
+  expect(order("holderSince")).toEqual(["ENG-2", "ENG-3", "ENG-1"]);
+  expect(order("-holderSince")).toEqual(["ENG-1", "ENG-3", "ENG-2"]);
 });
 
 test("a task listed twice across pages is kept once, where it first appeared", () => {

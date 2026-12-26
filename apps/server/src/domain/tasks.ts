@@ -43,6 +43,7 @@ import {
   type PullRequestField,
   statusAtStage,
 } from "./pull-requests.ts";
+import { type Standing, standingAfter } from "./task-since.ts";
 
 export type TaskPatch = Omit<
   UpdateTask,
@@ -59,7 +60,12 @@ export type TaskSeed = TaskPlace & Pick<Task, "id" | "creatorId">;
 
 export type TaskTarget =
   | { kind: "create"; seed: TaskSeed }
-  | { kind: "update"; task: Task; destination?: TaskPlace };
+  | {
+      kind: "update";
+      task: Task;
+      standing: Standing;
+      destination?: TaskPlace;
+    };
 
 export type StatusOption = {
   id: StatusId;
@@ -119,6 +125,7 @@ export type TaskRefusal =
 
 export type TaskWrite = {
   task: Task;
+  standing: Standing;
   change: TaskChange | null;
   handoff: HandoffComment | null;
   events: NewEvent[];
@@ -428,9 +435,10 @@ export function applyTaskPatch(
       delegateId: before?.delegateId ?? null,
     };
   }
-  const unchanged = before !== null && !moved && changed.length === 0;
+  const unchanged = target.kind === "update" && !moved && changed.length === 0;
   if (unchanged && !linked) {
-    return { task: before, change: null, handoff: null, events: [] };
+    const { task, standing } = target;
+    return { task, standing, change: null, handoff: null, events: [] };
   }
 
   const resolution =
@@ -473,6 +481,11 @@ export function applyTaskPatch(
     version: (before?.version ?? 0) + 1,
     updatedAt: at,
   };
+  const standing = standingAfter(
+    target.kind === "update" ? { ...target.task, ...target.standing } : null,
+    { ...task, statusType: statusTypeOf(context.statuses, task.statusId) },
+    { by: by.id, at, pickedStatus: requestedStatus !== undefined },
+  );
 
   const change: TaskChange = {
     id: context.ids.change,
@@ -592,6 +605,7 @@ export function applyTaskPatch(
   }
   return {
     task,
+    standing,
     change: unchanged ? null : change,
     handoff,
     events,
@@ -742,9 +756,11 @@ export function markdownReader(html: boolean) {
   reader.inline.ruler.enable("linkify");
   applyLinkRules(reader);
   reader.block.ruler.push(
-    "limit_lazy_lines",
-    ({ parentType, env }, _line, _end, silent) => {
-      if (!silent || parentType !== "blockquote") return false;
+    "end_table_or_quote",
+    ({ parentType, tokens, src, env }, _line, _end, silent) => {
+      if (!silent) return false;
+      if (parentType === "table") return tokens.length > 3 * src.length;
+      if (parentType !== "blockquote") return false;
       const lazyLines = Number(env.lazyLines ?? 0) + 1;
       env.lazyLines = lazyLines;
       return lazyLines > lazyLineLimit;

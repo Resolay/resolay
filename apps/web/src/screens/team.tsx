@@ -11,6 +11,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
+  everyActorQuery,
   managesProject,
   membersQuery,
   meQuery,
@@ -302,6 +303,14 @@ function TeamViewTabs({ project }: { project: Project }) {
       >
         Views
       </Link>
+      <Link
+        to="/teams/$key/members"
+        params={{ key: project.key }}
+        activeOptions={{ includeSearch: false }}
+        className={headerLink}
+      >
+        Members
+      </Link>
     </fieldset>
   );
 }
@@ -379,7 +388,7 @@ function ProjectTaskResults({
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: actors } = useSuspenseQuery(everyActorQuery);
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();

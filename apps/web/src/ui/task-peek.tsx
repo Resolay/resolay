@@ -1,0 +1,145 @@
+import { Link } from "@tanstack/react-router";
+import {
+  type KeyboardEvent,
+  type SyntheticEvent,
+  useRef,
+  useState,
+} from "react";
+import { pageHeading } from "../shell/command-host.tsx";
+import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
+import type { TaskGroup, TaskRowData } from "../task-list.ts";
+import { useActorText } from "./actor-name.tsx";
+import { Button, buttonStyles } from "./button.tsx";
+import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
+import { PeekIcon } from "./icons.tsx";
+import { StatusDot } from "./status-dot.tsx";
+import { useConnectivity } from "./use-online.ts";
+import type { useReturnFocus } from "./use-return-focus.ts";
+
+type Peek = ReturnType<typeof useTaskPeek>;
+
+export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
+  const [id, setId] = useState<string | null>(null);
+  const opener = useRef<HTMLElement>(null);
+  const rows = id === null ? [] : groups.flatMap((group) => group.rows);
+  const row = rows.find(({ task }) => task.id === id);
+  if (id !== null && !row) setId(null);
+  const open = (taskId: string, event: SyntheticEvent<HTMLElement>) => {
+    opener.current = event.currentTarget;
+    setId(taskId);
+  };
+  const onRowKey =
+    (taskId: string) => (event: KeyboardEvent<HTMLAnchorElement>) => {
+      const key = shellKeyOf(event.nativeEvent, singleKeyShortcutsOn);
+      if (event.repeat && event.key === " " && !event.shiftKey)
+        if (singleKeyShortcutsOn()) event.preventDefault();
+      if (key !== "peek" || document.querySelector("[data-dragging]")) return;
+      event.preventDefault();
+      open(taskId, event);
+    };
+  return { row, opener, open, onRowKey, close: () => setId(null) };
+}
+
+export function PeekButton({
+  task,
+  peek,
+  className,
+}: {
+  task: TaskRowData["task"];
+  peek: Peek;
+  className: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Peek at ${task.identifier}`}
+      title="Peek"
+      onClick={(event) => peek.open(task.id, event)}
+      className={`z-10 grid size-6 shrink-0 place-items-center rounded text-ink-muted opacity-0 max-md:hidden hover:bg-hover hover:text-ink in-[li:hover]:opacity-100 in-[li:focus-within]:opacity-100 any-pointer-coarse:opacity-100 ${className}`}
+    >
+      <PeekIcon />
+    </button>
+  );
+}
+
+export function TaskPeek({
+  peek: { row, opener, close },
+  onOpen,
+}: {
+  peek: Peek;
+  onOpen: ReturnType<typeof useReturnFocus>;
+}) {
+  const actorText = useActorText();
+  const saved = useConnectivity() !== "online";
+  if (!row) return null;
+  const { task, status } = row;
+  const characters = Array.from(task.description.trim());
+  return (
+    <Dialog open onOpenChange={close}>
+      <DialogContent
+        title={`Peek at ${task.identifier}`}
+        {...(saved && { description: "Saved copy" })}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          const content = event.currentTarget as HTMLElement;
+          const heading = content.querySelector("h2");
+          heading?.setAttribute("tabindex", "-1");
+          heading?.focus();
+        }}
+        onKeyDownCapture={(event) => {
+          if (!(event.target instanceof HTMLHeadingElement)) return;
+          if (event.key !== " " || event.repeat || event.shiftKey) return;
+          if (event.altKey || event.ctrlKey || event.metaKey) return;
+          event.preventDefault();
+          close();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const link = `main a[data-row][href="/tasks/${task.identifier}"]`;
+          const moved = document.querySelector<HTMLElement>(link);
+          const back = opener.current?.isConnected ? opener.current : moved;
+          const heading = pageHeading();
+          if (back) back.focus({ preventScroll: true });
+          else if (heading && document.activeElement === document.body) {
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <p className="wrap-anywhere font-medium">{task.title}</p>
+        <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">
+          <dt>Status</dt>
+          <dd className="flex items-center gap-2">
+            <StatusDot status={status ?? undefined} />
+            {status?.name ?? "Unknown"}
+          </dd>
+          <dt>Assignee</dt>
+          <dd>
+            {task.assigneeId ? actorText(task.assigneeId) : "No assignee"}
+          </dd>
+          <dt>Holder</dt>
+          <dd>{task.holderId ? actorText(task.holderId) : "No holder"}</dd>
+        </dl>
+        <p className="whitespace-pre-wrap wrap-anywhere">
+          {characters.slice(0, 1000).join("") || "No description"}
+        </p>
+        {characters.length > 1000 && (
+          <p className="text-[13px] text-ink-muted">Description shortened</p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button onClick={close}>Close</Button>
+          <DialogClose asChild>
+            <Link
+              to="/tasks/$identifier"
+              params={{ identifier: task.identifier }}
+              onClick={(click) => onOpen(task.identifier, click)}
+              className={buttonStyles("primary")}
+            >
+              Open task
+            </Link>
+          </DialogClose>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
