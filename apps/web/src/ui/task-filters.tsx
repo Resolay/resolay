@@ -131,7 +131,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         {fields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
-              {label}
+              {filters.not.includes(k) ? `${label} is not` : label}
               <Chevron className="ml-auto -rotate-90" />
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
@@ -159,8 +159,8 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   );
 }
 
-export function TaskFilterChips(p: Props) {
-  const { projectKey, filters, statuses, onChange } = p;
+export function TaskFilterChips(p: Props & { count: number | undefined }) {
+  const { projectKey, filters, statuses, count, onChange } = p;
   const labels = useLabels(projectKey);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   if (!hasFilters(filters)) return null;
@@ -229,6 +229,11 @@ export function TaskFilterChips(p: Props) {
       >
         Clear filters
       </Button>
+      {count === undefined ? null : (
+        <span role="status" className="sr-only">
+          {`${count} ${count === 1 ? "task" : "tasks"}`}
+        </span>
+      )}
     </section>
   );
 }

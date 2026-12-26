@@ -334,7 +334,6 @@ describe("teamSearchOf and helpers", () => {
   test("toggles, flips, and clears filter values while resetting negation when empty", () => {
     const empty = filtersFromSearch({});
     expect(hasFilters(empty)).toBe(false);
-    expect(flipFilter(empty, "priority").not).toEqual([]);
     const added = toggleFilter(empty, "priority", "2");
     expect(hasFilters(added)).toBe(true);
     expect(searchWithFilters(added, "list")).toEqual({

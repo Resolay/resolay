@@ -85,11 +85,7 @@ export const toggleFilter = (f: TaskFilters, k: FilterKey, v: string) => {
 };
 export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   ...f,
-  not: f.not.includes(k)
-    ? f.not.filter((x) => x !== k)
-    : f[k].length
-      ? [...f.not, k]
-      : f.not,
+  not: f.not.includes(k) ? f.not.filter((x) => x !== k) : [...f.not, k],
 });
 
 const pass = (f: TaskFilters, k: FilterKey, hit: boolean) =>

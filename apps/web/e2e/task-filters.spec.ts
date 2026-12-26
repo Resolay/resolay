@@ -576,13 +576,15 @@ test("switching a chip operator between is and is not updates tasks, status anno
   const { project, reader, colleague } = await seedTeam();
   await signIn(page, reader.credentials);
   await open(page, `/teams/${project.key}`);
+  await expect(page.locator("main header span[role=status]")).toHaveCount(0);
+  await expect(activeFilters(page)).toHaveCount(0);
 
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("menuitem", { name: "Priority" }).hover();
   await page.getByRole("menuitemcheckbox", { name: "Urgent" }).click();
   await page.keyboard.press("Escape");
 
-  const status = page.locator("main header").getByRole("status").first();
+  const status = activeFilters(page).getByRole("status");
   await expect(status).toHaveText("1 task");
   const op = activeFilters(page).getByRole("button", {
     name: "Priority is, switch to is not",
@@ -603,6 +605,21 @@ test("switching a chip operator between is and is not updates tasks, status anno
   await expect(
     activeFilters(page).getByRole("button", { name: "Remove Priority filter" }),
   ).toBeFocused();
+
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  const filterMenu = page.getByRole("menu");
+  await expect(filterMenu.getByRole("menuitem")).toHaveText([
+    "Status",
+    "Assignee",
+    "Priority is not",
+    "Labels",
+    "Due date",
+  ]);
+  await filterMenu.getByRole("menuitem", { name: "Priority is not" }).hover();
+  await expect(
+    page.getByRole("menu", { name: "Priority is not" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
 
   const sharedUrl = page.url();
   await page.reload();

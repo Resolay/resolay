@@ -183,6 +183,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
         projectKey={project.key}
         filters={filters}
         statuses={statuses}
+        count={tasks.data && filtered.length}
         onChange={setFilters}
       />
       {tasks.data !== undefined ? (
@@ -258,16 +259,7 @@ function ProjectTaskHeader({
       <ListHeader
         title={project.name}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
-        note={
-          count === undefined ? undefined : (
-            <span role="status">
-              {count}
-              <span className="sr-only">
-                {count === 1 ? " task" : " tasks"}
-              </span>
-            </span>
-          )
-        }
+        note={count}
         newTask={newTask}
         controls={
           <>
