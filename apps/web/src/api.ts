@@ -1203,7 +1203,5 @@ export function outcomeTasksQuery(
         signal,
       }),
     ),
-    select: (rows: ListedTask[]) =>
-      rows.filter((task) => !!task.archivedAt === archived),
   });
 }
