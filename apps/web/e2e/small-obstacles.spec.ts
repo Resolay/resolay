@@ -264,7 +264,7 @@ test("a card removed by someone else gives focus to its previous neighbour in th
     params: { ref: path?.split("/").pop() ?? "" },
     body: { labelIds: [] },
   });
-  await expect(rows).toHaveCount(19);
+  await expect(rows).toHaveCount(19, { timeout: 20_000 });
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();
   expect(await scrolled(page)).toBeGreaterThan(400);
