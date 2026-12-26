@@ -33,7 +33,6 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
-import { calendarDay } from "../due.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
@@ -72,6 +71,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
@@ -209,7 +209,7 @@ export function TeamTasks({
   title,
   tasks,
   filters,
-  start = {},
+  start,
   controls,
   conditions,
   ...results
@@ -218,7 +218,7 @@ export function TeamTasks({
     title?: string;
     tasks: UseQueryResult<ListedTask[]>;
     filters: TaskFilters;
-    start?: ComposeStart;
+    start: ComposeStart;
     controls?: (statuses: readonly Status[]) => ReactNode;
     conditions: (statuses: readonly Status[], count?: number) => ReactNode;
   }) {
@@ -240,7 +240,7 @@ export function TeamTasks({
     shown.tasks,
     forReader(filters, me.id),
     statuses,
-    calendarDay(new Date(), timeZone),
+    useToday(timeZone),
   );
   const count = tasks.data && filtered.length;
   return (

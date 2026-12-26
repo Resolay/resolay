@@ -47,7 +47,12 @@ import {
   usePageCommands,
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
-import { hasFilters, type TaskFilters } from "../task-filters.ts";
+import {
+  forReader,
+  hasFilters,
+  startOf,
+  type TaskFilters,
+} from "../task-filters.ts";
 import { teamViews } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -66,6 +71,7 @@ import {
 } from "../ui/task-filters.tsx";
 import type { DisplayOptions } from "../ui/use-display-options.ts";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
+import { useToday } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ProjectTaskHeader, TeamTasks } from "./team.tsx";
 
@@ -379,7 +385,11 @@ function ViewTasks({ project, view, draft }: At) {
   const shown = asks ? view : own;
   const display = displayOf(shown);
   const refiltered = !sameFilter(view, shown);
-  const viewTasks = viewTasksQuery(refiltered ? view : shown);
+  const viewTasks = viewTasksQuery(
+    useQueryClient(),
+    refiltered ? view : shown,
+    useToday(view.timeZone),
+  );
   const ofView = useQuery({ ...viewTasks, enabled: !refiltered });
   const list = projectTasksQuery(project.key, sortOf[display.viewOrdering]);
   const ofTeam = useQuery({ ...list, enabled: refiltered });
@@ -470,6 +480,7 @@ function ViewTasks({ project, view, draft }: At) {
       title={view.name}
       tasks={tasks}
       filters={(updating && filtersOfView(view.filter)) || filters}
+      start={startOf(forReader(filters, me.id))}
       display={display}
       timeZone={view.timeZone}
       onLayout={options.change}

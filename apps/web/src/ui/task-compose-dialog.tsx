@@ -112,8 +112,13 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  const filter = context?.start;
-  return isKept ? draft : { ...draft, start: filter, filter };
+  const filter = isKept ? draft.filter : context?.start;
+  const start = { ...(isKept ? draft.start : filter) };
+  if (context?.projectId === project.id) {
+    if (context.statusId) start.statusId = context.statusId;
+    if (context.assigneeId !== undefined) start.assigneeId = context.assigneeId;
+  }
+  return { ...draft, start, filter };
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
@@ -140,9 +145,6 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const draft = { ...ownDraft, ...ownDraft.start };
-  if (context?.projectId !== ownDraft.projectId) context = null;
-  const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
-  const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -176,11 +178,8 @@ export function TaskComposeDialog({
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
-    statuses?.data?.find(
-      ({ id }) => id === (startingStatusId ?? draft.statusId),
-    )?.id ?? null;
-  const chosenAssigneeId =
-    columnAssignee === undefined ? draft.assigneeId : columnAssignee;
+    statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
+  const chosenAssigneeId = draft.assigneeId;
   const carriesAssignee =
     carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
   const actors = useQuery(actorsQuery);
@@ -231,7 +230,6 @@ export function TaskComposeDialog({
       setProblems({ projectId: "Choose a team again." });
     }
     if (
-      columnAssignee !== undefined ||
       !members?.isSuccess ||
       checkingAssignee ||
       actorsFailed ||
@@ -250,7 +248,6 @@ export function TaskComposeDialog({
         : current,
     );
   }, [
-    columnAssignee,
     project,
     sessionIsCurrent,
     carriesAssignee,
@@ -305,8 +302,6 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    if ("statusId" in patch) setStartingStatusId(undefined);
-    if ("assigneeId" in patch) setColumnAssignee(undefined);
     setDraft(({ start = {}, ...current }) => {
       const left = Object.entries(start).filter(([name]) => !(name in patch));
       return { ...current, ...patch, start: Object.fromEntries(left) };
@@ -319,8 +314,6 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    setStartingStatusId(undefined);
-    setColumnAssignee(undefined);
     setCarriedAssignee(null);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
@@ -358,8 +351,6 @@ export function TaskComposeDialog({
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
       setEdited(false);
-      setStartingStatusId(undefined);
-      setColumnAssignee(undefined);
       setDraft(({ filter }) => {
         const { assigneeId: _, ...start } = filter ?? {};
         const { projectId, assigneeId } = task;
