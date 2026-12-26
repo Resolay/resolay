@@ -137,7 +137,7 @@ test("a refusal to leave shows in the dialog, and leaving a private team under T
   const { owner, member, team } = await joinedTeam("private");
   const other = await owner.api.request(createTeamRoute, {
     body: {
-      key: `${team.key.slice(0, 8)}B`,
+      key: `M${team.key.slice(1)}`,
       name: `${team.name} B`,
       visibility: "private",
     },

@@ -3,6 +3,7 @@ import {
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  getOutcomeRoute,
   meRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
@@ -10,7 +11,7 @@ import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -229,8 +230,10 @@ test("the Enter that confirms a conversion neither saves the name of a project n
 test("narrow navigation and creation work with a keyboard", async ({
   page,
 }) => {
+  const { api, project: team } = await workspace();
+  const reader = await newReader(api, team);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
+  await signIn(page, reader.credentials);
   await page.goto("/my-tasks/assigned");
   await tabTo(page, page.getByRole("button", { name: "Open navigation" }));
   await page.keyboard.press("Enter");
@@ -464,4 +467,26 @@ test("status changes refresh progress on the project, its board, its list and af
   ).toBeVisible();
   await page.goBack();
   await expect(progress).toHaveAttribute("value", "0");
+});
+
+test("a project description is saved when the focus moves to the formatting toolbar", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const { id } = await api.request(createOutcomeRoute, {
+    body: { name: "Lay the path", leadTeamId: project.id },
+  });
+  await signIn(page, admin);
+  await page.goto(`/project/${id}`);
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.fill("Sand and gravel");
+  await description.press("ControlOrMeta+A");
+  await expect(page.getByRole("button", { name: "Bold" })).toBeVisible();
+  await description.press("Alt+F10");
+  await expect
+    .poll(
+      async () =>
+        (await api.request(getOutcomeRoute, { params: { id } })).description,
+    )
+    .toBe("Sand and gravel");
 });

@@ -488,9 +488,9 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
   const actorText = useActorText();
   return (heading) => {
     if (heading.kind === "status") return heading.status.name;
-    return heading.kind === "assignee" && heading.actorId
-      ? actorText(heading.actorId)
-      : heading.label;
+    if (heading.kind !== "assignee" || !heading.actorId) return heading.label;
+    const text = actorText(heading.actorId);
+    return heading.handle ? `${text} @${heading.handle}` : text;
   };
 }
 
@@ -516,6 +516,14 @@ function GroupTitle({
           heading.label
         )}
       </span>
+      {heading.kind === "assignee" && heading.handle ? (
+        <span
+          className="max-w-1/2 shrink-0 truncate"
+          title={`@${heading.handle}`}
+        >
+          @{heading.handle}
+        </span>
+      ) : null}
       <span className="shrink-0 text-ink-muted">{count}</span>
     </h2>
   );

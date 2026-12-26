@@ -176,7 +176,7 @@ test("at 390 pixels a long team name ends in an ellipsis and Task actions stays 
   page,
 }) => {
   const { api, project: other } = await workspace();
-  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会";
+  const name = "東京本社製品開発部門横断品質改善推進担当者連絡会".repeat(4);
   const project = await api.request(createProjectRoute, {
     body: { key: `D${suffix().toUpperCase()}`, name },
   });
