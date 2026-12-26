@@ -56,6 +56,28 @@ const itemOf = (page: Page, task: Task) =>
 const scrolled = (page: Page) => page.evaluate(() => scrollY);
 const composer = (page: Page) => page.getByRole("dialog", { name: "New task" });
 
+test("a task shows the name of someone who joined while it was open", async ({
+  page,
+}) => {
+  const { api, project, me, newTask } = await team();
+  const task = await newTask("Check the press", { assigneeId: me.user.id });
+  await signIn(page, me.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const assignee = propertyChip(page.getByRole("main"), "Assignee");
+  await expect(assignee).toHaveAccessibleName(
+    `Assignee: ${me.user.displayName}`,
+  );
+
+  const newcomer = await newReader(api, project, "New teammate");
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { assigneeId: newcomer.user.id },
+  });
+  await page.getByRole("textbox", { name: "Comment" }).fill("Check assignment");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
+});
+
 test("F far down a list shows the filter menu, and Esc goes back to the same place", async ({
   page,
 }) => {
