@@ -600,12 +600,11 @@ async function allocatePlace(
   };
 }
 
-const NewRowIds = z.object({
-  task: TaskId,
+const MoveRowIds = z.object({
   change: TaskChangeId,
-  comment: CommentId,
   at: z.coerce.number().transform((ms) => new Date(ms).toISOString()),
 });
+const NewRowIds = MoveRowIds.extend({ task: TaskId, comment: CommentId });
 type NewRowIds = z.infer<typeof NewRowIds>;
 
 async function newRowIds(tx: Transaction): Promise<NewRowIds> {
@@ -995,10 +994,40 @@ async function moveSubTasksInOrder(
   return events;
 }
 
+const subTaskMoveFields = new Set([
+  "projectId",
+  "identifier",
+  "statusId",
+  "outcomeId",
+  "assigneeId",
+  "delegateId",
+  "labelIds",
+]);
+
 async function saveSubTaskMoves(tx: Transaction, writes: readonly TaskWrite[]) {
-  const rows = writes.map(({ task: after, standing }) =>
-    toRow({ ...after, ...standing }),
-  );
+  const rows = writes.map(({ task: after, standing, change }) => {
+    const unsupported = Object.keys(change?.changes ?? {}).find(
+      (key) => !subTaskMoveFields.has(key),
+    );
+    if (unsupported)
+      throw new Error(`Unsupported sub-task move field: ${unsupported}`);
+    return {
+      id: after.id,
+      project_id: after.projectId,
+      number: after.number,
+      status_id: after.statusId,
+      outcome_id: after.outcomeId,
+      assignee_id: after.assigneeId,
+      delegate_id: after.delegateId,
+      version: after.version,
+      updated_at: after.updatedAt,
+      completed_at: after.completedAt,
+      canceled_at: after.canceledAt,
+      status_since: standing.statusSince,
+      holder_since: standing.holderSince,
+      awaits_holder: standing.awaitsHolder,
+    };
+  });
   const moved = sql`jsonb_populate_recordset(null::task, ${JSON.stringify(rows)}::jsonb)`;
   await tx.execute(sql`insert into ${taskAlias} (project_id, number, task_id)
     select project_id, number, id from ${moved}`);
@@ -1083,7 +1112,7 @@ async function moveSubTasks(
   const place = await allocatePlace(tx, destinationId, ids.length);
   const key = place.identifier.slice(0, place.identifier.lastIndexOf("-"));
   const { rows: stamps } = await tx.execute(
-    sql`SELECT uuidv7() AS task, uuidv7() AS change, uuidv7() AS comment, (extract(epoch from date_trunc('milliseconds', clock_timestamp())) * 1000)::bigint AS at FROM generate_series(1, ${ids.length})`,
+    sql`SELECT uuidv7() AS change, (extract(epoch from date_trunc('milliseconds', clock_timestamp())) * 1000)::bigint AS at FROM generate_series(1, ${ids.length})`,
   );
   const writes = rows.map((row, index) => {
     const { waitsOnBlocker, ...before } = toLoaded(row);
@@ -1093,7 +1122,7 @@ async function moveSubTasks(
       number,
       identifier: TaskIdentifier.parse(`${key}-${number}`),
     };
-    const { at, ...rowIds } = NewRowIds.parse(stamps[index]);
+    const { at, ...rowIds } = MoveRowIds.parse(stamps[index]);
     const target = { kind: "update" as const, ...before, destination };
     const write = applyTaskPatch(target, {}, by, members, {
       statuses,

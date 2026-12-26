@@ -4,7 +4,8 @@ import {
   type TaskChange,
   TimelineItem,
 } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import * as taskWrites from "../src/domain/tasks.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
@@ -85,6 +86,56 @@ async function twoProjects() {
 }
 
 describe("moving a task to another project", () => {
+  test("an unsupported child change rolls back the move", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const parent = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Parent",
+    });
+    const child = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Child",
+      parentId: parent.id,
+      priority: 4,
+    });
+    const from = await lastSeq(workspace);
+    const apply = taskWrites.applyTaskPatch;
+    using patch = vi
+      .spyOn(taskWrites, "applyTaskPatch")
+      .mockImplementation((target, fields, ...context) =>
+        apply(
+          target,
+          target.kind === "update" && target.task.id === child.id
+            ? { ...fields, priority: 0 }
+            : fields,
+          ...context,
+        ),
+      );
+    using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const moved = await patchTask(workspace, alice.credentials, parent.id, {
+      projectId: ops.id,
+    });
+    expect(moved.status).toBe(500);
+    expect(patch).toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringContaining("Unsupported sub-task move field: priority"),
+    );
+    expect(
+      await readTask(workspace, alice.credentials, parent.id),
+    ).toMatchObject({
+      projectId: eng.id,
+      version: parent.version,
+    });
+    expect(
+      await readTask(workspace, alice.credentials, child.id),
+    ).toMatchObject({
+      projectId: eng.id,
+      priority: 4,
+      version: child.version,
+    });
+    expect(await lastSeq(workspace)).toBe(from);
+  });
+
   test("the task gets the target's next number and identifier, and its old identifier resolves to it", async () => {
     const { workspace, alice, eng, ops } = await twoProjects();
     await newTask(workspace, alice.credentials, {
