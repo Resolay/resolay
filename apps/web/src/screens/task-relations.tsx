@@ -255,8 +255,10 @@ function AddSubtask({ task, project }: Shown) {
   };
   const press = () => {
     const title = draft?.title.trim();
-    if (title === "") return create.isPending ? undefined : close();
     if (date.current?.reportValidity() === false) return;
+    if (title === "" && (draft?.labelIds.length || draft?.dueOn))
+      return field.current?.focus();
+    if (title === "") return create.isPending ? undefined : close();
     flushSync(() => setDraft({ title: "", labelIds: [], dueOn: null }));
     field.current?.focus();
     if (draft && title)
@@ -269,7 +271,9 @@ function AddSubtask({ task, project }: Shown) {
   const onKeyDown = ({ key, nativeEvent }: KeyboardEvent) => {
     if (composing(nativeEvent)) return;
     if (key === "Escape") close();
-    if (key === "Enter") press();
+    if (key !== "Enter") return;
+    nativeEvent.preventDefault();
+    press();
   };
   return (
     <div className="grid gap-2">

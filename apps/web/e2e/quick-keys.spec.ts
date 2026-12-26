@@ -8,7 +8,13 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 
 test.use({ locale: "en-US", serviceWorkers: "block" });
 
@@ -414,3 +420,96 @@ for (const [field, names] of [
     }
   });
 }
+
+async function clickBeside(page: Page, chip: Locator, field: Locator) {
+  const box = await field.boundingBox();
+  if (!box) throw new Error("The field has no box");
+  await chip.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(chip).toBeFocused();
+}
+
+test("a click outside a menu of New task gives the focus back to its button", async ({
+  page,
+}) => {
+  const { project, reader } = await sharedTeam();
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const dialog = await openComposer(page);
+  await clickBeside(
+    page,
+    dialog.getByRole("button", { name: /^Priority/ }),
+    dialog.getByRole("textbox", { name: "Title" }),
+  );
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: /^Assignee/ })).toBeFocused();
+});
+
+test("a click outside the labels menu of a sub-task gives the focus back to its button", async ({
+  page,
+}) => {
+  const { api, project, reader } = await sharedTeam();
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Sort mail" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Add sub-task" }).click();
+  await clickBeside(
+    page,
+    page
+      .getByRole("region", { name: "Relations" })
+      .getByRole("button", { name: /^Labels/ }),
+    page.getByRole("textbox", { name: "Sub-task title" }),
+  );
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Sub-task due date")).toBeFocused();
+});
+
+test("enter without a title keeps the label and the date of a sub-task, and closes empty fields", async ({
+  page,
+}) => {
+  const { api, project, reader } = await sharedTeam();
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Sort mail" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const add = page.getByRole("button", { name: "Add sub-task" });
+  await add.click();
+  const title = page.getByRole("textbox", { name: "Sub-task title" });
+  const date = page.getByLabel("Sub-task due date");
+  const chip = page
+    .getByRole("region", { name: "Relations" })
+    .getByRole("button", { name: /^Labels/ });
+  await expect(title).toBeFocused();
+  await date.fill("2026-12-29");
+  await date.press("Enter");
+  await expect(title).toBeFocused();
+  await expect(date).toHaveValue("2026-12-29");
+  await date.fill("");
+  await chip.press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "QA" }).press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(chip).toBeFocused();
+  await date.press("Enter");
+  await expect(title).toBeFocused();
+  await expect(chip).toHaveText("QA");
+  await chip.press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "QA" }).press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(chip).toHaveText("Labels");
+  await date.focus();
+  await page.keyboard.type("12");
+  await page.keyboard.press("Enter");
+  await expect(date).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveCount(0);
+  await add.click();
+  await title.press("Enter");
+  await expect(title).toHaveCount(0);
+  await expect(add).toBeFocused();
+});
