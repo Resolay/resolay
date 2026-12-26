@@ -327,10 +327,17 @@ describe("comments", () => {
     const at = original.createdAt;
     const actor = { id: original.authorId, kind: "human" as const };
     const next = (stored: Comment, body: string) => {
-      const written = editComment(stored, project.id, actor, body, null, {
-        at,
-        mentions: [],
-      });
+      const written = editComment(
+        stored,
+        ProjectId.parse(project.id),
+        actor,
+        body,
+        null,
+        {
+          at,
+          mentions: [],
+        },
+      );
       if ("problem" in written) throw new Error(written.problem);
       return written.comment;
     };
