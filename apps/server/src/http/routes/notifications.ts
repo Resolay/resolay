@@ -119,7 +119,10 @@ export function registerNotificationRoutes(
       archived: "allowed",
     });
     if (!named) return problem(c, "not-found");
-    await restoreGroup(db, auth.user, id);
+    const taskId = c.req.valid("json").archivedTogether
+      ? undefined
+      : named.taskId;
+    await restoreGroup(db, auth.user, id, taskId);
     return c.body(null, 204);
   });
 

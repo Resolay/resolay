@@ -9,6 +9,7 @@ import {
   type NotificationType,
   page as pageOf,
   setProjectMemberRoute,
+  updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, answered, stopFollowingChanges } from "./api.ts";
@@ -1089,6 +1090,138 @@ test("Shift+Backspace archives the read notifications and keeps the unread ones"
 });
 
 for (const width of [1280, 390]) {
+  test.describe(`Inbox actions at ${width} pixels`, () => {
+    test.use({ hasTouch: width === 390, viewport: { width, height: 844 } });
+
+    test("mark the open tab read, archive it and offer Undo", async ({
+      page,
+    }) => {
+      const { reader, assign, commentOnTaskOfReader } = await setUp();
+      await assign("Plan the offsite");
+      await commentOnTaskOfReader("Check the reservations");
+      await untilInbox(reader, [
+        { title: "Check the reservations", type: "taskNewComment" },
+        { title: "Plan the offsite", type: "taskAssignedToYou" },
+      ]);
+      const row = await openInbox(page, reader);
+      const trigger = page.getByRole("button", { name: "Inbox actions" });
+      const mark = page.getByRole("menuitem", { name: "Mark all as read" });
+      const archive = page.getByRole("menuitem", { name: "Archive read" });
+      const undo = page.getByRole("button", { name: "Undo", exact: true });
+      if (width === 390) await trigger.tap();
+      else await trigger.click();
+      await expect(mark).toContainText("Alt+U");
+      await expect(archive).toContainText("Shift+Backspace");
+      await expect(archive).toBeDisabled();
+      if (width === 390) await mark.tap();
+      else await mark.click();
+      await expect(row("Plan the offsite")).not.toContainText("Unread");
+      await expect(
+        page.getByRole("link", { name: "Other 1 unread" }),
+      ).toBeVisible();
+
+      if (width === 390) await trigger.tap();
+      else await trigger.press("Enter");
+      await expect(mark).toBeDisabled();
+      if (width === 390) await archive.tap();
+      else {
+        await expect(archive).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
+      await expect(row("Plan the offsite")).toHaveCount(0);
+      await expect(
+        page.getByRole("status").filter({ has: undo }),
+      ).toContainText("Archived read notifications");
+      if (width === 390) await undo.tap();
+      else await undo.click();
+      await expect(row("Plan the offsite")).toBeVisible();
+      await expect(row("Plan the offsite")).not.toContainText("Unread");
+    });
+  });
+}
+
+test.describe("while the test can hold the archive request", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("Shift+Delete archives read rows and Ctrl+Z restores the batch around a new arrival", async ({
+    page,
+  }) => {
+    const { api, reader, assign } = await setUp();
+    await assign("File the expense report");
+    await assign("Confirm the renewal");
+    const task = await assign("Sign the contract");
+    await untilInbox(reader, [
+      { title: "Sign the contract", type: "taskAssignedToYou" },
+      { title: "Confirm the renewal", type: "taskAssignedToYou" },
+      { title: "File the expense report", type: "taskAssignedToYou" },
+    ]);
+    const batch = (await inboxOf(reader)).slice(0, 2);
+    for (const { id } of batch) {
+      await reader.api.request(updateNotificationRoute, {
+        params: { id },
+        body: { read: true },
+      });
+    }
+    const row = await openInbox(page, reader);
+    await row("File the expense report").focus();
+    await page.keyboard.press("Delete");
+    await expect(row("File the expense report")).toHaveCount(0);
+    await page.route("**/api/v1/notifications/archive-read", async (route) => {
+      const archived = await route.fetch();
+      await api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body: "A newer comment" },
+      });
+      await untilInbox(reader, [
+        { title: "Sign the contract", type: "taskNewComment" },
+      ]);
+      await route.fulfill({ response: archived });
+    });
+    await page.keyboard.press("Shift+Delete");
+    await expect(
+      page.getByRole("status").filter({
+        has: page.getByRole("button", { name: "Undo", exact: true }),
+      }),
+    ).toContainText("Archived read notifications");
+    await expect(row("Confirm the renewal")).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(row("Sign the contract")).toContainText("A newer comment");
+    await expect(row("Sign the contract")).toContainText("Unread");
+    await expect(row("Confirm the renewal")).toBeVisible();
+    await expect(row("Confirm the renewal")).not.toContainText("Unread");
+    await expect(row("File the expense report")).toHaveCount(0);
+  });
+
+  test("a refused bulk archive leaves the read row and offers no Undo", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Check the reservations");
+    await untilInbox(reader, [
+      { title: "Check the reservations", type: "taskAssignedToYou" },
+    ]);
+    const [notification] = await inboxOf(reader);
+    if (!notification) throw new Error("Expected a notification");
+    await reader.api.request(updateNotificationRoute, {
+      params: { id: notification.id },
+      body: { read: true },
+    });
+    const row = await openInbox(page, reader);
+    await page.route("**/api/v1/notifications/archive-read", (route) =>
+      route.fulfill({ status: 403, json: {} }),
+    );
+    await page.keyboard.press("Shift+Backspace");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      "Forbidden",
+    );
+    await expect(row("Check the reservations")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toHaveCount(0);
+  });
+});
+
+for (const width of [1280, 390]) {
   test(`at ${width} pixels the Priority and Other tabs each list their own notifications, keep the tab in the address, and Alt+U marks only the open tab read`, async ({
     page,
   }) => {
@@ -1156,7 +1289,21 @@ test("an empty Priority tab links to the unread notifications in Other, and an e
     .getByRole("navigation", { name: "Inbox" })
     .getByRole("link", { name: /^Other/ });
   await expect(page.getByText("Nothing needs you")).toBeVisible();
-  await page.getByRole("link", { name: "1 unread in Other" }).click();
+  const message = page.getByText(
+    "Assignments, hand-offs, mentions and failed checks show up here.",
+  );
+  const link = page.getByRole("link", { name: "1 unread in Other" });
+  await expect(link).toBeVisible();
+  const textBox = await message.boundingBox();
+  const linkBox = await link.boundingBox();
+  if (!textBox || !linkBox)
+    throw new Error("Expected the empty inbox text and link");
+  expect(linkBox.y).toBeGreaterThan(textBox.y + textBox.height);
+  expect(linkBox.x + linkBox.width / 2).toBeCloseTo(
+    textBox.x + textBox.width / 2,
+    0,
+  );
+  await link.click();
   await expect(page).toHaveURL("/inbox?tab=other");
   await expect(other).toBeFocused();
   await row("Water the plants").focus();

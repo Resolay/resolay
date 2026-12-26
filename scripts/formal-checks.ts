@@ -1171,7 +1171,7 @@ export const checks = {
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",
     "restoreMatchesArchive",
-    "arrive arrive viewGroup archiveViewed restore(0)",
+    "arrive(*) arrive(*) viewGroup archiveViewed(*) restore(0,*)",
     valueIs("wrongRestore", true),
   ),
   "formal/mutants/mention-answers-only-with-reply.tla.ts": mutant(
