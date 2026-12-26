@@ -15,39 +15,56 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   api,
   managesProject,
   meQuery,
   projectById,
   projectsQuery,
+  projectTasksQuery,
   ReloadNeeded,
   statusesQuery,
   viewQuery,
   viewsQuery,
   viewTasksQuery,
 } from "../api.ts";
+import { type Display, savable, sortOf } from "../display-options.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
-import { displayOf, filtersOfView } from "../saved-view.ts";
+import {
+  displayOf,
+  filtersOfView,
+  isChanged,
+  isKnownDraft,
+  sameFilter,
+  type ViewDraft,
+  viewFilterOf,
+} from "../saved-view.ts";
 import {
   usePageCommands,
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
+import { hasFilters, type TaskFilters } from "../task-filters.ts";
 import { teamViews } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
-import { ViewForm } from "../ui/save-view.tsx";
+import { goneText, SaveView, ViewForm } from "../ui/save-view.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
-import { useFilterWords } from "../ui/task-filters.tsx";
+import {
+  TaskFilterChips,
+  TaskFilterMenu,
+  useFilterWords,
+} from "../ui/task-filters.tsx";
+import type { DisplayOptions } from "../ui/use-display-options.ts";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { NotFound } from "./not-found.tsx";
 import { ProjectTaskHeader, TeamTasks } from "./team.tsx";
@@ -142,8 +159,8 @@ function useViewWords(project: Project) {
 
 function useLinkCopy({ key }: Project) {
   const [said, setSaid] = useState("");
-  const copyLink = async (id: ViewId) => {
-    const link = `${location.origin}/teams/${key}/views/${id}`;
+  const copyLink = async (id: ViewId, search = "") => {
+    const link = `${location.origin}/teams/${key}/views/${id}${search}`;
     try {
       await navigator.clipboard.writeText(link);
       setSaid("Link copied");
@@ -160,12 +177,9 @@ function focusView(id: ViewId) {
   else whenNothingHasFocus();
 }
 
-function ViewList({ project }: { project: Project }) {
+function useViewChange({ key }: Project) {
   const queryClient = useQueryClient();
-  const { data: me } = useSuspenseQuery(meQuery);
-  const { copyLink, said } = useLinkCopy(project);
-  const [asked, setAsked] = useState<{ view: SavedView; renames: boolean }>();
-  const change = useMutation({
+  return useMutation({
     mutationFn: ({ view, body }: { view: SavedView; body?: UpdateView }) => {
       const params = { id: view.id };
       const headers = { "if-match": `"${view.version}"` };
@@ -173,8 +187,20 @@ function ViewList({ project }: { project: Project }) {
         ? api.request(updateViewRoute, { params, headers, body })
         : api.request(deleteViewRoute, { params, headers });
     },
+    onSuccess: (view) =>
+      view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
+    onError: () =>
+      queryClient.invalidateQueries({ queryKey: ["projects", key] }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["views"] }),
   });
+}
+
+function ViewList({ project }: { project: Project }) {
+  const queryClient = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { copyLink, said } = useLinkCopy(project);
+  const [asked, setAsked] = useState<{ view: SavedView; renames: boolean }>();
+  const change = useViewChange(project);
   const { error, isPending, variables } = change;
   const changed = change.isSuccess && variables?.view.id;
   useEffect(() => {
@@ -314,47 +340,167 @@ function ViewList({ project }: { project: Project }) {
 }
 
 function OpenView({ project, id }: { project: Project; id: string }) {
+  const { draft } = useSearch({ strict: false });
   const found = useQuery(viewQuery(id));
-  return found.data?.teamId === project.id && !stops(found.error) ? (
-    <ViewTasks project={project} view={found.data} />
+  const known = isKnownDraft(draft);
+  const query = known ? found : { ...found, error: new ReloadNeeded() };
+  return known && found.data?.teamId === project.id && !stops(found.error) ? (
+    <ViewTasks project={project} view={found.data} draft={draft} />
   ) : (
-    <NotShown project={project} query={found} />
+    <NotShown project={project} query={query} />
   );
 }
 
-function ViewTasks({ project, view }: { project: Project; view: SavedView }) {
-  const wordsOf = useViewWords(project);
-  const tasks = useQuery(viewTasksQuery(view));
+type At = { project: Project; view: SavedView; draft: ViewDraft | undefined };
+
+function ViewTasks({ project, view, draft }: At) {
+  const navigate = useNavigate();
+  const actorName = useActorNames();
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
+  const { goneIn } = useFilterWords(project.key, statuses);
   const { copyLink, said } = useLinkCopy(project);
+  const save = useViewChange(project);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const change = draft && isChanged(view, draft) ? draft : undefined;
+  const isStale = isProblem(save.error, "precondition-failed");
+  const sent = save.variables?.view.version;
+  const asks = !!change && isStale && sent !== view.version;
+  const own = change ? { ...view, ...change, version: view.version } : view;
+  const shown = asks ? view : own;
+  const display = displayOf(shown);
+  const refiltered = !sameFilter(view, shown);
+  const viewTasks = viewTasksQuery(refiltered ? view : shown);
+  const ofView = useQuery({ ...viewTasks, enabled: !refiltered });
+  const list = projectTasksQuery(project.key, sortOf[display.viewOrdering]);
+  const ofTeam = useQuery({ ...list, enabled: refiltered });
+  const [wanted, other] = refiltered ? [ofTeam, ofView] : [ofView, ofTeam];
+  const updating = wanted.isPending && other.data !== undefined;
+  const tasks = updating ? other : wanted;
   const copy = { id: "copy-view-link", label: "Copy view link" };
-  usePageCommands("View", () => [{ ...copy, run: () => copyLink(view.id) }]);
-  const filters = filtersOfView(view.filter);
-  if (filters === null) throw new ReloadNeeded();
+  const link = () => copyLink(view.id, change && location.search);
+  usePageCommands("View", () => [{ ...copy, run: link }]);
+  const hasChange = !!change;
+  useEffect(() => (hasChange ? whenNothingHasFocus : undefined), [hasChange]);
+  const filters = filtersOfView(shown.filter);
+  const ownFilters = filtersOfView(own.filter);
+  if (filters === null || ownFilters === null) throw new ReloadNeeded();
   if (stops(tasks.error) || isProblem(tasks.error, "not-found"))
     return <NotShown project={project} query={tasks} />;
+  const show = (search: { draft?: ViewDraft }) =>
+    void navigate({ to: ".", search, resetScroll: false });
+  const edit = (filters: TaskFilters, display: Display) => {
+    const next = {
+      version: (change ?? view).version,
+      filter: viewFilterOf(filters),
+      display: savable(view.viewType, display) as ViewDraft["display"],
+    };
+    if (!save.isPending) save.reset();
+    show(isChanged(view, next) ? { draft: next } : {});
+  };
+  const onChange = (next: TaskFilters) => edit(next, display);
+  const options: DisplayOptions = {
+    view: { viewType: view.viewType, project: project.key },
+    display,
+    saved: true,
+    change: (key, value) => edit(filters, { ...display, [key]: value }),
+  };
+  const send = ({ version, ...body }: ViewDraft) => {
+    const onSuccess = (saved?: SavedView) => {
+      const search = ({ draft }: { draft?: unknown }) =>
+        saved && draft && isKnownDraft(draft) && isChanged(saved, draft)
+          ? { draft: { ...draft, version: saved.version } }
+          : {};
+      void navigate({ to: ".", search, replace: true, resetScroll: false });
+    };
+    save.mutate({ view: { ...view, version }, body }, { onSuccess });
+  };
+  const gone = change && !sameFilter(view, change) ? goneIn(ownFilters) : [];
+  const isGone = gone.length > 0;
+  const stopped = isGone || save.isPending;
+  const failed = asks ? null : save.error;
+  const alert = isGone ? goneText(gone) : failed && problemMessage(failed);
+  const joined = project.myRole !== null || me.workspaceRole === "owner";
+  const small = "h-7 px-2 text-xs aria-disabled:opacity-50";
+  const saveAsNew = (
+    <SaveView
+      project={project}
+      viewType={view.viewType}
+      filters={ownFilters}
+      display={displayOf(own)}
+      label="Save as new view"
+    />
+  );
+  const bar = change && (
+    <>
+      Changed, not saved
+      {(joined || !view.shared) && (
+        <Button
+          ref={saveButton}
+          className={small}
+          aria-disabled={stopped}
+          onClick={() => stopped || send(change)}
+        >
+          {save.isPending ? "Saving…" : "Save"}
+        </Button>
+      )}
+      {!asks && saveAsNew}
+      <Button variant="ghost" className={small} onClick={() => show({})}>
+        Reset
+      </Button>
+    </>
+  );
+  const isAll = view.viewType === "allTasks" && hasFilters(filters);
+  const start = isAll ? "" : teamViews[view.viewType].label;
+  const props = { projectKey: project.key, filters, statuses, onChange };
+  const replace = () => change && send({ ...change, version: view.version });
   return (
     <TeamTasks
       project={project}
       viewType={view.viewType}
       title={view.name}
       tasks={tasks}
-      filters={filters}
-      display={displayOf(view)}
+      filters={(updating && filtersOfView(view.filter)) || filters}
+      display={display}
       timeZone={view.timeZone}
       noMatch={<EmptyState title="No tasks in this view" />}
-      conditions={() => (
-        <section
-          aria-label="Filter of this view"
-          className="mx-auto mt-3 flex max-w-248 flex-wrap gap-x-4 gap-y-1 px-2 text-xs wrap-anywhere"
-        >
-          {wordsOf(view).map((words) => (
-            <span key={words}>{words}</span>
-          ))}
-          {view.missing.length > 0 && (
+      controls={(shown) => (
+        <>
+          <LayoutSwitch options={options} />
+          <TaskFilterMenu
+            {...props}
+            statuses={shown}
+            tasks={tasks.data ?? []}
+          />
+          <DisplayMenu options={options} />
+        </>
+      )}
+      conditions={(_, count) => (
+        <TaskFilterChips {...props} count={count} start={start}>
+          {!refiltered && view.missing.length > 0 && (
             <span>Part of this filter no longer exists.</span>
           )}
           <output className="empty:absolute">{said}</output>
-        </section>
+          <div className="grid basis-full gap-2">
+            <div role="status" className="flex flex-wrap items-center gap-1.5">
+              {bar}
+              {updating && "Updating"}
+            </div>
+            {change && alert && <FormAlert>{alert}</FormAlert>}
+          </div>
+          <Dialog open={asks} onOpenChange={() => save.reset()}>
+            <ViewForm
+              title={`${actorName(view.updatedById)} changed this view. Replace it with your version?`}
+              action="Replace"
+              alert={null}
+              saving={false}
+              onSubmit={replace}
+              onCloseAutoFocus={() => saveButton.current?.focus()}
+            >
+              {saveAsNew}
+            </ViewForm>
+          </Dialog>
+        </TaskFilterChips>
       )}
     />
   );

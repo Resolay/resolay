@@ -3,8 +3,11 @@ import { describe, expect, test } from "vitest";
 import {
   displayOf,
   filtersOfView,
+  isChanged,
+  isKnownDraft,
   isKnownList,
   isKnownView,
+  type ViewDraft,
   viewFilterOf,
 } from "./saved-view.ts";
 import { filtersFromSearch, type TaskFilters } from "./task-filters.ts";
@@ -140,5 +143,61 @@ describe("the answer with a view", () => {
     ).toBe(true);
     expect(isKnownList(list({ display: { layout: "timeline" } }))).toBe(false);
     expect(isKnownView(null)).toBe(false);
+  });
+});
+
+describe("a change of an open view", () => {
+  const saved = SavedView.parse({
+    ...view,
+    filter: [
+      { field: "label", operator: "is", values: [id, other] },
+      { field: "due", operator: "isNot", values: ["none"] },
+    ],
+  });
+  const { showCompletedTasks: _, ...display } = displayOf(saved);
+  const search = { label: `${id},${other}`, due: "!none" };
+  const draft = {
+    version: 2,
+    filter: viewFilterOf(filtersFromSearch(search)),
+    display,
+  } as ViewDraft;
+
+  test("goes into the address and back, and is known only as a whole", () => {
+    const sent = JSON.parse(JSON.stringify(draft));
+    expect(isKnownDraft(sent)).toBe(true);
+    expect(sent).toEqual(draft);
+    expect(isKnownDraft(undefined)).toBe(true);
+    for (const part of [
+      { version: 0 },
+      { version: undefined },
+      { filter: null },
+      { display: { ...display, layout: "timeline" } },
+      { more: true },
+    ])
+      expect(isKnownDraft({ ...sent, ...part })).toBe(false);
+  });
+
+  test("is none when only the order of conditions and values, the version or built-in options differ", () => {
+    expect(isChanged(saved, draft)).toBe(false);
+    const turned = draft.filter
+      .toReversed()
+      .map((at) => ({ ...at, values: at.values.toReversed() }));
+    expect(
+      isChanged(saved, { ...draft, filter: turned as typeof draft.filter }),
+    ).toBe(false);
+  });
+
+  test("is one with another operator, value, condition or display option", () => {
+    for (const change of [
+      { due: "none" },
+      { label: id },
+      { priority: "1" },
+      { due: undefined },
+    ]) {
+      const filter = viewFilterOf(filtersFromSearch({ ...search, ...change }));
+      expect(isChanged(saved, { ...draft, filter })).toBe(true);
+    }
+    const plain = { ...draft.display, fieldLabels: false };
+    expect(isChanged(saved, { ...draft, display: plain })).toBe(true);
   });
 });

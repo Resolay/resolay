@@ -219,7 +219,7 @@ export function DisplayMenu({
             />
           ))}
         </DropdownMenu.Group>
-        {localOnly ? null : (
+        {options.setAsDefault && options.resetToDefault && !localOnly && (
           <>
             <MenuSeparator />
             {options.saved ? null : (

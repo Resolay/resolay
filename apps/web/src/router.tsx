@@ -373,6 +373,8 @@ function teamViewRoute<Path extends string>(
 const viewsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/views/{-$id}",
+  validateSearch: ({ draft }: Record<string, unknown>): { draft?: unknown } =>
+    draft === undefined ? {} : { draft },
   loader: async ({ context: { queryClient, project }, params: { id } }) => {
     if (!project) return;
     await Promise.all([
