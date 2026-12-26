@@ -747,3 +747,28 @@ test("Control or Command K opens links from the focused formatting toolbar", asy
     .poll(() => descriptionOf(api, task.identifier))
     .toBe("[selected text](https://example.test)");
 });
+
+test("Enter on Link in the formatting toolbar opens the link field", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Toolbar link button", "selected text");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("Alt+F10");
+  await page.keyboard.press("End");
+  await expect(
+    page.getByRole("button", { name: "Link", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  const input = page.getByLabel("Link", { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("https://example.test");
+  await input.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("[selected text](https://example.test)");
+});
