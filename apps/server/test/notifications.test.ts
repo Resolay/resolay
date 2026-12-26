@@ -1166,6 +1166,31 @@ describe("the inbox", () => {
     ).toMatchObject([{ snoozedUntilAt: instant.toISOString() }]);
   });
 
+  test("a snooze time in year zero is a 400 that names the field", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    for (const snoozedUntilAt of [
+      "0000-01-01T00:00:00Z",
+      "0001-01-01T00:00:00+14:00",
+    ]) {
+      const sent = await act(
+        workspace,
+        ada.credentials,
+        "PATCH",
+        `/api/v1/notifications/${shown?.id}`,
+        { snoozedUntilAt },
+      );
+      expect(refused(sent, "validation").errors).toMatchObject([
+        { pointer: "/snoozedUntilAt" },
+      ]);
+    }
+  });
+
   test("a snooze time with a UTC offset wakes at its instant, not at its local clock time read as UTC", async () => {
     const { workspace, ada, bob } = await team();
     const task = await newTask(workspace, ada.credentials, {
