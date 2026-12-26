@@ -1,6 +1,6 @@
 type Tokens = Map<string, string>;
 
-export function declarations(block: string): Tokens {
+function declarations(block: string): Tokens {
   return new Map(
     [...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(
       ([, name = "", value = ""]) => [name, value.trim()] as const,
@@ -8,10 +8,14 @@ export function declarations(block: string): Tokens {
   );
 }
 
-export function rootBlock(source: string): string {
-  const block = /:root\s*\{([^}]*)\}/.exec(source)?.[1];
-  if (block === undefined) throw new Error("styles.css has no :root block");
-  return block;
+export function themes(source: string): { light: Tokens; dark: Tokens } {
+  const light = /^:root \{([^{}]*)\}/m.exec(source)?.[1];
+  const dark = /^:root \{\s*@variant dark \{([^{}]*)\}/m.exec(source)?.[1];
+  if (light === undefined || dark === undefined) {
+    throw new Error("styles.css needs a light and a dark :root block");
+  }
+  const tokens = declarations(light);
+  return { light: tokens, dark: new Map([...tokens, ...declarations(dark)]) };
 }
 
 type Rgb = [number, number, number];

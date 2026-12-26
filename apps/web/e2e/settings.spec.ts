@@ -19,6 +19,7 @@ function suffix() {
 }
 
 const accountPages = [
+  ["Preferences", "/settings/account/preferences"],
   ["Notifications", "/settings/account/notifications"],
   ["Security & access", "/settings/account/security"],
   ["API keys", "/settings/account/api-keys"],
