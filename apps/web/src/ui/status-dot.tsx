@@ -80,15 +80,21 @@ export function StatusDot({
 
 export function StatusChoices({
   statuses,
+  current,
   onChoose,
 }: {
   statuses: readonly Status[];
+  current: StatusId | null;
   onChoose: (id: StatusId) => void;
 }) {
   return [...statuses]
     .sort((a, b) => a.position - b.position)
     .map((status) => (
-      <MenuItem key={status.id} onSelect={() => onChoose(status.id)}>
+      <MenuItem
+        key={status.id}
+        current={status.id === current}
+        onSelect={() => onChoose(status.id)}
+      >
         <StatusDot status={status} />
         <span className="truncate">{status.name}</span>
       </MenuItem>
