@@ -745,7 +745,7 @@ export function markdownReader(html: boolean) {
     "end_table_or_quote",
     ({ parentType, tokens, src, env }, _line, _end, silent) => {
       if (!silent) return false;
-      if (parentType === "table") return tokens.length > 2_000 + src.length;
+      if (parentType === "table") return tokens.length > 3 * src.length;
       if (parentType !== "blockquote") return false;
       const lazyLines = Number(env.lazyLines ?? 0) + 1;
       env.lazyLines = lazyLines;

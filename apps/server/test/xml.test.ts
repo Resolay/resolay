@@ -22,7 +22,7 @@ test.each([
   expect(parseXml(xml)).toBeNull();
 });
 
-test("the work for a refused document is not above that for a well-formed one", () => {
+test("the work for a refused document is close to that for a well-formed one", () => {
   const fastest = (part: string) => {
     const xml = `<r>${part.repeat(8_000)}</r>`;
     return Math.min(

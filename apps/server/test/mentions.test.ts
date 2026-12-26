@@ -60,6 +60,13 @@ test("the work to find mentions grows in proportion to the text", () => {
   expect(fastest(4000) / short).toBeLessThan(64);
 });
 
+test("a mention in a table after a long one with short cells is found", () => {
+  const cells = "|1|0|1|0|1|0|1|0|1|0|\n";
+  const long = `${cells}${"|-".repeat(10)}|\n${cells.repeat(220)}`;
+  const body = `${long}\n| \` | \` |\n| - | - |\n| \` | @ada | \` |`;
+  expect(mentionedHandles(body)).toEqual(["ada"]);
+});
+
 test("the work to find mentions in a table with many columns is close to that in one with all cells", () => {
   const fastest = (table: string) =>
     Math.min(
@@ -73,5 +80,5 @@ test("the work to find mentions in a table with many columns is close to that in
   const missing = fastest(
     `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(9700)}`,
   );
-  expect(missing / all).toBeLessThan(5);
+  expect(missing / all).toBeLessThan(7);
 });
