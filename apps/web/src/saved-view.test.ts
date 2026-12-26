@@ -5,7 +5,9 @@ import {
   filtersOfView,
   isKnownList,
   isKnownView,
+  viewFilterOf,
 } from "./saved-view.ts";
+import { filtersFromSearch, type TaskFilters } from "./task-filters.ts";
 
 const id = "0190f6a0-0000-7000-8000-0000000000a1";
 const other = "0190f6a0-0000-7000-8000-0000000000a2";
@@ -33,6 +35,33 @@ describe("the filter of a view", () => {
     expect(
       filtersOfView([{ field, operator: "isNot", values: [...values] }]),
     ).toEqual({ ...none, [field]: values, not: [field] });
+  });
+
+  test.each(
+    fields.flatMap(([field, values]) =>
+      ["is", "isNot"].map((operator) => ({ field, operator, values })),
+    ),
+  )("goes to the API and back with $field $operator", (condition) => {
+    const { field, operator, values } = condition;
+    const search = `${operator === "isNot" ? "!" : ""}${values.join(",")}`;
+    const filters = filtersFromSearch({ [field]: search });
+    const sent = viewFilterOf(filters);
+    expect(sent).toEqual([condition]);
+    expect(filtersOfView(sent)).toEqual(filters);
+  });
+
+  test("goes to the API and back with all fields together, and with none", () => {
+    const all = { ...Object.fromEntries(fields), not: ["assignee", "due"] };
+    const filters = all as unknown as TaskFilters;
+    expect(viewFilterOf(filters).map(({ operator }) => operator)).toEqual([
+      "is",
+      "isNot",
+      "is",
+      "is",
+      "isNot",
+    ]);
+    expect(filtersOfView(viewFilterOf(filters))).toEqual(filters);
+    expect(viewFilterOf(filtersFromSearch({}))).toEqual([]);
   });
 
   test("reads all fields together, and no condition as no filter", () => {

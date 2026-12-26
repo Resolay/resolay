@@ -52,7 +52,11 @@ function views({ app }: Workspace, access: Access) {
         body,
         headers: match ? { "If-Match": match } : {},
       }),
-    remove: (id: string) => send(app, "DELETE", at(id), access),
+    remove: (id: string, match?: string) =>
+      send(app, "DELETE", at(id), {
+        ...access,
+        headers: match ? { "If-Match": match } : {},
+      }),
     tasks: (id: string, more = "") =>
       send(app, "GET", `/api/v1/tasks?view=${id}${more}`, access),
   };
@@ -651,6 +655,23 @@ test("If-Match refuses an older version, a write that changes nothing keeps the 
   expect(result(first).version).toBe(4);
   refused(second, "precondition-failed");
   expect(result(await mia.get(id)).name).toBe("First");
+
+  expect(
+    refused(await mia.remove(id, '"3"'), "precondition-failed"),
+  ).toMatchObject({ version: 4 });
+  const again = await heldTransaction(workspace);
+  await again.query("SELECT FROM saved_view WHERE id = $1 FOR UPDATE", [id]);
+  const [renames, removes] = await runInLockOrder(
+    workspace,
+    again,
+    () => lead.edit(id, { name: "Third" }, '"4"'),
+    () => mia.remove(id, '"4"'),
+  );
+  expect(result(renames).version).toBe(5);
+  refused(removes, "precondition-failed");
+  expect(result(await mia.get(id)).name).toBe("Third");
+  expect((await mia.remove(id, '"5"')).status).toBe(204);
+  refused(await mia.get(id), "not-found");
 }, 30_000);
 
 test("views follow the visibility of their team and the membership of their owner", async () => {
