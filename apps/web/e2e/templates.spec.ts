@@ -26,19 +26,59 @@ test("a template copies only text and asks before replacing the draft", async ({
   const section = page.getByRole("region", { name: "Templates" });
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await section.getByRole("button", { name: "New" }).click();
+  const add = section.getByRole("button", { name: "New" });
+  await add.click();
   const editor = page.getByRole("dialog", { name: "New template" });
+  await editor.getByLabel("Name").fill("   ");
+  await button("Save").click();
+  await expect(editor.getByLabel("Name")).toHaveAccessibleDescription(
+    "Enter a name.",
+  );
   await editor.getByLabel("Name").fill("Proof review");
   await editor.getByLabel("Title").fill("Review the cover proof");
   await editor.getByLabel("Description").fill("Check the trim and the spine.");
   await editor.getByRole("button", { name: "Save" }).click();
   await expect(section).toContainText("Proof review");
-  await section.getByRole("button", { name: "Edit" }).click();
+  await expect(add).toBeFocused();
+  const opener = button("Edit Proof review");
+  await opener.click();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await button("Cancel").click();
+  await expect(opener).toBeFocused();
+  await opener.click();
   const edit = page.getByRole("dialog", { name: "Edit template" });
+  const [saved] = (
+    await api.request(listTemplatesRoute, { query: { team: key } })
+  ).data;
+  if (!saved) throw new Error("Expected a saved template");
+  const params = { id: saved.id };
   await edit.getByLabel("Name").fill("Cover review");
+  await api.request(updateTemplateRoute, {
+    params,
+    body: { title: "Latest cover" },
+  });
+  await button("Save").click();
+  await expect(edit.getByRole("alert")).toContainText("Save again");
+  await expect(edit.getByLabel("Name")).toHaveValue("Cover review");
+  await expect(edit.getByLabel("Title")).toHaveValue("Review the cover proof");
+  await button("Cancel").click();
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(edit.getByLabel("Title")).toHaveValue("Latest cover");
+  await edit.getByLabel("Title").fill("Review the cover proof");
+  await edit.getByLabel("Name").fill("Cover review");
+  await api.request(updateTemplateRoute, {
+    params,
+    body: { title: "Revised cover" },
+  });
+  await button("Save").click();
+  await expect(edit.getByRole("alert")).toContainText("Save again");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(section).toContainText("Cover review");
   await expect(edit).toBeHidden();
+  await expect(button("Edit Cover review")).toBeFocused();
   await page.goto(`/teams/${key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await page.keyboard.press("Control+k");
@@ -49,13 +89,28 @@ test("a template copies only text and asks before replacing the draft", async ({
   const menuItem = page.getByRole("menuitem", { name: "Cover review" });
   await expect(menuItem).toBeVisible();
   await expect(menuItem).toBeFocused();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
   const dialog = page.getByRole("dialog", { name: "New task" });
+  const template = button("Template");
+  const select = dialog.getByLabel("Team", { exact: true });
+  await expect(template).toBeFocused();
+  await select.selectOption(project.id);
+  await expect(template).toHaveCount(0);
+  await select.selectOption(team.id);
+  await expect(template).toHaveAttribute("aria-expanded", "false");
+  await template.press("Enter");
+  await expect(menuItem).toBeFocused();
+  await page.keyboard.press("Enter");
   const title = dialog.getByRole("textbox", { name: "Title" });
   const description = dialog.getByRole("textbox", { name: "Description" });
   await expect(title).toHaveValue("Review the cover proof");
   await expect(description).toHaveText("Check the trim and the spine.");
-  const template = button("Template");
+  await expect(title).toBeFocused();
+  await template.click();
+  await menuItem.click();
+  await expect(title).toBeFocused();
+  await page.keyboard.type(" today");
+  await expect(title).toHaveValue("Review the cover proof today");
   await title.fill("Keep the cover");
   await description.fill("Keep the text");
   await template.focus();
@@ -63,16 +118,20 @@ test("a template copies only text and asks before replacing the draft", async ({
   await page.keyboard.press("Tab");
   await expect(template).toBeFocused();
   await page.keyboard.press("Enter");
-  page.once("dialog", (prompt) => prompt.dismiss());
   await menuItem.click();
+  const question = page.getByRole("dialog", {
+    name: "Replace the title and description?",
+  });
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(template).toBeFocused();
   await expect(title).toHaveValue("Keep the cover");
   await expect(description).toHaveText("Keep the text");
   await template.click();
-  page.once("dialog", (prompt) => prompt.accept());
   await menuItem.click();
+  await question.getByRole("button", { name: "Replace" }).click();
+  await expect(title).toBeFocused();
   await expect(title).toHaveValue("Review the cover proof");
   await expect(description).toHaveText("Check the trim and the spine.");
-  const select = dialog.getByLabel("Team", { exact: true });
   await select.selectOption(project.id);
   await expect(template).toHaveCount(0);
   await expect(title).toHaveValue("Review the cover proof");
@@ -88,11 +147,6 @@ test("a template copies only text and asks before replacing the draft", async ({
   await context.setOffline(false);
   await template.click();
   await menuItem.click();
-  const [saved] = (
-    await api.request(listTemplatesRoute, { query: { team: key } })
-  ).data;
-  if (!saved) throw new Error("Expected a saved template");
-  const params = { id: saved.id };
   await api.request(updateTemplateRoute, {
     params,
     body: { title: "Revised" },
@@ -103,4 +157,15 @@ test("a template copies only text and asks before replacing the draft", async ({
   await expect(template).toHaveCount(0);
   await expect(title).toHaveValue("Review the cover proof");
   await expect(description).toHaveText("Check the trim and the spine.");
+  await button("Discard").click();
+  await page.goto(`/teams/${key}/settings#templates`);
+  await add.click();
+  await editor.getByLabel("Name").fill("Archive");
+  await button("Save").click();
+  await button("Edit Archive").click();
+  await button("Delete Archive").click();
+  await button("Delete").click();
+  await expect(
+    section.getByRole("heading", { name: "Templates" }),
+  ).toBeFocused();
 });

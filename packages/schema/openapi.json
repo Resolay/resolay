@@ -7612,7 +7612,7 @@
           },
           "description": {
             "type": "string",
-            "maxLength": 100000
+            "maxLength": 10000
           },
           "id": {
             "$ref": "#/components/schemas/TemplateId"
@@ -28515,7 +28515,7 @@
                   },
                   "description": {
                     "type": "string",
-                    "maxLength": 100000,
+                    "maxLength": 10000,
                     "default": ""
                   },
                   "teamId": {
@@ -28599,16 +28599,6 @@
               }
             }
           },
-          "412": {
-            "description": "precondition-failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "413": {
             "description": "The request body is larger than the server reads.",
             "content": {
@@ -28673,7 +28663,7 @@
                   },
                   "description": {
                     "type": "string",
-                    "maxLength": 100000
+                    "maxLength": 10000
                   }
                 },
                 "additionalProperties": false
@@ -28839,16 +28829,6 @@
           },
           "404": {
             "description": "No such team or template is visible.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "name-taken",
             "content": {
               "application/problem+json": {
                 "schema": {

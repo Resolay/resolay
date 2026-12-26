@@ -9,7 +9,7 @@ const id = brandedId("TemplateId");
 export const TemplateFields = z.strictObject({
   name: z.string().trim().min(1).max(80),
   title: z.string().trim().max(500),
-  description: z.string().max(100_000),
+  description: z.string().max(10_000),
 });
 const identity = { id, teamId: ProjectId, version: z.int().positive() };
 export const TaskTemplate = z
@@ -44,12 +44,12 @@ const errors = {
   403: problemResponse("The caller lacks permission for this operation."),
   404: problemResponse("No such team or template is visible."),
 };
-const editErrors = {
+const writeErrors = {
   ...errors,
   409: problemResponse("name-taken"),
-  412: problemResponse("precondition-failed"),
 };
 
+const stale = problemResponse("precondition-failed");
 export const listTemplatesRoute = createRoute({
   ...collection,
   method: "get",
@@ -62,19 +62,23 @@ export const createTemplateRoute = createRoute({
   method: "post",
   operationId: "createTemplate",
   request: { body: { required: true, ...json(create) } },
-  responses: { 201: answer, ...editErrors },
+  responses: { 201: answer, ...writeErrors },
 });
 export const updateTemplateRoute = createRoute({
   ...item,
   method: "patch",
   operationId: "updateTemplate",
   request: { ...guarded, body: { required: true, ...json(patch) } },
-  responses: { 200: answer, ...editErrors },
+  responses: { 200: answer, ...writeErrors, 412: stale },
 });
 export const deleteTemplateRoute = createRoute({
   ...item,
   method: "delete",
   operationId: "deleteTemplate",
   request: guarded,
-  responses: { 204: { description: "Template deleted." }, ...editErrors },
+  responses: {
+    204: { description: "Template deleted." },
+    ...errors,
+    412: stale,
+  },
 });

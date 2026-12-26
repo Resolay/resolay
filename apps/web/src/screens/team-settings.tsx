@@ -937,8 +937,11 @@ function Labels({ project }: { project: Project }) {
 }
 
 function Templates({ project }: { project: Project }) {
-  const { data } = useSuspenseQuery(templatesQuery(project.key));
+  const { data, refetch } = useSuspenseQuery(templatesQuery(project.key));
   const [editing, setEditing] = useState<TaskTemplate | null>();
+  const opener = useRef<HTMLButtonElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [invalidName, setInvalidName] = useState(false);
   const save = useSettingsWrite(project, async (form: FormData | null) => {
     const body = form && TemplateFields.parse(Object.fromEntries(form));
     if (!editing && body)
@@ -948,18 +951,34 @@ function Templates({ project }: { project: Project }) {
     if (!editing) return;
     const params = { id: editing.id };
     const headers = { "if-match": `"${editing.version}"` };
-    return body
-      ? api.request(updateTemplateRoute, { params, headers, body })
-      : api.request(deleteTemplateRoute, { params, headers });
+    try {
+      return body
+        ? await api.request(updateTemplateRoute, { params, headers, body })
+        : await api.request(deleteTemplateRoute, { params, headers });
+    } catch (error) {
+      if (!isProblem(error, "precondition-failed")) throw error;
+      const current = (await refetch()).data?.find((t) => t.id === editing.id);
+      if (!current) throw error;
+      setEditing((previous) =>
+        previous === editing
+          ? { ...editing, version: current.version }
+          : previous,
+      );
+      throw new Error(
+        "The template changed. Save again to replace it or reopen to see the latest text.",
+      );
+    }
   });
   const close = () => {
+    setInvalidName(false);
     setEditing(undefined);
     save.reset();
   };
   const submit = (form: FormData | null) =>
     save.mutate(form, { onSuccess: close });
-  function remove() {
-    if (editing && window.confirm(`Delete ${editing.name}?`)) submit(null);
+  function open(button: HTMLButtonElement, item: TaskTemplate | null) {
+    opener.current = button;
+    setEditing(item);
   }
   const field = (name: keyof typeof TemplateFields.shape) => ({
     name,
@@ -973,27 +992,52 @@ function Templates({ project }: { project: Project }) {
         {data.map((t) => (
           <li key={t.id} className={row}>
             <span className="mr-auto truncate">{t.name}</span>
-            <Button variant="ghost" onClick={() => setEditing(t)}>
+            <Button
+              variant="ghost"
+              aria-label={`Edit ${t.name}`}
+              onClick={(e) => open(e.currentTarget, t)}
+            >
               Edit
             </Button>
           </li>
         ))}
         <li className={row}>
-          <Button onClick={() => setEditing(null)} disabled={data.length >= 50}>
+          <Button
+            onClick={(e) => open(e.currentTarget, null)}
+            disabled={data.length >= 50}
+          >
             New
           </Button>
+          {data.length >= 50 &&
+            "This team has reached the limit of 50 templates."}
         </li>
       </ul>
       <Dialog open={editing !== undefined} onOpenChange={close}>
-        <DialogContent title={editing ? "Edit template" : "New template"}>
+        <DialogContent
+          title={editing ? "Edit template" : "New template"}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const button = opener.current;
+            if (button?.isConnected && !button.disabled) button.focus();
+            else focusHeading("templates");
+          }}
+        >
           <form
             className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              submit(new FormData(event.currentTarget));
+              const form = new FormData(event.currentTarget);
+              if (!textOf(form, "name").trim()) return setInvalidName(true);
+              submit(form);
             }}
           >
-            <TextField label="Name" required {...field("name")} />
+            <TextField
+              label="Name"
+              required
+              {...field("name")}
+              onInput={() => setInvalidName(false)}
+              error={invalidName ? "Enter a name." : undefined}
+            />
             <TextField label="Title" {...field("title")} />
             <label className="grid gap-1.5 text-[13px] font-medium">
               Description
@@ -1005,9 +1049,19 @@ function Templates({ project }: { project: Project }) {
             <ErrorAlert error={save.error} />
             <div className="flex justify-end gap-2">
               {editing && (
-                <Button disabled={disabled} onClick={remove}>
-                  Delete
-                </Button>
+                <ConfirmRevoke
+                  confirming={confirming}
+                  setConfirming={setConfirming}
+                  revoke={save}
+                  onRevoke={() => {
+                    setConfirming(false);
+                    submit(null);
+                  }}
+                  action="Delete"
+                  actionLabel={`Delete ${editing.name}`}
+                  title={`Delete ${editing.name}?`}
+                  description="Tasks created from this template will stay as they are."
+                />
               )}
               <Button onClick={close}>Cancel</Button>
               <Button type="submit" disabled={disabled} variant="primary">

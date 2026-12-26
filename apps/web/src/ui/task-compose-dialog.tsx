@@ -7,6 +7,7 @@ import {
   type ProjectId,
   type ProjectMember,
   type Status,
+  type TaskTemplate,
 } from "@resolay/schema";
 import { idempotencyKey } from "@resolay/sdk";
 import {
@@ -64,7 +65,7 @@ import { composing } from "../shell-keys.ts";
 import { useTeamActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
-import { DialogClose, DialogContent } from "./dialog.tsx";
+import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
@@ -202,7 +203,12 @@ export function TaskComposeDialog({
     queries: online ? selectedTeams.map(({ key }) => templatesQuery(key)) : [],
   });
   const [revision, setRevision] = useState(0);
-  const hasText = draft.title || draft.description;
+  const [menuOpen, setMenuOpen] = useState(fromTemplate);
+  const [replacement, setReplacement] = useState<TaskTemplate>();
+  const lastTemplate = useRef<TaskTemplate | null>(null);
+  const moveToTitle = useRef(false);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const templateButton = useRef<HTMLButtonElement>(null);
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
@@ -344,6 +350,24 @@ export function TaskComposeDialog({
     clearProblems(Object.keys(patch));
   };
 
+  function applyTemplate(item: TaskTemplate) {
+    const { title, description } = item;
+    edit({ title, description });
+    lastTemplate.current = item;
+    moveToTitle.current = true;
+    setRevision((v) => v + 1);
+    setReplacement(undefined);
+  }
+  function restoreFocus(event: Event) {
+    event.preventDefault();
+    const input = titleInput.current;
+    if (moveToTitle.current && input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      moveToTitle.current = false;
+    } else templateButton.current?.focus();
+  }
+
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
     setQueued(null);
@@ -388,6 +412,7 @@ export function TaskComposeDialog({
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
       setEdited(false);
+      lastTemplate.current = null;
       setStartingStatusId(undefined);
       setColumnAssignee(undefined);
       setDraft(({ filter }) => {
@@ -492,6 +517,7 @@ export function TaskComposeDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
+        if (replacement) return;
         if (event.key === "Escape") setQueued(null);
         const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
@@ -564,6 +590,7 @@ export function TaskComposeDialog({
           <div data-field="title">
             <TextField
               label="Title"
+              ref={titleInput}
               value={draft.title}
               readOnly={create.isPending}
               onChange={(event) => edit({ title: event.target.value })}
@@ -604,30 +631,6 @@ export function TaskComposeDialog({
             </Suspense>
           </div>
           <div className="flex flex-wrap items-start gap-2">
-            {templates?.isSuccess && templates.data.length > 0 && (
-              <Menu defaultOpen={fromTemplate && !revision && !created}>
-                <MenuTrigger asChild>
-                  <Button disabled={create.isPending}>Template</Button>
-                </MenuTrigger>
-                <MenuContent align="start">
-                  {templates.data.map((item, index) => (
-                    <MenuItem
-                      key={item.id}
-                      ref={index === 0 ? focusMenuStart : undefined}
-                      onSelect={() => {
-                        const prompt = "Replace the title and description?";
-                        if (hasText && !window.confirm(prompt)) return;
-                        const { title, description } = item;
-                        edit({ title, description });
-                        setRevision((v) => v + 1);
-                      }}
-                    >
-                      <span className="truncate">{item.name}</span>
-                    </MenuItem>
-                  ))}
-                </MenuContent>
-              </Menu>
-            )}
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
@@ -718,6 +721,38 @@ export function TaskComposeDialog({
                 </Button>
               ) : null}
             </div>
+            {templates?.isSuccess && templates.data.length > 0 && (
+              <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                <MenuTrigger
+                  ref={templateButton}
+                  disabled={create.isPending}
+                  className="h-9 rounded-md border border-field-boundary bg-surface px-2.5 text-sm hover:bg-hover"
+                >
+                  Template
+                </MenuTrigger>
+                <MenuContent align="start" onCloseAutoFocus={restoreFocus}>
+                  {templates.data.map((item, index) => (
+                    <MenuItem
+                      key={item.id}
+                      ref={index === 0 ? focusMenuStart : undefined}
+                      onSelect={() => {
+                        const last = lastTemplate.current;
+                        const { title, description } = draft;
+                        if (
+                          (title || description) &&
+                          (title !== last?.title ||
+                            description !== last.description)
+                        )
+                          setReplacement(item);
+                        else applyTemplate(item);
+                      }}
+                    >
+                      <span className="truncate">{item.name}</span>
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
           </div>
         </div>
         <div className="px-4 empty:hidden">
@@ -776,6 +811,27 @@ export function TaskComposeDialog({
           </div>
         </div>
       </form>
+      <Dialog
+        open={!!replacement}
+        onOpenChange={() => setReplacement(undefined)}
+      >
+        <DialogContent
+          title="Replace the title and description?"
+          onCloseAutoFocus={restoreFocus}
+        >
+          <div className="flex justify-end gap-2">
+            <DialogClose asChild>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              onClick={() => replacement && applyTemplate(replacement)}
+            >
+              Replace
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </DialogContent>
   );
 }

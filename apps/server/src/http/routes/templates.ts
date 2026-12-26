@@ -1,16 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import * as routes from "@resolay/schema";
-import { asc, eq, inArray } from "drizzle-orm";
+import { eq, inArray, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
-import { one, readSnapshot } from "../../db/client.ts";
+import {
+  isUniqueViolation,
+  one,
+  readSnapshot,
+  type Transaction,
+} from "../../db/client.ts";
 import { holdManagedTeam } from "../../db/held-teams.ts";
 import { holdCallerRole } from "../../db/locks.ts";
 import { callerInSnapshot } from "../../db/outcomes.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
-import { project, template } from "../../db/schema.ts";
+import { project, template, uniqueConstraint } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
+import { type AppEnv, authorize, authorizeVisit } from "../caller.ts";
 import { expectedVersion } from "../idempotency.ts";
 import { problem } from "../problem.ts";
 
@@ -33,50 +38,64 @@ export function registerTemplateRoutes(
       const data = await tx
         .select()
         .from(template)
-        .where(inTeam(team.found.row.id))
-        .orderBy(asc(template.name));
+        .where(inTeam(team.found.row.id));
+      data.sort(
+        (a, b) =>
+          a.name.localeCompare(b.name, "en", { sensitivity: "accent" }) ||
+          a.id.localeCompare(b.id),
+      );
       return c.json({ data, nextCursor: null }, 200);
     }, readSnapshot);
   });
 
-  async function write(
+  function nameConflict(c: Context<AppEnv>) {
+    return (error: unknown) => {
+      if (isUniqueViolation(error, uniqueConstraint.templateName))
+        return problem(c, "name-taken");
+      throw error;
+    };
+  }
+
+  async function write<T>(
     c: Context<AppEnv>,
-    input: Omit<Template, "id" | "version"> | Pick<Template, "id">,
-    patch?: routes.UpdateTemplate,
+    team: SQL,
+    run: (tx: Transaction) => Promise<T>,
   ) {
-    const auth = authorizeWrite(c, "tasks:write");
+    const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     return db.transaction(async (tx) => {
       const caller = await holdCallerRole(tx, auth.caller);
-      const team =
-        "teamId" in input
-          ? eq(project.id, input.teamId)
-          : inArray(
-              project.id,
-              tx
-                .select({ id: template.teamId })
-                .from(template)
-                .where(eq(template.id, input.id)),
-            );
       const held = await holdManagedTeam(tx, caller, team, "no key update");
-      if ("problem" in held) return problem(c, held.problem);
-      const scope = inTeam(held.found.row.id);
-      const rows = await tx
-        .select({ id: template.id, name: template.name })
-        .from(template)
-        .where(scope);
-      if ("teamId" in input) {
-        if (rows.length >= 50) {
-          const detail = "A team can have up to 50 templates.";
-          return problem(c, "validation", {
-            errors: [{ in: "body" as const, pointer: "/teamId", detail }],
-          });
-        }
-        if (rows.some((row) => row.name === input.name))
-          return problem(c, "name-taken");
-        return one(await tx.insert(template).values(input).returning());
+      return "problem" in held ? problem(c, held.problem) : run(tx);
+    });
+  }
+
+  app.openapi(routes.createTemplateRoute, async (c) => {
+    const body = c.req.valid("json");
+    const team = eq(project.id, body.teamId);
+    return write(c, team, async (tx) => {
+      if ((await tx.$count(template, inTeam(body.teamId))) >= 50) {
+        const detail = "A team can have up to 50 templates.";
+        return problem(c, "validation", {
+          errors: [{ in: "body" as const, pointer: "/teamId", detail }],
+        });
       }
-      const at = eq(template.id, input.id);
+      const row = one(await tx.insert(template).values(body).returning());
+      return c.json(row, 201, etag(row));
+    }).catch(nameConflict(c));
+  });
+
+  function change(
+    c: Context<AppEnv>,
+    id: Template["id"],
+    patch?: routes.UpdateTemplate,
+  ) {
+    const at = eq(template.id, id);
+    const team = inArray(
+      project.id,
+      db.select({ id: template.teamId }).from(template).where(at),
+    );
+    return write(c, team, async (tx) => {
       const [row] = await tx.select().from(template).where(at);
       if (!row) return problem(c, "not-found");
       const version = expectedVersion(c.req.header("if-match"));
@@ -85,9 +104,10 @@ export function registerTemplateRoutes(
           title: "The template has changed.",
           version: row.version,
         });
-      if (!patch) return one(await tx.delete(template).where(at).returning());
-      if (rows.some((r) => r.name === patch.name && r.id !== row.id))
-        return problem(c, "name-taken");
+      if (!patch) {
+        await tx.delete(template).where(at);
+        return row;
+      }
       if (isDeepStrictEqual(row, { ...row, ...patch })) return row;
       return one(
         await tx
@@ -98,17 +118,16 @@ export function registerTemplateRoutes(
       );
     });
   }
-
-  app.openapi(routes.createTemplateRoute, async (c) => {
-    const row = await write(c, c.req.valid("json"));
-    return row instanceof Response ? row : c.json(row, 201, etag(row));
-  });
   app.openapi(routes.updateTemplateRoute, async (c) => {
-    const row = await write(c, c.req.valid("param"), c.req.valid("json"));
+    const row = await change(
+      c,
+      c.req.valid("param").id,
+      c.req.valid("json"),
+    ).catch(nameConflict(c));
     return row instanceof Response ? row : c.json(row, 200, etag(row));
   });
   app.openapi(routes.deleteTemplateRoute, async (c) => {
-    const row = await write(c, c.req.valid("param"));
+    const row = await change(c, c.req.valid("param").id);
     return row instanceof Response ? row : c.body(null, 204);
   });
 }

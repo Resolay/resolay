@@ -133,6 +133,7 @@ export const uniqueConstraint = {
   identitySubject: "user_identity_provider_subject",
   projectKey: "project_key_unique",
   statusName: "status_project_name",
+  templateName: "task_template_name",
   labelGroupName: "label_group_scope_name",
   labelName: "label_scope_name",
 } as const;
@@ -1676,7 +1677,7 @@ export const template = pgTable(
     description: text().notNull(),
     version: integer().notNull().default(1),
   },
-  (t) => [unique("task_template_name").on(t.teamId, t.name)],
+  (t) => [unique(uniqueConstraint.templateName).on(t.teamId, t.name)],
 );
 
 export const savedView = pgTable(
