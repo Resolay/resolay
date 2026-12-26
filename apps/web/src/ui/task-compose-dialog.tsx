@@ -48,9 +48,9 @@ import {
   createBody,
   defaultStatusOf,
   eligibleOutcomeId,
+  emptyDraft,
   firstProblem,
   forgetComposeDraft,
-  hasContent,
   inProject,
   keepComposeDraft,
   keptComposeDraft,
@@ -96,20 +96,21 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
-  const typed = hasContent(kept);
-  const last = typed ? kept.projectId : lastTeam(userId);
+  const isKept = kept !== emptyDraft;
+  const last = isKept ? kept.projectId : lastTeam(userId);
   const wanted = context?.projectId ?? last;
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find((a) => !typed && a.myRole && a.visibility === "public");
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
-  return inProject(
+  const draft = inProject(
     kept,
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
+  return isKept ? draft : { ...draft, start: context?.start };
 }
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
@@ -129,13 +130,15 @@ export function TaskComposeDialog({
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const [session] = useState(() => captureSession(queryClient));
-  const [draft, setDraft] = useState(() =>
+  const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
+  const draft = { ...ownDraft, ...ownDraft.start };
   const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
   const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
+  const [edited, setEdited] = useState(false);
   const [partDate, setPartDate] = useState(false);
   const [queued, setQueued] = useState(false);
   const projectFieldId = useId();
@@ -203,8 +206,9 @@ export function TaskComposeDialog({
       : undefined;
 
   useEffect(() => {
-    if (session?.isCurrent()) keepComposeDraft(session.userId, draft);
-  }, [draft, session]);
+    if (edited && session?.isCurrent())
+      keepComposeDraft(session.userId, ownDraft);
+  }, [edited, ownDraft, session]);
 
   useEffect(() => {
     if (
@@ -272,15 +276,20 @@ export function TaskComposeDialog({
   const edit: Edit = (patch) => {
     if (create.isPending) return;
     setQueued(false);
+    setEdited(true);
     if ("statusId" in patch) setStartingStatusId(undefined);
     if ("assigneeId" in patch) setColumnAssignee(undefined);
-    setDraft((current) => ({ ...current, ...patch }));
+    setDraft(({ start = {}, ...current }) => {
+      const left = Object.entries(start).filter(([name]) => !(name in patch));
+      return { ...current, ...patch, start: Object.fromEntries(left) };
+    });
     clearProblems(Object.keys(patch));
   };
 
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
     setQueued(false);
+    setEdited(true);
     setStartingStatusId(undefined);
     setColumnAssignee(undefined);
     setDraft((current) => inProject(current, projectId));
@@ -602,7 +611,7 @@ export function TaskComposeDialog({
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 px-4">
-          {hasContent(draft) ? (
+          {edited || keptComposeDraft(me.id) !== emptyDraft ? (
             <Button
               variant="ghost"
               disabled={create.isPending}

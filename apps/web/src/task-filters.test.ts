@@ -25,6 +25,7 @@ import {
   hasFilters,
   isFilterKey,
   searchWithFilters,
+  startOf,
   teamSearchOf,
   toggleFilter,
 } from "./task-filters.ts";
@@ -459,5 +460,34 @@ describe("isFilterKey", () => {
     ["c", {}],
   ])("ignores %s with %o", (key, mods) => {
     expect(isFilterKey(press(key, mods), () => true)).toBe(false);
+  });
+});
+
+describe("startOf", () => {
+  const from = (search: Record<string, unknown>) =>
+    startOf(filtersFromSearch(search));
+
+  test("a new task takes each filter that is positive and has one value", () => {
+    expect(
+      from({ status: todoId, assignee: ada, priority: 0, label: bug }),
+    ).toEqual({
+      statusId: todoId,
+      assigneeId: ada,
+      priority: 0,
+      labelIds: [bug],
+    });
+  });
+
+  test("it takes nothing from several values, is not, none or a due date", () => {
+    expect(
+      from({
+        status: `${todoId},${doneId}`,
+        assignee: "none",
+        priority: "!1",
+        label: `${bug},${docs}`,
+        due: "soon",
+      }),
+    ).toEqual({});
+    expect(from({ assignee: `!${ada}`, label: "none" })).toEqual({});
   });
 });
