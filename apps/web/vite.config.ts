@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -17,7 +18,11 @@ function serviceWorker(): Plugin {
     async generateBundle(_, bundle) {
       const files = Object.values(bundle);
       const urls = files.map(({ fileName }) => `/${fileName}`);
+      urls.push("/appearance.js");
       const version = createHash("sha256");
+      version.update(
+        readFileSync(new URL("public/appearance.js", import.meta.url)),
+      );
       for (const file of files) {
         version.update(file.fileName);
         version.update(file.type === "chunk" ? file.code : file.source);
