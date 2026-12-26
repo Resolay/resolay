@@ -1120,10 +1120,16 @@ export async function startDue(
     queues.map(async (queue) => ({ queue, pass: await queue.prepare(deps) })),
   );
   if (!mayClaim()) return 0;
+  let inTurn: Promise<unknown> = Promise.resolve();
   const claims = await Promise.allSettled(
-    prepared.map(({ queue, pass }) =>
-      pass === null ? 0 : startDueOf(pass, queue, inFlight, started),
-    ),
+    prepared.map(({ queue, pass }) => {
+      if (pass === null) return 0;
+      const run = () => startDueOf(pass, queue, inFlight, started);
+      if (!queue.inTurn) return run();
+      const claimed = inTurn.then(run, run);
+      inTurn = claimed;
+      return claimed;
+    }),
   );
   let total = 0;
   for (const claim of claims) {

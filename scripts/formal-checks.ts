@@ -129,6 +129,16 @@ export const inventory = {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
+  "chat-claims": {
+    actions: [
+      "fanOutNotice",
+      "queuePing",
+      "beginClaim",
+      "commitClaim",
+      "finishSend",
+    ],
+    invariants: ["oneMessageAtATime"],
+  },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
@@ -623,6 +633,11 @@ export const checks = {
   "formal/in-flight.tla.ts": {
     inventory: inventory["in-flight"],
     minimumStates: 170,
+    singleWorker: true,
+  },
+  "formal/chat-claims.tla.ts": {
+    inventory: inventory["chat-claims"],
+    minimumStates: 150,
     singleWorker: true,
   },
   "formal/inbox-restore.tla.ts": {
@@ -1167,6 +1182,12 @@ export const checks = {
     'beginPass claimDue finishSend("quiet") beginPass claimDue',
     valueIs("sending", 2, "slow"),
     valueIs("sending", 2, "quiet"),
+  ),
+  "formal/mutants/chat-claims-no-lock.tla.ts": mutant(
+    "chat-claims",
+    "oneMessageAtATime",
+    'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
+    valueIs("overlapped", true),
   ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",
