@@ -835,8 +835,11 @@ test("a refused title is sent again by Enter or after a new edit, not by leaving
 
   await title.press("Enter");
   await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn"]);
-  await expect(title).toBeEditable();
-  await title.fill("Mow it");
+  await expect(async () => {
+    await title.fill("");
+    await title.fill("Mow it");
+    await expect(alert).toHaveCount(0, { timeout: 200 });
+  }).toPass();
   await title.blur();
   await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn", "Mow it"]);
   await expect(alert).toContainText("Not allowed here");

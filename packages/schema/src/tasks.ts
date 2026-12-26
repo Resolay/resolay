@@ -706,15 +706,28 @@ export const TaskListQuery = PageQuery.extend({
     description:
       "`true` lists archived tasks only. Archived tasks are hidden otherwise.",
   }),
+  rowContext: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "With true, add the current identifier of the readable parent (null without one) and count only readable direct children in childCounts, including archived children regardless of list filters.",
+  }),
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
 export const TaskListInput = TaskListQuery.extend({
   team: ProjectKey.optional(),
+  rowContext: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include parentIdentifier in full and compact rows. In full rows, childCounts counts readable direct children by status type, including archived children.",
+    ),
 });
 
 export const ListedTask = Task.extend({
+  parentIdentifier: z.union([TaskIdentifier, z.null()]).optional(),
   myActivityAt: z.iso.datetime().optional().openapi({
     description:
       "Present with `activity` only: the time of the latest action that `activity` keeps the task for.",

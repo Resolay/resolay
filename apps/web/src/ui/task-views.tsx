@@ -267,6 +267,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
 const pickerTrigger =
   "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
 
+const ifLost = (go: () => void) => (e: Event) => e.defaultPrevented || go();
 function StatusPicker({
   id,
   row,
@@ -289,7 +290,7 @@ function StatusPicker({
         </MenuTrigger>
         <MenuContent
           align="start"
-          onCloseAutoFocus={() => write.followFocus(task)}
+          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
         >
           <StatusChoices
             statuses={statusChoices}
@@ -327,7 +328,7 @@ function PriorityPicker({
         </MenuTrigger>
         <MenuContent
           align="start"
-          onCloseAutoFocus={() => write.followFocus(task)}
+          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
         >
           <PriorityChoices
             current={task.priority}

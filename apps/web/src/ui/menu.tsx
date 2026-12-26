@@ -1,5 +1,5 @@
 import { DropdownMenu } from "radix-ui";
-import { type ComponentProps, type KeyboardEvent, useRef } from "react";
+import type { ComponentProps, KeyboardEvent } from "react";
 
 export const Menu = DropdownMenu.Root;
 export const MenuTrigger = DropdownMenu.Trigger;
@@ -65,35 +65,24 @@ function moveAtOnce(event: KeyboardEvent) {
   to.focus();
 }
 
-const openButton = 'button[aria-haspopup="menu"][aria-expanded="true"]';
-const focusMoved = () =>
-  (document.activeElement as HTMLElement | null)?.tabIndex === 0;
-
 export function MenuContent({
   className = "",
   onCloseAutoFocus,
-  onInteractOutside,
   ...props
 }: ComponentProps<typeof DropdownMenu.Content>) {
-  const button = useRef<HTMLElement>(null);
-  const giveBack = () =>
-    focusMoved() || button.current?.focus({ preventScroll: true });
   return (
     <DropdownMenu.Portal>
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
         onKeyDownCapture={moveAtOnce}
-        onInteractOutside={(event) => {
-          button.current = document.querySelector<HTMLElement>(openButton);
-          const signal = AbortSignal.timeout(1000);
-          document.addEventListener("click", giveBack, { once: true, signal });
-          onInteractOutside?.(event);
-        }}
         onCloseAutoFocus={(event) => {
+          const lost = () => document.activeElement === document.body;
+          if (!lost()) event.preventDefault();
           onCloseAutoFocus?.(event);
-          if (focusMoved()) event.preventDefault();
-          else if (!event.defaultPrevented) giveBack();
+          if (event.defaultPrevented || !lost()) return;
+          const id = (event.target as Element).getAttribute("aria-labelledby");
+          document.getElementById(id ?? "")?.focus({ preventScroll: true });
         }}
         {...props}
       />

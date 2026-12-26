@@ -1,16 +1,8 @@
 import { expect, test } from "vitest";
-import { contrast, declarations, rootBlock } from "./color-contrast.ts";
+import { contrast, themes } from "./color-contrast.ts";
 import styles from "./styles.css?raw";
 
-const light = declarations(rootBlock(styles));
-const dark = new Map([
-  ...light,
-  ...declarations(
-    rootBlock(
-      styles.slice(styles.indexOf("@media (prefers-color-scheme: dark)")),
-    ),
-  ),
-]);
+const { light, dark } = themes(styles);
 
 test.each([
   ["light", light],
