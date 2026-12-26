@@ -218,6 +218,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   };
   const place = open ? opened?.anchor?.getBoundingClientRect() : undefined;
   const returnFocus = (event: Event) => {
+    if (event.defaultPrevented) return;
     event.preventDefault();
     if (opened?.from instanceof HTMLElement) opened.from.focus();
     if (task) write.followFocus(task);
