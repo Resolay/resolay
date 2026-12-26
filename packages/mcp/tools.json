@@ -595,6 +595,7 @@
               "-createdAt",
               "priority",
               "-priority",
+              "priorityDueOn",
               "myActivityAt",
               "-myActivityAt"
             ]
@@ -602,6 +603,20 @@
           "team": {
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          },
+          "compact": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
+            ]
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#",

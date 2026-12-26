@@ -25,6 +25,7 @@ import {
   getWorkspaceRoute,
   IdempotencyKey,
   LabelScopeInput,
+  type ListedTask,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -98,10 +99,14 @@ const fieldNotes = new Map(
       "assigneeId delegateId get_user:query",
     "A person or agent ID from list_users, or me.":
       "assignee delegate holder subscriber creator",
-    "A label ID from list_task_labels.": "label labelIds",
-    "A team ID from list_teams.": "projectId teamId teamIds",
+    "A label ID from list_task_labels.": "label",
+    "Label IDs from list_task_labels.": "labelIds",
+    "A team ID from list_teams.": "projectId teamId leadTeamId",
+    "Team IDs from list_teams.": "teamIds",
     "A task ID, or an identifier such as ENG-42.":
-      "get_task:id save_task:id taskId parent parentId ancestor blocks blockedBy removeBlocks removeBlockedBy",
+      "get_task:id save_task:id taskId parent parentId ancestor",
+    "Task IDs, or identifiers such as ENG-42.":
+      "blocks blockedBy removeBlocks removeBlockedBy",
   }).flatMap(([note, keys]) =>
     keys.split(" ").map((key) => [key, note] as const),
   ),
@@ -119,8 +124,13 @@ function describeFields(tool: ToolName, schema?: z.ZodObject) {
   const entries = Object.entries(schema.shape).flatMap(([field, item]) => {
     const typed = item as z.ZodType;
     const note = fieldNotes.get(`${tool}:${field}`) ?? fieldNotes.get(field);
-    if (!note || typed.description?.includes(note)) return [];
-    const text = typed.description ? `${typed.description} ${note}` : note;
+    const existing =
+      typed.description ??
+      (typed instanceof z.ZodOptional
+        ? (typed.unwrap() as z.ZodType).description
+        : undefined);
+    if (!note || existing?.includes(note)) return [];
+    const text = existing ? `${existing} ${note}` : note;
     return [[field, typed.describe(text)] as const];
   });
   return entries.length ? schema.extend(Object.fromEntries(entries)) : schema;
@@ -260,6 +270,24 @@ export function createMcpServer(
       }),
   );
 
+  const compactTask = ({
+    identifier,
+    title,
+    statusId,
+    priority,
+    dueOn,
+    isBlocked,
+    myActivityAt,
+  }: ListedTask) => ({
+    identifier,
+    title,
+    statusId,
+    priority,
+    dueOn,
+    isBlocked,
+    ...(myActivityAt !== undefined ? { myActivityAt } : {}),
+  });
+
   register(
     "list_tasks",
     {
@@ -268,9 +296,12 @@ export function createMcpServer(
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
         archived: McpBoolean.default(false),
+        compact: McpBoolean.optional().describe(
+          "When true, return only identifier, title, statusId, priority, dueOn, and isBlocked for each task, plus myActivityAt when activity is set.",
+        ),
       }),
     },
-    ({ open, blocked, archived, ...query }) =>
+    ({ open, blocked, archived, compact, ...query }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -280,7 +311,12 @@ export function createMcpServer(
             archived: flag(archived),
           },
         });
-        return { ...page, data: page.data.map(withTeamId) };
+        return {
+          ...page,
+          data: compact
+            ? page.data.map(compactTask)
+            : page.data.map(withTeamId),
+        };
       }),
   );
 
