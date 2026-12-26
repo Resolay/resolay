@@ -1,4 +1,11 @@
-import { problemCatalog, problemMediaType, problemType } from "@resolay/schema";
+import {
+  OutcomeId,
+  problemCatalog,
+  problemMediaType,
+  problemType,
+  TaskDetail,
+  UpdateTask,
+} from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -6,7 +13,11 @@ import {
   apiFetch,
   inboxQuery,
   offlineMessage,
+  outcomeQuery,
+  saveChange,
   shouldRetry,
+  showSavedTask,
+  taskQuery,
   unreadInboxBadgeQuery,
 } from "./api.ts";
 import { connectivity } from "./connectivity.ts";
@@ -420,4 +431,197 @@ test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread
   unread = [notice, { ...notice, id: "01960000-0000-7000-8000-000000000005" }];
   await client.fetchQuery(unreadInboxBadgeQuery);
   expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
+});
+
+describe("saveChange", () => {
+  const id = (last: number) =>
+    `01960000-0000-7000-8000-${String(last).padStart(12, "0")}`;
+  const seen = TaskDetail.parse({
+    id: id(1),
+    identifier: "ENG-16",
+    projectId: id(2),
+    number: 16,
+    title: "Mend the fence",
+    description: "",
+    statusId: id(3),
+    priority: 0,
+    assigneeId: id(4),
+    delegateId: null,
+    holderId: id(4),
+    parentId: null,
+    labelIds: [id(5)],
+    dueOn: null,
+    outcomeId: null,
+    creatorId: id(4),
+    isBlocked: false,
+    childCounts: {
+      triage: 0,
+      backlog: 0,
+      unstarted: 0,
+      started: 0,
+      completed: 0,
+      canceled: 0,
+    },
+    version: 7,
+    createdAt: "2026-12-25T10:00:00.000Z",
+    updatedAt: "2026-12-25T10:00:00.000Z",
+    completedAt: null,
+    canceledAt: null,
+    archivedAt: null,
+    graph: {
+      nodes: [],
+      edges: [{ kind: "blocks", from: id(6), to: id(1) }],
+      truncated: false,
+    },
+  });
+  const graphWith = (...edges: object[]) => ({
+    graph: { ...seen.graph, edges: [...(seen.graph?.edges ?? []), ...edges] },
+  });
+
+  function serverWith(meanwhile: object, { changesAgain = false } = {}) {
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("location", { href: "https://resolay.example.test/" });
+    let stored = { ...seen, ...meanwhile, version: 8 };
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const { method, headers } = request;
+      const sent = headers.get("if-match");
+      requests.push(sent ? `${method} ${sent}` : method);
+      if (method === "GET") {
+        const answer = Response.json(stored);
+        if (changesAgain) stored = { ...stored, version: stored.version + 1 };
+        return answer;
+      }
+      if (sent === `"${stored.version}"`)
+        return Response.json({ task: stored, change: null });
+      return Response.json(
+        {
+          type: problemType("precondition-failed"),
+          title: "Changed",
+          status: 412,
+          version: stored.version,
+        },
+        { status: 412, headers: { "content-type": problemMediaType } },
+      );
+    });
+    return requests;
+  }
+  const change = (body: object) => saveChange(seen, UpdateTask.parse(body));
+  const refused = { status: 412, slug: "precondition-failed" };
+  const repeated = ['PATCH "7"', "GET", 'PATCH "8"'];
+
+  test.each([
+    ["status", { statusId: id(9) }, { priority: 1 }],
+    ["priority", { priority: 2 }, { statusId: id(9) }],
+    ["due date", { dueOn: "2027-01-02" }, { priority: 1 }],
+    ["project", { outcomeId: id(9) }, { priority: 1 }],
+    ["parent", { parentId: "ENG-9" }, { priority: 1 }],
+    ["labels", { labelIds: [] }, { priority: 1 }],
+    ["assignee", { assigneeId: null }, { priority: 1 }],
+    ["delegate", { delegateId: id(9), handoffNote: "Yours" }, { priority: 1 }],
+    ["blocker", { blockedBy: ["ENG-9"] }, { priority: 1 }],
+    ["removed blocker", { removeBlockedBy: [id(6)] }, { priority: 1 }],
+    ["blocked task", { blocks: ["ENG-9"] }, { priority: 1 }],
+    ["removed blocked task", { removeBlocks: ["ENG-9"] }, { priority: 1 }],
+    [
+      "blocker, with a new sub-task",
+      { blockedBy: ["ENG-9"] },
+      graphWith({ kind: "parent", from: id(1), to: id(9) }),
+    ],
+  ])(
+    "a change of the %s is sent once more with the new version when someone else changed another field",
+    async (_, body, meanwhile) => {
+      const requests = serverWith(meanwhile);
+      await expect(change(body)).resolves.toMatchObject({ repeated: true });
+      expect(requests).toEqual(repeated);
+    },
+  );
+
+  const edge = graphWith({ kind: "blocks", from: id(9), to: id(1) });
+  test.each([
+    ["status", { statusId: id(9) }, { statusId: id(8) }],
+    ["priority", { priority: 2 }, { priority: 1 }],
+    ["due date", { dueOn: "2027-01-02" }, { dueOn: "2027-01-03" }],
+    ["project", { outcomeId: id(9) }, { outcomeId: id(8) }],
+    ["parent", { parentId: "ENG-9" }, { parentId: id(8) }],
+    ["labels", { labelIds: [] }, { labelIds: [id(5), id(8)] }],
+    ["assignee", { assigneeId: null }, { assigneeId: id(8) }],
+    ["delegate of a new assignee", { delegateId: id(9) }, { assigneeId: null }],
+    ["assignee of a new delegate", { assigneeId: null }, { delegateId: id(8) }],
+    ["blocker", { blockedBy: ["ENG-9"] }, edge],
+    ["removed blocker", { removeBlockedBy: [id(6)] }, edge],
+    ["blocked task", { blocks: ["ENG-9"] }, edge],
+    ["removed blocked task", { removeBlocks: ["ENG-9"] }, edge],
+    ["status and priority", { statusId: id(9), priority: 2 }, { priority: 1 }],
+    [
+      "status of an archived task",
+      { statusId: id(9) },
+      { archivedAt: "2026-12-25T11:00:00.000Z" },
+    ],
+    ["status in a new team", { statusId: id(9) }, { projectId: id(8) }],
+  ])(
+    "a change of the %s is refused and not sent again when that changed meanwhile",
+    async (_, body, meanwhile) => {
+      const requests = serverWith(meanwhile);
+      await expect(change(body)).rejects.toMatchObject(refused);
+      expect(requests).toEqual(['PATCH "7"', "GET"]);
+    },
+  );
+
+  test.each([
+    { title: "Paint the fence" },
+    { description: "White." },
+    { projectId: id(9) },
+    { removePullRequests: ["https://github.com/acme/web/pull/128"] },
+  ])("a refused change of %o is not sent again", async (body) => {
+    const requests = serverWith({ priority: 1 });
+    await expect(change(body)).rejects.toMatchObject(refused);
+    expect(requests).toEqual(['PATCH "7"']);
+  });
+
+  test("a blocker is not sent again when the page does not show every related task", async () => {
+    const requests = serverWith({ priority: 1 });
+    const graph = { nodes: [], edges: [], truncated: true };
+    await expect(
+      saveChange({ ...seen, graph }, UpdateTask.parse({ blocks: ["ENG-9"] })),
+    ).rejects.toMatchObject(refused);
+    expect(requests).toEqual(['PATCH "7"']);
+  });
+
+  test("a change of a task that was archived before is sent once more", async () => {
+    const archived = { ...seen, archivedAt: "2026-12-25T09:00:00.000Z" };
+    const requests = serverWith({ ...archived, priority: 1 });
+    await expect(
+      saveChange(archived, UpdateTask.parse({ statusId: id(9) })),
+    ).resolves.toMatchObject({ repeated: true });
+    expect(requests).toEqual(repeated);
+  });
+
+  test("a saved task does not replace a newer shown one, and the projects before and after it are read again", () => {
+    const client = new QueryClient();
+    const session = { userId: seen.creatorId, isCurrent: () => true };
+    const { queryKey } = taskQuery(seen.identifier);
+    const [from, to] = [OutcomeId.parse(id(8)), OutcomeId.parse(id(9))];
+    const progress = [from, to].map(
+      (outcome) => outcomeQuery(session.userId, outcome).queryKey,
+    );
+    for (const key of progress) client.setQueryData(key, {} as never);
+    client.setQueryData(queryKey, { ...seen, version: 9 });
+    showSavedTask(client, { ...seen, version: 8, outcomeId: to }, session, {
+      ...seen,
+      outcomeId: from,
+    });
+    expect(client.getQueryData(queryKey)?.version).toBe(9);
+    expect(
+      progress.map((key) => client.getQueryState(key)?.isInvalidated),
+    ).toEqual([true, true]);
+    showSavedTask(client, { ...seen, version: 10 }, session);
+    expect(client.getQueryData(queryKey)?.version).toBe(10);
+  });
+
+  test("a second refusal is final", async () => {
+    const requests = serverWith({ priority: 1 }, { changesAgain: true });
+    await expect(change({ statusId: id(9) })).rejects.toMatchObject(refused);
+    expect(requests).toEqual(repeated);
+  });
 });

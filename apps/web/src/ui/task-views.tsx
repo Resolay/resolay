@@ -1,10 +1,9 @@
-import {
-  type ActorId,
-  type ListedTask,
-  type Status,
-  type StatusId,
-  type UpdateTask,
-  updateTaskRoute,
+import type {
+  ActorId,
+  ListedTask,
+  Status,
+  StatusId,
+  UpdateTask,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, captureSession, showSavedTask } from "../api.ts";
+import { captureSession, saveChange, showSavedTask } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
@@ -119,14 +118,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const write = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
-      api.request(updateTaskRoute, {
-        params: { ref: task.identifier },
-        headers: { "if-match": `"${task.version}"` },
-        body,
-      }),
-    onSuccess: ({ task }, _, session) => {
+      saveChange(task, body),
+    onSuccess: ({ task: saved }, { task }, session) => {
       if (!session?.isCurrent()) return;
-      showSavedTask(queryClient, task, session);
+      showSavedTask(queryClient, saved, session, task);
       followFocus(task);
       setProblem(null);
     },
