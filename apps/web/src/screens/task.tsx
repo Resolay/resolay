@@ -76,7 +76,7 @@ import {
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
-import { textOf } from "../forms.ts";
+import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
@@ -227,22 +227,20 @@ function useNames(task: TaskDetail): Names {
   };
 }
 
-type TaskChange = (seen: TaskDetail, ownDueVersion: number) => UpdateTask;
+type TaskChange = (seen: TaskDetail) => UpdateTask;
 
 export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
-  const ownDueVersion = useRef(0);
   const write = useMutation({
     mutationFn: (change: TaskChange) => {
       const session = captureSession(queryClient);
       return inTurn(task.id, async () => {
         const seen =
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
-        const body = change(seen, ownDueVersion.current);
+        const body = change(seen);
         try {
           const written = await saveChange(seen, body);
-          if ("dueOn" in body) ownDueVersion.current = written.task.version;
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -420,6 +418,7 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
   const titled = underTitle ? above : write;
@@ -479,6 +478,7 @@ function Properties({
     else if (canTake) take();
   });
   const actorText = useActorText();
+  const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
   return (
@@ -528,13 +528,15 @@ function Properties({
           dueOn={task.dueOn}
           {...pickerState("due")}
           onChange={(dueOn, base) =>
-            write.mutate((seen, own) => {
-              if (![base, dueOn].includes(seen.dueOn) && seen.version !== own)
+            write.mutate((seen) => {
+              if (![base, dueOn, lastDueOn.current].includes(seen.dueOn))
                 throw new Error("The due date changed while you were editing.");
+              lastDueOn.current = dueOn;
               return { dueOn };
             })
           }
         />
+        {dueProblem && <p className="text-xs text-danger">{dueProblem}</p>}
       </Property>
       <Property label="Assignee" underTitle={underTitle}>
         <Menu {...pickerState("assignee")}>
