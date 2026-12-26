@@ -8,7 +8,7 @@ import {
   type CreateTask,
   LabelGroupId,
   LabelId,
-  type ListedTask,
+  ListedTask,
   type OutcomeId,
   type ProjectId,
   PullRequestUrl,
@@ -157,6 +157,11 @@ export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed',
 
 const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and ${status.type} in ('unstarted', 'started') and not ${waitsOnBlocker})`;
 
+const childCountsOf = (access?: SQL) =>
+  sql<
+    Partial<ChildCounts>
+  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where ${and(sql`child.parent_id = ${task.id}`, access)} group by child_status.type) as counted)`;
+
 const taskColumns = {
   id: task.id,
   projectId: task.projectId,
@@ -177,9 +182,7 @@ const taskColumns = {
   labelIds: sql<
     string[]
   >`array(select ${taskLabel.labelId} from ${taskLabel} where ${taskLabel.taskId} = ${task.id} order by ${taskLabel.labelId})`,
-  childCounts: sql<
-    Partial<ChildCounts>
-  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where child.parent_id = ${task.id} group by child_status.type) as counted)`,
+  childCounts: childCountsOf(),
   pullRequestCount: sql<number>`(select count(*)::integer from ${taskPullRequest} where ${taskPullRequest.taskId} = ${task.id})`,
   dueOn: task.dueOn,
   version: task.version,
@@ -1475,7 +1478,10 @@ function myActivity(db: Queryable, viewer: ActorId) {
 
 type MyActivity = ReturnType<typeof myActivity>;
 
-type ListedRow = TaskRow & { myActivityAt: Date | null };
+type ListedRow = TaskRow & {
+  myActivityAt: Date | null;
+  parentIdentifier?: string | null;
+};
 
 type SortKey = {
   expression: SQL;
@@ -1600,10 +1606,17 @@ function decodeTaskCursor(
 }
 
 function toListedTask(row: ListedRow): ListedTask {
-  const shown = withTimes(toTask(row), standingOf(row));
-  return row.myActivityAt === null
-    ? shown
-    : { ...shown, myActivityAt: row.myActivityAt.toISOString() };
+  return {
+    ...withTimes(toTask(row), standingOf(row)),
+    ...(row.myActivityAt !== null && {
+      myActivityAt: row.myActivityAt.toISOString(),
+    }),
+    ...(row.parentIdentifier !== undefined && {
+      parentIdentifier: ListedTask.shape.parentIdentifier.parse(
+        row.parentIdentifier,
+      ),
+    }),
+  };
 }
 
 async function locateNamedTasks<Name extends string>(
@@ -1955,6 +1968,12 @@ async function taskPage(
   const rows = await tasksQuery(
     db,
     {
+      ...(query.rowContext && {
+        childCounts: childCountsOf(readsTeam(caller, sql`child.project_id`)),
+        parentIdentifier: sql<
+          string | null
+        >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`,
+      }),
       pullRequestState,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
         task.updatedAt,
