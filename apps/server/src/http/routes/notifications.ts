@@ -132,7 +132,12 @@ export function registerNotificationRoutes(
     if ("denied" in auth) return auth.denied;
     const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!located) return problem(c, "not-found");
-    await readTaskNotifications(db, auth.user, located.id);
+    await readTaskNotifications(
+      db,
+      auth.caller,
+      located.id,
+      c.req.valid("json").upToEventSeq,
+    );
     return c.body(null, 204);
   });
 

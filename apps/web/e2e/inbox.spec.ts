@@ -1818,6 +1818,15 @@ for (const { on, use } of [
         );
         await row("Book the venue").click();
         await read;
+        const timelineHasDate = page.waitForResponse(
+          async (response) =>
+            response.request().method() === "GET" &&
+            new URL(response.url()).pathname ===
+              `/api/v1/tasks/${identifier}/timeline` &&
+            response.ok() &&
+            (await response.text()).includes("which date?"),
+          { timeout: 15_000 },
+        );
         const place = await say(identifier, `${at} which venue?`);
         const date = await say(identifier, `${at} which date?`);
         const unreadMention = async () => {
@@ -1825,6 +1834,7 @@ for (const { on, use } of [
           return item?.unreadMentionCommentId;
         };
         await expect.poll(unreadMention).toBe(place.id);
+        await timelineHasDate;
         await expect(page.getByText("which date?")).toBeVisible();
         await page.route("**/api/v1/events?*", (route) => route.abort());
         const menu = page.getByRole("button", { name: "Open navigation" });
@@ -2248,6 +2258,16 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   ).toBeNull();
   await background.close();
 
+  let openedVisits = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname ===
+        `/api/v1/tasks/${opened.identifier}/notifications/read`
+    ) {
+      openedVisits += 1;
+    }
+  });
   const readDone = answered(
     page,
     "POST",
@@ -2268,11 +2288,25 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
     params: { id: openedItem.id },
     body: { read: false },
   });
+  expect(
+    (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
+  ).toBeNull();
+  const timelineHasFollowUp = page.waitForResponse(
+    async (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname ===
+        `/api/v1/tasks/${opened.identifier}/timeline` &&
+      response.ok() &&
+      (await response.text()).includes("Follow-up note"),
+    { timeout: 15_000 },
+  );
   await api.request(createCommentRoute, {
     params: { ref: opened.identifier },
     body: { body: "Follow-up note" },
   });
+  await timelineHasFollowUp;
   await expect(page.getByText("Follow-up note")).toBeVisible();
+  expect(openedVisits).toBe(1);
   expect(
     (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
   ).toBeNull();
@@ -2295,4 +2329,50 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   await expect(
     page.getByRole("link", { name: "Inspect queue lag" }),
   ).toContainText("Unread");
+});
+
+test("a comment arriving between the page timeline load and the visit read stays unread", async ({
+  page,
+}) => {
+  const { api, reader, assign } = await setUp();
+  const task = await assign("Check webhook retries");
+  await untilInbox(reader, [
+    { title: "Check webhook retries", type: "taskAssignedToYou" },
+  ]);
+
+  await signIn(page, reader.credentials);
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/v1/tasks/${task.identifier}/notifications/read`,
+    async (route) => {
+      arrived.resolve();
+      await release.promise;
+      await route.continue();
+    },
+  );
+  await page.goto(`/tasks/${task.identifier}`);
+  await arrived.promise;
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "New detail after page load" },
+  });
+  await untilInbox(reader, [
+    { title: "Check webhook retries", type: "taskNewComment" },
+  ]);
+  const readDone = answered(
+    page,
+    "POST",
+    new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+  );
+  release.resolve();
+  await readDone;
+  const [item] = await inboxOf(reader);
+  expect(item?.type).toBe("taskNewComment");
+  expect(item?.readAt).toBeNull();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inbox 1 unread" }),
+  ).toBeVisible();
 });

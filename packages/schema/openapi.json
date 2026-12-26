@@ -5961,6 +5961,11 @@
             "items": {
               "$ref": "#/components/schemas/TimelineItem"
             }
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest event sequence number read before the entries. Every event up to this number is reflected in `data`."
           }
         },
         "required": [
@@ -6486,6 +6491,19 @@
         },
         "required": [
           "upToId"
+        ]
+      },
+      "ReadTaskNotifications": {
+        "type": "object",
+        "properties": {
+          "upToEventSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest event sequence number the client has loaded for the task. Notifications with a higher sequence number stay unread."
+          }
+        },
+        "required": [
+          "upToEventSeq"
         ]
       },
       "NotificationSettings": {
@@ -27470,9 +27488,19 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadTaskNotifications"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
-            "description": "Every unread notification of the caller on this task that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Calling again changes nothing."
+            "description": "Every unread notification of the caller on this task up to `upToEventSeq` that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Repeating with the same `upToEventSeq` changes nothing."
           },
           "400": {
             "description": "The request failed validation.",
@@ -27510,6 +27538,16 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }

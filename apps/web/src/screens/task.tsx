@@ -54,6 +54,7 @@ import {
   discardRefusedOutcome,
   invalidateOutcomeProgress,
   labelsQuery,
+  lastSeqOf,
   membersQuery,
   meQuery,
   offlineMessage,
@@ -317,31 +318,38 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
 
-function useReadTaskNotifications(identifier: string) {
+function useReadTaskNotifications(
+  identifier: string,
+  upToEventSeq: number | undefined,
+) {
   const queryClient = useQueryClient();
   const marked = useRef(false);
+  const { mutate } = useMutation({
+    scope: { id: "notifications" },
+    mutationFn: (eventSeq: number) =>
+      api.request(readTaskNotificationsRoute, {
+        params: { ref: identifier },
+        body: { upToEventSeq: eventSeq },
+      }),
+    onMutate: () => captureSession(queryClient),
+    onSuccess: async (_, __, session) => {
+      if (!session?.isCurrent()) return;
+      await queryClient.cancelQueries({ queryKey: ["notifications"] });
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+  });
   useEffect(() => {
+    if (marked.current || upToEventSeq === undefined) return;
     const read = () => {
       if (marked.current || document.visibilityState !== "visible") return;
       marked.current = true;
       document.removeEventListener("visibilitychange", read);
-      const session = captureSession(queryClient);
-      void api
-        .request(readTaskNotificationsRoute, { params: { ref: identifier } })
-        .then(
-          () => {
-            if (session?.isCurrent())
-              void queryClient.invalidateQueries({
-                queryKey: ["notifications"],
-              });
-          },
-          () => {},
-        );
+      mutate(upToEventSeq);
     };
     read();
     if (!marked.current) document.addEventListener("visibilitychange", read);
     return () => document.removeEventListener("visibilitychange", read);
-  }, [identifier, queryClient]);
+  }, [mutate, upToEventSeq]);
 }
 
 function TaskDetailView({
@@ -351,10 +359,10 @@ function TaskDetailView({
   task: TaskDetail;
   project: Project;
 }) {
-  useReadTaskNotifications(task.identifier);
   const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
   const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
+  useReadTaskNotifications(task.identifier, lastSeqOf(timeline));
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);

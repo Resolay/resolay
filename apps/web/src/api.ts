@@ -677,16 +677,23 @@ export function activityQuery(
   });
 }
 
+const timelineLastSeq = new WeakMap<readonly unknown[], number>();
+
+export function lastSeqOf(timeline: readonly unknown[]): number | undefined {
+  return timelineLastSeq.get(timeline);
+}
+
 export function timelineQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier, "timeline"],
-    queryFn: async ({ signal }) =>
-      (
-        await api.request(getTaskTimelineRoute, {
-          params: { ref: identifier },
-          signal,
-        })
-      ).data,
+    queryFn: async ({ signal }) => {
+      const { data, lastSeq } = await api.request(getTaskTimelineRoute, {
+        params: { ref: identifier },
+        signal,
+      });
+      if (lastSeq !== undefined) timelineLastSeq.set(data, lastSeq);
+      return data;
+    },
   });
 }
 

@@ -1757,7 +1757,7 @@ function requestFixtures(
     readAllNotifications: {
       body: { upToId: r.readAllNotification.notification.id },
     },
-    readTaskNotifications: { params: { ref } },
+    readTaskNotifications: { params: { ref }, body: { upToEventSeq: 0 } },
     archiveReadNotifications: {
       body: { upToId: r.archiveReadNotification.notification.id },
     },

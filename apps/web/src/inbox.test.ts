@@ -346,5 +346,25 @@ describe("inboxSentence", () => {
         task: { statusType: "started" },
       }),
     ).toBe("Beacon changed the status");
+    const pullRequest = {
+      url: "https://github.com/acme/web/pull/128",
+      repository: "acme/web",
+      number: 128,
+    };
+    const done = ActivityStatus.parse({
+      id: "0190f6a0-0000-7000-8000-00000000000b",
+      name: "Done",
+      type: "completed",
+      color: "#4170e9",
+    });
+    expect(
+      inboxSentence({
+        actor: null,
+        type: "taskStatusChanged",
+        pullRequest,
+        status: done,
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Resolay moved it to Done · acme/web#128 · now completed");
   });
 });

@@ -2280,11 +2280,26 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(before?.type).toBe("taskCommentMention");
     expect(before?.readAt).toBeNull();
 
+    const timelineOf = async (ref: string, as: Credentials) => {
+      const response = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${ref}/timeline`,
+        { as },
+      );
+      expect(response.status).toBe(200);
+      return (response.body as { lastSeq: number }).lastSeq;
+    };
     const whileHeld = await send(
       workspace.app,
       "POST",
       `/api/v1/tasks/${task.identifier}/notifications/read`,
-      { as: bob.credentials },
+      {
+        as: bob.credentials,
+        body: {
+          upToEventSeq: await timelineOf(task.identifier, bob.credentials),
+        },
+      },
     );
     expect(whileHeld.status).toBe(204);
     const [stillUnread] = await inbox(workspace, bob.credentials);
@@ -2296,7 +2311,12 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
       workspace.app,
       "POST",
       `/api/v1/tasks/${task.identifier}/notifications/read`,
-      { as: bob.credentials },
+      {
+        as: bob.credentials,
+        body: {
+          upToEventSeq: await timelineOf(task.identifier, bob.credentials),
+        },
+      },
     );
     expect(afterHandBack.status).toBe(204);
     const [nowRead] = await inbox(workspace, bob.credentials);
@@ -2321,11 +2341,22 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     );
     expect(bobFirstBefore?.readAt).toBeNull();
 
+    const timelineSeq = async (ref: string, as: Credentials) => {
+      const response = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${ref}/timeline`,
+        { as },
+      );
+      expect(response.status).toBe(200);
+      return (response.body as { lastSeq: number }).lastSeq;
+    };
+    const firstSeq = await timelineSeq(first.identifier, bob.credentials);
     const firstCall = await send(
       workspace.app,
       "POST",
       `/api/v1/tasks/${first.identifier}/notifications/read`,
-      { as: bob.credentials },
+      { as: bob.credentials, body: { upToEventSeq: firstSeq } },
     );
     expect(firstCall.status).toBe(204);
 
@@ -2342,7 +2373,7 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
       workspace.app,
       "POST",
       `/api/v1/tasks/${first.identifier}/notifications/read`,
-      { as: bob.credentials },
+      { as: bob.credentials, body: { upToEventSeq: firstSeq } },
     );
     expect(secondCall.status).toBe(204);
     const bobAgain = await inbox(workspace, bob.credentials);
@@ -2364,7 +2395,12 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
       workspace.app,
       "POST",
       `/api/v1/tasks/${second.identifier}/notifications/read`,
-      { as: bob.credentials },
+      {
+        as: bob.credentials,
+        body: {
+          upToEventSeq: await timelineSeq(second.identifier, bob.credentials),
+        },
+      },
     );
     expect(readSnoozed.status).toBe(204);
     const withSnoozed = await inbox(
@@ -2380,8 +2416,39 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
       workspace.app,
       "POST",
       `/api/v1/tasks/${first.identifier}/notifications/read`,
-      { as: dan.credentials },
+      { as: dan.credentials, body: { upToEventSeq: firstSeq } },
     );
     expect(hidden.status).toBe(404);
+  });
+
+  test("a comment that arrives after the timeline snapshot stays unread when the visit read commits", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Race check",
+      assigneeId: bob.id,
+    });
+    await fanOut(database(workspace.pool));
+    const timeline = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(timeline.status).toBe(200);
+    const { lastSeq } = timeline.body as { lastSeq: number };
+    await comment(workspace, ada.credentials, task.id, "Arrived after load");
+    await fanOut(database(workspace.pool));
+
+    const visit = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/tasks/${task.identifier}/notifications/read`,
+      { as: bob.credentials, body: { upToEventSeq: lastSeq } },
+    );
+    expect(visit.status).toBe(204);
+    const [item] = await inbox(workspace, bob.credentials);
+    expect(item?.type).toBe("taskNewComment");
+    expect(item?.readAt).toBeNull();
   });
 });

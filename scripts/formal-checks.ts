@@ -159,6 +159,7 @@ export const inventory = {
       "beginNotificationFanOut",
       "commitNotificationFanOut",
       "viewInbox",
+      "visitTask",
       "resolveNotificationId",
       "applyInboxChange",
       "expireSnoozes",
@@ -1229,6 +1230,18 @@ export const checks = {
     afterView("read-all"),
     describes(
       "bulk read marks a newer row read while resolving the viewed boundary",
+      (last, before) => {
+        const { newer, resolved, boundary } = arrivalRows(before, last);
+        return resolved === boundary && at(newer, "read") === true;
+      },
+    ),
+  ),
+  "formal/mutants/inbox-unbounded-visit.tla.ts": mutant(
+    "inbox",
+    "newArrivalsStayUnread",
+    "visitTask(*) appendEvent(*) beginNotificationFanOut commitNotificationFanOut applyInboxChange",
+    describes(
+      "task visit without event bound marks an event that arrived after the page snapshot as read",
       (last, before) => {
         const { newer, resolved, boundary } = arrivalRows(before, last);
         return resolved === boundary && at(newer, "read") === true;

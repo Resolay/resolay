@@ -41,15 +41,15 @@ export function inboxSentence({
   const pr = pullRequest
     ? `${pullRequest.repository}#${pullRequest.number}`
     : "A pull request";
-  if (type === "taskStatusChanged" && pullRequest) {
-    const move = status ? `moved it to ${status.name}` : inboxPhrases[type];
-    return `${serverName} ${move} · ${pr}`;
-  }
   if (type === "taskStatusChanged") {
     const now =
       task?.statusType === "completed" || task?.statusType === "canceled"
         ? ` · now ${task.statusType}`
         : "";
+    if (pullRequest) {
+      const move = status ? `moved it to ${status.name}` : inboxPhrases[type];
+      return `${serverName} ${move} · ${pr}${now}`;
+    }
     return `${actor?.displayName ?? serverName} ${inboxPhrases[type]}${now}`;
   }
   return (

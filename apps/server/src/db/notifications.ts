@@ -495,17 +495,16 @@ function shownUpTo(
 
 export async function readTaskNotifications(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   taskId: TaskId,
+  eventSeq: number,
 ): Promise<void> {
   await updateInIdOrder(
     db,
     and(
-      eq(notification.userId, reader.id as ActorId),
+      shownUpTo(reader, eventSeq, undefined),
       eq(notification.taskId, taskId),
-      isNull(notification.archivedAt),
       isNull(notification.readAt),
-      awake(notification.snoozedUntilAt),
       sql`NOT (${inArray(notification.type, mentionTypes)} AND EXISTS (
         SELECT 1 FROM ${task} JOIN ${actor} ON ${actor.id} = ${task.holderId}
         WHERE ${task.id} = ${notification.taskId}
