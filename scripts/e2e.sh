@@ -10,6 +10,7 @@ image=resolay-e2e:$run
 container=resolay-e2e-$run
 network=resolay-e2e-$run
 results=test-results/$run
+builder=
 created_parent=0
 active_pid= active_kind= timer= completed=0
 
@@ -81,7 +82,9 @@ finish() {
   if inspect network "$network" '{{.Id}}'; then
     docker network rm "$network" >/dev/null || problem "remove network $network"
   fi
-  if inspect image "$image" '{{.Id}}'; then
+  if [ -n "$builder" ]; then
+    docker rm --force --volumes "$builder" >/dev/null || problem "remove build container $builder"
+  elif inspect image "$image" '{{.Id}}'; then
     docker image rm --force "$image" >/dev/null || problem "remove image $image"
   fi
   rmdir "$results" 2>/dev/null
@@ -92,7 +95,7 @@ finish() {
 
 launch() {
   active_kind=$1
-  docker "$@" &
+  docker "$@" <&0 &
   active_pid=$!
   local code=0
   wait "$active_pid" || code=$?
@@ -127,9 +130,28 @@ if [ -z "$cpus" ]; then
   cpus=$(docker info --format '{{.NCPU}}' || nproc)
   [ "$cpus" -le 4 ] || cpus=4
 fi
-launch build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile .
+runtime=()
+if [ "${E2E_VOLUME:-}" = 1 ]; then
+  image=$(awk '/^FROM / {print $2; exit}' docker/e2e.Dockerfile)
+  builder=$container-build
+  launch create --name "$builder" --interactive --user pwuser --volume /home/pwuser \
+    --workdir /home/pwuser "$image" bash -ec '
+      mkdir results resolay
+      cd resolay
+      tar -xf -
+      export PATH="$HOME/.local/bin:$PATH"
+      npm install --global --prefix "$HOME/.local" --no-audit --no-fund "$(node -p "require(\"./package.json\").packageManager")"
+      pnpm install --frozen-lockfile
+      pnpm build
+    '
+  launch start --attach --interactive "$builder" < <(git archive HEAD)
+  runtime=(--volumes-from "$builder" --user pwuser --workdir /home/pwuser/resolay/apps/web
+    --env RESOLAY_CAPTURES_DIR=/home/pwuser/results/captures)
+else
+  launch build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile .
+fi
 launch network create --internal "$network" >/dev/null
 launch run --name "$container" --label "resolay.e2e.run=$run" --network "$network" --init --shm-size 1g \
   --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS --env E2E_PART \
   --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" --env "E2E_REPORTS=${E2E_REPORT_DIR:+1}" \
-  "$image" /home/pwuser/resolay/docker/e2e.sh "$@"
+  "${runtime[@]}" "$image" /home/pwuser/resolay/docker/e2e.sh "$@"

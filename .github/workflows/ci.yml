@@ -110,6 +110,7 @@ jobs:
         id: e2e
         timeout-minutes: 40
         env:
+          E2E_VOLUME: "1"
           E2E_SHARDS: "2"
           E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
         run: exec scripts/e2e.sh ${{ matrix.projects }}
@@ -205,12 +206,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: An agent runs the relay and fan-out examples against the compose stack
         run: bash scripts/agent-e2e.sh
-      - name: Outage smoke run with a one-minute receiver stop
-        env:
-          AGENT_OUTAGE_SECONDS: "60"
-          AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
-          AGENT_OUTAGE_RETRY_WAIT_SECONDS: "30"
-        run: bash scripts/agent-outage.sh
       - name: Upgrade test, keep the registry sign-in in a directory that only this job uses
         run: |
           job_config=$RUNNER_TEMP/upgrade-docker-config
@@ -243,12 +238,15 @@ jobs:
             echo "::error::docker login did not store the ghcr.io sign-in in $config. A credential helper would hold it outside this job."
             exit 1
           fi
-      - name: Upgrade test, from the newest patch of each earlier minor release to the image built from this commit
+      - name: Run the outage smoke test and the upgrade test in parallel
         env:
+          AGENT_OUTAGE_SECONDS: "60"
+          AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
+          AGENT_OUTAGE_RETRY_WAIT_SECONDS: "30"
           GITHUB_TOKEN: ${{ github.token }}
           UPGRADE_IMAGE_UNDER_TEST: resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
           UPGRADE_IMAGE_UNDER_TEST_ID: ${{ steps.build.outputs.imageid }} ${{ steps.build.outputs.digest }}
-        run: bash scripts/upgrade-test.sh
+        run: bash scripts/agent-outage-and-upgrade.sh
       - name: Upgrade test, sign out of ghcr.io in this job's directory only
         if: always() && env.UPGRADE_DOCKER_CONFIG != ''
         run: docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true
