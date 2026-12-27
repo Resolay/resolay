@@ -595,6 +595,10 @@ export const EventsQuery = z.object({
     description:
       "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
   }),
+  refreshViews: z.enum(["true", "false"]).optional().openapi({
+    description:
+      "With `true` and `changesOnly=true`, also count name changes and tasks that moved from a team the caller can read.",
+  }),
 });
 
 export const EventsPage = z
@@ -603,7 +607,7 @@ export const EventsPage = z
     lastSeq: z.number().int().min(0),
     changed: z.boolean().optional().openapi({
       description:
-        "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it.",
+        "Only with `changesOnly=true`: whether an event after `after` matches the request, or retention already pruned events after it.",
     }),
   })
   .openapi("EventsPage");

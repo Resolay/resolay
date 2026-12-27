@@ -45,11 +45,9 @@ const isBusy = (client: QueryClient) =>
   document.querySelector(openOverlay) !== null;
 
 const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
-  (subject === "actors" && /^\/agents\/?$/.test(location.pathname)) ||
-  (/^(tasks|projects|favorites|joinable-teams|notifications|views)$/.test(
+  /^(actors|tasks|projects|favorites|joinable-teams|notifications|views)$/.test(
     `${subject}`,
-  ) &&
-    part !== "connection-events");
+  ) && part !== "connection-events";
 
 const readAssignedAgain = (client: QueryClient) =>
   client.refetchQueries(
@@ -80,7 +78,7 @@ export const changesQuery = queryOptions({
     if (isBusy(client)) return held;
     void readAssignedAgain(client);
     const { lastSeq, changed = false } = await api.request(listEventsRoute, {
-      query: { after: held.lastSeq, changesOnly: "true" },
+      query: { after: held.lastSeq, changesOnly: "true", refreshViews: "true" },
       signal: AbortSignal.timeout(10_000),
     });
     held = client.getQueryData<typeof unknown>(queryKey) ?? held;

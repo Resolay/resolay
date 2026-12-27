@@ -8761,7 +8761,7 @@
           },
           "changed": {
             "type": "boolean",
-            "description": "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it."
+            "description": "Only with `changesOnly=true`: whether an event after `after` matches the request, or retention already pruned events after it."
           }
         },
         "required": [
@@ -31469,6 +31469,20 @@
             "required": false,
             "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
             "name": "changesOnly",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With `true` and `changesOnly=true`, also count name changes and tasks that moved from a team the caller can read."
+            },
+            "required": false,
+            "description": "With `true` and `changesOnly=true`, also count name changes and tasks that moved from a team the caller can read.",
+            "name": "refreshViews",
             "in": "query"
           }
         ],
