@@ -119,7 +119,9 @@ test("a saved view filters before paging and follows changes to the view", async
   await link.click();
   await expect(main).toContainText(`${key} · In progress`);
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
-  await expect(main).toContainText("Waiting for you (1) · All visible teams");
+  await expect(main).toContainText(
+    /Waiting for you · 1 · oldest .+ · All visible teams/,
+  );
   await expect(main).not.toContainText("No visible open tasks");
   await main.getByRole("link", { name: /^Elm\b/ }).click();
   await expect(rows).toHaveText(["Build roof"]);
