@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createAgentRoute,
@@ -16,13 +15,14 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function statusOfType(api: Client, project: Project, type: StatusType) {
@@ -182,8 +182,7 @@ test("at 390 pixels a task that the person delegates to an agent on its page sta
     .filter({ has: row })
     .getByText("Delegated to Atlas", { exact: true });
   await expect(words).toBeInViewport({ ratio: 1 });
-  const title = await row.boundingBox();
-  const below = await words.boundingBox();
+  const [title, below] = await boxesOf(row, words);
   if (title === null || below === null) throw new Error("The row is not shown");
   expect(below.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
   const onlyHeld = page.getByRole("switch", { name: "Only what I hold" });
@@ -309,11 +308,11 @@ test("Activity groups the tasks the person created, commented on or holds a chan
   const { task: untouched } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: `Wash the car ${suffix()}` },
   });
-  await reader.api.request(createCommentRoute, {
+  const comment = await reader.api.request(createCommentRoute, {
     params: { ref: commented.identifier },
     body: { body: "I'll bring apples." },
   });
-  await api.request(updateTaskRoute, {
+  const { task: completed } = await api.request(updateTaskRoute, {
     params: { ref: held.identifier },
     body: { statusId: done.id },
   });
@@ -321,16 +320,26 @@ test("Activity groups the tasks the person created, commented on or holds a chan
 
   await tabs(page).getByRole("link", { name: "Activity" }).click();
   await expectTab(page, "Activity", "/my-tasks/activity");
-  const today = await page.evaluate<string>(
-    `new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())`,
+  const events = [
+    { id: held.identifier, at: completed.updatedAt },
+    { id: commented.identifier, at: comment.createdAt },
+    { id: created.identifier, at: created.createdAt },
+  ];
+  const dates = await page.evaluate((events) => {
+    const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+    return events.map(({ at }) => day.format(new Date(at)));
+  }, events);
+  const days = [...new Set(dates)];
+  for (const day of days) {
+    const group = page.getByRole("region", { name: day });
+    await expect(group.getByRole("heading", { name: day })).toBeVisible();
+    await expect(group.getByRole("listitem")).toContainText(
+      events.filter((_, i) => dates[i] === day).map(({ id }) => id),
+    );
+  }
+  await expect(page.getByRole("main").getByRole("listitem")).toContainText(
+    events.map(({ id }) => id),
   );
-  const group = page.getByRole("region", { name: today });
-  await expect(group.getByRole("heading", { name: today })).toBeVisible();
-  await expect(group.getByRole("listitem")).toContainText([
-    held.identifier,
-    commented.identifier,
-    created.identifier,
-  ]);
   await expect(
     page.getByRole("link", { name: untouched.identifier }),
   ).toHaveCount(0);

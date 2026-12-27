@@ -4,6 +4,7 @@ import {
   listStatusesRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -14,11 +15,12 @@ test("the command menu finds appearance choices, team views and waiting tasks by
   page,
 }) => {
   const { api } = await workspace();
+  const tag = uniqueSuffix().toUpperCase();
   const design = await api.request(createProjectRoute, {
-    body: { key: "MNDS", name: "Design Studio" },
+    body: { key: `D${tag}`, name: "Design Studio" },
   });
   const planning = await api.request(createProjectRoute, {
-    body: { key: "MNPL", name: "Planning Office" },
+    body: { key: `P${tag}`, name: "Planning Office" },
   });
   const reader = await newReader(api, design);
   await api.request(setProjectMemberRoute, {
@@ -60,7 +62,7 @@ test("the command menu finds appearance choices, team views and waiting tasks by
   await command.fill("views");
   await expect(option("Go to Views of Design Studio")).toBeVisible();
   await choose("views", "Go to Views of Planning Office");
-  await expect(page).toHaveURL("/teams/MNPL/views");
+  await expect(page).toHaveURL(`/teams/${planning.key}/views`);
 
   for (const [name, path] of [
     ["Browse teams", "/teams"],

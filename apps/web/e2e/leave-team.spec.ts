@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   createLabelRoute,
@@ -13,6 +12,8 @@ import {
   type TeamVisibility,
   updateTeamRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -21,7 +22,7 @@ test.use({ serviceWorkers: "block" });
 
 async function joinedTeam(visibility: TeamVisibility) {
   const { api, project } = await workspace();
-  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix(8).toUpperCase();
   const owner = await newReader(api, project);
   const team = await owner.api.request(createTeamRoute, {
     body: { key: `L${suffix}`, name: `Meadow ${suffix}`, visibility },
@@ -375,14 +376,15 @@ test("at 390 pixels the New label and New status fields use the width of the for
   await signIn(page, owner.credentials);
   await page.goto(`/teams/${team.key}/settings`);
   const main = page.getByRole("main");
-  const reference = await main
-    .getByRole("textbox", { name: "Name", exact: true })
-    .boundingBox();
+  const reference = main.getByRole("textbox", { name: "Name", exact: true });
   for (const name of ["New status", "New label"]) {
     const field = main.getByRole("textbox", { name, exact: true });
     await expect
-      .poll(async () => (await field.boundingBox())?.width)
-      .toBe(reference?.width);
+      .poll(async () => {
+        const [input, full] = await boxesOf(field, reference);
+        return input.width - full.width;
+      })
+      .toBe(0);
   }
 });
 
@@ -400,11 +402,10 @@ test("a long team name without spaces wraps inside the dialog title", async ({
   await page.goto(`/teams/${team.key}`);
   const { dialog } = await openLeave(page, name);
   const title = dialog.getByRole("heading", { name: `Leave ${name}?` });
-  const rightEdge = async (of: typeof title) => {
-    const box = await of.boundingBox();
-    return box === null ? Number.NaN : box.x + box.width;
-  };
   await expect
-    .poll(async () => (await rightEdge(title)) <= (await rightEdge(dialog)))
+    .poll(async () => {
+      const [heading, frame] = await boxesOf(title, dialog);
+      return heading.x + heading.width <= frame.x + frame.width;
+    })
     .toBe(true);
 });

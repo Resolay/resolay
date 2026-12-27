@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createInviteRoute, listAuditEntriesRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { breakGlassLink } from "./break-glass.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { expect, type Request, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -19,7 +19,7 @@ test("an invite and a sign-in link keep their token out of request paths and que
 }) => {
   const startedAt = new Date().toISOString();
   const api = await signedInApi(admin);
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const invite = await api.request(createInviteRoute, {
     body: { email: `link-${suffix}@example.test` },
   });

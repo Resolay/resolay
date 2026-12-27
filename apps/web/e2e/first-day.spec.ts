@@ -1,36 +1,23 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createTaskRoute,
   createTeamRoute,
   removeProjectMemberRoute,
   setProjectMemberRoute,
-  type TeamKey,
-  updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
+import { teamCleanup } from "./team-cleanup.ts";
 import { expect, test } from "./test.ts";
 
 test.use({ colorScheme: "light", serviceWorkers: "block" });
 
-const publicTeams: TeamKey[] = [];
+const makePrivateAfterTest = teamCleanup();
 
-test.afterEach(async () => {
-  if (publicTeams.length === 0) return;
-  const { api } = await workspace();
-  for (const key of publicTeams.splice(0)) {
-    await api.request(updateTeamRoute, {
-      params: { key },
-      body: { visibility: "private" },
-    });
-  }
-});
-
-const suffix = () => randomBytes(4).toString("hex");
+const suffix = () => uniqueSuffix(8);
 const teamInput = (prefix: string) => {
   const code = suffix();
   return { key: `${prefix}${code.toUpperCase()}`, name: `Garden ${code}` };
@@ -64,7 +51,7 @@ for (const choice of ["public", "private", "revoked"] as const) {
             body: { ...teamInput("P"), visibility: "public" },
           })
         : project;
-    if (choice === "public") publicTeams.push(expected.key);
+    if (choice === "public") makePrivateAfterTest(api, expected.key);
     if (choice === "revoked") {
       await api.request(updateUserRoute, {
         params: { id: reader.user.id },
@@ -141,7 +128,7 @@ test("Browse teams opens a joined team without reading any team members", async 
   const publicTeam = await api.request(createTeamRoute, {
     body: { ...teamInput("B"), visibility: "public" },
   });
-  publicTeams.push(publicTeam.key);
+  makePrivateAfterTest(api, publicTeam.key);
   const hiddenTeam = await api.request(createTeamRoute, {
     body: { ...teamInput("H"), visibility: "private" },
   });
@@ -228,7 +215,7 @@ test("Delegate explains how to add an agent and links team managers to Members",
   const team = await api.request(createTeamRoute, {
     body: { ...teamInput("D"), visibility: "public" },
   });
-  publicTeams.push(team.key);
+  makePrivateAfterTest(api, team.key);
   const { task } = await api.request(createTaskRoute, {
     body: {
       projectId: team.id,

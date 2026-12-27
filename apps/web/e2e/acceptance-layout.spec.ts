@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveOutcomeRoute,
   createCommentRoute,
@@ -24,7 +23,8 @@ import {
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
@@ -135,7 +135,7 @@ test("at 200% zoom of a 1440x900 window a status menu longer than the window sta
   browser,
 }) => {
   const { api } = await workspace();
-  const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `M${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Long menus ${key}` },
   });
@@ -550,25 +550,26 @@ for (const width of [1440, 390]) {
           await page.getByRole("button", { name: "Open navigation" }).click();
         }
         const nav = page.getByRole("navigation", { name: "Main" });
-        const placed: { center: number; name: number }[] = [];
-        for (const name of [/^Inbox/, "My tasks", world.project.name]) {
-          placed.push(
-            await nav
-              .getByRole("link", { name, exact: typeof name === "string" })
-              .evaluate((link) => {
-                const icon = link.firstElementChild;
-                if (icon === null) throw new Error("The link has an icon");
-                const { left, right } = icon.getBoundingClientRect();
-                const words = document.createRange();
-                words.setStartAfter(icon);
-                words.setEndAfter(link.childNodes[1] ?? icon);
-                return {
-                  center: (left + right) / 2,
-                  name: words.getBoundingClientRect().left,
-                };
-              }),
-          );
-        }
+        const links = nav
+          .getByRole("link", { name: /^Inbox/ })
+          .or(nav.getByRole("link", { name: "My tasks", exact: true }))
+          .or(nav.getByRole("link", { name: world.project.name, exact: true }));
+        await expect(links).toHaveCount(3);
+        const placed = await links.evaluateAll((elements) =>
+          elements.map((link) => {
+            const icon = link.firstElementChild;
+            if (icon === null) throw new Error("The link has an icon");
+            const { left, right } = icon.getBoundingClientRect();
+            const words = document.createRange();
+            words.setStartAfter(icon);
+            words.setEndAfter(link.childNodes[1] ?? icon);
+            return {
+              center: (left + right) / 2,
+              name: words.getBoundingClientRect().left,
+            };
+          }),
+        );
+        expect(placed).toHaveLength(3);
         expect(placed).toEqual(placed.map(() => placed[0]));
       },
     );
@@ -699,7 +700,7 @@ for (const width of [768, 1440, 390]) {
   }) => {
     const { api, project } = await workspace();
     const member = await newReader(api, project);
-    const suffix = randomBytes(3).toString("hex");
+    const suffix = uniqueSuffix();
     const commenter = {
       displayName: `Maximiliana Fairweather-Montgomery ${suffix}`,
       handle: `maximiliana-${suffix}`,
@@ -958,13 +959,10 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
           for (const button of footer) {
             expect(await button.evaluate(uncoveredWhole)).toBeNull();
           }
-          expect(await create.boundingBox()).toEqual(footerAt);
+          const [button, frame] = await boxesOf(create, dialog);
+          expect(button).toEqual(footerAt);
           expect(
-            await dialog.evaluate(
-              (element, buttonBottom) =>
-                element.getBoundingClientRect().bottom - buttonBottom,
-              footerAt.y + footerAt.height,
-            ),
+            frame.y + frame.height - button.y - button.height,
           ).toBeGreaterThanOrEqual(12);
         }).toPass();
 
@@ -1142,14 +1140,12 @@ test("project name and member fields take the full row at narrow widths", async 
       const person = page.getByLabel("Add member");
       const role = page.getByLabel("Role", { exact: true });
       await expect(async () => {
-        const nameBox = await name.boundingBox();
-        const keyBox = await key.boundingBox();
+        const [nameBox, keyBox] = await boxesOf(name, key);
         if (nameBox === null || keyBox === null)
           throw new Error("Missing field box");
         expect(nameBox.width).toBeCloseTo(keyBox.width, 0);
         expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(keyBox.y);
-        const personBox = await person.boundingBox();
-        const roleBox = await role.boundingBox();
+        const [personBox, roleBox] = await boxesOf(person, role);
         if (personBox === null || roleBox === null)
           throw new Error("Missing member fields");
         expect(personBox.width).toBeCloseTo(roleBox.width, 0);
@@ -1164,7 +1160,7 @@ const checklist =
 
 async function teamsWithChecklists() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const lead = await api.request(createProjectRoute, {
     body: { key: `H${suffix}`, name: `Harbor ${suffix}` },
   });

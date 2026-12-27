@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createOutcomeRoute,
@@ -9,6 +8,7 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -17,7 +17,7 @@ import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function setupTeam() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const project = await api.request(createProjectRoute, {
     body: { key: `G${tag.toUpperCase()}`, name: `Groups ${tag}` },
   });
@@ -484,7 +484,7 @@ test("two people with the same display name have headings, columns and + buttons
   page,
 }) => {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const team = await api.request(createProjectRoute, {
     body: { key: `H${tag.toUpperCase()}`, name: `Handles ${tag}` },
   });

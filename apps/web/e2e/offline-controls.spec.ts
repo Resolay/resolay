@@ -3,6 +3,7 @@ import { admin } from "./instance.ts";
 import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const savedData = "You're offline. Showing saved data.";
 const notSaved = "You're offline. This change was not saved.";
@@ -58,7 +59,7 @@ test("offline property values stay readable and read menus still open", async ({
 }) => {
   const { link } = await listWithTask(page);
   const row = page.getByRole("listitem").filter({ has: link });
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await checkPickers(page, row, [/^Status:/, /^Priority:/]);
   await page.getByRole("button", { name: "Display options" }).click();
@@ -67,14 +68,14 @@ test("offline property values stay readable and read menus still open", async ({
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(page.getByText(savedData, { exact: true })).toBeHidden();
   await link.click();
   const properties = page.getByRole("region", { name: "Properties" });
   await expect(
     properties.getByRole("button", { name: /^Status:/ }),
   ).toBeVisible();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await checkPickers(page, properties, [
     /^Status:/,
@@ -113,7 +114,7 @@ test("a choice in a picker already open when the connection drops is refused", a
   await trigger.click();
   const todo = page.getByRole("menuitem", { name: "Todo", exact: true });
   await expect(todo).toBeVisible();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await todo.click();
   await expect(page.getByRole("alert")).toHaveText(notSaved);
@@ -126,7 +127,7 @@ test("an unopened task has a way back when its details are unavailable offline",
   context,
 }) => {
   const { link } = await listWithTask(page);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await link.click();
   await expect(
@@ -141,14 +142,14 @@ test("an unopened task reloads when the connection returns", async ({
   context,
 }) => {
   const { link, task } = await listWithTask(page);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await link.click();
   await expect(
     page.getByText("This task isn't available offline"),
   ).toBeVisible();
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
@@ -163,12 +164,12 @@ test("at 390 pixels the task picker keeps keyboard focus when the connection cha
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
   const priority = page.getByRole("button", { name: /^Priority:/ });
   await priority.focus();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await expect(priority).toBeFocused();
   await priority.press("Space");
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(page.getByText(savedData, { exact: true })).toBeHidden();
   await expect(priority).toBeFocused();
   await priority.press("Space");

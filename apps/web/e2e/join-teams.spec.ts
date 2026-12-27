@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -10,6 +10,7 @@ import {
   updateUserRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
@@ -17,7 +18,7 @@ import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 test.use({ serviceWorkers: "block" });
 
 function newTeam() {
-  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix(8).toUpperCase();
   return { key: `J${suffix}`, name: `Garden ${suffix}` };
 }
 

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   type CreateTask,
   createCommentRoute,
@@ -9,6 +8,7 @@ import {
   updateMeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -18,7 +18,7 @@ test.use({ serviceWorkers: "block" });
 async function setUp() {
   const { api } = await workspace();
   const newTeam = (name: string) => {
-    const suffix = randomBytes(3).toString("hex").toUpperCase();
+    const suffix = uniqueSuffix().toUpperCase();
     return api.request(createProjectRoute, {
       body: {
         key: `O${suffix}`,

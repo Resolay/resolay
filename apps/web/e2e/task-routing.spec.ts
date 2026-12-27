@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createLabelRoute,
@@ -10,6 +9,7 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
@@ -20,7 +20,7 @@ test.use({ ...unrecorded, serviceWorkers: "block", colorScheme: "light" });
 
 async function setup(page: Page) {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const key = `R${tag.toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Print studio" },

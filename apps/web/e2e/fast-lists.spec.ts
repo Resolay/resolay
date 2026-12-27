@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -16,6 +15,7 @@ import {
   type Task,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -25,7 +25,7 @@ import { unrecorded } from "./unrecorded.ts";
 test.use({ ...unrecorded, serviceWorkers: "block" });
 
 function tagOf() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function twoFrames(page: Page) {

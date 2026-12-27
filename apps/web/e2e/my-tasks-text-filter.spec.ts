@@ -1,12 +1,13 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
   subscribeToTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -15,7 +16,7 @@ test("text applies to every My tasks tab, both Assigned reads, and later pages",
   context,
 }) => {
   const { api } = await workspace();
-  const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `M${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { name: "Workshop stock", key },
   });
@@ -105,12 +106,12 @@ test("text applies to every My tasks tab, both Assigned reads, and later pages",
   }
   await tabs.getByRole("link", { name: "Assigned" }).click();
   await expect(byTitle("Receive the lantern")).toBeVisible();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(main.getByText("Connect to search")).toBeVisible();
   await expect(byTitle("Receive the lantern")).toHaveCount(0);
   await main.getByRole("button", { name: "Remove Text filter" }).click();
   await expect(byTitle("Check the roof")).toBeVisible();
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 
   await page.goto("/my-tasks/assigned?holder=me&q=astrolabe");
   await expect(byTitle("No tasks match these filters")).toBeVisible();

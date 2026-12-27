@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   listProjectsRoute,
@@ -6,13 +5,13 @@ import {
 } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { test } from "./empty-workspace.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress } from "./test.ts";
 
-const key = () => `T${randomBytes(4).toString("hex").toUpperCase()}`;
+const key = () => `T${uniqueSuffix(8).toUpperCase()}`;
 const rule = "Use 2 to 10 uppercase letters or digits, starting with a letter.";
 const taken = "Another team uses this key or used it before.";
 
@@ -205,7 +204,7 @@ test("a member without teams can create the first team and then create tasks", a
   emptyWorkspace: { page, url },
 }) => {
   const api = await signedInApi(admin, undefined, url);
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const credentials = {
     email: `first-${suffix}@example.test`,
     password: passphrases.member,

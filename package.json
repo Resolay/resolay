@@ -16,7 +16,7 @@
     }
   },
   "scripts": {
-    "lint": "biome ci . && node scripts/check-comments.ts",
+    "lint": "biome ci . && node scripts/check-comments.ts && node scripts/check-test-waits.ts",
     "format": "biome check --write .",
     "typecheck": "node scripts/clean-run.ts tsc -b",
     "test": "node scripts/clean-run.ts vitest run",

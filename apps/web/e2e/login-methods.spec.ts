@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   CreatedInvite,
   createIdentityProviderRoute,
@@ -20,7 +19,7 @@ import {
 import { answered, signedInApi } from "./api.ts";
 import { breakGlassLink } from "./break-glass.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -89,7 +88,7 @@ async function withLinkedOwner(
     disableProvider: () => Promise<unknown>;
   }) => Promise<void>,
 ) {
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const displayName = `Owner SSO ${suffix}`;
   const email = `owner-${suffix}@example.test`;
   const api = await signedInApi(admin);
@@ -257,7 +256,7 @@ test("the break-glass admin turns password sign-in off after a dialog names the 
       await owner.reload();
       await expect(asOwner.passwordSignIn).not.toBeChecked();
 
-      const suffix = randomBytes(4).toString("hex");
+      const suffix = uniqueSuffix(8);
       const visitor = await browser.newPage();
       await fromItsOwnAddress(visitor.context());
       try {
@@ -423,7 +422,7 @@ test("an owner signed in with a password is told the way back that their linked 
 }) => {
   await holdingSignInPolicy(() =>
     withLinkedOwner(browser, async ({ api, displayName }) => {
-      const suffix = randomBytes(4).toString("hex");
+      const suffix = uniqueSuffix(8);
       const credentials = {
         email: `second-${suffix}@example.test`,
         password: passphrases.colleague,
@@ -600,7 +599,7 @@ test("the form for a new identity provider offers no choice about password sign-
 }) => {
   await holdingSignInPolicy(async () => {
     const api = await signedInApi(admin);
-    const slug = `added-${randomBytes(4).toString("hex")}`;
+    const slug = `added-${uniqueSuffix(8)}`;
     try {
       await signIn(page, admin);
       const { passwordSignIn } = await openSecurity(page);

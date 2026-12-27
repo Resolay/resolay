@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createOutcomeRoute,
   createProjectRoute,
@@ -12,7 +11,7 @@ import {
   updateTaskRoute,
   updateWebhookRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
@@ -21,7 +20,7 @@ test.use({ serviceWorkers: "block" });
 
 async function newTeam() {
   const { api } = await workspace();
-  const key = `K${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `K${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Garden ${key}` },
   });

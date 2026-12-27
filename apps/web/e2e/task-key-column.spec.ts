@@ -1,30 +1,16 @@
-import { randomBytes, randomInt } from "node:crypto";
 import {
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import type { Client } from "@resolay/sdk";
+import { uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
-
-async function shortProject(api: Client) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const key = String.fromCharCode(65 + randomInt(26)) + randomInt(10);
-    try {
-      return await api.request(createProjectRoute, {
-        body: { key, name: `Short ${key}` },
-      });
-    } catch (error) {
-      if (attempt === 99) throw error;
-    }
-  }
-  throw new Error("Could not create short project");
-}
 
 async function resize(page: Page, width: number, selector: string) {
   const container = page.locator(selector).first();
@@ -32,7 +18,7 @@ async function resize(page: Page, width: number, selector: string) {
     (element) => element.getBoundingClientRect().width,
   );
   const previousViewport = page.viewportSize()?.width;
-  await page.setViewportSize({ width, height: 844 });
+  await resizeApp(page, { width, height: 844 });
   await expect
     .poll(() => page.evaluate(() => document.documentElement.clientWidth))
     .toBe(width);
@@ -167,8 +153,11 @@ test("task identifiers fit across list groups and board widths while narrow rows
 }) => {
   test.setTimeout(90_000);
   const { api } = await workspace();
-  const short = await shortProject(api);
-  const key = `Q${randomBytes(5).toString("hex").toUpperCase().slice(0, 9)}`;
+  const shortKey = `Q${test.info().repeatEachIndex}`;
+  const short = await api.request(createProjectRoute, {
+    body: { key: shortKey, name: `Short ${shortKey}` },
+  });
+  const key = `Q${uniqueSuffix(9).toUpperCase()}`;
   const long = await api.request(createProjectRoute, {
     body: { key, name: `Long ${key}` },
   });

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -7,7 +6,7 @@ import {
   updateViewRoute,
   ViewId,
 } from "@resolay/schema";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
@@ -20,7 +19,7 @@ test("a shared view preserves text in a save and draft, and a stale save keeps t
   context,
 }) => {
   const { api } = await workspace();
-  const key = `V${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `V${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { name: "Equipment inventory", key },
   });

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   type CommentId,
   createAgentRoute,
@@ -12,14 +11,16 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 async function discussion(title: string) {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const team = await api.request(createProjectRoute, {
     body: { key: `T${suffix.toUpperCase()}`, name: "Harbor Operations" },
   });
@@ -163,7 +164,7 @@ test("search jumps locally to folded entries and keeps the reply draft in place"
   expect(page.url()).toBe(url);
   expect(requests).toEqual([]);
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();

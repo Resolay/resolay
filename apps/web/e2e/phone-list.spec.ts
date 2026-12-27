@@ -1,10 +1,10 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
   createViewRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
@@ -21,7 +21,7 @@ test("a phone opens lists and shares ordering with a desktop without saving its 
   page: desktop,
 }) => {
   const { api } = await workspace();
-  const key = `P${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `P${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Workshop" },
   });

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createLabelGroupRoute,
   createLabelRoute,
@@ -10,8 +9,8 @@ import {
   setProjectMemberRoute,
   updateStatusRoute,
 } from "@resolay/schema";
-import { admin, serverUrl } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -22,7 +21,7 @@ const color = "#5e6ad2";
 
 async function newTeam() {
   const { api, project } = await workspace();
-  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix(8).toUpperCase();
   const owner = await newReader(api, project);
   const member = await newReader(api, project);
   const team = await owner.api.request(createTeamRoute, {
@@ -287,13 +286,12 @@ test("at 768 pixels a long group name leaves room for the name of its label, als
   await page.goto(`/teams/${team.key}/settings#labels`);
   const row = page.getByRole("listitem").filter({ hasText: group.name });
   const remove = page.getByRole("button", { name: `Delete label ${name}` });
-  const rightEdge = async (of: typeof row) => {
-    const box = await of.boundingBox();
-    return box === null ? Number.NaN : box.x + box.width;
-  };
   const fits = async (shown: typeof row) => {
-    expect((await shown.boundingBox())?.width).toBeGreaterThanOrEqual(160);
-    expect(await rightEdge(remove)).toBeLessThanOrEqual(await rightEdge(row));
+    const [field, button, bounds] = await boxesOf(shown, remove, row);
+    expect(field.width).toBeGreaterThanOrEqual(160);
+    expect(button.x + button.width).toBeLessThanOrEqual(
+      bounds.x + bounds.width,
+    );
   };
   await expect(nameOf(page, name)).toBeVisible();
   await fits(nameOf(page, name));

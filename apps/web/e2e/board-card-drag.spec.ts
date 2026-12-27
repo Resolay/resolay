@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createOutcomeRoute,
@@ -14,12 +13,14 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 async function setupTeam(name: string) {
@@ -696,7 +697,7 @@ test("dragging a card while offline changes nothing", async ({
   const inProgressCol = column(page, "In Progress");
   await expect(cardIn(page, todoCol, task)).toBeVisible();
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
@@ -705,7 +706,7 @@ test("dragging a card while offline changes nothing", async ({
   await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(patches).toEqual([]);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 });
 
 test("holding a dragged card near the board edge scrolls the board sideways", async ({

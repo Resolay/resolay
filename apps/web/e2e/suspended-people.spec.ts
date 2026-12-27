@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   type ActorId,
   createAgentRoute,
@@ -12,13 +11,14 @@ import {
   updateTaskRoute,
   updateUserRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function suspendedTeam() {
   const { api, project } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const viewer = await newReader(api, project, `Viewer ${tag}`);
   const active = await newReader(api, project, `Eva ${tag}`);
   const eva = await newReader(api, project, `Eva ${tag}`);
@@ -292,7 +292,7 @@ for (const width of [1280, 390]) {
     page,
   }) => {
     const { api, project } = await workspace();
-    const tag = randomBytes(3).toString("hex").toUpperCase();
+    const tag = uniqueSuffix().toUpperCase();
     const viewer = await newReader(api, project);
     const name = `${longName} ${tag}`;
     const gone = await newReader(api, project, name);

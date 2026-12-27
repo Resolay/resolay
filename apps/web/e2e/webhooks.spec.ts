@@ -16,7 +16,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { withDatabase } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -96,7 +96,7 @@ test("an admin creates a team webhook to a local receiver and sees its signing s
   const receiver = await startReceiver();
   try {
     const { project } = await workspace();
-    const suffix = randomBytes(3).toString("hex");
+    const suffix = uniqueSuffix();
     const label = `Deploys ${suffix}`;
     const url = `${receiver.origin}/hooks/${suffix}`;
     await signIn(page, admin);
@@ -235,7 +235,7 @@ test("an admin creates a team webhook to a local receiver and sees its signing s
 test("the form creates a workspace webhook without a team, and the list names it, a team webhook with its team, and an older webhook with the teams of its filter", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const { api, project } = await workspace();
   const older = await pausedOlderWebhook(api, [project.id], {
     url: `http://127.0.0.1:9/older/${suffix}`,
@@ -300,7 +300,7 @@ test("the form creates a workspace webhook without a team, and the list names it
 test("the create form keeps the chosen team while the workspace is chosen, offers each kind only the events it can send, and says when the team refuses the webhook", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const { api } = await workspace();
   const team = await api.request(createProjectRoute, {
     body: { key: `K${suffix.toUpperCase()}`, name: `Kept ${suffix}` },
@@ -363,7 +363,7 @@ test.describe("with the list of teams answered by the test", () => {
 test("at 390 pixels a team name of 69 characters without a break widens neither the create form, nor the list, nor a webhook's page", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const { api } = await workspace();
   const team = await api.request(createProjectRoute, {
     body: {
@@ -413,7 +413,7 @@ test("a webhook's custom headers are entered once, shown by name only, kept by a
 }) => {
   const receiver = await startReceiver();
   try {
-    const suffix = randomBytes(3).toString("hex");
+    const suffix = uniqueSuffix();
     const value = `Bearer ${randomBytes(16).toString("hex")}`;
     await signIn(page, admin);
     await page.goto("/settings/admin/webhooks");
@@ -486,7 +486,7 @@ test("a webhook's custom headers are entered once, shown by name only, kept by a
 test("saving the edit form keeps what another admin changed in other fields since it was opened, shows it, and sends nothing without a change", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const { api, project } = await workspace();
   const customHeaders = [{ name: "Authorization", value: "Bearer test" }];
   const id = await pausedOlderWebhook(api, [], {
@@ -554,7 +554,7 @@ test("saving the edit form keeps what another admin changed in other fields sinc
 test("the edit form's fields are disabled while a save runs, and usable again afterwards with the focus on Save", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const { api, project } = await workspace();
   const id = await pausedOlderWebhook(api, [], {
     url: `http://127.0.0.1:9/held/${suffix}`,
@@ -612,7 +612,7 @@ test("the edit form's fields are disabled while a save runs, and usable again af
 test("going back from one webhook's page straight to another's shows the other's own values in the edit form", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const api = await signedInApi(admin);
   const names = [`First ${suffix}`, `Second ${suffix}`] as const;
   for (const description of names) {
@@ -645,7 +645,7 @@ test("going back from one webhook's page straight to another's shows the other's
 test("replaying from an event retention already removed offers to start from the oldest event the server kept", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const api = await signedInApi(admin);
   const webhook = await pausedWebhook(api, {
     url: `http://127.0.0.1:9/pruned/${suffix}`,
@@ -680,7 +680,7 @@ test("replaying from an event retention already removed offers to start from the
 test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Agents page", async ({
   page,
 }) => {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const api = await signedInApi(admin);
   const agent = await api.request(createAgentRoute, {
     body: { handle: `relay-${suffix}`, displayName: `Relay ${suffix}` },
@@ -722,7 +722,7 @@ test("a team owner who is a member creates, sees the creator of, pings, edits, a
 }) => {
   const receiver = await startReceiver();
   try {
-    const suffix = randomBytes(3).toString("hex");
+    const suffix = uniqueSuffix();
     const { api } = await workspace();
     const owned = await api.request(createProjectRoute, {
       body: { key: `T${suffix.toUpperCase()}`, name: `Owned ${suffix}` },

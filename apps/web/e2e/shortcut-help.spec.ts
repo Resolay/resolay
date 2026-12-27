@@ -1,18 +1,18 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { createProjectRoute, createTaskRoute } from "@resolay/schema";
-import { workspaceName } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ serviceWorkers: "block" });
 
 async function setup() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `S${suffix}`, name: `Shortcuts ${suffix}` },
   });
@@ -262,7 +262,7 @@ test("editor owns ? and Mod+K, selection keys work from page heading, and help w
   await page.keyboard.press("Escape");
 
   await page.evaluate("document.activeElement?.blur()");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await page.keyboard.press("?");
   await expect(helpDialog(page)).toBeVisible();
 });
@@ -334,10 +334,10 @@ test.describe("at 390 pixels", () => {
 
     const firstItem = dialog.getByRole("listitem").first();
     await firstItem.scrollIntoViewIfNeeded();
-    const kbdBox = await firstItem.locator("kbd").first().boundingBox();
-    const actionBox = await firstItem
-      .getByText("Open command menu")
-      .boundingBox();
+    const [kbdBox, actionBox] = await boxesOf(
+      firstItem.locator("kbd").first(),
+      firstItem.getByText("Open command menu"),
+    );
     expect(kbdBox).not.toBeNull();
     expect(actionBox).not.toBeNull();
     expect((kbdBox?.y ?? 0) + (kbdBox?.height ?? 0)).toBeLessThanOrEqual(

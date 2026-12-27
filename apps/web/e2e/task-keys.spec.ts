@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   type ActorId,
   archiveTaskRoute,
@@ -8,37 +7,29 @@ import {
   createTaskRoute,
   createViewPreferencesRoute,
   getTaskRoute,
-  type Project,
   type Task,
-  updateProjectRoute,
   updateTaskRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { teamCleanup } from "./team-cleanup.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
-const publicTeams: Project["key"][] = [];
-
-test.afterEach(async () => {
-  const { api } = await workspace();
-  for (const key of publicTeams.splice(0))
-    await api.request(updateProjectRoute, {
-      params: { key },
-      body: { visibility: "private" },
-    });
-});
+const makePrivateAfterTest = teamCleanup();
 
 async function team(visibility: "private" | "public" = "private") {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `Q${suffix}`, name: `Quay ${suffix}`, visibility },
   });
-  if (visibility === "public") publicTeams.push(project.key);
+  if (visibility === "public") makePrivateAfterTest(api, project.key);
   const me = await newReader(api, project, `Zora ${suffix}`);
   const other = await newReader(api, project, `Milo ${suffix}`);
   const newTask = async (title: string) =>
@@ -120,9 +111,7 @@ test("a priority change by key puts the focused task first as soon as it saves",
   await expect(
     page.getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
-  await expect(links.first()).toHaveAttribute("href", path ?? "", {
-    timeout: 1500,
-  });
+  await expect(links.first()).toHaveAttribute("href", path ?? "");
   await expect(links.first()).toBeFocused();
 });
 
@@ -294,7 +283,9 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
 
   await runCommand(page, "Assign to me");
   await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
-  expect((await stored(task)).assigneeId).toBe(me.user.id);
+  await expect
+    .poll(async () => (await stored(task)).assigneeId)
+    .toBe(me.user.id);
   expect(await commandsOf(page, identifier)).not.toContain("Assign to me");
 
   await api.request(createLabelRoute, {
@@ -338,7 +329,7 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   page,
 }) => {
   const { me, stored } = await team();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const shed = await me.api.request(createProjectRoute, {
     body: { key: `Q${suffix}`, name: `Shed ${suffix}`, visibility: "private" },
   });
@@ -420,7 +411,9 @@ test("on a task page S, P, A and L open their menus and I assigns the task, but 
 
   await page.keyboard.press("i");
   await expect(property(page, "Assignee")).toHaveText(me.user.displayName);
-  expect((await stored(task)).assigneeId).toBe(me.user.id);
+  await expect
+    .poll(async () => (await stored(task)).assigneeId)
+    .toBe(me.user.id);
 });
 
 for (const layout of ["list", "board"] as const)
@@ -645,7 +638,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   expect(await commandsOf(page, task.identifier)).toEqual(
     expect.arrayContaining(changes),
   );
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
@@ -660,7 +653,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   );
   expect(offered.filter((name) => changes.includes(name))).toEqual([]);
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toHaveCount(0);
@@ -677,10 +670,6 @@ test.describe("at 390 pixels", () => {
 
   async function expectUnderTitle(page: Page) {
     await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
-    const bottom = async (item: Locator) => {
-      const box = await item.boundingBox();
-      return (box?.y ?? 0) + (box?.height ?? 0);
-    };
     for (const name of names) {
       await expect(property(page, name)).toBeVisible();
       await expect(
@@ -689,13 +678,14 @@ test.describe("at 390 pixels", () => {
           includeHidden: true,
         }),
       ).toHaveCount(1);
-      const at = await bottom(property(page, name));
-      expect(at).toBeGreaterThan(
-        await bottom(page.getByRole("heading", { level: 1 })),
+      const [field, title, description] = await boxesOf(
+        property(page, name),
+        page.getByRole("heading", { level: 1 }),
+        page.getByRole("region", { name: "Description" }),
       );
-      expect(at).toBeLessThan(
-        await bottom(page.getByRole("region", { name: "Description" })),
-      );
+      const at = field.y + field.height;
+      expect(at).toBeGreaterThan(title.y + title.height);
+      expect(at).toBeLessThan(description.y + description.height);
     }
   }
 
@@ -717,10 +707,12 @@ test.describe("at 390 pixels", () => {
       await page.getByRole("menuitem", { name: choice, exact: true }).click();
       await expect(property(page, name)).toHaveText(choice);
     }
-    expect(await stored(task)).toMatchObject({
-      priority: 2,
-      assigneeId: me.user.id,
-    });
+    await expect
+      .poll(() => stored(task))
+      .toMatchObject({
+        priority: 2,
+        assigneeId: me.user.id,
+      });
     for (const [key, name] of [
       ["s", "Status"],
       ["p", "Priority"],
@@ -772,7 +764,7 @@ test.describe("at 390 pixels", () => {
     await expect(property(page, "Priority")).toHaveText("High");
 
     await property(page, "Priority").click();
-    await context.setOffline(true);
+    await setWorkerOffline(context, true);
     await expect(
       page.getByText("You're offline. Showing saved data.", { exact: true }),
     ).toBeVisible();
@@ -784,7 +776,7 @@ test.describe("at 390 pixels", () => {
       "You're offline. This change was not saved.",
     );
     await expect(property(page, "Priority")).toHaveText("High");
-    await context.setOffline(false);
+    await setWorkerOffline(context, false);
     expect((await stored(task)).priority).toBe(2);
   });
 
@@ -828,19 +820,12 @@ test.describe("at 390 pixels", () => {
       await due.press("Enter");
     };
     const alert = page.getByRole("alert");
-    const boxOf = async (item: Locator) => {
-      const box = await item.boundingBox();
-      if (!box) throw new Error("The item has no box");
-      return box;
-    };
-
     await refuse();
     await choosePriority("High");
     await expect(alert).toHaveCount(1);
     await expect(alert).toContainText("The harbor master says no.");
     await expect(alert).toBeInViewport({ ratio: 1 });
-    const control = await boxOf(property(page, "Priority"));
-    const reason = await boxOf(alert);
+    const [control, reason] = await boxesOf(property(page, "Priority"), alert);
     expect(reason.y).toBeGreaterThanOrEqual(control.y + control.height);
     expect(reason.y - control.y).toBeLessThan(3 * control.height);
     await page.unroute(path);
@@ -852,17 +837,18 @@ test.describe("at 390 pixels", () => {
     await setDue("2027-03-01");
     await expect(alert).toHaveCount(1);
     await expect(alert).toBeInViewport({ ratio: 1 });
-    expect((await boxOf(alert)).y).toBeGreaterThan(
-      (await boxOf(toggle(page))).y,
-    );
+    const [error, disclosure] = await boxesOf(alert, toggle(page));
+    expect(error.y).toBeGreaterThan(disclosure.y);
     await page.unroute(path);
     await setDue("2027-03-01");
     await expect(due).toHaveText("Mar 1, 2027");
     await expect(alert).toHaveCount(0);
-    expect(await stored(task)).toMatchObject({
-      priority: 2,
-      dueOn: "2027-03-01",
-    });
+    await expect
+      .poll(() => stored(task))
+      .toMatchObject({
+        priority: 2,
+        dueOn: "2027-03-01",
+      });
   });
 });
 

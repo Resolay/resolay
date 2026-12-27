@@ -4,13 +4,14 @@ import type { AddressInfo } from "node:net";
 import {
   createAgentRoute,
   createTaskRoute,
+  listMyChatIntegrationsRoute,
   listProjectsRoute,
   meRoute,
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -150,7 +151,7 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     const { api, project } = await firstProject();
     const me = await api.request(meRoute);
     const agent = await api.request(createAgentRoute, {
-      body: { handle: "herald", displayName: "Herald" },
+      body: { handle: `herald-${uniqueSuffix()}`, displayName: "Herald" },
     });
     await api.request(setProjectMemberRoute, {
       params: { key: project.key, actorId: agent.id },
@@ -186,13 +187,19 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     });
 
     const listed = channels.getByRole("listitem");
-    await expect(async () => {
-      await page.reload();
-      await expect(listed.getByRole("alert")).toHaveText(
-        "Posting stopped because the channel's URL is gone. Resume posts again.",
-        { timeout: 2_000 },
-      );
-    }).toPass({ timeout: 30_000 });
+    await expect
+      .poll(
+        async () =>
+          (await api.requestAll(listMyChatIntegrationsRoute)).map(
+            (channel) => channel.disabledReason,
+          ),
+        { timeout: 30_000 },
+      )
+      .toContain("gone");
+    await page.reload();
+    await expect(listed.getByRole("alert")).toHaveText(
+      "Posting stopped because the channel's URL is gone. Resume posts again.",
+    );
     expect(received).toContain("POST /api/webhooks/1/gone");
     await expect(listed).toContainText("Stopped");
 

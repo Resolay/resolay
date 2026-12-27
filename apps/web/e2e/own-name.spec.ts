@@ -1,4 +1,9 @@
-import { createCommentRoute, createTaskRoute } from "@resolay/schema";
+import {
+  createCommentRoute,
+  createProjectRoute,
+  createTaskRoute,
+} from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -11,7 +16,11 @@ test("changing name on Preferences updates the menu, comments, and lists, disabl
   page,
   context,
 }) => {
-  const { api, project } = await workspace();
+  const { api } = await workspace();
+  const key = `N${uniqueSuffix().toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Names ${key}` },
+  });
   const reader = await newReader(api, project, "Before Name");
   const { task } = await reader.api.request(createTaskRoute, {
     body: {

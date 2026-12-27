@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -6,17 +5,19 @@ import {
   removeProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const lost =
   "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
 async function commentOnAPrivateTask(page: Page, text: string) {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: {
       key: `U${suffix}`,
@@ -64,7 +65,7 @@ test("a comment sent without a connection stands above the empty box until it is
   const text = "Written on a train.";
   const opened = await commentOnAPrivateTask(page, text);
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await sendButton(page).click();
   await expect(waiting(page)).toContainText(text);
   await expect(waiting(page)).toContainText(
@@ -73,7 +74,7 @@ test("a comment sent without a connection stands above the empty box until it is
   await expect(commentBox(page)).toHaveText("");
   expect(await postedComments(opened, text)).toBe(0);
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(waiting(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Activity" })).toContainText(
     text,

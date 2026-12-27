@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createAgentRoute,
   createProjectRoute,
@@ -7,15 +7,15 @@ import {
   setProjectMemberRoute,
   updateWebhookRoute,
 } from "@resolay/schema";
-import { admin, serverUrl } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 const accountPages = [
@@ -392,8 +392,10 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   await expect(page).toHaveURL(`/teams/${project.key}/settings`);
   await expect(page.getByRole("region", { name: "Statuses" })).toBeVisible();
   await expectNoHorizontalScroll(page);
-  const name = await page.getByLabel("Name", { exact: true }).boundingBox();
-  const key = await page.getByLabel("Key", { exact: true }).boundingBox();
+  const [name, key] = await boxesOf(
+    page.getByLabel("Name", { exact: true }),
+    page.getByLabel("Key", { exact: true }),
+  );
   if (name === null || key === null) throw new Error("Name and Key are shown");
   expect(
     name.x + name.width <= key.x || name.y + name.height <= key.y,
@@ -477,16 +479,14 @@ test("at 390 pixels the Team settings open at the section in the fragment, below
   const heading = sectionHeading(page, "Statuses");
   await expect(heading).toBeFocused();
   await expect(heading).toBeInViewport();
-  const bar = await page.getByRole("banner").first().boundingBox();
-  const shown = await heading.boundingBox();
+  const [bar, shown] = await boxesOf(page.getByRole("banner").first(), heading);
   if (bar === null || shown === null) throw new Error("Both are on screen");
   expect(shown.y).toBeGreaterThanOrEqual(bar.y + bar.height);
 
   await expectNoHorizontalScroll(page);
   const links = sectionLinks(page);
   await expect(links).toHaveText(teamSections);
-  const first = await links.first().boundingBox();
-  const last = await links.last().boundingBox();
+  const [first, last] = await boxesOf(links.first(), links.last());
   if (first === null || last === null) throw new Error("The links are shown");
   expect(last.y).toBeGreaterThanOrEqual(first.y + first.height);
 });

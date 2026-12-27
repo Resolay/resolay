@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -12,17 +11,19 @@ import {
   ViewFilter,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block" });
 
 async function setup() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const key = `B${tag.toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Building" },
@@ -111,29 +112,31 @@ test("a saved view filters before paging and follows changes to the view", async
   await expect(main.getByText("Changed, not saved")).toBeVisible();
   await expect(link).toHaveCount(0);
   await main.getByRole("button", { name: "Reset", exact: true }).click();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect(link).toHaveAttribute("href", `/agents?view=${building.id}`);
   const week = main.getByRole("link", { name: "This week" });
-  expect((await link.boundingBox())?.y).toEqual((await week.boundingBox())?.y);
-  await page.setViewportSize({ width: 1280, height: 850 });
+  await expect
+    .poll(async () => {
+      const [agents, days] = await boxesOf(link, week);
+      return agents.y - days.y;
+    })
+    .toBe(0);
+  await resizeApp(page, { width: 1280, height: 850 });
   await link.click();
   const scope = main.getByRole("heading", {
     name: `${key} · In progress · Open agent tasks`,
   });
   const clear = main.getByRole("link", { name: "Clear view" });
   for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 850 });
+    await resizeApp(page, { width, height: 850 });
     await expect(scope).toBeVisible();
-    const heading = await scope.boundingBox();
-    const action = await clear.boundingBox();
-    if (!heading || !action)
-      throw new Error("The view or Clear view is missing");
+    const [heading, action] = await boxesOf(scope, clear);
     expect(Math.abs(action.y - heading.y)).toBeLessThanOrEqual(2);
     expect(action.x - (heading.x + heading.width)).toBeLessThanOrEqual(16);
     expect(action.x).toBeGreaterThan(heading.x);
     await expectNoHorizontalScroll(page);
   }
-  await page.setViewportSize({ width: 1280, height: 850 });
+  await resizeApp(page, { width: 1280, height: 850 });
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
   await expect(main).toContainText(
     /Waiting for you · 1 · oldest .+ · All visible teams/,
@@ -164,19 +167,27 @@ test("a saved view filters before paging and follows changes to the view", async
   await more.click();
   await expect(main).toContainText("Under way");
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
+  const checking = Promise.withResolvers<void>();
+  const hovered = Promise.withResolvers<void>();
+  const viewPath = `/api/v1/views/${all.id}`;
+  await page.route(
+    (url) =>
+      url.pathname === viewPath || url.searchParams.get("view") === all.id,
+    async (route) => {
+      if (new URL(route.request().url()).pathname === viewPath)
+        checking.resolve();
+      await hovered.promise;
+      await route.fallback();
+    },
+  );
   await api.request(updateViewRoute, {
     params: { id: all.id },
     body: { shared: false },
   });
-  await page.route(
-    `**/api/v1/views/${all.id}`,
-    async (route) => {
-      await rows.first().hover();
-      await route.fallback();
-    },
-    { times: 1 },
-  );
   await page.clock.fastForward(30_000);
+  await checking.promise;
+  await rows.first().hover();
+  hovered.resolve();
   await expect(main.getByText("View unavailable")).toBeVisible();
   await expect(rows).toHaveCount(0);
   await main.getByRole("link", { name: "Clear view" }).click();
@@ -254,7 +265,7 @@ test("the agent timeline keeps each count and pager and shares its dates", async
   const mention = oak.locator("[data-mention]");
   await expect(mention).toContainText("Please check the height");
   for (const width of [1280, 1920, 390]) {
-    await page.setViewportSize({ width, height: 850 });
+    await resizeApp(page, { width, height: 850 });
     await expectNoHorizontalScroll(page);
     await expect(oak.getByText(/With Oak /)).toBeVisible();
     await expect(oak.getByText(/last update/)).toBeVisible();
@@ -266,20 +277,18 @@ test("the agent timeline keeps each count and pager and shares its dates", async
         );
       expect(marks).toHaveLength(2);
       expect(marks[0]).toEqual(marks[1]);
-      const bar = await oak.locator("[data-span]").boundingBox();
-      expect((await mention.boundingBox())?.y).toBeGreaterThanOrEqual(
-        (bar?.y ?? 0) + (bar?.height ?? 0),
-      );
+      const [bar, note] = await boxesOf(oak.locator("[data-span]"), mention);
+      expect(note.y).toBeGreaterThanOrEqual(bar.y + bar.height);
     }
   }
   await page.reload();
   await expect(button("30 days")).toHaveAttribute("aria-pressed", "true");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(main.getByText("Not available offline")).toBeVisible();
   await expect(main.locator("[data-row]")).toHaveCount(0);
   await button("List").press("Enter");
   await expect(page).toHaveURL(path);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(elm.getByRole("heading")).toBeVisible();
   await page.goto(`${path}&blocked=true`);
   await button("Timeline").click();

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
   createLabelRoute,
@@ -6,10 +5,11 @@ import {
   createTaskRoute,
   listTasksRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, type Route, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ serviceWorkers: "block", colorScheme: "light" });
@@ -18,7 +18,7 @@ async function team() {
   const { api } = await workspace();
   const project = await api.request(createProjectRoute, {
     body: {
-      key: `T${randomBytes(3).toString("hex").toUpperCase()}`,
+      key: `T${uniqueSuffix().toUpperCase()}`,
       name: "Print studio",
     },
   });
@@ -135,9 +135,9 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await expect(title).toHaveValue("Check the cover proof");
   await expect(date).toHaveValue("");
   await date.fill("2026-12-30");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(add).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(add).toBeVisible();
   await page.evaluate((taskId) => {
     const key = "resolay-comment-drafts";

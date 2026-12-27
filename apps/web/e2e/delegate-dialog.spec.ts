@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createTaskRoute,
@@ -8,7 +7,7 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -19,7 +18,7 @@ test("delegate dialog groups people before agents, marks agents with their owner
 }) => {
   const { api } = await workspace();
   const me = await api.request(meRoute);
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const team = await api.request(createTeamRoute, {
     body: {
       key: `D${suffix.toUpperCase()}`,
@@ -117,7 +116,7 @@ test("Cancel closes Delegate and Take back without changing the task, returns fo
 }) => {
   const { api } = await workspace();
   const me = await api.request(meRoute);
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const team = await api.request(createTeamRoute, {
     body: {
       key: `C${suffix.toUpperCase()}`,
@@ -192,7 +191,7 @@ test("closing the task page's Delegate dialog clears an earlier error", async ({
 }) => {
   const { api } = await workspace();
   const me = await api.request(meRoute);
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const team = await api.request(createTeamRoute, {
     body: {
       key: `E${suffix.toUpperCase()}`,

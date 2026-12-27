@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createIdentityProviderRoute,
   ssoDenyDetail,
@@ -11,7 +10,7 @@ import {
   startFakeOidcProvider,
 } from "../../server/test/fake-oidc-provider.ts";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
@@ -26,7 +25,7 @@ test.beforeAll(async () => {
 test.afterAll(() => idp.close());
 
 function suffix() {
-  return randomBytes(4).toString("hex");
+  return uniqueSuffix(8);
 }
 
 async function withProvider(

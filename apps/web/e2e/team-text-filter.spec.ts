@@ -1,14 +1,15 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
   removeProjectMemberRoute,
   updateProjectRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block", viewport: { width: 390, height: 850 } });
 
@@ -17,7 +18,7 @@ test("text works with a Team filter, follows history, and clears offline", async
   context,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { name: "Packing benches", key: `P${suffix}`, visibility: "private" },
   });
@@ -104,14 +105,14 @@ test("text works with a Team filter, follows history, and clears offline", async
   await expect(title("Count the seals")).toBeVisible();
   await page.goBack();
   await expect(remove).toBeVisible();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(main.getByText("Connect to search")).toBeVisible();
   await expect(title("Replace the valve")).toHaveCount(0);
   await remove.click();
   await expect(remove).toHaveCount(0);
   await expect(active).toContainText("Urgent");
   await expect(title("Count the seals")).toBeVisible();
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 
   await api.request(removeProjectMemberRoute, {
     params: { key, actorId: reader.user.id },

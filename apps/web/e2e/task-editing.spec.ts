@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createCommentRoute,
@@ -11,16 +10,18 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const narrow = { width: 390, height: 844 };
 
 async function openedTask(page: Page, title: string, comment?: string) {
   const { api } = await workspace();
-  const key = `E${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `E${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Editing ${key}` },
   });
@@ -331,7 +332,7 @@ test("reloading with only an offline title warns before leaving", async ({
 }) => {
   const { reader, task } = await openedTask(page, "Sort the labels");
   await titleField(page).click();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await titleField(page).fill("Sort the return labels");
   await titleField(page).press("Enter");
   await expect(page.getByRole("alert")).toHaveText(notSaved);
@@ -344,7 +345,7 @@ test("reloading with only an offline title warns before leaving", async ({
   expect(warning?.type()).toBe("beforeunload");
   await warning?.dismiss();
   await expect(titleField(page)).toHaveValue("Sort the return labels");
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect
     .poll(async () => (await storedTask(reader, task)).title)
     .toBe("Sort the return labels");
@@ -359,7 +360,7 @@ test("a title and a description written offline say that they are not saved yet,
   context,
 }) => {
   const { reader, task } = await openedTask(page, "Turn the soil");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await titleField(page).fill("Turn the wet soil");
   await titleField(page).press("Enter");
   await descriptionField(page).click();
@@ -371,7 +372,7 @@ test("a title and a description written offline say that they are not saved yet,
     description: "",
   });
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect
     .poll(async () => {
       const { title, description } = await storedTask(reader, task);
@@ -387,7 +388,7 @@ test("a title and a description written offline are saved from another page when
   context,
 }) => {
   const { reader, task } = await openedTask(page, "Net the pond");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await titleField(page).fill("Net the small pond");
   await titleField(page).press("Enter");
   await descriptionField(page).click();
@@ -398,7 +399,7 @@ test("a title and a description written offline are saved from another page when
     .getByRole("link", { name: "My tasks" })
     .click();
   await expect(titleField(page)).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect
     .poll(async () => {
       const { title, description } = await storedTask(reader, task);
@@ -412,7 +413,7 @@ test("a title and a description written offline wait for a choice when someone e
   context,
 }) => {
   const { api, reader, task, params } = await openedTask(page, "Dig a ditch");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await titleField(page).fill("Dig a deep ditch");
   await titleField(page).press("Enter");
   await descriptionField(page).click();
@@ -421,7 +422,7 @@ test("a title and a description written offline wait for a choice when someone e
   const theirs = { title: "Dig a drain", description: "Along the road." };
   await api.request(updateTaskRoute, { params, body: theirs });
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(
     page.getByRole("button", { name: "Keep my title" }),
   ).toBeVisible();
@@ -463,7 +464,7 @@ for (const laterText of [undefined, "Order seeds today and tomorrow"]) {
     await title.press("Enter");
     await arrived.promise;
     try {
-      await context.setOffline(true);
+      await setWorkerOffline(context, true);
       await title.fill("Order seeds today");
       await title.press("Enter");
       if (laterText) await title.fill(laterText);
@@ -471,7 +472,7 @@ for (const laterText of [undefined, "Order seeds today and tomorrow"]) {
       release.resolve();
     }
     await expect(page.getByRole("alert")).toHaveText(notSaved);
-    await context.setOffline(false);
+    await setWorkerOffline(context, false);
     await expect.poll(() => sent).toEqual(["Order seeds", "Order seeds today"]);
     await expect
       .poll(async () => (await storedTask(reader, task)).title)
@@ -492,13 +493,13 @@ test("typing after an offline confirmation keeps the pending save and the later 
 }) => {
   const { reader, task } = await openedTask(page, "Order");
   const title = titleField(page);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await title.fill("Order seeds");
   await title.press("Enter");
   await expect(page.getByRole("alert")).toHaveText(notSaved);
   await title.fill("Order seeds Friday");
   await expect.soft(page.getByRole("alert")).toHaveText(notSaved);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect
     .poll(async () => (await storedTask(reader, task)).title)
     .toBe("Order seeds");
@@ -551,14 +552,14 @@ test("a title that is refused or cannot be sent stays in the field with the reas
   await expect(title).toHaveValue("Sweep the back yard");
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await title.focus();
   await title.press("Enter");
   await expect(page.getByRole("alert")).toHaveText(notSaved);
   await expect(title).toHaveValue("Sweep the back yard");
   expect((await storedTask(reader, task)).title).toBe("Sweep the yard");
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect
     .poll(async () => (await storedTask(reader, task)).title)
@@ -664,11 +665,11 @@ test("a comment edit that cannot be sent keeps its text with the reason", async 
   await editComment(page);
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" today");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("You're offline.");
   await expect(commentEditor(page)).toHaveText("Rake leaves today");
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(page.getByText("You're offline.")).toHaveCount(1);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(articles(page).last()).toContainText("Rake leaves today");
@@ -851,13 +852,20 @@ test("a refused title is sent again by Enter or after a new edit, not by leaving
   await title.blur();
   expect(sent).toEqual(["Mow lawn"]);
 
+  const again = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
   await title.press("Enter");
+  await again.arrived;
   await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn"]);
-  await expect(async () => {
-    await title.fill("");
-    await title.fill("Mow it");
-    await expect(alert).toHaveCount(0, { timeout: 200 });
-  }).toPass();
+  await expect(alert).toHaveCount(0);
+  again.release();
+  await expect(alert).toContainText("Not allowed here");
+  await title.fill("");
+  await title.fill("Mow it");
+  await expect(alert).toHaveCount(0);
   await title.blur();
   await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn", "Mow it"]);
   await expect(alert).toContainText("Not allowed here");

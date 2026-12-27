@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   type CommentId,
@@ -15,6 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, answered, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -26,7 +26,7 @@ const mentionsRequest = /\/api\/v1\/notifications\?.*holderMentionOnly=true/;
 
 async function setUp() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const project = await api.request(createProjectRoute, {
     body: { key: `M${tag.toUpperCase()}`, name: `Market ${tag}` },
   });

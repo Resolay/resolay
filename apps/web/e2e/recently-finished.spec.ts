@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createStatusRoute,
@@ -7,7 +6,9 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { nextChangeCheck } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -16,7 +17,7 @@ test.use({ serviceWorkers: "block", locale: "en-US" });
 
 async function seed() {
   const { api } = await workspace();
-  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `F${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Harbor ${key}` },
   });
@@ -92,6 +93,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
   const finishedFirst = await finish(first, "Done");
   const finishedSecond = await finish(second, "Canceled");
   const finishedThird = await finish(third, "Done");
+  await page.clock.install();
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${key}`);
 
@@ -114,6 +116,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
   const order = [third, second, first, open].map((task) => task.identifier);
   await expect.poll(() => identifiersOf(main)).toEqual(order);
 
+  await expect(menu).toBeHidden();
   const movedFirst = (
     await reader.api.request(updateTaskRoute, {
       params: { ref: first.identifier },
@@ -121,6 +124,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
     })
   ).task;
   expect(movedFirst.statusSince).not.toBe(finishedFirst.completedAt);
+  await nextChangeCheck(page);
   await expect(
     item(page, first).getByRole("button", { name: "Status: Shipped" }),
   ).toBeVisible();
@@ -142,15 +146,15 @@ test("Recently finished orders team lists, boards and saved views newest first a
   await expect(item(page, open).locator("time")).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 
-  await page.setViewportSize({ width: 1280, height: 844 });
+  await resizeApp(page, { width: 1280, height: 844 });
   for (const selector of ["[id$=status] button", "[id$=holder]"]) {
-    const column = (t: Task) =>
-      item(page, t)
-        .locator(selector)
-        .evaluate((el) => el.getBoundingClientRect().right);
+    const [left, right] = await boxesOf(
+      item(page, open).locator(selector),
+      item(page, third).locator(selector),
+    );
     expect
-      .soft(await column(open), `${selector} column`)
-      .toBeCloseTo(await column(third));
+      .soft(left.x + left.width, `${selector} column`)
+      .toBeCloseTo(right.x + right.width);
   }
   if (process.env.CAPTURE_DIR) {
     await page.screenshot({
@@ -160,7 +164,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
   }
 
   for (const width of [768, 900]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeApp(page, { width, height: 844 });
     const time = item(page, third).locator(
       `time[datetime="${finishedThird.completedAt}"]`,
     );
@@ -183,7 +187,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
       });
     }
   }
-  await page.setViewportSize({ width: 1280, height: 844 });
+  await resizeApp(page, { width: 1280, height: 844 });
 
   await page
     .getByRole("group", { name: "Layout" })

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -29,7 +28,7 @@ import {
   seedAcceptanceWorld,
   type World,
 } from "./acceptance/world.ts";
-import { workspaceName } from "./instance.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
 import { test as base, expect, type Locator, type Page } from "./test.ts";
@@ -288,7 +287,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 async function drillProject(): Promise<{

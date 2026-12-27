@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createOutcomeRoute,
   createProjectRoute,
@@ -9,7 +8,7 @@ import {
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -28,7 +27,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const first = await api.request(createProjectRoute, {
     body: { key: `A${suffix}`, name: `Coast ${suffix}` },
   });
@@ -202,7 +201,7 @@ test("the Enter that confirms a conversion neither saves the name of a project n
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { key: `N${suffix}`, name: `Meadow ${suffix}` },
   });
@@ -255,7 +254,7 @@ test("narrow navigation and creation work with a keyboard", async ({
   await expectNoHorizontalScroll(page);
   const dialog = page.getByRole("dialog", { name: "Create project" });
   await tabTo(page, dialog.getByLabel("Name"));
-  const name = `Keyboard ${randomBytes(3).toString("hex")}`;
+  const name = `Keyboard ${uniqueSuffix()}`;
   await page.keyboard.type(name);
   await tabTo(page, dialog.getByRole("button", { name: "Create project" }));
   const created = answered(page, "POST", /\/api\/v1\/outcomes$/);
@@ -283,7 +282,7 @@ test("adding a team from an outdated page shows the conflict and keeps the team 
   page,
 }) => {
   const { api, project } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const first = await api.request(createProjectRoute, {
     body: { key: `C${suffix}`, name: `Coast ${suffix}` },
   });
@@ -411,7 +410,7 @@ test("status changes refresh progress on the project, its board, its list and af
   const { api, project } = await workspace();
   const outcome = await api.request(createOutcomeRoute, {
     body: {
-      name: `Progress ${randomBytes(4).toString("hex")}`,
+      name: `Progress ${uniqueSuffix(8)}`,
       leadTeamId: project.id,
     },
   });
