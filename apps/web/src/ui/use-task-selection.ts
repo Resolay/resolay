@@ -1,5 +1,11 @@
 import type { ListedTask } from "@resolay/schema";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import {
   composing,
@@ -21,19 +27,25 @@ const idsOf = (rows: TaskRowData[]) =>
 
 type Range = { anchor: string; focus: string; base: ReadonlySet<string> };
 
+export const useSelectedIds = () => useState<ReadonlySet<string> | null>(null);
+
 export function useTaskSelection(
   groups: TaskGroup<TaskRowData>[],
   followFocus: (task: ListedTask) => void,
+  held?: ReturnType<typeof useSelectedIds>,
 ) {
-  const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
+  const own = useSelectedIds();
+  const [ids, setIds] = held ?? own;
   const range = useRef<Range | null>(null);
   const every = groups.flatMap((group) => group.rows);
   const shown = every.filter(({ task }) => task.archivedAt === null);
-  const rows = shown.filter(({ task }) => ids?.has(task.id));
-  if (ids && rows.length < ids.size) {
+  const selected = shown.filter(({ task }) => ids?.has(task.id));
+  const rows = [...new Map(selected.map((row) => [row.task.id, row])).values()];
+  useLayoutEffect(() => {
+    if (!ids || rows.length === ids.size) return;
     const kept = idsOf(rows);
     setIds(new Set([...ids].filter((id) => kept.has(id))));
-  }
+  });
   const toggle = (id: string) => {
     range.current = null;
     setIds((before) => new Set(before).symmetricDifference(new Set([id])));

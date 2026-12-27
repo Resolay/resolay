@@ -48,6 +48,7 @@ import {
   listProjectsRoute,
   listPushSubscriptionsRoute,
   listStatusesRoute,
+  listTaskSpansRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
   listTokensRoute,
@@ -70,7 +71,9 @@ import {
   type Task,
   type TaskDetail,
   TaskField,
+  type TaskId,
   type TaskSort,
+  type TaskSpan,
   type UpdateTask,
   type User,
   updateTaskRoute,
@@ -115,6 +118,7 @@ import {
   replaceSession,
   startingOver,
 } from "./session-tabs.ts";
+import { type AxisDays, clock, startOfAxis } from "./task-axis.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import {
   keepingANewerShownTask,
@@ -335,6 +339,7 @@ export function statusesQuery(key: ProjectKey) {
 }
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+const rowContext = "true";
 const withoutArchived = (rows: ListedTask[]) =>
   rows.filter((task) => task.archivedAt === null);
 
@@ -347,7 +352,7 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
       const lists = await Promise.all(
         requests.map((query) =>
           api.requestAll(listTasksRoute, {
-            query: { ...query, limit: 200 },
+            query: { ...query, limit: 200, rowContext },
             signal,
           }),
         ),
@@ -367,12 +372,43 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
     queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200 },
+          query: { project: key, sort, limit: 200, rowContext },
           signal,
         }),
       ),
     ),
     select: withoutArchived,
+  });
+}
+
+type SpansBlock = { ids: Set<TaskId>; answer: Promise<TaskSpans> };
+type TaskSpans = ReadonlyMap<string, readonly TaskSpan[]>;
+const openBlocks = new Map<AxisDays, SpansBlock>();
+
+function blockOfSpans(days: AxisDays): SpansBlock {
+  const open = openBlocks.get(days);
+  if (open && open.ids.size < 50) return open;
+  const read = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    if (openBlocks.get(days) === block) openBlocks.delete(days);
+    const since = new Date(startOfAxis(days, clock())).toISOString();
+    const query = { ids: [...block.ids].join(), since };
+    const { data } = await api.request(listTaskSpansRoute, { query });
+    return new Map(data.map(({ taskId, spans }) => [taskId, spans]));
+  };
+  const block: SpansBlock = { ids: new Set(), answer: read() };
+  openBlocks.set(days, block);
+  return block;
+}
+
+export function taskSpansQuery(id: TaskId, days: AxisDays) {
+  return queryOptions({
+    queryKey: ["tasks", "spans", days, id],
+    queryFn: async () => {
+      const { ids, answer } = blockOfSpans(days);
+      ids.add(id);
+      return (await answer).get(id) ?? [];
+    },
   });
 }
 
@@ -445,7 +481,7 @@ export function viewTasksQuery(view: SavedView) {
           void client.invalidateQueries(viewQuery(id));
         return true;
       });
-      const query = { view: id, sort, limit: 200 };
+      const query = { view: id, sort, limit: 200, rowContext } as const;
       return uniqueById(
         await tasks.requestAll(listTasksRoute, { query, signal }),
       );
@@ -531,7 +567,8 @@ export function showSavedTask(
     const { data, dataUpdatedAt: updatedAt, isInvalidated } = query.state;
     if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
       continue;
-    const rows = withNewerVersions<Task>(data, [saved], "id", "version");
+    const row = { ...saved, parentIdentifier: undefined };
+    const rows = withNewerVersions(data, [row], "id", "version");
     queryClient.setQueryData(query.queryKey, rows, { updatedAt });
     if (isInvalidated) query.invalidate();
   }
@@ -1243,6 +1280,7 @@ export function outcomeTasksQuery(
       api.requestAll(listTasksRoute, {
         query: {
           outcome: id,
+          rowContext,
           limit: 200,
           sort,
           archived: archived ? "true" : "false",
