@@ -14,7 +14,11 @@ import {
   type WebhookCustomHeadersInput,
   type WebhookSubscription,
 } from "@resolay/schema";
-import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
@@ -25,7 +29,10 @@ import {
   agentTokensQuery,
   agentWebhookQuery,
   api,
+  managesProject,
+  membersQuery,
   meQuery,
+  projectsQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
@@ -205,6 +212,32 @@ function NewAgent() {
 }
 
 function AgentDetail({ agent }: { agent: Agent }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: teams } = useSuspenseQuery(projectsQuery);
+  const queries = teams.map((t) => membersQuery(t.key));
+  const members = useQueries({ queries });
+  const [joined, add]: [ReactNode[], ReactNode[]] = [[], []];
+  for (const [i, team] of teams.entries()) {
+    const roster = members[i];
+    if (!roster?.isSuccess) continue;
+    const member = roster.data.some(({ actor }) => actor.id === agent.id);
+    if (!member && (agent.deactivatedAt || !managesProject(team, me))) continue;
+    const items = member ? joined : add;
+    const to = member ? "/teams/$key" : "/teams/$key/settings";
+    const link = { to, params: team, hash: member ? "" : "members" } as const;
+    if (items.length) items.push(", ");
+    items.push(
+      <Link key={team.id} {...link}>
+        {team.name}
+      </Link>,
+    );
+  }
+  const loading = members.some((query) => query.isPending || query.isFetching);
+  const failed = members.filter((query) => query.isError);
+  const retry = () => failed.forEach((query) => void query.refetch());
+  const empty = "This agent belongs to no teams you can see.";
+  const noMemberships = !joined.length && !failed.length;
+  const notice = loading ? "Loading…" : noMemberships && empty;
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header className="grid gap-3">
@@ -234,6 +267,19 @@ function AgentDetail({ agent }: { agent: Agent }) {
           </p>
         </div>
       </header>
+      <Section title="Teams">
+        <div className="wrap-anywhere [&_a]:underline">
+          {joined.length > 0 && <p>{joined}</p>}
+          {add.length > 0 && <p>Add to: {add}</p>}
+        </div>
+        {notice && (
+          <p role="status" className="text-ink-muted">
+            {notice}
+          </p>
+        )}
+        {failed.length > 0 && <p>Could not load every team.</p>}
+        {failed.length > 0 && <Button onClick={retry}>Try again</Button>}
+      </Section>
       <ClientId agent={agent} />
       <Tokens agent={agent} />
       <Connections agent={agent} />
