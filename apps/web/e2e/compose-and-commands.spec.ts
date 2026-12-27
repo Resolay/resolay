@@ -1973,6 +1973,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   ).toHaveText([
     "Rename task",
     "Archive task",
+    "Find in comments",
     "Add sub-task",
     "Change status…",
     "Change priority…",
