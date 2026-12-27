@@ -225,7 +225,7 @@ export function TaskScreen({ identifier }: { identifier: string }) {
         ref={context}
         data-task-context
         aria-hidden
-        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 md:top-0"
+        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 sidebar:top-0"
       >
         {task.identifier} · {task.title}
       </div>

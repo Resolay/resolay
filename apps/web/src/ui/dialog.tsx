@@ -3,6 +3,7 @@ import {
   type ComponentProps,
   type MouseEvent,
   type ReactNode,
+  useRef,
   useSyncExternalStore,
 } from "react";
 
@@ -37,6 +38,25 @@ function onViewport(fn: () => void) {
   return () => c.abort();
 }
 
+function placementOf(placement: keyof typeof placements): string {
+  const v = window.visualViewport;
+  const s =
+    !!v && v.scale <= 1.01 && (v.offsetTop !== 0 || v.height < innerHeight - 1);
+  const [t, h] = s ? [v.offsetTop, v.height] : [0, innerHeight];
+  const [topPct = 15, maxPct = 80] = ratios[placement];
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const low = h / rem < (rem > 16 ? 26 : 22) && placement === "compose";
+  const tight =
+    placement !== "command" &&
+    (h < 360 || (h < 480 && (innerWidth < 480 || s)));
+  const style = tight
+    ? { top: t + 8, maxHeight: Math.max(0, h - 16) }
+    : s
+      ? { top: t + (h * topPct) / 100, maxHeight: (h * maxPct) / 100 }
+      : undefined;
+  return JSON.stringify({ low, style });
+}
+
 export function DialogContent({
   title,
   description,
@@ -53,24 +73,14 @@ export function DialogContent({
   titleHidden?: boolean;
   titleStart?: ReactNode;
 }) {
-  useSyncExternalStore(onViewport, () => {
-    const v = window.visualViewport;
-    return `${v?.scale}:${v?.offsetTop}:${v?.height}:${innerHeight}:${innerWidth}`;
-  });
-  const v = window.visualViewport;
-  const s =
-    !!v && v.scale <= 1.01 && (v.offsetTop !== 0 || v.height < innerHeight - 1);
-  const [t, h] = s ? [v.offsetTop, v.height] : [0, innerHeight];
-  const [topPct = 15, maxPct = 80] = ratios[placement];
-  const low = h < 360 && placement === "compose";
-  const tight =
-    placement !== "command" &&
-    (h < 360 || (h < 480 && (innerWidth < 480 || s)));
-  const style = tight
-    ? { top: t + 8, maxHeight: Math.max(0, h - 16) }
-    : s
-      ? { top: t + (h * topPct) / 100, maxHeight: (h * maxPct) / 100 }
-      : undefined;
+  const placed = useRef("");
+  const { low, style } = JSON.parse(
+    useSyncExternalStore(onViewport, () => {
+      if (!placed.current || (window.visualViewport?.scale ?? 1) <= 1.01)
+        placed.current = placementOf(placement);
+      return placed.current;
+    }),
+  ) as { low: boolean; style?: { top: number; maxHeight: number } };
   const heading = (
     <RadixDialog.Title
       className={

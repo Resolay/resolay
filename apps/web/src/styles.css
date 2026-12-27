@@ -1,7 +1,14 @@
 @import "tailwindcss";
 
+@custom-variant sidebar {
+  @media (min-width: 48rem) and (min-height: 30rem),
+    (min-width: 48rem) and (pointer: fine) {
+    @slot;
+  }
+}
+
 html:has([data-task-context]) {
-  @apply scroll-pt-20 md:scroll-pt-8;
+  @apply scroll-pt-20 sidebar:scroll-pt-8;
 }
 
 @custom-variant dark {

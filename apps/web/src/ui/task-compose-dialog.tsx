@@ -81,6 +81,8 @@ import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { useOnline } from "./use-online.ts";
 
+const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
+
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   return new Set(
     members
@@ -518,7 +520,10 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        if (!fromTemplate) focusField("title");
+        if (fromTemplate) return;
+        focusField("title");
+        const end = draft.title.length;
+        titleInput.current?.setSelectionRange(end, end);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
@@ -616,9 +621,13 @@ export function TaskComposeDialog({
                 aria-describedby={
                   problems.title ? `${projectFieldId}-err` : undefined
                 }
-                onChange={(e) =>
-                  edit({ title: e.target.value.replace(/\s*[\r\n]+\s*/g, " ") })
-                }
+                onChange={(e) => edit({ title: oneLine(e.target.value) })}
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData("text");
+                  if (!/[\r\n]/.test(text)) return;
+                  e.preventDefault();
+                  document.execCommand("insertText", false, oneLine(text));
+                }}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" || composing(e.nativeEvent)) return;
                   e.preventDefault();
@@ -630,11 +639,13 @@ export function TaskComposeDialog({
                 className="min-w-0 resize-none overflow-hidden rounded-md border border-field-boundary bg-surface px-2.5 py-1.75 text-sm text-ink wrap-anywhere aria-invalid:border-danger"
               />
             </div>
-            {problems.title && (
-              <p id={`${projectFieldId}-err`} className="text-xs text-danger">
-                {problems.title}
-              </p>
-            )}
+            <div aria-live="polite" className="empty:sr-only">
+              {problems.title && (
+                <p id={`${projectFieldId}-err`} className="text-xs text-danger">
+                  {problems.title}
+                </p>
+              )}
+            </div>
           </div>
           <div key={`${created}-${revision}`} data-field="description">
             <Suspense fallback={<div className="min-h-24" />}>

@@ -3,10 +3,13 @@ import {
   createAgentRoute,
   createOutcomeRoute,
   createProjectRoute,
+  createTaskRoute,
   listTasksRoute,
+  type Project,
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { confirmConversion } from "./input-method.ts";
+import { workspaceName } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
@@ -99,6 +102,7 @@ test("the title of a new task wraps and grows, turns pasted line breaks into spa
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
   await page.getByRole("button", { name: "Create new task" }).click();
 
   const dialog = page.getByRole("dialog", { name: "New task" });
@@ -163,6 +167,80 @@ test("the title of a new task wraps and grows, turns pasted line breaks into spa
   ]);
 });
 
+async function openNewTask(page: Page, name: string) {
+  const { api } = await workspace();
+  const key = `N${suffix()}`;
+  const team = await api.request(createProjectRoute, {
+    body: { key, name: `${name} ${key}` },
+  });
+  const reader = await newReader(api, team);
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
+  await page.getByRole("button", { name: "Create new task" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await expect(title).toBeFocused();
+  return { dialog, title };
+}
+
+test("text with line breaks pasted in a title goes in at the caret as one edit that can be undone, and stops at 500 characters", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { title } = await openNewTask(page, "Paste");
+  await title.fill("abc");
+  await title.evaluate((field: HTMLTextAreaElement) =>
+    field.setSelectionRange(1, 1),
+  );
+  await page.evaluate(() => navigator.clipboard.writeText("X\nY"));
+  await page.keyboard.press("ControlOrMeta+V");
+  await page.keyboard.type("!");
+  await expect(title).toHaveValue("aX Y!bc");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(title).toHaveValue("aX Ybc");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(title).toHaveValue("abc");
+
+  await title.fill("");
+  const long = `${"a".repeat(496)}\n\n\n\n\n\n\n\n\nend`;
+  await page.evaluate((text) => navigator.clipboard.writeText(text), long);
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(title).toHaveValue(`${"a".repeat(496)} end`);
+  await title.fill("bc");
+  await title.evaluate((field: HTMLTextAreaElement) =>
+    field.setSelectionRange(1, 1),
+  );
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(title).toHaveValue(`b${"a".repeat(496)} ec`);
+});
+
+test("a missing title is announced in a region that is there from the start", async ({
+  page,
+}) => {
+  const { dialog, title } = await openNewTask(page, "Announce");
+  const notice = dialog.locator('[data-field="title"] [aria-live="polite"]');
+  await expect(notice).toBeAttached();
+  await expect(notice).toBeEmpty();
+  await title.press("Enter");
+  await expect(notice).toHaveText("Enter a title.");
+  await expect(title).toBeFocused();
+});
+
+test("a kept draft opens with the caret at the end of its title", async ({
+  page,
+}) => {
+  const { dialog, title } = await openNewTask(page, "Draft");
+  await title.fill("Called customer, awaiting response");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Create new task" }).click();
+  await expect(title).toBeFocused();
+  await page.keyboard.type(" today");
+  await expect(title).toHaveValue("Called customer, awaiting response today");
+});
+
 test("in a low window and when only the visual viewport shrinks, New task and other dialogs stay inside the visible area, keep the title whole, scroll their fields, reach their buttons, and keep their normal placement in a full window", async ({
   page,
 }) => {
@@ -175,6 +253,7 @@ test("in a low window and when only the visual viewport shrinks, New task and ot
   await page.setViewportSize({ width: 844, height: 195 });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
   await page.getByRole("button", { name: "Create new task" }).click();
 
   const dialog = page.getByRole("dialog", { name: "New task" });
@@ -249,11 +328,7 @@ test("in a low window and when only the visual viewport shrinks, New task and ot
   await cancel.click();
   await expect(dialog).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Open navigation" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Create team" })
-    .click();
+  await page.getByRole("button", { name: "Create team" }).click();
   const teamDialog = page.getByRole("dialog", { name: "Create team" });
   const createTeam = teamDialog.getByRole("button", { name: "Create team" });
   await expect
@@ -402,39 +477,105 @@ test("at 200% text size and 390 pixels wide, the team, heading and every field o
       }
     }
   }
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect
+    .poll(() => scroller.evaluate((node) => node.clientHeight))
+    .toBeGreaterThanOrEqual(256);
 });
 
-test("a phone on its side over 768 pixels wide and under 480 pixels high keeps the navigation drawer in place of the fixed sidebar", async ({
+async function expectTaskHeaderAt(page: Page, team: Project, top: number) {
+  const { api } = await workspace();
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: "Repaint the harbor signs",
+      description: "Another sign needs paint.\n\n".repeat(60),
+    },
+  });
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(
+    page.getByText("Another sign needs paint.").last(),
+  ).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 600));
+  const header = page.locator("[data-task-context]");
+  await expect(header).toBeVisible();
+  await expect.poll(async () => (await header.boundingBox())?.y).toBe(top);
+  await expect(page.locator("html")).toHaveCSS(
+    "scroll-padding-top",
+    `${top + 32}px`,
+  );
+}
+
+test("a desktop window over 768 pixels wide keeps its sidebar, an open workspace menu and the task header at the top when it gets lower than 480 pixels", async ({
   page,
 }) => {
   const { api } = await workspace();
-  const key = `S${suffix()}`;
+  const key = `D${suffix()}`;
   const team = await api.request(createProjectRoute, {
-    body: { key, name: `Sideways ${key}` },
+    body: { key, name: `Desktop ${key}` },
   });
   const reader = await newReader(api, team);
-  await page.setViewportSize({ width: 844, height: 390 });
+  await page.setViewportSize({ width: 1200, height: 600 });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${team.key}`);
 
-  const trigger = page.getByRole("button", { name: "Open navigation" });
-  await expect(trigger).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
-  await expectNoHorizontalScroll(page);
-  const mainAtLandscape = await page.getByRole("main").boundingBox();
-  expect(mainAtLandscape?.x).toBe(0);
-  expect(mainAtLandscape?.width).toBe(844);
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await expect(nav).toBeVisible();
+  await page.getByRole("button", { name: workspaceName, exact: true }).click();
+  const signOut = page.getByRole("menuitem", { name: "Sign out" });
+  await expect(signOut).toBeVisible();
 
-  await trigger.click();
-  const drawer = page.getByRole("dialog");
-  await expect(drawer.getByRole("navigation", { name: "Main" })).toBeVisible();
-  await drawer.getByRole("link", { name: "Inbox" }).click();
-  await expect(drawer).toBeHidden();
-  await expect(page).toHaveURL("/inbox");
+  await page.setViewportSize({ width: 1200, height: 440 });
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(440);
+  await expect(signOut).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(signOut).toBeHidden();
+  await expect(nav).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Open navigation" }),
+  ).toHaveCount(0);
+  await expectTaskHeaderAt(page, team, 0);
+});
 
-  await page.setViewportSize({ width: 844, height: 480 });
-  await expect(trigger).toBeHidden();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-  const mainOnTall = await page.getByRole("main").boundingBox();
-  expect(mainOnTall?.x ?? 0).toBeGreaterThanOrEqual(200);
+test.describe("by touch", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("a phone on its side over 768 pixels wide and under 480 pixels high keeps the navigation drawer in place of the fixed sidebar and the task header below the top bar", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const key = `S${suffix()}`;
+    const team = await api.request(createProjectRoute, {
+      body: { key, name: `Sideways ${key}` },
+    });
+    const reader = await newReader(api, team);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await signIn(page, reader.credentials);
+    await page.goto(`/teams/${team.key}`);
+
+    const trigger = page.getByRole("button", { name: "Open navigation" });
+    await expect(trigger).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
+    await expectNoHorizontalScroll(page);
+    const mainAtLandscape = await page.getByRole("main").boundingBox();
+    expect(mainAtLandscape?.x).toBe(0);
+    expect(mainAtLandscape?.width).toBe(844);
+
+    await trigger.click();
+    const drawer = page.getByRole("dialog");
+    await expect(
+      drawer.getByRole("navigation", { name: "Main" }),
+    ).toBeVisible();
+    await drawer.getByRole("link", { name: "Inbox" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL("/inbox");
+    await expectTaskHeaderAt(page, team, 48);
+
+    await page.setViewportSize({ width: 844, height: 480 });
+    await expect(trigger).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    const mainOnTall = await page.getByRole("main").boundingBox();
+    expect(mainOnTall?.x ?? 0).toBeGreaterThanOrEqual(200);
+  });
 });
