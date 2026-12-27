@@ -234,11 +234,13 @@ function MyTasksResults({
   );
   const rows = taskRows(shown, statuses, me.id).filter(
     (row) =>
+      display.orderByRecentlyFinished ||
       display.showCompletedTasks !== "none" ||
       (row.status?.type !== "completed" && row.status?.type !== "canceled"),
   );
   const grouped = (some: typeof rows) =>
     groupRows(some, display.taskGrouping, {
+      finishedFirst: display.orderByRecentlyFinished,
       statuses,
       activityDate: localActivityDate,
       assignee: { me: me.id, actors: actors?.data ?? [] },

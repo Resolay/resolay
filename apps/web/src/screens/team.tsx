@@ -22,7 +22,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
-import type { ComposeContext } from "../compose-draft.ts";
+import { type ComposeContext, defaultStatusOf } from "../compose-draft.ts";
 import {
   boardGrouping,
   type Display,
@@ -238,12 +238,30 @@ export function TeamTasks({
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
-  const start = startOf(forReader(filters, me.id));
+  const resolved = forReader(filters, me.id);
+  const start = startOf(resolved);
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  if (resolved.holder.length === 1 && !resolved.not.includes("holder")) {
+    const holder = actors.find((a) => a.id === resolved.holder[0]);
+    if (holder?.kind === "agent") start.delegateId = holder.id;
+    else if (holder) start.assigneeId = holder.id;
+  }
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
   if (status && !filterHasStatus) start.statusId = status.id;
-  useComposeProject(project.id, start);
-  const newTask: ComposeContext = { projectId: project.id, start };
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);
+  const newTask: ComposeContext = {
+    projectId: project.id,
+    start,
+    hidden(draft) {
+      const statusId = draft.statusId ?? defaultStatusOf(statuses)?.id;
+      if (!statusId) return false;
+      const holderId = draft.delegateId ?? draft.assigneeId;
+      const task = { ...draft, statusId, holderId };
+      if (!shown.statuses.some((s) => s.id === statusId)) return true;
+      return !filterTasks([task], resolved, statuses, today).length;
+    },
+  };
+  useComposeProject(project.id, newTask);
   const filtered = filterTasks(
     shown.tasks,
     forReader(shownFilters, me.id),
@@ -442,6 +460,7 @@ function ProjectTaskResults({
     : display.taskGrouping;
   const allGroups = groupRows(rows, grouping, {
     statuses: groupStatuses,
+    finishedFirst: display.orderByRecentlyFinished,
     activityDate: localActivityDate,
     assignee: { me: me.id, actors, members, visibility: project.visibility },
   });

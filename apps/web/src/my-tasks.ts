@@ -75,11 +75,13 @@ export const myTasksViews: Record<MyTasksView, ViewSpec> = {
 
 export function myTasksRequests(
   view: MyTasksView,
-  { showCompletedTasks, viewOrdering }: Display,
+  { showCompletedTasks, viewOrdering, orderByRecentlyFinished }: Display,
 ): TaskListRequest[] {
   return myTasksViews[view].filters.map((filter) => ({
     ...filter,
-    ...(showCompletedTasks === "none" ? { open: "true" } : {}),
+    ...(showCompletedTasks === "none" && !orderByRecentlyFinished
+      ? { open: "true" }
+      : {}),
     sort: sortOf[viewOrdering],
   }));
 }

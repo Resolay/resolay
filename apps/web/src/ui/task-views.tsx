@@ -1007,14 +1007,14 @@ function GroupTitle({
   heading,
   count,
   accessibleName,
-  handle,
+  title,
 }: {
   heading: GroupHeading;
   count: number | string;
   accessibleName?: string | undefined;
-  handle?: string | undefined;
+  title?: ReactNode;
 }) {
-  const shownHandle = "actorId" in heading ? heading.handle : handle;
+  const shownHandle = "actorId" in heading ? heading.handle : undefined;
   return (
     <h2
       aria-label={accessibleName}
@@ -1030,14 +1030,11 @@ function GroupTitle({
         ) : "actorId" in heading && heading.actorId ? (
           <ActorName id={heading.actorId} />
         ) : (
-          heading.label
+          title || heading.label
         )}
       </span>
       {shownHandle ? (
-        <span
-          className={`max-w-1/2 shrink-0 ${handle ? "wrap-anywhere" : "truncate"}`}
-          title={`@${shownHandle}`}
-        >
+        <span className="max-w-1/2 shrink-0 truncate" title={`@${shownHandle}`}>
           @{shownHandle}
         </span>
       ) : null}
@@ -1097,7 +1094,7 @@ type ViewProps = {
 type GroupDetails = {
   accessibleName?: string;
   footer?: ReactNode;
-  handle?: string | undefined;
+  title?: ReactNode;
 };
 
 export function TaskList({
@@ -1175,7 +1172,7 @@ export function TaskList({
               heading={group.heading}
               count={group.count ?? group.rows.length}
               accessibleName={group.accessibleName}
-              handle={group.handle}
+              title={group.title}
             />
             {groupContents(group)}
           </section>

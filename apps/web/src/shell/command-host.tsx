@@ -25,7 +25,7 @@ import {
 } from "../api.ts";
 import { setAppearance } from "../appearance.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
-import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
+import type { ComposeContext } from "../compose-draft.ts";
 import {
   type CommandNotice,
   UndoNotice,
@@ -100,15 +100,14 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
   );
 }
 
-export function useComposeProject(id?: ProjectId, start?: ComposeStart) {
+export function useComposeProject(id?: ProjectId, start?: ComposeContext) {
   const { addComposeProject } = useCommandHost();
   const latest = useRef(start);
   useLayoutEffect(() => {
     latest.current = start;
   });
   useEffect(
-    () =>
-      id && addComposeProject(() => ({ projectId: id, start: latest.current })),
+    () => id && addComposeProject(() => latest.current ?? { projectId: id }),
     [addComposeProject, id],
   );
 }

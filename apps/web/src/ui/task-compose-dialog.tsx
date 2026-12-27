@@ -62,7 +62,7 @@ import {
   refusedFields,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
-import { useTeamActors } from "../team-actors.ts";
+import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
@@ -169,6 +169,8 @@ export function TaskComposeDialog({
   const given = Object.entries({ ...ownDraft.start, ...column });
   const unchosen = given.filter(([field]) => !ownDraft.chosen?.includes(field));
   const draft = { ...ownDraft, ...Object.fromEntries(unchosen) };
+  if (draft.delegateId === draft.assigneeId) draft.delegateId = null;
+  if (draft.delegateId) draft.assigneeId ??= me.id;
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -413,9 +415,9 @@ export function TaskComposeDialog({
       setDraftSaved(true);
       lastTemplate.current = null;
       setColumn(undefined);
-      const { assigneeId: _, ...start } = context?.start ?? {};
-      const { projectId, assigneeId } = task;
-      setDraft({ ...emptyDraft, projectId, assigneeId, start });
+      const { projectId, assigneeId, delegateId } = task;
+      const start = { ...context?.start, assigneeId, delegateId };
+      setDraft({ ...emptyDraft, projectId, start });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
       focusField("title");
@@ -481,6 +483,9 @@ export function TaskComposeDialog({
     if (create.isPending || !session?.isCurrent()) return;
     if (refreshing) return setQueued(sent);
     const missing = missingFields({ ...draft, projectId: project?.id ?? null });
+    const id = draft.delegateId;
+    if (id && members?.data && !activeMemberIds(members.data).has(id))
+      missing.delegateId = "Choose an active agent.";
     if (problems.assigneeId === unavailableAssignee)
       missing.assigneeId = unavailableAssignee;
     if (project === null || firstProblem(missing) !== null) {
@@ -635,6 +640,9 @@ export function TaskComposeDialog({
             </Suspense>
           </div>
           <DraftWarning saved={draftSaved} />
+          {!submissionPending && context?.hidden?.(draft) && (
+            <p className="text-sm">This task will not appear in this list.</p>
+          )}
           <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}
@@ -915,6 +923,8 @@ function PropertyRow({
     fallback === null ? "Default" : `Default (${fallback.name})`;
   const status = statuses.find(({ id }) => id === draft.statusId);
   const allAssignees = [...assigneeGroups.members, ...assigneeGroups.others];
+  const agents = assigneeGroups.members.filter((a) => a.kind === "agent");
+  const dupes = duplicateNames(agents);
   return (
     <>
       <PropertyChip
@@ -986,6 +996,23 @@ function PropertyRow({
           onChoose={(assigneeId) => edit({ assigneeId })}
         />
       </PropertyChip>
+      <div data-field="delegateId" className="max-w-56 [&_label]:sr-only">
+        <SelectField
+          label="Delegate"
+          value={draft.delegateId ?? ""}
+          error={problems.delegateId}
+          onChange={(e) =>
+            edit({ delegateId: (e.target.value as ActorId) || null })
+          }
+        >
+          <option value="">Delegate to…</option>
+          {agents.map(({ id, displayName: name, handle }) => (
+            <option key={id} value={id} disabled={id === draft.assigneeId}>
+              {dupes.has(name) ? `${name} (@${handle})` : name}
+            </option>
+          ))}
+        </SelectField>
+      </div>
     </>
   );
 }
