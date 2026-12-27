@@ -117,6 +117,7 @@ import {
   TimeInStatus,
 } from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
+import { FindComments } from "../ui/find-comments.tsx";
 import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import {
@@ -1704,13 +1705,14 @@ function hasLiveComment(items: readonly TimelineItem[], anchor: string) {
   });
 }
 
-function ShowComment({ anchor }: { anchor: string }) {
+function ShowComment({ anchor }: { anchor: string | { id: string } }) {
   useEffect(() => {
-    const target = document.getElementById(anchor);
+    const id = typeof anchor === "string" ? anchor : anchor.id;
+    const target = document.getElementById(id);
     if (target === null) return;
     const progress = target.closest("details");
     if (progress) progress.open = true;
-    target.scrollIntoView({ block: "center" });
+    target.scrollIntoView({ block: anchor === id ? "center" : "start" });
     target.focus({ preventScroll: true });
   }, [anchor]);
   return null;
@@ -1732,12 +1734,14 @@ function Activity({
   const { data: actors } = useSuspenseQuery(everyActorQuery);
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
+  const [jump, setJump] = useState<{ id: string } | null>(null);
   const [checked, setChecked] = useState<{
     identifier: string;
     anchor: string;
   } | null>(null);
   useEffect(() => {
     setChecked(null);
+    setJump(null);
     if (anchor === null) return;
     let current = true;
     void refetch().then(({ isSuccess, data }) => {
@@ -1759,6 +1763,7 @@ function Activity({
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
+      <FindComments items={items} names={names} jump={setJump} />
       <ol className="mt-3 grid gap-3 wrap-anywhere">
         {rowsOf(items, actors).map((row) => (
           <li
@@ -1785,7 +1790,7 @@ function Activity({
               <CommentThread
                 first={row.comment}
                 replies={row.replies}
-                anchor={anchor}
+                anchor={jump ?? anchor}
                 names={names}
                 mentions={mentions}
                 identifier={identifier}
@@ -1796,6 +1801,7 @@ function Activity({
           </li>
         ))}
       </ol>
+      {jump && hasLiveComment(items, jump.id) && <ShowComment anchor={jump} />}
       {commentAnchor && (
         <AfterMarkdown>
           <ShowComment anchor={commentAnchor} />
