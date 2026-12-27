@@ -23,11 +23,15 @@ function wordsOf(query: string): string[] {
   return query.split(/\s+/).filter(Boolean);
 }
 
-export function splitAtMatches(text: string, query: string): string[] {
-  const pattern = wordsOf(query.normalize("NFKC"))
+function patternOf(query: string): string {
+  return wordsOf(query.normalize("NFKC"))
     .sort((a, b) => b.length - a.length)
     .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
     .join("|");
+}
+
+export function splitAtMatches(text: string, query: string): string[] {
+  const pattern = patternOf(query);
   if (pattern === "") return [text];
   const segments = [...graphemes.segment(text)];
   const normalized = segments.map(({ segment }) => segment.normalize("NFKC"));
@@ -54,19 +58,47 @@ export function splitAtMatches(text: string, query: string): string[] {
   return [...parts, text.slice(cursor)];
 }
 
+export function excerptWindow(markdown: string, query: string) {
+  const pattern = patternOf(query);
+  if (!pattern) return null;
+  const re = new RegExp(pattern, "iu");
+  let src = markdown;
+  let hit = re.exec(src)?.index;
+  if (hit === undefined) {
+    src = markdown.normalize("NFKC");
+    hit = re.exec(src)?.index;
+    if (hit === undefined) return null;
+  }
+  let start = hit;
+  for (let n = 300; n > 0 && start > 0; n--)
+    start -=
+      start > 1 && (src.charCodeAt(start - 1) & 0xfc00) === 0xdc00 ? 2 : 1;
+  let end = hit;
+  for (let n = 600; n > 0 && end < src.length; n--)
+    end +=
+      end + 1 < src.length && (src.charCodeAt(end) & 0xfc00) === 0xd800 ? 2 : 1;
+  return {
+    text: src.slice(start, end),
+    cutStart: start > 0,
+    cutEnd: end < src.length,
+  };
+}
+
 export function matchExcerpt(
   markdown: string,
   query: string,
   limit = 90,
 ): string | null {
-  const plain = markdown
+  const win = excerptWindow(markdown, query);
+  if (!win) return null;
+  const plain = win.text
     .replace(
-      /```[^\n]*\n?|~~~[^\n]*\n?|^\s*(?:\|?(?:\s*:?-+:?\s*\|)+|(?:[-*_]\s*){3,})\s*$/gm,
+      /```[^\n]*\n?|~~~[^\n]*\n?|^[ \t]*(?:\|?(?:[ \t]*:?-+:?[ \t]*\|)+|(?:[-*_][ \t]*){3,})[ \t]*$/gm,
       " ",
     )
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^[\]]*)\]\([^)]*\)/g, "$1")
     .replace(
-      /^\s{0,3}(?:#{1,6}\s+|>\s*|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)|[*`~]|(?<!\w)_+|_+(?!\w)/gm,
+      /^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]*|(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?)|[*`~]|(?<!\w)_+|_+(?!\w)/gm,
       "",
     )
     .replace(/\\([\\`*{}[\]()#+\-.!_>~|])/g, "$1")
@@ -75,14 +107,16 @@ export function matchExcerpt(
   const parts = splitAtMatches(plain, query);
   if (parts.length < 2) return null;
   const units = [...graphemes.segment(plain)].map(({ segment }) => segment);
-  if (units.length <= limit) return plain;
   const before = [...graphemes.segment(parts[0] ?? "")].length;
-  const start = Math.max(
-    0,
-    Math.min(before - Math.floor(limit / 3), units.length - limit),
-  );
+  const start =
+    units.length <= limit
+      ? 0
+      : Math.max(
+          0,
+          Math.min(before - Math.floor(limit / 3), units.length - limit),
+        );
   const end = Math.min(units.length, start + limit);
-  return `${start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${end < units.length ? "…" : ""}`;
+  return `${win.cutStart || start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${win.cutEnd || end < units.length ? "…" : ""}`;
 }
 
 export function matchingCommands(
