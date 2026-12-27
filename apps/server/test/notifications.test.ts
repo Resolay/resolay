@@ -1689,15 +1689,21 @@ describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)
   });
 
   test("opening a thread again, or an agent that resolves it, reads nobody's mention", async () => {
-    const { workspace, ada, cal, byBob, deliver, unread } = await discussion();
+    const { workspace, ada, bob, cal, byBob, say, deliver, unread } =
+      await discussion();
     const bot = await agentMember(workspace);
     const question = await byBob("@ada @bot which venue?");
+    await say(cal.credentials)("@bob is there parking?");
     await setResolved(workspace, cal.credentials, question, true);
     await deliver();
     await setResolved(workspace, ada.credentials, question, false);
     await setResolved(workspace, bot.credentials, question, true);
     await deliver();
     expect(await unread()).toEqual(["@ada @bot which venue?"]);
+    expect((await rowsOf(workspace, bob.id)).at(-1)).toMatchObject({
+      type: "comment.mentioned",
+      read_at: null,
+    });
   });
 
   test("the inbox names the oldest unread mention whose comment still exists", async () => {

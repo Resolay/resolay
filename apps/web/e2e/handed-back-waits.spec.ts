@@ -149,7 +149,9 @@ for (const width of [1280, 390])
     await page.reload();
     await expect(heading).toHaveText("Waiting for you0");
     await expect(rows).toHaveCount(3);
-    await expect(page.getByText(/^Snoozed until \D+ \d+(, \d{4})?$/)).toHaveCount(2);
+    await expect(
+      page.getByText(/^Snoozed until \D+ \d+(, \d{4})?$/),
+    ).toHaveCount(2);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
