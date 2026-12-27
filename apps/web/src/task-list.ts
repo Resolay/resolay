@@ -14,6 +14,7 @@ import type {
 } from "@resolay/schema";
 import type { Display, Grouping } from "./display-options.ts";
 import { duplicateNames } from "./team-actors.ts";
+import { isClosed } from "./ui/elapsed.tsx";
 import { priorities } from "./ui/priority.tsx";
 
 export function uniqueById<Listed extends { id: string }>(
@@ -101,6 +102,7 @@ export type GroupHeading =
       startable: boolean;
       assignable: boolean;
     }
+  | { kind: "agent"; label: string; link: React.ReactNode }
   | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
@@ -110,6 +112,7 @@ export function cardDropWrite(
   h: GroupHeading | null,
 ): CardDrop {
   if (!h || h.kind === "text" || h.kind === "holder") return "refused";
+  if (h.kind === "agent") return "refused";
   if (h.kind === "priority")
     return h.priority === task.priority ? "same" : { priority: h.priority };
   if ("actorId" in h)
@@ -189,6 +192,7 @@ type AssigneeContext = {
 };
 
 export type GroupContext = {
+  finishedFirst?: boolean;
   statuses: readonly Status[];
   activityDate: Intl.DateTimeFormat;
   assignee?: AssigneeContext;
@@ -241,12 +245,15 @@ type GroupedRow = Pick<TaskRowData, "task" | "status">;
 export function groupRows<Row extends GroupedRow>(
   rows: readonly Row[],
   grouping: Grouping,
-  { statuses, activityDate, assignee }: GroupContext,
+  { statuses, activityDate, assignee, finishedFirst }: GroupContext,
 ): TaskGroup<Row>[] {
+  const rank = ({ type }: Pick<Status, "type">) =>
+    Number(!!finishedFirst && isClosed(type));
+  const types = statusTypeGroups.toSorted((a, b) => rank(b) - rank(a));
   switch (grouping) {
     case "status":
       return [...statuses]
-        .sort((a, b) => a.position - b.position)
+        .sort((a, b) => rank(b) - rank(a) || a.position - b.position)
         .map((status) => ({
           key: status.id,
           heading: { kind: "status", status },
@@ -254,7 +261,7 @@ export function groupRows<Row extends GroupedRow>(
         }));
     case "statusType":
       return [
-        ...statusTypeGroups.map(({ type, label }) => ({
+        ...types.map(({ type, label }) => ({
           key: type,
           heading: { kind: "statusType", type, label } as const,
           rows: rows.filter((row) => row.status?.type === type),
