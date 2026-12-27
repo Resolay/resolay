@@ -62,6 +62,8 @@ function task(
     holderSince?: string;
     statusSince?: string;
     isWaiting?: boolean;
+    completedAt?: string | null;
+    canceledAt?: string | null;
   } = {},
 ): ListedTask {
   return ListedTask.parse({
@@ -344,11 +346,31 @@ test("time in status puts the longest first and a task without the time last, an
     task(3, todo, mine, since(1)),
   ];
   const order = (orderByTimeInStatus: boolean) =>
-    inDisplayOrder(tasks, { orderByTimeInStatus }).map(
-      ({ identifier }) => identifier,
-    );
+    inDisplayOrder(tasks, {
+      orderByTimeInStatus,
+      orderByRecentlyFinished: false,
+    }).map(({ identifier }) => identifier);
   expect(order(true)).toEqual(["ENG-3", "ENG-2", "ENG-1"]);
   expect(order(false)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
+});
+
+test("recently finished puts completed and canceled tasks newest first, unfinished last, with ID as tie-breaker", () => {
+  const tasks = [
+    task(1, todo, mine),
+    task(2, todo, mine, { completedAt: "2026-12-01T10:00:00.000Z" }),
+    task(3, todo, mine, { canceledAt: "2026-12-03T10:00:00.000Z" }),
+    task(4, todo, mine, { completedAt: "2026-12-03T10:00:00.000Z" }),
+    task(5, todo, mine),
+  ];
+  expect(
+    inDisplayOrder(tasks, {
+      orderByTimeInStatus: false,
+      orderByRecentlyFinished: true,
+    }).map(({ identifier }) => identifier),
+  ).toEqual(["ENG-4", "ENG-3", "ENG-2", "ENG-5", "ENG-1"]);
+  expect(
+    mergeInSortOrder([tasks], "finishedAt").map(({ identifier }) => identifier),
+  ).toEqual(["ENG-2", "ENG-3", "ENG-4", "ENG-1", "ENG-5"]);
 });
 
 const waitsSince = (day: number) => ({

@@ -27,6 +27,7 @@ const optional = {
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
+  orderByRecentlyFinished: false,
 };
 const ofTeam = { ...optional, showTimeline: false };
 
@@ -284,5 +285,95 @@ test("a view stores a time option only when it differs from the built-in one", (
     ...plain,
     orderByTimeInStatus: true,
     fieldTimeWithHolder: false,
+  });
+  expect(
+    viewDisplay("allTasks", {
+      ...builtIn,
+      orderByRecentlyFinished: true,
+    }),
+  ).toEqual({
+    ...plain,
+    orderByRecentlyFinished: true,
+  });
+});
+
+test("Recently finished counts only in the record the ordering is taken from and older readers fall back to viewOrdering", () => {
+  const byFinished = {
+    viewOrdering: "priority",
+    orderByRecentlyFinished: true,
+  } as const;
+  const byTime = {
+    viewOrdering: "priority",
+    orderByTimeInStatus: true,
+  } as const;
+  const older = { viewOrdering: "dateCreated" } as const;
+  const orderOf = (
+    shared: ViewPreferencesValues,
+    personal: ViewPreferencesValues,
+  ) => {
+    const records = [record("workspace", shared), record("user", personal)];
+    const shown = resolveDisplay("allTasks", storedDisplay(records), untouched);
+    return [
+      shown.viewOrdering,
+      shown.orderByTimeInStatus,
+      shown.orderByRecentlyFinished,
+    ];
+  };
+  expect(orderOf(byFinished, older)).toEqual(["dateCreated", false, false]);
+  expect(orderOf(byTime, byFinished)).toEqual(["priority", false, true]);
+  expect(orderOf(byFinished, { orderByTimeInStatus: true })).toEqual([
+    "priority",
+    true,
+    false,
+  ]);
+  expect(orderOf(byTime, { orderByRecentlyFinished: true })).toEqual([
+    "priority",
+    false,
+    true,
+  ]);
+  expect(
+    orderOf(older, {
+      orderByTimeInStatus: true,
+      orderByRecentlyFinished: true,
+    }),
+  ).toEqual(["dateCreated", false, true]);
+  expect(orderOf(byFinished, { layout: "board" })).toEqual([
+    "priority",
+    false,
+    true,
+  ]);
+  expect(
+    resolveDisplay(
+      "allTasks",
+      storedDisplay([record("workspace", byFinished)]),
+      {
+        base: "personal",
+        changes: { orderByTimeInStatus: true },
+      },
+    ),
+  ).toMatchObject({
+    orderByTimeInStatus: true,
+    orderByRecentlyFinished: false,
+  });
+  expect(
+    personalSave("allTasks", storedDisplay([record("user", byFinished)]), {
+      base: "personal",
+      changes: { orderByTimeInStatus: true },
+    }),
+  ).toMatchObject({
+    orderByTimeInStatus: true,
+    orderByRecentlyFinished: false,
+  });
+  const before = ViewPreferences.extend({
+    preferences: ViewPreferencesValues.omit({
+      orderByRecentlyFinished: true,
+    }),
+  });
+  const saved = record("user", {
+    viewOrdering: "dateUpdated",
+    orderByRecentlyFinished: true,
+  });
+  expect(before.parse(saved).preferences).toEqual({
+    viewOrdering: "dateUpdated",
   });
 });
