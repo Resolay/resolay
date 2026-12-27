@@ -744,16 +744,18 @@ test.describe("at 390 pixels", () => {
     await page.getByRole("menuitem", { name: "High" }).click();
     await expect(property(page, "Priority")).toHaveText("High");
 
+    await property(page, "Priority").click();
     await context.setOffline(true);
     await expect(
-      page.getByRole("status").filter({ hasText: "You're offline" }),
+      page.getByText("You're offline. Showing saved data.", { exact: true }),
     ).toBeVisible();
-    await expectUnderTitle(page);
-    await property(page, "Priority").click();
     await page.getByRole("menuitem", { name: "Low" }).click();
+    await expectUnderTitle(page);
     await expect(page.getByRole("alert")).toHaveCount(1);
     await expect(page.getByRole("alert")).toBeInViewport();
-    await expect(page.getByRole("alert")).toContainText("You're offline");
+    await expect(page.getByRole("alert")).toContainText(
+      "You're offline. This change was not saved.",
+    );
     await expect(property(page, "Priority")).toHaveText("High");
     await context.setOffline(false);
     expect((await stored(task)).priority).toBe(2);

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { offlineMessage, serverNotRespondingMessage } from "../api.ts";
+import { serverNotRespondingMessage } from "../api.ts";
 import type { Connectivity } from "../connectivity.ts";
 import { useConnectivity } from "./use-online.ts";
 
@@ -13,7 +13,7 @@ export function Banner({ children }: { children: ReactNode }) {
 
 const bannerText: Record<Connectivity, string | null> = {
   online: null,
-  offline: offlineMessage,
+  offline: "You're offline. Showing saved data.",
   "server-not-responding": serverNotRespondingMessage,
 };
 
