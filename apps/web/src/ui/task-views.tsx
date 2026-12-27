@@ -525,7 +525,7 @@ export function TaskPropertySummary({
 function Holder({
   id,
   row: { task, delegatedToMe },
-  presentation: { fields, holder },
+  presentation: { fields, holder, axis },
   inRow = false,
 }: {
   id: string;
@@ -557,7 +557,7 @@ function Holder({
     <span
       id={id}
       title={`Delegated to ${name}`}
-      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 md:shrink-[999] lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 md:shrink-[999] lg:max-w-56 ${axis ? "@min-[60rem]/rows:min-w-6" : ""} ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
       <span className="order-2 shrink-0 whitespace-nowrap">Delegated to</span>
       <span className="order-1 grow basis-0.5 overflow-hidden whitespace-pre">
