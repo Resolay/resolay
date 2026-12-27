@@ -1,6 +1,6 @@
 import type { ActorId } from "@resolay/schema";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Fragment, useEffect } from "react";
+import { createContext, Fragment, useEffect, useMemo } from "react";
 import { everyActorQuery } from "../api.ts";
 import { shownName } from "../names.ts";
 
@@ -11,6 +11,7 @@ export function useActorLookup() {
     isFetching,
     refetch,
   } = useSuspenseQuery(everyActorQuery);
+  const byId = useMemo(() => new Map(actors.map((a) => [a.id, a])), [actors]);
   const query = useQueryClient().getQueryCache().find(everyActorQuery);
   const missing = new Set<ActorId>();
   useEffect(() => {
@@ -23,16 +24,21 @@ export function useActorLookup() {
     checked.set(query, seen);
   });
   return (id: ActorId | null, fallback = "A former member") => {
-    const actor = actors.find((each) => each.id === id);
+    const actor = id ? byId.get(id) : undefined;
     if (actor) return { actor, name: shownName(actor) };
     const read = id && query ? checked.get(query)?.get(id) : undefined;
     const pending = isFetching && query?.promise;
     if (id && read === undefined) missing.add(id);
     return {
+      actor: undefined,
       name: id && (read === undefined || read === pending) ? "…" : fallback,
     };
   };
 }
+
+export const RowActorLookup = createContext<ReturnType<typeof useActorLookup>>(
+  () => ({ actor: undefined, name: "…" }),
+);
 
 type Named = { name: string; agentOf: string | null };
 

@@ -1185,6 +1185,7 @@ test("a tab opened from the keyboard keeps the focus and loads no tasks again, J
     statusId: status("Todo"),
   });
   await signIn(page, reader.credentials);
+  await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await expect(rows(main(page))).toHaveCount(2);
   const loads: string[] = [];
@@ -1297,12 +1298,12 @@ for (const [shape, preferences, message] of [
       statusId: status("Todo"),
     });
     await signIn(page, reader.credentials);
+    const followAgain = await stopFollowingChanges(page);
     await page.goto(`/teams/${project.key}/active`);
     const priority = taskItem(page, stone).getByRole("button", {
       name: "Priority: No priority",
     });
     await expect(priority).toBeVisible();
-    const followAgain = await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: stone.identifier },
       body: { statusId: status("Done"), priority: 2 } as never,

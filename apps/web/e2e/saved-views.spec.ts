@@ -23,6 +23,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
+import { stopFollowingChanges } from "./api.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -1000,6 +1001,7 @@ test("a failed load and a lost connection show an error with Try again", async (
   await task("Winch");
   const { id } = await view(ada, "Everything");
   await signIn(page, ada.credentials);
+  await stopFollowingChanges(page);
   const again = page.getByRole("button", { name: "Try again" });
   for (const [path, address, shown] of [
     [viewTasks, `/teams/${key}/views/${id}`, "Winch"],
