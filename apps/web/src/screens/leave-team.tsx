@@ -1,4 +1,4 @@
-import { type Project, removeProjectMemberRoute } from "@resolay/schema";
+import type { Project } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   useMutation,
@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { api, managesProject, meQuery } from "../api.ts";
+import { managesProject, meQuery, removeMember } from "../api.ts";
 import { focusTeam } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
@@ -25,10 +25,7 @@ export function LeaveTeam({ team, showPages }: Props) {
   const staysVisible =
     team.visibility === "public" || me.workspaceRole === "owner";
   const leave = useMutation({
-    mutationFn: () =>
-      api.request(removeProjectMemberRoute, {
-        params: { key: team.key, actorId: me.id },
-      }),
+    mutationFn: () => removeMember(team.key, me.id),
     onSuccess: async () => {
       if (!staysVisible) await navigate({ to: "/teams" });
       queryClient.removeQueries({ type: "inactive" });

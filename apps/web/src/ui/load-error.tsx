@@ -1,5 +1,7 @@
 import { problemMessage } from "../problem-message.ts";
 import { Button } from "./button.tsx";
+import { EmptyState } from "./empty-state.tsx";
+import { useOnline } from "./use-online.ts";
 
 export function LoadError({
   error,
@@ -8,6 +10,9 @@ export function LoadError({
   error: unknown;
   onRetry: () => void;
 }) {
+  const again = <Button onClick={onRetry}>Try again</Button>;
+  if (!useOnline())
+    return <EmptyState title="Not available offline" action={again} />;
   return (
     <div role="alert" className="mt-24 grid place-items-center text-center">
       <p className="font-medium">Something went wrong</p>
