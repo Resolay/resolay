@@ -149,7 +149,7 @@ for (const width of [1280, 390])
     await page.reload();
     await expect(heading).toHaveText("Waiting for you0");
     await expect(rows).toHaveCount(3);
-    await expect(page.getByText(/^Snoozed until \D+ \d+/)).toHaveCount(2);
+    await expect(page.getByText(/^Snoozed until \D+ \d+(, \d{4})?$/)).toHaveCount(2);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -214,6 +214,7 @@ test("a person who delegates tasks that nobody has becomes their assignee in the
   });
   const dialog = dialogOf(page);
   const send = async () => {
+    await expect(dialog.getByLabel("Hand-off note")).toBeVisible();
     await dialog.getByLabel("Delegate").selectOption(agent.id);
     await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -265,6 +266,7 @@ test("a person who may not be the assignee in a team delegates without becoming 
   await signIn(page, admin);
   const dialog = dialogOf(page);
   const send = async () => {
+    await expect(dialog.getByLabel("Hand-off note")).toBeVisible();
     await dialog.getByLabel("Delegate").selectOption(agent.id);
     await expect(dialog.getByText(becomes)).toHaveCount(0);
     await dialog.getByRole("button", { name: "Delegate", exact: true }).click();

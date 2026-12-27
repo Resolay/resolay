@@ -220,7 +220,7 @@ export const Task = z
     }),
     isWaiting: z.boolean().optional().openapi({
       description:
-        "True while the task waits for its holder: it is `unstarted` or `started`, neither blocked nor archived, another actor or the server gave it to the holder or reopened it, and the holder has not changed its status since. Events leave it out.",
+        "True while the task waits for its holder: it is `unstarted` or `started`, or in any open status when an agent that was its delegate or assignee gave it to the holder. It is neither blocked nor archived, another actor or the server gave it to the holder or reopened it, and the holder has not changed its status since. Events leave it out.",
     }),
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
