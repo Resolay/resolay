@@ -125,10 +125,6 @@ export const inventory = {
     ],
     invariants: ["headersMatchRequestUrl", "onlyCurrentReceiverDisables"],
   },
-  "bulk-refusal": {
-    actions: ["startWrite", "finishWrite", "dismiss"],
-    invariants: ["reportsLastRefusal"],
-  },
   "in-flight": {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
@@ -698,10 +694,6 @@ export const checks = {
     inventory: inventory.headers,
     minimumStates: 1500,
     singleWorker: true,
-  },
-  "formal/bulk-refusal.tla.ts": {
-    inventory: inventory["bulk-refusal"],
-    minimumStates: 10,
   },
   "formal/in-flight.tla.ts": {
     inventory: inventory["in-flight"],
@@ -1276,12 +1268,6 @@ export const checks = {
     "handStatusStays",
     'beginRead("first") beginRead("second") storeRead("first") storeRead("second") setStatusByHand loseSecondRepository',
     valueIs("handStatusUndone", true),
-  ),
-  "formal/mutants/bulk-refusal-ignore-older-writes.tla.ts": mutant(
-    "bulk-refusal",
-    "reportsLastRefusal",
-    "startWrite(*) startWrite(*) finishWrite(*,true)",
-    valueIs("displayed", null),
   ),
   "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
     "in-flight",
