@@ -12,12 +12,14 @@ import type { Reader } from "../auth/scopes.ts";
 import {
   type CommentChangeRefusal,
   type CommentRefusal,
+  type CommentResolutionRefusal,
   type CommentWrite,
   deleteComment,
   editComment,
   lastWrittenAt,
   postComment,
   type StaleComment,
+  setCommentResolved,
   shownComment,
 } from "../domain/comments.ts";
 import type { Refusable } from "../events/log.ts";
@@ -39,6 +41,7 @@ export function toComment(row: CommentRow): Comment {
     createdAt: row.createdAt.toISOString(),
     editedAt: isoOrNull(row.editedAt),
     deletedAt: isoOrNull(row.deletedAt),
+    resolvedAt: isoOrNull(row.resolvedAt),
   });
 }
 
@@ -191,7 +194,46 @@ export async function retractComment(
   if (written.events.length > 0) {
     await tx
       .update(comment)
-      .set({ deletedAt: new Date(at) })
+      .set({ deletedAt: new Date(at), resolvedById: null, resolvedAt: null })
+      .where(eq(comment.id, id));
+  }
+  return { result: written, events: written.events };
+}
+
+export async function changeCommentResolution(
+  tx: Transaction,
+  caller: Reader,
+  id: CommentId,
+  resolved: boolean,
+): Promise<Refusable<CommentWrite, CommentResolutionRefusal | NotFound>> {
+  const found = await lockVisibleComment(tx, caller, id);
+  if (!found) return { refusal: { problem: "not-found" } };
+  const { stored, projectId } = found;
+  const changing =
+    stored.type !== "handoff" &&
+    stored.parentId === null &&
+    stored.deletedAt === null &&
+    resolved !== (stored.resolvedAt !== null);
+  const at = changing ? (await draftComment(tx)).at : stored.createdAt;
+  const mentions = changing
+    ? [...(await resolveMentions(tx, stored.body)).values()]
+    : [];
+  const written = setCommentResolved(
+    stored,
+    projectId,
+    caller.actor,
+    resolved,
+    { at, mentions },
+  );
+  if ("problem" in written) return { refusal: written };
+  if (written.events.length > 0) {
+    const { resolvedById, resolvedAt } = written.comment;
+    await tx
+      .update(comment)
+      .set({
+        resolvedById,
+        resolvedAt: resolvedAt ? new Date(resolvedAt) : null,
+      })
       .where(eq(comment.id, id));
   }
   return { result: written, events: written.events };

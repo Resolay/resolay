@@ -151,6 +151,12 @@
           },
           "changeId": {
             "$ref": "#/components/schemas/TaskChangeId"
+          },
+          "resolvedById": {
+            "type": "null"
+          },
+          "resolvedAt": {
+            "type": "null"
           }
         },
         "required": [
@@ -4510,6 +4516,12 @@
                   },
                   "changeId": {
                     "$ref": "#/components/schemas/TaskChangeId"
+                  },
+                  "resolvedById": {
+                    "type": "null"
+                  },
+                  "resolvedAt": {
+                    "type": "null"
                   }
                 },
                 "required": [
@@ -5274,6 +5286,12 @@
               },
               "changeId": {
                 "$ref": "#/components/schemas/TaskChangeId"
+              },
+              "resolvedById": {
+                "type": "null"
+              },
+              "resolvedAt": {
+                "type": "null"
               }
             },
             "required": [
@@ -5535,6 +5553,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -5600,6 +5637,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -6114,6 +6170,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -6182,6 +6257,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -6257,6 +6351,36 @@
         ],
         "additionalProperties": false,
         "description": "A comment keeps its type and its change."
+      },
+      "CommentResolution": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CommentId"
+          },
+          "resolvedById": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "resolvedById",
+          "resolvedAt"
+        ]
       },
       "Notification": {
         "type": "object",
@@ -8466,6 +8590,9 @@
           },
           {
             "$ref": "#/components/schemas/CommentDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CommentResolutionChangedEvent"
           }
         ],
         "discriminator": {
@@ -8503,7 +8630,8 @@
             "task.delegated": "#/components/schemas/TaskDelegatedEvent",
             "comment.created": "#/components/schemas/CommentCreatedEvent",
             "comment.updated": "#/components/schemas/CommentUpdatedEvent",
-            "comment.deleted": "#/components/schemas/CommentDeletedEvent"
+            "comment.deleted": "#/components/schemas/CommentDeletedEvent",
+            "comment.resolution_changed": "#/components/schemas/CommentResolutionChangedEvent"
           }
         }
       },
@@ -13294,6 +13422,158 @@
             },
             "required": [
               "object",
+              "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "CommentResolutionChangedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "comment.resolution_changed"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Comment"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "resolvedById": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "resolvedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "resolvedById",
+                  "resolvedAt"
+                ]
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                "description": "Actors the body mentions as `@handle`."
+              }
+            },
+            "required": [
+              "object",
+              "previous",
               "mentions"
             ]
           },
@@ -26956,6 +27236,202 @@
           },
           "404": {
             "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/comments/{id}/resolve": {
+      "post": {
+        "operationId": "resolveComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment's ID with `resolvedById` and `resolvedAt` set. Idempotent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResolution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`comment-not-thread`: a reply or a hand-off note.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/comments/{id}/reopen": {
+      "post": {
+        "operationId": "reopenComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment's ID with `resolvedById` and `resolvedAt` cleared. Idempotent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResolution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`comment-not-thread`: a reply or a hand-off note.",
             "content": {
               "application/problem+json": {
                 "schema": {
