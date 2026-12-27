@@ -13,7 +13,11 @@ import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn, signInElsewhere, signInWithoutChanges } from "./sign-in.ts";
+import {
+  openSignedIn,
+  openWithoutChanges,
+  signInElsewhere,
+} from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", viewport: { width: 1280, height: 600 } });
@@ -63,8 +67,7 @@ test("a task shows the name of someone who joined while it was open", async ({
 }) => {
   const { api, project, me, newTask } = await team();
   const task = await newTask("Check the press", { assigneeId: me.user.id });
-  await signIn(page, me.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, me.api, `/tasks/${task.identifier}`);
   const assignee = propertyChip(page.getByRole("main"), "Assignee");
   await expect(assignee).toHaveAccessibleName(
     `Assignee: ${me.user.displayName}`,
@@ -85,7 +88,7 @@ test("after two failed reads of the people a task shows its assignee when the pe
 }) => {
   const { project, me, other, newTask } = await team();
   const task = await newTask("Check the press", { assigneeId: other.user.id });
-  await signInWithoutChanges(page, me.credentials);
+  await openWithoutChanges(page, me.api);
   const first = Promise.withResolvers<void>();
   let reads = 0;
   await page.route("**/api/v1/actors?*", async (route) => {
@@ -125,7 +128,7 @@ test("after two failed reads of the people a task shows its assignee when the pe
 test("fifty rows share one refresh for a former member", async ({ page }) => {
   const { project, me, other, newTasks } = await team();
   await newTasks(50, { assigneeId: other.user.id });
-  await signInWithoutChanges(page, me.credentials);
+  await openWithoutChanges(page, me.api);
   const now = await page.evaluate(() => Date.now());
   const first = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -192,8 +195,7 @@ for (const layout of ["wide", "narrow", "resized"] as const)
     });
     if (layout === "narrow")
       await page.setViewportSize({ width: 800, height: 600 });
-    await signIn(page, me.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, me.api, `/tasks/${task.identifier}`);
     if (layout === "narrow")
       await page.getByRole("button", { name: "Properties" }).click();
     const action = layout === "wide" ? "Hand back" : "Take back";
@@ -218,8 +220,7 @@ test("closing Labels after removing a matching label focuses the next row", asyn
     body: { projectId: project.id, name: "Rust", color: "#cc2222" },
   });
   await newTasks(6, { labelIds: [label.id] });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?label=${label.id}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}?label=${label.id}`);
   const rows = page.locator("main a[data-row]");
   await expect(rows).toHaveCount(6);
   const next = await rows.nth(3).getAttribute("href");
@@ -241,8 +242,7 @@ test("when the last task leaves Active, focus goes to the Active tab", async ({
   const task = await newTask("Check the press", {
     statusId: status("Todo").id,
   });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}/active`);
+  await openSignedIn(page, me.api, `/teams/${project.key}/active`);
   await linkOf(page, task).focus();
   await page.keyboard.press("s");
   await page
@@ -265,8 +265,7 @@ test("completing a card by key reveals the next column on a narrow board", async
     statusId: status("In Progress").id,
   });
   await page.setViewportSize({ width: 320, height: 640 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}/active?view=board`);
+  await openSignedIn(page, me.api, `/teams/${project.key}/active?view=board`);
   const firstLink = linkOf(page, first);
   const nextLink = linkOf(page, second);
   await expect(firstLink).toBeInViewport();
@@ -301,8 +300,11 @@ test("a card removed by someone else gives focus to its previous neighbour in th
   });
   await newTasks(20, { statusId: status("Backlog").id, labelIds: [label.id] });
   await newTasks(20, { statusId: status("Todo").id, labelIds: [label.id] });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?view=board&label=${label.id}`);
+  await openSignedIn(
+    page,
+    me.api,
+    `/teams/${project.key}?view=board&label=${label.id}`,
+  );
   const board = page.getByRole("region", { name: "Board" });
   const rows = board
     .getByRole("region", { name: "Backlog" })
@@ -327,7 +329,7 @@ test("Back uses the archive result before the team list is read again", async ({
   const { project, me, newTask } = await team();
   const task = await newTask("Archive the press");
   const other = await newTask("Keep the press");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await page.goto(`/teams/${project.key}`);
   const taskLink = linkOf(page, task);
   await taskLink.click();
@@ -378,8 +380,7 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
 }) => {
   const { project, me, newTasks } = await team();
   const tasks = await newTasks(30);
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const rows = page.locator("main [data-row]");
   await expect(rows).toHaveCount(tasks.length);
   const row = rows.nth(25);
@@ -430,7 +431,7 @@ test("a task leaving a filtered list gives focus to the nearest remaining row", 
   const count = 38;
   await newTasks(count, { statusId: todo });
   await newTask("Check the press", { statusId: status("Backlog").id });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const rows = page.locator("main a[data-row]");
   const change = async () => {
     await page.keyboard.press("s");
@@ -586,7 +587,7 @@ test("lists, boards and project pages say who a task is delegated to", async ({
   const own = { assigneeId: me.user.id, outcomeId: outcome.id };
   const handed = await newTask("Pick", { ...own, delegateId: other.user.id });
   const kept = await newTask("Sort", own);
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   for (const path of [
     `/teams/${project.key}?assignee=${me.user.id}`,
     `/teams/${project.key}?view=board&assignee=${me.user.id}`,
@@ -610,7 +611,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   const label = await api.request(createLabelRoute, {
     body: { projectId: project.id, name: "Bug", color: "#cc2222" },
   });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const dialog = composer(page);
   const chips = (names: string[]) =>
     Promise.all(
@@ -665,7 +666,7 @@ test("Create more gives each next task the values of the filtered list", async (
   const label = await api.request(createLabelRoute, {
     body: { projectId: project.id, name: "Bug", color: "#cc2222" },
   });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const dialog = composer(page);
   const title = dialog.getByLabel("Title");
   const description = dialog.getByRole("textbox", { name: "Description" });
@@ -731,8 +732,11 @@ test("Create more keeps an assignee chosen by hand over the filter's", async ({
   page,
 }) => {
   const { project, me, other } = await team();
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?priority=1&assignee=${me.user.id}`);
+  await openSignedIn(
+    page,
+    me.api,
+    `/teams/${project.key}?priority=1&assignee=${me.user.id}`,
+  );
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await page.keyboard.press("c");
   const dialog = composer(page);
@@ -771,8 +775,7 @@ test("the command menu opens Move to team", async ({ page }) => {
     body: { role: "member" },
   });
   const task = await newTask("Move the crates");
-  await signIn(page, me.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, me.api, `/tasks/${task.identifier}`);
   const offered = page.getByRole("option", { name: "Move to team…" });
   const search = async () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -806,7 +809,7 @@ test("a long delegate is cut on the task page and named in full by its tooltip, 
   const { api, project, me, newTask } = await team();
   const long = await newReader(api, project, "Bartholomew ".repeat(6).trim());
   const short = await newReader(api, project, "Bo");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   for (const person of [long, short]) {
     const task = await newTask("Mend the press", {
       assigneeId: me.user.id,
@@ -833,7 +836,7 @@ test("an assignee chosen alone is a draft that a filter does not replace, and Di
   page,
 }) => {
   const { project, me, other } = await team();
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const dialog = composer(page);
   const assignee = propertyChip(dialog, "Assignee");
   const shows = (name: string) =>
@@ -870,8 +873,11 @@ test("filter values that nobody edited go when the team of a new task changes, a
     params: { key: target.key, actorId: me.user.id },
     body: { role: "member" },
   });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?assignee=${me.user.id}&priority=1`);
+  await openSignedIn(
+    page,
+    me.api,
+    `/teams/${project.key}?assignee=${me.user.id}&priority=1`,
+  );
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const dialog = composer(page);
   const chip = (name: "Assignee" | "Priority") => propertyChip(dialog, name);
@@ -925,8 +931,7 @@ for (const leaving of ["wheel", "pointer", "PageDown"] as const)
     const { project, me, status, newTask, newTasks } = await team();
     await newTasks(30, { statusId: status("Todo").id });
     const task = await newTask("Prune the quince");
-    await signIn(page, me.credentials);
-    await page.goto(`/teams/${project.key}`);
+    await openSignedIn(page, me.api, `/teams/${project.key}`);
     const release = await holdChange(page, task);
     await page.evaluate(() =>
       document.addEventListener("scrollend", () => {
@@ -969,8 +974,7 @@ test("at 768 pixels a crowded row gives up the words before the name of the dele
     labelIds: [label.id],
     dueOn: "2030-12-31",
   });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const seen = (text: string) =>
     itemOf(page, task)
       .locator('[id$="holder"]')
@@ -1012,8 +1016,11 @@ test("a status that the team does not have leaves New task in Active at its defa
   page,
 }) => {
   const { project, me } = await team();
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}/active?status=${randomUUID()}`);
+  await openSignedIn(
+    page,
+    me.api,
+    `/teams/${project.key}/active?status=${randomUUID()}`,
+  );
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await expect(propertyChip(composer(page), "Status")).toHaveAccessibleName(
     "Status: Todo",
@@ -1026,8 +1033,11 @@ test("Esc after F returns to the Filter button when the row is gone", async ({
   const { project, me, status, newTask, newTasks } = await team();
   await newTasks(2);
   const task = await newTask("Rake the path");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?status=${status("Backlog").id}`);
+  await openSignedIn(
+    page,
+    me.api,
+    `/teams/${project.key}?status=${status("Backlog").id}`,
+  );
   const release = await holdChange(page, task);
   await page.keyboard.press("f");
   await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
@@ -1084,7 +1094,7 @@ test("a draft with only an assignee keeps its team and assignee when New task op
   page,
 }) => {
   const { project, second, me, other } = await twoTeams();
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const dialog = composer(page);
   const close = async () => {
     await page.keyboard.press("Escape");
@@ -1120,7 +1130,7 @@ test("a draft with only a label keeps its team and label when New task opens fro
   await api.request(createLabelRoute, {
     body: { projectId: project.id, name: "Bug", color: "#cc2222" },
   });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const dialog = composer(page);
   const labels = dialog.getByRole("button", { name: /^Labels/ });
   await visit(page, project.name);

@@ -8,7 +8,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -30,8 +30,7 @@ async function commentOnAPrivateTask(page: Page, text: string) {
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: team.id, title },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await commentBox(page).click();
   await page.keyboard.type(text);
   return { api, team, reader, task, title, suffix };

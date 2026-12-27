@@ -10,7 +10,7 @@ import {
 import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -65,8 +65,7 @@ test("a member opens the list from the team's page by key and finds people befor
   page,
 }) => {
   const { team, member, agent } = await teamWithAgent("private");
-  await signIn(page, member.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, member.api, `/teams/${team.key}`);
   await membersLink(page).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/teams/${team.key}/members`);
@@ -91,8 +90,7 @@ test("a visitor of a public team opens the same list from the team's page", asyn
 }) => {
   const { api, project, team, member, agent } = await teamWithAgent("public");
   const visitor = await newReader(api, project);
-  await signIn(page, visitor.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, visitor.api, `/teams/${team.key}`);
   await membersLink(page).click();
   const { people, agents, manage } = lists(page);
   await expect(people).toHaveCount(2);
@@ -108,9 +106,8 @@ test("a visitor of a public team opens the same list from the team's page", asyn
 test("an admin of the team gets a link from the list to the members in the settings", async ({
   page,
 }) => {
-  const { team, member } = await teamWithAgent("private");
-  await signIn(page, admin);
-  await page.goto(`/teams/${team.key}/members`);
+  const { api, team, member } = await teamWithAgent("private");
+  await openSignedIn(page, api, `/teams/${team.key}/members`);
   const { people, manage } = lists(page);
   await expect(people).toHaveCount(2);
   await manage.click();
@@ -127,8 +124,7 @@ test("a person who cannot open the team gets Not found at the address of its lis
 }) => {
   const { api, project, team } = await teamWithAgent("private");
   const outsider = await newReader(api, project);
-  await signIn(page, outsider.credentials);
-  await page.goto(`/teams/${team.key}/members`);
+  await openSignedIn(page, outsider.api, `/teams/${team.key}/members`);
   await expect(
     page.getByRole("main").getByRole("heading", { name: "Not found" }),
   ).toBeVisible();
@@ -148,8 +144,7 @@ test("the search finds a member by name or handle, and a suspended person is not
     params: { id: suspended.user.id },
     body: { deactivated: true },
   });
-  await signIn(page, member.credentials);
-  await page.goto(`/teams/${team.key}/members`);
+  await openSignedIn(page, member.api, `/teams/${team.key}/members`);
   const { people, agents } = lists(page);
   const search = page.getByRole("searchbox", { name: "Search members" });
   await expect(agents).toHaveCount(1);
@@ -175,8 +170,7 @@ test("at 390 pixels the list opens from the team's page, and long names wrap bes
     agent: "M".repeat(100),
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, member.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, member.api, `/teams/${team.key}`);
   await page.getByRole("button", { name: `${team.name} actions` }).click();
   await page.getByRole("menuitem", { name: "Members" }).click();
   const { people, agents } = lists(page);

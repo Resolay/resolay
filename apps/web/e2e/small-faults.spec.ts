@@ -12,10 +12,10 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { setWorkerOffline } from "./worker-network.ts";
@@ -61,7 +61,7 @@ for (const method of ["button", "shortcut", "command", "manual choice"]) {
       params: { key: team.key, actorId: member.user.id },
       body: { role: "member" },
     });
-    await signIn(page, member.credentials);
+    await openSignedIn(page, member.api);
     const release = Promise.withResolvers<void>();
     await page.route(
       `**/api/v1/projects/${team.key}/statuses*`,
@@ -136,8 +136,9 @@ for (const kind of ["status", "label", "view"]) {
         });
       }
 
-      await signIn(page, admin);
-      await page.goto(
+      await openSignedIn(
+        page,
+        api,
         `/teams/${team.key}/${kind === "view" ? "views" : "settings"}`,
       );
       const field = page.getByRole("textbox", {
@@ -232,8 +233,11 @@ async function delegatedTask(
       params: { ref: task.identifier },
       body: { assigneeId, delegateId: delegate.user.id },
     });
-  await signIn(page, (delegateIsReader ? delegate : owner).credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(
+    page,
+    (delegateIsReader ? delegate : owner).api,
+    `/tasks/${task.identifier}`,
+  );
   await expect(actions(page)).toBeVisible();
   return { api, team, owner, task, change };
 }

@@ -24,7 +24,7 @@ import {
   resizeApp,
 } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -101,7 +101,7 @@ test("a direct link and a previous identifier open the task under its project, i
   });
   expect(identifier).not.toBe(original.identifier);
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.goto(`/tasks/${identifier}`);
   await expect(
     page.getByRole("heading", { name: title, level: 1 }),
@@ -158,8 +158,7 @@ test("Task actions offers no move to a member with no other project to move the 
   const reader = await newReader(api, project, undefined, url);
   const task = await newTask(api, project, `Water the seedlings ${suffix()}`);
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(header(page)).toContainText(task.identifier);
   await page.getByRole("button", { name: "Task actions" }).click();
   await expect(page.getByRole("menuitem")).toHaveText([
@@ -188,8 +187,7 @@ test("at 390 pixels a long team name ends in an ellipsis and Task actions stays 
   });
   const task = await newTask(api, project, `Water the seedlings ${suffix()}`);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const actions = page.getByRole("button", { name: "Task actions" });
   await expect(actions).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalScroll(page);
@@ -222,7 +220,7 @@ test("a notification opens its task from the Inbox with the comment in Activity,
     )
     .toEqual(["taskNewComment"]);
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.goto("/inbox");
   const notification = page
     .getByRole("list", { name: "Notifications" })
@@ -283,8 +281,7 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(entries(page)).toHaveCount(8);
   const expected = [
     ["created the task", "assigned the task to"],
@@ -357,7 +354,7 @@ test("Activity names visible projects and keeps a project from the former team a
   });
   await api.request(updateTaskRoute, { params, body: { outcomeId: null } });
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const timeline = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith("/timeline"),
   );
@@ -390,8 +387,7 @@ test("the Comment button sits below the editor inside the field at 1440 and 390 
   const project = await newProject(api, "Pottery");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Glaze the bowls ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   const editor = page.getByRole("textbox", { name: "Comment", exact: true });
   const submit = page.getByRole("button", { name: "Comment", exact: true });
@@ -432,8 +428,7 @@ test("while the server is slow, a description save, a status change and two labe
     });
   }
   const task = await newTask(api, project, `Tune the piano ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const save = Promise.withResolvers<void>();
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
     if (route.request().method() === "PATCH") {
@@ -498,8 +493,7 @@ test("a refused label change closes the menu and shows the reason once", async (
     body: { name: "Sound", color: "#82868e", projectId: project.id },
   });
   const task = await newTask(api, project, "Tune the piano");
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
     route.request().method() === "PATCH"
       ? route.fulfill({
@@ -532,8 +526,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   const project = await newProject(api, "Workshop");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Sharpen the chisels ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   async function choose(property: string, current: string, choice: string) {
     await properties(page)
@@ -636,8 +629,7 @@ test.describe("without the service worker", () => {
     const project = await newProject(api, "Kiln");
     const reader = await newReader(api, project);
     const task = await newTask(api, project, `Fire the bowls ${suffix()}`);
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const status = properties(page).getByRole("button", { name: /^Status:/ });
     await expect(status).toHaveAccessibleName("Status: Backlog");
     await stopFollowingChanges(page);
@@ -671,7 +663,7 @@ test("of two quick changes, the first is kept and the second is refused when som
   const project = await newProject(api, "Forge");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Heat the iron ${suffix()}`);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(
@@ -733,8 +725,7 @@ test("below 1024 pixels Properties is a collapsed keyboard disclosure before Act
     body: { body: "Start with the climbers." },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   const toggle = page.getByRole("button", { name: "Properties" });
   const handoff = activity(page).getByText(handoffNote, { exact: true });

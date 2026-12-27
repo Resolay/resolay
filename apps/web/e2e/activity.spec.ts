@@ -14,7 +14,7 @@ import { agentApi, answered, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 const activityPath = /^\/api\/v1\/activity$/;
@@ -128,7 +128,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   });
 
   await page.clock.setFixedTime(new Date(progress.createdAt));
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const nav = goToActivity(page);
   await expect(nav).toBeVisible();
   const firstPage = answeredFor(page, "true");
@@ -347,7 +347,7 @@ test("an empty Activity page of the joined teams names the Teams filter", async 
     body: { name: "Quiet team", key: `Q${suffix}` },
   });
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await goToActivity(page).click();
   await expect(
     page.getByText(
@@ -373,7 +373,7 @@ test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", a
     body: { body: "Already loaded discussion" },
   });
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.route(
     (url) => activityPath.test(url.pathname) && !url.searchParams.has("cursor"),
     (route) => {
@@ -428,7 +428,7 @@ test("opening a newly posted comment from Activity refreshes the cached task tim
       handoffNote: "**Take** the first look.",
     },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const timelinePath = new RegExp(
     `^/api/v1/tasks/${task.identifier}/timeline$`,
   );
@@ -483,7 +483,7 @@ test("a cached Activity comment link revalidates before focus and skips a delete
     .filter({ hasText: body })
     .getByRole("link", { name: "Open comment" });
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await goToActivity(page).click();
   await link.click();
   await expect(card).toBeFocused();

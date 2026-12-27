@@ -15,7 +15,7 @@ import { reflowFaults } from "./acceptance/zoom.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
@@ -83,7 +83,7 @@ for (const width of [1280, 768, 390])
     });
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     for (const view of ["list", "board"]) {
       await page.goto(`/teams/${key}?view=${view}`);
       const described = (task: Task, status: string, holder: string) =>
@@ -175,7 +175,7 @@ test("Time in status orders a team's list and My tasks longest first, both times
   await move(reader.api, newer, "Todo");
   await move(reader.api, moved, "In Progress");
   await move(reader.api, moved, "Todo");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const order = () =>
     page
       .getByRole("main")
@@ -242,8 +242,7 @@ test("a saved view keeps Time in status and hides the times it is told to", asyn
   const view = await reader.api.request(createViewRoute, {
     body: { teamId: team.id, name: "Slow work", shared: true },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${key}/views/${view.id}`);
+  await openSignedIn(page, reader.api, `/teams/${key}/views/${view.id}`);
   const links = page.getByRole("main").locator("[data-row]");
   await expect(links).toContainText([moved.title, oldest.title]);
   const menu = await openDisplay(page);
@@ -302,8 +301,7 @@ for (const width of [1280, 390])
     });
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${made.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${made.identifier}`);
     const main = page.getByRole("main");
     const inStatus = main.getByTitle(/^Todo since /);
     await expect(inStatus).toHaveText("for 2 days");
@@ -347,8 +345,7 @@ test("a task without its times comes after a task with them, and only the times 
     const response = await route.fetch();
     await route.fulfill({ response, json: without(await response.json()) });
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${key}`);
+  await openSignedIn(page, reader.api, `/teams/${key}`);
   const links = page.getByRole("main").locator("[data-row]");
   await expect(links).toContainText([untimed.title, timed.title]);
   const menu = await openDisplay(page);
@@ -405,7 +402,7 @@ test("the name of the holder, Peek, a long status and the lower line of a card k
     body: { deactivated: true },
   });
   await page.clock.install({ time: Date.now() + 45 * day });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const nameWidths = () =>
     Promise.all(
       [made, left].map((each) =>

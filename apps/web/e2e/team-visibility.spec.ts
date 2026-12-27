@@ -28,7 +28,7 @@ import {
 } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { teamCleanup } from "./team-cleanup.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -80,7 +80,7 @@ test("Create team offers Public, already chosen, and Private, and creates the te
 }) => {
   const { api, project, suffix } = await newTeam("private");
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const dialog = page.getByRole("dialog", { name: "Create team" });
   for (const [name, key, visibility] of [
     ["Pear", `P${suffix}`, "public"],
@@ -118,8 +118,7 @@ test("the API key of a person reaches a public team only after they join it", as
     status: 404,
   });
 
-  await signIn(page, visitor.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, visitor.api, `/teams/${team.key}`);
   const join = answered(page, "POST", /\/teams\/[^/]+\/join$/);
   await page.getByRole("button", { name: `Join ${team.name}` }).click();
   expect((await join).status()).toBe(204);
@@ -151,8 +150,7 @@ test("at 390 pixels and with the keyboard, Make public names the projects people
       });
     }
   }
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
   await expect(access(page)).toContainText(`Private. ${privateHint}`);
   await access(page).getByRole("button", { name: "Make public" }).focus();
   await page.keyboard.press("Enter");
@@ -257,8 +255,7 @@ test("Make private lists the people with open tasks who have not joined, adds on
       description: "Orchard log",
     },
   });
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
   await access(page).getByRole("button", { name: "Make private" }).click();
   const dialog = page.getByRole("dialog", {
     name: `Make ${team.name} private?`,
@@ -339,8 +336,7 @@ test("a person who loses access to an open team sees Not found at the next reque
   const { task } = await owner.api.request(createTaskRoute, {
     body: { projectId: team.id, title: "Thin the apples" },
   });
-  await signIn(page, visitor.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, visitor.api, `/tasks/${task.identifier}`);
   await expect.poll(() => savedOffline(page)).toContain(task.title);
   await page.goto(`/teams/${team.key}`);
   await expect(page.getByText(task.title)).toBeVisible();

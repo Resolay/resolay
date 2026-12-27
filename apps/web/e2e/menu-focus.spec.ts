@@ -6,7 +6,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ hasTouch: true, serviceWorkers: "block" });
@@ -53,8 +53,7 @@ async function openPage(
 ) {
   shared ??= createTeam();
   const { project, reader, task } = await shared;
-  await signIn(page, reader.credentials);
-  await page.goto(path(project.key, task.identifier));
+  await openSignedIn(page, reader.api, path(project.key, task.identifier));
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
@@ -174,8 +173,7 @@ test("a command chosen in the menu of a row is sent once when J follows at once,
   page,
 }) => {
   const { reader } = await createTeam(["Paint the wall"]);
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   const list = page.getByRole("list", { name: "Notifications" });
   const button = list.getByRole("button", {
     name: "Actions for Order the desks",

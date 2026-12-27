@@ -8,10 +8,11 @@ import {
   updateMeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -39,16 +40,6 @@ async function setUp() {
 }
 
 const taskUrl = (task: { identifier: string }) => `/tasks/${task.identifier}`;
-const changesStarted = (page: Page) =>
-  page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return (
-      url.pathname === "/api/v1/events" &&
-      url.searchParams.has("changesOnly") &&
-      response.ok()
-    );
-  });
-
 test("a person's new name reaches a task that someone else has open", async ({
   page,
 }) => {
@@ -60,13 +51,13 @@ test("a person's new name reaches a task that someone else has open", async ({
     body: { body: "Use warm bulbs." },
   });
 
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   const list = await page.context().newPage();
   await list.goto(`/teams/${team.key}`);
   const row = list.locator(`a[data-row][href="${taskUrl(task)}"]`);
   await expect(row).toHaveAccessibleDescription(/Workshop Lead/);
   await page.bringToFront();
-  const following = changesStarted(page);
+  const following = changeCheckAnswered(page);
   await page.goto(taskUrl(task));
   const card = page.locator(`#comment-${comment.id}`);
   await expect(card).toContainText("Workshop Lead");
@@ -104,9 +95,9 @@ test("an open task hides its parent after the parent moves out of reach", async 
   const parent = await newTask("Plan the workshop", { projectId: from.id });
   const child = await newTask("Order tables", { parentId: parent.id });
 
-  await signIn(page, reader.credentials);
-  const following = changesStarted(page);
-  await page.goto(taskUrl(child));
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  await openSignedIn(page, reader.api, taskUrl(child));
   const parentLink = page.getByRole("link", { name: /Plan the workshop/ });
   await expect(parentLink).toBeVisible();
   await following;
@@ -115,6 +106,7 @@ test("an open task hides its parent after the parent moves out of reach", async 
     params: { ref: parent.id },
     body: { projectId: destination.id },
   });
+  await nextChangeCheck(page);
 
   await expect(
     page.getByText("A task you cannot see", { exact: true }),
@@ -167,8 +159,7 @@ test("a reply fits its placeholder and keeps mentions above the phone keyboard",
   await writer.api.request(resolveCommentRoute, { params: { id: comment.id } });
 
   await page.setViewportSize({ width: 320, height: 680 });
-  await signIn(page, reader.credentials);
-  await page.goto(taskUrl(task));
+  await openSignedIn(page, reader.api, taskUrl(task));
   await page
     .locator("summary")
     .filter({ hasText: "Resolved by Workshop Lead" })

@@ -2,7 +2,7 @@ import { createProjectRoute, createTaskRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { admin } from "./instance.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect } from "./test.ts";
 
 test("a project admin changes the key, and the old task and project URLs open under the new key", async ({
@@ -20,7 +20,7 @@ test("a project admin changes the key, and the old task and project URLs open un
   });
   expect(task.identifier).toBe("BEFORE-1");
 
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   await page.goto("/teams/BEFORE/settings");
   const nameAndKey = page.getByRole("region", { name: "Name and key" });
   await expect(nameAndKey).toContainText(
@@ -81,8 +81,7 @@ test("a task moved to another project takes that project's next number, and its 
   });
   expect(task.identifier).toBe("FROM-1");
 
-  await signIn(page, admin);
-  await page.goto("/tasks/FROM-1");
+  await openSignedIn(page, api, "/tasks/FROM-1");
   await page.getByRole("button", { name: "Task actions" }).click();
   const actions = page.getByRole("menu", { name: "Task actions" });
   await expect(actions.getByRole("menuitem")).toHaveText([

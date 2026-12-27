@@ -24,7 +24,7 @@ import { passphrases } from "./passphrases.ts";
 
 export type Reader = {
   user: User;
-  api: Client;
+  api: Awaited<ReturnType<typeof signedInApi>>;
   credentials: { email: string; password: string };
 };
 

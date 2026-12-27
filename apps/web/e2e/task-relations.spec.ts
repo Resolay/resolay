@@ -18,7 +18,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -124,7 +124,7 @@ test("a task links to its parent and lists its sub-tasks with status, assignee a
     parentId,
     projectId: elsewhere.id,
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
 
   await expect(
@@ -167,7 +167,7 @@ test("the heading of sub-tasks that the reader cannot open has no progress", asy
     parentId: task.id,
     projectId: elsewhere.id,
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   await expect(shown.subtasks.getByRole("listitem")).toHaveText([
     "A task you cannot see",
@@ -195,7 +195,7 @@ test("sub-tasks are added one after another with the team, priority, project and
     outcomeId: outcome.id,
     assigneeId: reader.user.id,
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
 
   await shown.add.click();
@@ -240,7 +240,7 @@ test("a sub-task of a task that somebody else owns starts without an assignee", 
   const { api, project, newTask, reader, childrenOf } = await team();
   const owner = await newReader(api, project);
   const task = await newTask("Press the cider", { assigneeId: owner.user.id });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   await expect(shown.add).toBeVisible();
   await expect(shown.addBlocker).toBeVisible();
@@ -256,7 +256,7 @@ test("a refused sub-task is shown with the reason beside the next title, and is 
 }) => {
   const { newTask, reader } = await team();
   const task = await newTask("Prune the vines");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   await expect(shown.add).toBeVisible();
   await expect(shown.addBlocker).toBeVisible();
@@ -292,7 +292,7 @@ test("sub-tasks typed one after another keep every letter, are sent in turn and 
   const { newTask, reader, childrenOf } = await team();
   const task = await newTask("Test the layout");
   const titles = ["Sketch two layouts", "Check the contrast", "Announce it"];
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const arrived = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
@@ -334,7 +334,7 @@ test("when the first of two sub-tasks is refused, the second is saved, and the f
 }) => {
   const { newTask, reader, childrenOf } = await team();
   const task = await newTask("Clean the well");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const keys: (string | undefined)[] = [];
   let refusals = 1;
@@ -372,7 +372,7 @@ for (const meanwhile of ["the parent changed", "an equal title was added"]) {
   }) => {
     const { newTask, reader, childrenOf } = await team();
     const task = await newTask("Prune the vines");
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const shown = await open(page, task);
     await shown.add.click();
     await shown.field.fill("Sharpen the shears");
@@ -421,7 +421,7 @@ test("a sub-task that waits takes the team and priority that its parent has when
     body: { role: "member" },
   });
   const task = await newTask("Move the hives", { priority: 1 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const created = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
@@ -457,7 +457,7 @@ test("a sub-task that is saved late leaves the next title that is being typed", 
 }) => {
   const { newTask, reader } = await team();
   const task = await newTask("Turn the hay");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const arrived = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
@@ -487,7 +487,7 @@ test("a sub-task of a task in an archived project is refused once with its title
   });
   const task = await newTask("Store the hay", { outcomeId: outcome.id });
   await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const keys = new Set<string | undefined>();
   page.on("request", (request) => {
@@ -516,7 +516,7 @@ test("a right-click on a found task chooses nothing, and Enter still chooses it"
   const { newTask, reader, graphOf } = await team();
   const parent = await newTask("Keep the bees");
   const task = await newTask("Build a hive");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   await shown.actions.click();
   await page.getByRole("menuitem", { name: "Set parent…" }).click();
@@ -543,7 +543,7 @@ test("blockers and blocked tasks are links with their status, finished ones are 
     blockedBy: [open1.id, done.id, secret.id],
     blocks: [waiting.id],
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
 
   const blocker = shown.blockedBy.getByRole("link", { name: open1.identifier });
@@ -602,7 +602,7 @@ test("blockers and blocked tasks name who holds them now, as sub-tasks do", asyn
     blockedBy: [blocker.id],
     blocks: [waiting.id],
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   await expect(shown.blockedBy.getByRole("link")).toHaveAccessibleName(
     `Open ${blocker.identifier} Sand the frame Delegated to ${agent.displayName}`,
@@ -619,7 +619,7 @@ test("a choice that would close a loop says so in one sentence and changes nothi
   const child = await newTask("Cut the boards");
   const task = await newTask("Build the shed", { blockedBy: [child.id] });
   const inside = await newTask("Hang the door", { parentId: task.id });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const before = await graphOf(task);
   for (const [name, choice, sentence] of [
@@ -647,7 +647,7 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
   const secondBlocker = await newTask("Fetch the jars");
   const blocked = await newTask("Sell the honey");
   const task = await newTask("Set up the stall");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const command = async (typed: string, name: string) => {
     await page.keyboard.press("Control+k");
@@ -745,7 +745,7 @@ test.describe("at 390 pixels by touch", () => {
       assigneeId: reader.user.id,
     });
     const task = await newTask("Clear the path");
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const shown = await open(page, task);
     await shown.actions.tap();
     await page.getByRole("menuitem", { name: "Set parent…" }).tap();
@@ -800,7 +800,7 @@ test("at 390 pixels an assignee with a long unbroken name stays inside the row, 
   const blocker = await newTask("Mix the lime", { assigneeId: owner.id });
   const task = await newTask("Paint the wall", { blockedBy: [blocker.id] });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   const link = shown.blockedBy.getByRole("link");
   await expect(link).toContainText(owner.displayName);
@@ -821,7 +821,7 @@ test("offline the lists stay and every control for them is gone, and a sub-task 
   const blocker = await newTask("Fix the gate");
   const task = await newTask("Move the sheep", { blockedBy: [blocker.id] });
   await newTask("Call the dog", { parentId: task.id });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const shown = await open(page, task);
   await expect(shown.add).toBeVisible();
   await expect(shown.addBlocker).toBeVisible();
@@ -850,7 +850,7 @@ test("a task with more related tasks than the answer holds says so", async ({
   const { newTask, reader } = await team();
   const task = await newTask("Count the leaves");
   await newTask("Count the first", { parentId: task.id });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const line = page.getByText("Some related tasks are not shown.");
   const shown = await open(page, task);
   await expect(shown.subtasks).toBeVisible();

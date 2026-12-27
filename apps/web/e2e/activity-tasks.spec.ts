@@ -9,7 +9,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signInWithoutChanges } from "./sign-in.ts";
+import { openWithoutChanges } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -59,7 +59,7 @@ async function prepare(page: Page) {
   await comment("Samples are in the studio.");
   await create("Send the proof to the printer", undefined, true);
   await create("Confirm the print run");
-  await signInWithoutChanges(page, reader.credentials);
+  await openWithoutChanges(page, reader.api);
   return { reader, first, comment };
 }
 

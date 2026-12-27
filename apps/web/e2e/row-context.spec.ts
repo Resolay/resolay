@@ -14,7 +14,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -134,7 +134,7 @@ for (const width of [390, 768, 1024, 1280, 1920])
     const { team, reader, parent, root, short, shown } = await seed();
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     for (const layout of ["list", "board"]) {
       await page.goto(`/teams/${team.key}?view=${layout}`);
       await expect(link(page, shown)).toHaveAccessibleDescription(
@@ -261,7 +261,7 @@ test("the same readable relationships appear across task lists and follow anothe
   const view = await reader.api.request(createViewRoute, {
     body: { teamId: team.id, name: "Workshop list" },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   for (const path of [
     `/teams/${team.key}`,
     `/teams/${team.key}/views/${view.id}`,
@@ -325,7 +325,7 @@ test("Display saves the two properties independently and omits the built-in valu
   const view = await reader.api.request(createViewRoute, {
     body: { teamId: team.id, name: "Workshop list", shared: true },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const menu = page.getByRole("menu", { name: "Display options" });
   const openDisplay = () =>
     page.getByRole("button", { name: "Display options" }).click();

@@ -13,7 +13,7 @@ import {
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function suspendedTeam() {
@@ -97,8 +97,7 @@ test("a team's rows, groups, assignee filter and chip name suspended people and 
 }) => {
   const { tag, viewer, active, eva, tom, team, setSuspended } =
     await suspendedTeam();
-  await signIn(page, viewer.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, viewer.api, `/teams/${team.key}`);
   await expect(rowOf(page, "Paint the fence")).toContainText(
     `Eva ${tag} (suspended)`,
   );
@@ -155,8 +154,7 @@ test("a task and the Activity page name suspended people, and pickers and mentio
   page,
 }) => {
   const { tag, viewer, active, eva, tasks } = await suspendedTeam();
-  await signIn(page, viewer.credentials);
-  await page.goto(`/tasks/${tasks.tom.identifier}`);
+  await openSignedIn(page, viewer.api, `/tasks/${tasks.tom.identifier}`);
   const assignee = page.getByRole("button", { name: /^Assignee: / });
   await expect(assignee).toHaveText(`Tom ${tag} (suspended)`);
   const activity = page.getByRole("region", { name: "Activity" });
@@ -220,8 +218,7 @@ test("a project shows its suspended lead by name, and the lead and member choice
     body: { name: `Repairs ${tag}`, leadTeamId: team.id, leadId: tom.user.id },
   });
   await setSuspended(tom.user.id, true);
-  await signIn(page, viewer.credentials);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, viewer.api, `/project/${outcome.id}`);
   const lead = page.getByRole("button", { name: /^Lead: / });
   await expect(lead).toHaveText(`Tom ${tag} (suspended)`);
   await lead.click();
@@ -316,8 +313,7 @@ for (const width of [1280, 390]) {
     });
     const label = `${name} (suspended)`;
     await page.setViewportSize({ width, height: 844 });
-    await signIn(page, viewer.credentials);
-    await page.goto(`/teams/${team.key}`);
+    await openSignedIn(page, viewer.api, `/teams/${team.key}`);
     await expectWordVisible(rowOf(page, "Oil the hinges"), label);
     expect(
       await visibleLetters(rowOf(page, "Oil the hinges"), label),
@@ -344,8 +340,7 @@ test("Refresh on the Activity page also reads the people again", async ({
   page,
 }) => {
   const { tag, viewer, tom, setSuspended } = await suspendedTeam();
-  await signIn(page, viewer.credentials);
-  await page.goto("/activity");
+  await openSignedIn(page, viewer.api, "/activity");
   const entries = page.getByRole("list", { name: "Activity entries" });
   const comment = entries.getByRole("listitem").filter({
     hasText: "The hinge is rusty",

@@ -19,7 +19,7 @@ import {
 import { agentApi, stopFollowingChanges } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -67,8 +67,7 @@ for (const layout of ["list", "board"] as const)
     });
     await page.setViewportSize({ width: 1280, height: 480 });
     await stopFollowingChanges(page);
-    await signIn(page, me.credentials);
-    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await openSignedIn(page, me.api, `/teams/${project.key}?view=${layout}`);
     const link = linkOf(page, task);
     await link.focus();
     await page.keyboard.press("x");
@@ -136,8 +135,7 @@ test("Space keeps its own meaning on the checkbox, on Close, while a card is dra
 }) => {
   const { project, me, newTask } = await team();
   const task = await newTask("Wedge the clay");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const peek = peekAt(page, task);
   const link = linkOf(page, task);
   const box = page.getByRole("checkbox", { name: `Select ${task.identifier}` });
@@ -186,8 +184,7 @@ test("holding Space opens or closes the dialog once and scrolls the page only wi
   for (let index = 0; index < 20; index += 1) await newTask(`Shard ${index}`);
   const task = await newTask("Hold the ladle");
   await page.setViewportSize({ width: 1280, height: 400 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const link = linkOf(page, task);
   await link.focus();
   await page.evaluate("scrollTo(0, 0)");
@@ -231,8 +228,7 @@ test("the button of a row shows on hover, a long description is cut between char
     assigneeId: me.user.id,
   });
   const empty = await newTask("Sweep the floor");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await expect(buttonOf(page, long)).toHaveCSS("opacity", "0");
   await linkOf(page, long).hover();
   await expect(buttonOf(page, long)).toHaveCSS("opacity", "1");
@@ -285,8 +281,7 @@ test("a click opens the same row after a teammate archives the row above it", as
   const second = await newTask("Polish the tiles", { priority: 2 });
   const third = await newTask("Pack the tiles", { priority: 3 });
   await page.clock.install();
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?view=list`);
+  await openSignedIn(page, me.api, `/teams/${project.key}?view=list`);
   await expect(page.locator("main a[data-row]")).toHaveText([
     first.title,
     second.title,
@@ -325,8 +320,7 @@ test("a held board counts the cards in each column until the pointer leaves", as
   const moved = await newTask("Sort the tiles", { statusId: status("Todo") });
   const gone = await newTask("Pack the tiles", { statusId: status("Todo") });
   await page.clock.install();
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, me.api, `/teams/${project.key}?view=board`);
   const todo = page.getByRole("region", { name: "Todo", exact: true });
   const started = page.getByRole("region", {
     name: "In Progress",
@@ -392,8 +386,7 @@ for (const [layout, input] of [
     const first = await newTask("Sort the tiles", { priority: 1 });
     const second = await newTask("Polish the tiles", { priority: 2 });
     await page.clock.install();
-    await signIn(page, me.credentials);
-    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await openSignedIn(page, me.api, `/teams/${project.key}?view=${layout}`);
     const links = page.locator("main a[data-row]");
     await expect(links.first()).toContainText(first.title);
     const refresh = await holdRefresh(page, "/api/v1/tasks");
@@ -441,8 +434,7 @@ for (const input of ["pointer", "keyboard"] as const)
     const first = await newTask("Sort the tiles", { priority: 1 });
     const second = await newTask("Polish the tiles", { priority: 2 });
     await page.clock.install();
-    await signIn(page, me.credentials);
-    await page.goto(`/teams/${project.key}`);
+    await openSignedIn(page, me.api, `/teams/${project.key}`);
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     const rows = page.locator("main a[data-row]");
     const words = page.locator("main [id$=spans]");
@@ -491,8 +483,7 @@ test("an incoming assignment keeps the pointer on the same Inbox task", async ({
   const { me, newTask } = await team();
   const task = await newTask("Pack the tiles", { assigneeId: me.user.id });
   await page.clock.install();
-  await signIn(page, me.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, me.api, "/inbox");
   const target = linkOf(page, task);
   await expect(target).toBeVisible();
   const refresh = await holdRefresh(page, "/api/v1/notifications");
@@ -537,8 +528,7 @@ for (const change of ["canceled", "delegated"])
     });
     const canceled = data.find((s) => s.type === "canceled");
     await page.clock.install();
-    await signIn(page, me.credentials);
-    await page.goto(`/agents?agent=${agent.id}`);
+    await openSignedIn(page, me.api, `/agents?agent=${agent.id}`);
     await linkOf(page, task).press("Space");
     await expect(headingOf(page, task)).toBeFocused();
     await bot.request(updateTaskRoute, {
@@ -572,8 +562,7 @@ test("Peek keeps a returned task and continues through the same agent's work", a
   });
   const done = data.find((status) => status.type === "completed");
   await page.clock.install();
-  await signIn(page, me.credentials);
-  await page.goto(`/agents?agent=${agent.id}`);
+  await openSignedIn(page, me.api, `/agents?agent=${agent.id}`);
   await linkOf(page, second).press("Space");
   await expect(headingOf(page, second)).toBeFocused();
   await bot.request(updateTaskRoute, {
@@ -608,8 +597,7 @@ test("closing Peek after an archive focuses the task at the old position", async
   const task = await newTask("Fire the test tile", { priority: 2 });
   const next = await newTask("Inspect the tile", { priority: 3 });
   await page.clock.install();
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).press("Space");
   await expect(headingOf(page, task)).toBeFocused();
   await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
@@ -626,8 +614,7 @@ test("offline the dialog says that it shows a saved copy", async ({
 }) => {
   const { project, me, newTask } = await team();
   const task = await newTask("Read the pyrometer");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).focus();
   await setWorkerOffline(context, true);
   await page.keyboard.press("Space");
@@ -640,7 +627,7 @@ test("at 390 pixels there is no button, and Space opens a dialog that fits", asy
   const { project, me, newTask } = await team();
   const task = await newTask("W".repeat(120));
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   for (const layout of ["list", "board"]) {
     await page.goto(`/teams/${project.key}?view=${layout}`);
     await linkOf(page, task).focus();
@@ -666,7 +653,7 @@ test.describe("at 768 pixels by touch", () => {
       const task = await newTask("W".repeat(120), {
         description: "Stack the shelves.\n".repeat(50),
       });
-      await signIn(page, me.credentials);
+      await openSignedIn(page, me.api);
       await page.goto(`/teams/${project.key}?view=${layout}`);
       await expect(buttonOf(page, task)).toHaveCSS("opacity", "1");
       await buttonOf(page, task).tap();
@@ -713,8 +700,7 @@ test("Peek shows the latest comment that still has a text, cut after a few lines
   for (let index = 0; index < latestCommentsShown; index += 1)
     await retract(await say(buried, `Taken back ${index}`));
 
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, talked).focus();
   await page.keyboard.press("Space");
   const latest = latestOf(page, talked);
@@ -753,8 +739,7 @@ test("the rest of Peek shows while the latest comment loads, and a failure says 
 }) => {
   const { project, me, newTask } = await team();
   const task = await newTask("Weigh the cobalt", { description: "Two grams" });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const release = Promise.withResolvers<void>();
   await page.route(commentsRead, async (route) => {
     await release.promise;
@@ -807,8 +792,7 @@ for (const layout of ["list", "board"] as const)
       ).length;
     await expect.poll(unread).toBe(9);
     await page.setViewportSize({ width: 1280, height: 480 });
-    await signIn(page, me.credentials);
-    await page.goto(`/teams/${project.key}`);
+    await openSignedIn(page, me.api, `/teams/${project.key}`);
     const sections = page.locator("main section:has(> ul a[data-row])");
     await expect(sections).toHaveCount(2);
     const links = page.locator("main a[data-row]");
@@ -859,8 +843,7 @@ test("with single-key shortcuts off J and K do nothing in Peek, the arrow keys m
   await newTask("First load", text);
   await newTask("Second load", text);
   await page.setViewportSize({ width: 1280, height: 400 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await page.evaluate(
     'localStorage.setItem("resolay.single-key-shortcuts.off", "true")',
   );
@@ -906,7 +889,7 @@ test("Tab in Peek reaches only Close and Open task, whatever the latest comment 
   const { project, me, other, newTask } = await team();
   const task = await newTask("Read the log");
   const wide = "wide ".repeat(60);
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const focusable = `[near](https://example.test/near) and ${serverUrl.origin}/tasks/${task.identifier}
 
 \`\`\`
@@ -967,7 +950,7 @@ test("a comment deleted after its task page was read does not come back in Peek"
   for (let index = 1; index < latestCommentsShown; index += 1)
     await retract(await say(`Taken back ${index}`));
   await stopFollowingChanges(page);
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, task).click();
   await expect(page.getByText("Soon gone")).toBeVisible();
@@ -989,8 +972,7 @@ test("the latest comment goes away when the task can no longer be read", async (
   });
   await stopFollowingChanges(page);
   await page.clock.install();
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).focus();
   await page.keyboard.press("Space");
   await expect(latestOf(page, task)).toContainText("The key is on the shelf");

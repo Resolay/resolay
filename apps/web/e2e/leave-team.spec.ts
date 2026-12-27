@@ -15,7 +15,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -64,8 +64,7 @@ test("leaving a public team from its page keeps the page, offers Join and focuse
   page,
 }) => {
   const { owner, member, team } = await joinedTeam("public");
-  await signIn(page, member.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, member.api, `/teams/${team.key}`);
   const main = page.getByRole("main");
   const sidebar = page.getByRole("navigation", { name: "Main" });
   const { actions, dialog } = await openLeave(page, team.name);
@@ -102,8 +101,7 @@ test("leaving and joining a public team under Teams focuses the team's name in t
   page,
 }) => {
   const { owner, member, team } = await joinedTeam("public");
-  await signIn(page, member.credentials);
-  await page.goto("/teams");
+  await openSignedIn(page, member.api, "/teams");
   const yours = page.getByRole("region", { name: "Your teams" });
   const others = page.getByRole("region", { name: "Teams you can join" });
   const { dialog } = await openLeave(page, team.name);
@@ -122,8 +120,7 @@ test("leaving a private team from its page opens Teams, and the team is gone fro
   page,
 }) => {
   const { member, team } = await joinedTeam("private");
-  await signIn(page, member.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, member.api, `/teams/${team.key}`);
   const { dialog } = await openLeave(page, team.name);
   await expect(dialog).toContainText("unless someone adds you");
   await dialog.getByRole("button", { name: "Leave team" }).click();
@@ -151,8 +148,7 @@ test("a refusal to leave shows in the dialog, and leaving a private team under T
     params: { key: other.key, actorId: member.user.id },
     body: { role: "member" },
   });
-  await signIn(page, member.credentials);
-  await page.goto("/teams");
+  await openSignedIn(page, member.api, "/teams");
   const { actions, dialog } = await openLeave(page, other.name);
   const refused = (url: URL) =>
     url.pathname === `/api/v1/projects/${other.key}/members/${member.user.id}`;
@@ -192,8 +188,7 @@ test("removing a member and deleting a label ask first and keep the focus on the
   await owner.api.request(createLabelRoute, {
     body: { name: "Fragile", color: "#5e6ad2", projectId: team.id },
   });
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
   for (const { region, button, confirm, says } of [
     {
       region: "Members",
@@ -252,7 +247,7 @@ for (const input of ["keyboard", "mouse"] as const) {
     await newTask("Mow the meadow", member, "unstarted");
     await newTask("Mend the fence", member, "completed");
     await newTask("Oil the gate", owner, "started");
-    await signIn(page, owner.credentials);
+    await openSignedIn(page, owner.api);
     const dialog = page.getByRole("dialog");
     const { displayName } = member.user;
     const open = async () => {
@@ -303,8 +298,7 @@ test("the dialog that removes a member says when no open task is assigned to the
       delegateId: member.user.id,
     },
   });
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings#members`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#members`);
   const { displayName } = member.user;
   const remove = page.getByRole("button", { name: `Remove ${displayName}` });
   const dialog = page.getByRole("dialog");
@@ -329,8 +323,7 @@ test("after a failed count, the dialog that removes a member opens again with th
   page,
 }) => {
   const { owner, member, team } = await joinedTeam("private");
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings#members`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#members`);
   const { displayName } = member.user;
   const remove = page.getByRole("button", { name: `Remove ${displayName}` });
   const dialog = page.getByRole("dialog");
@@ -373,8 +366,7 @@ test("at 390 pixels the New label and New status fields use the width of the for
 }) => {
   const { owner, team } = await joinedTeam("private");
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
   const main = page.getByRole("main");
   const reference = main.getByRole("textbox", { name: "Name", exact: true });
   for (const name of ["New status", "New label"]) {
@@ -398,8 +390,7 @@ test("a long team name without spaces wraps inside the dialog title", async ({
     body: { name },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}`);
   const { dialog } = await openLeave(page, name);
   const title = dialog.getByRole("heading", { name: `Leave ${name}?` });
   await expect

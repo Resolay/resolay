@@ -10,7 +10,7 @@ import {
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -126,7 +126,7 @@ test("a member sees only account pages and administered projects, hides Administ
   const adminContext = await browser.newContext({ baseURL: serverUrl.origin });
   try {
     const adminPage = await adminContext.newPage();
-    await signIn(adminPage, admin);
+    await openSignedIn(adminPage, api);
     for (const detail of realAdministrationDetails) {
       await adminPage.goto(detail.url);
       await expect(adminPage).toHaveURL(detail.url);
@@ -156,8 +156,7 @@ test("a member sees only account pages and administered projects, hides Administ
       webhookApiRequests.push(`${request.method()} ${path}`);
     }
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${administered.key}`);
+  await openSignedIn(page, reader.api, `/teams/${administered.key}`);
   await expect(
     page.getByRole("heading", { name: administered.name, level: 1 }),
   ).toBeVisible();
@@ -278,9 +277,8 @@ test("a member sees only account pages and administered projects, hides Administ
 test("a workspace admin sees Account, Administration and Your teams in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
-  const { project } = await workspace();
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}?view=board`);
+  const { api, project } = await workspace();
+  await openSignedIn(page, api, `/teams/${project.key}?view=board`);
   await expect(
     page.getByRole("heading", { name: project.name, level: 1 }),
   ).toBeVisible();
@@ -340,8 +338,7 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   });
   await newReader(api, elsewhere);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
-  await page.goto("/settings/admin/webhooks");
+  await openSignedIn(page, api, "/settings/admin/webhooks");
   await expect(page).toHaveURL("/settings/admin/webhooks");
   await expect(
     page.getByRole("heading", { name: "Webhooks", level: 1 }),
@@ -414,9 +411,9 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
 test("the Team settings link to their sections in page order, and with the keyboard alone a link sets the fragment, shows the section and focuses its heading, again when it is followed twice, and Back returns to the link and the earlier scroll position", async ({
   page,
 }) => {
-  const { project } = await workspace();
+  const { api, project } = await workspace();
   await page.setViewportSize({ width: 1280, height: 400 });
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   await page.goto(`/teams/${project.key}/settings`);
   const links = sectionLinks(page);
   await expect(links).toHaveText(teamSections);
@@ -472,9 +469,9 @@ test("the Team settings link to their sections in page order, and with the keybo
 test("at 390 pixels the Team settings open at the section in the fragment, below the top bar and with its heading focused, and the section links wrap without sideways scrolling", async ({
   page,
 }) => {
-  const { project } = await workspace();
+  const { api, project } = await workspace();
   await page.setViewportSize({ width: 390, height: 500 });
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   await page.goto(`/teams/${project.key}/settings#statuses`);
   const heading = sectionHeading(page, "Statuses");
   await expect(heading).toBeFocused();
@@ -544,7 +541,7 @@ test("/settings opens the first visible settings page, and Settings in the works
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   const [firstHeading, firstPath] = accountPages[0];
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.goto("/inbox");
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
 

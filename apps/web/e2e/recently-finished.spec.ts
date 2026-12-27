@@ -10,7 +10,7 @@ import { nextChangeCheck } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
@@ -94,8 +94,7 @@ test("Recently finished orders team lists, boards and saved views newest first a
   const finishedSecond = await finish(second, "Canceled");
   const finishedThird = await finish(third, "Done");
   await page.clock.install();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${key}`);
+  await openSignedIn(page, reader.api, `/teams/${key}`);
 
   const menu = await openDisplay(page);
   await menu
@@ -260,8 +259,7 @@ test("Recently finished works in My tasks Created and at 390 px", async ({
   const finishedLater = await finish(later, "Done");
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto("/my-tasks/created");
+  await openSignedIn(page, reader.api, "/my-tasks/created");
 
   const menu = await openDisplay(page);
   await menu

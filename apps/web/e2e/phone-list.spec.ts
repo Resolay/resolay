@@ -6,7 +6,7 @@ import {
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
 
 const layout = (page: Page, name: string) =>
@@ -56,8 +56,8 @@ test("a phone opens lists and shares ordering with a desktop without saving its 
   try {
     const phone = await context.newPage();
     await desktop.setViewportSize(wide);
-    await signIn(desktop, reader.credentials);
-    await signIn(phone, reader.credentials);
+    await openSignedIn(desktop, reader.api);
+    await openSignedIn(phone, reader.api);
     const path = `/teams/${team.key}`;
     await desktop.goto(`${path}?priority=1`);
     await phone.goto(path);

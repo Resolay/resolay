@@ -12,7 +12,7 @@ import {
 import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -33,7 +33,7 @@ test("a workspace owner finds a private team under Teams, joins it after the not
     params: { id: admin.user.id },
     body: { workspaceRole: "owner" },
   });
-  await signIn(page, admin.credentials);
+  await openSignedIn(page, admin.api);
   const sidebar = page.getByRole("navigation", { name: "Main" });
   await expect(
     sidebar.getByRole("link", { name: project.name, exact: true }),
@@ -171,8 +171,7 @@ test("a person who has not joined a public team sees Join and no Settings, and t
       });
     },
   );
-  await signIn(page, visitor.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, visitor.api, `/teams/${team.key}`);
   const sidebar = page.getByRole("navigation", { name: "Main" });
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: team.name })).toBeVisible();

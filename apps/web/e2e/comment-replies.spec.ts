@@ -11,7 +11,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 const lost =
@@ -52,8 +52,7 @@ async function newDiscussion(writerName?: string) {
 type Discussion = Awaited<ReturnType<typeof newDiscussion>>;
 
 async function open(page: Page, { reader, task }: Discussion) {
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(threads(page).first()).toBeVisible();
 }
 
@@ -304,8 +303,11 @@ test("a link to a reply marks it in its thread, and a reply to a hand-off note s
   if (!note) throw new Error("The hand-off has a note");
   const alone = await say(writer, "Thanks for taking over.", note.id);
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}#comment-${linked.id}`);
+  await openSignedIn(
+    page,
+    reader.api,
+    `/tasks/${task.identifier}#comment-${linked.id}`,
+  );
   await expect(page.locator(`#comment-${linked.id}`)).toBeFocused();
   await expect(page.locator(`#comment-${linked.id}`)).toBeInViewport();
   await expect(replies(page).last()).toHaveId(`comment-${linked.id}`);

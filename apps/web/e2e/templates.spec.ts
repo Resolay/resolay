@@ -4,9 +4,9 @@ import {
   listTemplatesRoute,
   updateTemplateRoute,
 } from "@resolay/schema";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -22,8 +22,7 @@ test("a template copies only text and asks before replacing the draft", async ({
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Willow Press" },
   });
-  await signIn(page, admin);
-  await page.goto(`/teams/${key}/settings#templates`);
+  await openSignedIn(page, api, `/teams/${key}/settings#templates`);
   const section = page.getByRole("region", { name: "Templates" });
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });

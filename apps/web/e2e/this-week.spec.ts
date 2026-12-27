@@ -11,7 +11,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -163,9 +163,8 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
       },
     });
   });
-  await signIn(page, reader.credentials);
   await page.clock.setFixedTime(new Date(asOf));
-  await page.goto("/activity?group=task&period=week");
+  await openSignedIn(page, reader.api, "/activity?group=task&period=week");
   const copy = page.getByRole("button", { name: "Copy 40 tasks as Markdown" });
   await expect(copy).toBeVisible();
   await expect(page.getByRole("heading", { name: "Still open 32" })).toHaveText(
@@ -337,10 +336,9 @@ test("quiet tasks replace the report, stay through refresh, and can return to th
   await page.addInitScript(() =>
     Object.defineProperty(navigator, "clipboard", { value: undefined }),
   );
-  await signIn(page, reader.credentials);
   await page.clock.setFixedTime(new Date(summary.asOf));
   const path = `/activity?group=task&period=week&view=${view.id}&outcome=open`;
-  await page.goto(path);
+  await openSignedIn(page, reader.api, path);
   const include = page.getByRole("button", { name: "Include 1 quiet task" });
   const rows = page.locator("main [data-row]");
   await expect(include).toBeVisible();
@@ -435,8 +433,7 @@ test("Agents links and saved filter links open the named report scope", async ({
   const view = await reader.api.request(createViewRoute, {
     body: { teamId: team.id, name: "Press queue", viewType: "activeTasks" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto("/agents?closed=true");
+  await openSignedIn(page, reader.api, "/agents?closed=true");
   await expect(
     page.getByRole("button", { name: "Period: Last 24 hours" }),
   ).toBeVisible();
@@ -516,8 +513,7 @@ test("the report counts and copies every row before Show more moves focus", asyn
   await page.addInitScript(() =>
     Object.defineProperty(navigator, "clipboard", { value: undefined }),
   );
-  await signIn(page, reader.credentials);
-  await page.goto("/activity?group=task&period=week");
+  await openSignedIn(page, reader.api, "/activity?group=task&period=week");
   const links = page.locator("main [data-row]");
   await expect(links).toHaveCount(50);
   await expect(

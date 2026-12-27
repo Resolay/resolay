@@ -9,10 +9,11 @@ import {
   setProjectMemberRoute,
   updateStatusRoute,
 } from "@resolay/schema";
-import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -84,16 +85,17 @@ for (const [input, width] of [
     });
     const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
     const other = await elsewhere.newPage();
-    await signIn(other, member.credentials);
-    await other.goto(`/tasks/${task.identifier}`);
+    await other.clock.install();
+    const following = changeCheckAnswered(other);
+    await openSignedIn(other, member.api, `/tasks/${task.identifier}`);
     const property = (name: string) =>
       other.getByRole("button", { name, exact: true });
     await expect(property("Status: Todo")).toBeVisible();
     await expect(property("Labels: Fragile")).toBeVisible();
+    await following;
 
     await page.setViewportSize({ width, height: 844 });
-    await signIn(page, owner.credentials);
-    await page.goto(`/teams/${team.key}/settings#statuses`);
+    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
     for (const [before, after] of [
       ["Todo", "Up next"],
       ["Fragile", "Handle with care"],
@@ -116,6 +118,7 @@ for (const [input, width] of [
       await expect(field).toHaveCount(0);
       await expectNoHorizontalScroll(page);
     }
+    await nextChangeCheck(other);
     await expect(property("Status: Up next")).toBeVisible({ timeout: 15_000 });
     await expect(property("Labels: Handle with care")).toBeVisible();
     await elsewhere.close();
@@ -133,8 +136,7 @@ test("a name in use is refused beside the field, which keeps the text, and Esc b
   });
   try {
     const before = await names();
-    await signIn(page, owner.credentials);
-    await page.goto(`/teams/${team.key}/settings#statuses`);
+    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
     const sent = renamesFrom(page);
     for (const [name, taken] of [
       ["Todo", "Done"],
@@ -183,8 +185,7 @@ test("a label may take the name of a label group", async ({ page }) => {
     body: { name: "Weight", projectId: team.id },
   });
   await newLabel("Heavy");
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings#labels`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#labels`);
   await nameOf(page, "Heavy").click();
   await fieldOf(page, "Heavy").fill("Weight");
   await fieldOf(page, "Heavy").press("Enter");
@@ -202,8 +203,7 @@ test("a workspace label is plain text for a team owner and renamed by a workspac
   });
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   try {
-    await signIn(page, owner.credentials);
-    await page.goto(`/teams/${team.key}/settings#labels`);
+    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#labels`);
     await expect(nameOf(page, `Fragile ${suffix}`)).toBeVisible();
     await expect(page.getByText(name, { exact: true })).toBeVisible();
     await expect(
@@ -211,8 +211,7 @@ test("a workspace label is plain text for a team owner and renamed by a workspac
     ).toHaveCount(0);
 
     const asAdmin = await elsewhere.newPage();
-    await signIn(asAdmin, admin);
-    await asAdmin.goto(`/teams/${team.key}/settings#labels`);
+    await openSignedIn(asAdmin, api, `/teams/${team.key}/settings#labels`);
     await nameOf(asAdmin, name).click();
     const field = fieldOf(asAdmin, name);
     await field.fill(`Fragile ${suffix}`);
@@ -239,8 +238,7 @@ test("Esc, an empty name and an unchanged name keep the old name and send nothin
   page,
 }) => {
   const { owner, team } = await newTeam();
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings#statuses`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
   const sent = renamesFrom(page);
   for (const [text, key] of [
     ["Up next", "Escape"],
@@ -261,8 +259,7 @@ test("a member who does not manage the team finds no name to change", async ({
   page,
 }) => {
   const { member, team } = await newTeam();
-  await signIn(page, member.credentials);
-  await page.goto(`/teams/${team.key}/settings#statuses`);
+  await openSignedIn(page, member.api, `/teams/${team.key}/settings#statuses`);
   await expect(page.getByRole("alert")).toHaveText(
     "Only team owners and workspace admins manage this team's settings.",
   );
@@ -282,8 +279,7 @@ test("at 768 pixels a long group name leaves room for the name of its label, als
     body: { name, color, projectId, groupId: group.id },
   });
   await page.setViewportSize({ width: 768, height: 844 });
-  await signIn(page, owner.credentials);
-  await page.goto(`/teams/${team.key}/settings#labels`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#labels`);
   const row = page.getByRole("listitem").filter({ hasText: group.name });
   const remove = page.getByRole("button", { name: `Delete label ${name}` });
   const fits = async (shown: typeof row) => {
@@ -307,8 +303,7 @@ for (const typed of [false, true]) {
     const { owner, team, statuses, names } = await newTeam();
     const todo = (await statuses()).find(({ name }) => name === "Todo");
     if (!todo) throw new Error("A team starts with Todo");
-    await signIn(page, owner.credentials);
-    await page.goto(`/teams/${team.key}/settings#statuses`);
+    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;

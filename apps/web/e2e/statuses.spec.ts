@@ -11,7 +11,7 @@ import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 async function newProject(api: Client): Promise<Project> {
@@ -48,8 +48,7 @@ test("each default status shows the shape of its type in its stored color, Done 
     if (status.name === "Canceled") canceledId = task.identifier;
   }
 
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, api, `/teams/${project.key}`);
 
   const shapes: Record<string, StatusType> = {
     Backlog: "backlog",
@@ -88,8 +87,7 @@ test("the Add status color starts at the default color of the chosen type and fo
 }) => {
   const api = await signedInApi(admin);
   const project = await newProject(api);
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings`);
 
   const type = page.getByLabel("Type", { exact: true });
   const color = page.getByLabel("Color", { exact: true });
@@ -122,8 +120,7 @@ test("a team owner chooses the status for each stage of a pull request with the 
 }) => {
   const api = await signedInApi(admin);
   const project = await newProject(api);
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}/settings#pull-requests`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings#pull-requests`);
   const section = page.getByRole("region", { name: "Pull requests" });
   const shown = async () =>
     Promise.all(
@@ -189,8 +186,7 @@ test.describe("default branch setting", () => {
     const api = await signedInApi(admin);
     const { key } = await newProject(api);
     await page.setViewportSize({ width: 390, height: 844 });
-    await signIn(page, admin);
-    await page.goto(`/teams/${key}/settings#pull-requests`);
+    await openSignedIn(page, api, `/teams/${key}/settings#pull-requests`);
     const section = page.getByRole("region", { name: "Pull requests" });
     const rule = section.getByRole("checkbox", {
       name: "Only merges into the default branch",
@@ -234,8 +230,7 @@ test.describe("default branch setting", () => {
         await route.fulfill({ response, json });
       },
     );
-    await signIn(page, admin);
-    await page.goto(`/teams/${key}/settings#pull-requests`);
+    await openSignedIn(page, api, `/teams/${key}/settings#pull-requests`);
     const section = page.getByRole("region", { name: "Pull requests" });
     await expect(
       section.getByRole("combobox", { name: "Merged" }),

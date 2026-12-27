@@ -14,9 +14,9 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -98,7 +98,7 @@ for (const width of [1280, 390])
       assigneeId: reader.user.id,
     });
     await page.setViewportSize({ width, height: 844 });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const group = waitingGroup(page);
     const heading = group.getByRole("heading", { level: 2 });
     await expect(heading).toHaveText(/^Waiting for you3 · oldest /);
@@ -180,7 +180,7 @@ test("resolving a thread takes its mention from the task page, the start page an
     params: { ref: task.identifier },
     body: { body: `@${reader.user.handle} euro or dollar?` },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const mentions = page.getByRole("region", { name: "Mentions from agents" });
   await expect(mentions).toContainText("euro or dollar?");
   await stopFollowingChanges(page);
@@ -214,8 +214,7 @@ test("a person who delegates tasks that nobody has becomes their assignee in the
     assigneeId: (await api.request(meRoute)).id,
   });
   const ownedBefore = await stored(owned);
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await expect(page.locator("main a[data-row]")).toHaveCount(3);
   const bodies: Record<string, unknown>[] = [];
   page.on("request", (request) => {
@@ -277,8 +276,7 @@ test("Give back to an agent on a task that nobody has makes the person its assig
     params: { ref: task.identifier },
     body: { delegateId: reader.user.id, handoffNote: "Which band?" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await page.getByRole("button", { name: "Give back to Juniper…" }).click();
   const dialog = page.getByRole("dialog", { name: "Give back to Juniper…" });
   await expect(dialog.getByText(`${becomes}.`, { exact: true })).toBeVisible();
@@ -314,7 +312,7 @@ test("the dialog for several tasks counts only those of teams that accept the ag
     ).task;
   const accepted = await create(project.id);
   const refused = await create(other.id);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const read: string[] = [];
   page.on("request", (request) => {
     if (!page.url().endsWith("/my-tasks/created")) return;
@@ -344,10 +342,10 @@ test("the dialog for several tasks counts only those of teams that accept the ag
 test("a person who may not be the assignee in a team delegates without becoming it", async ({
   page,
 }) => {
-  const { project, agent, give, stored } = await setUp("reader");
+  const { api, project, agent, give, stored } = await setUp("reader");
   const first = await give("Check radar", "unstarted");
   const second = await give("Trim ballast", "unstarted");
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const dialog = dialogOf(page);
   const send = async () => {
     await expect(dialog.getByLabel("Hand-off note")).toBeVisible();

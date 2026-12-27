@@ -14,11 +14,15 @@ import {
   setProjectMemberRoute,
   updateProjectRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import {
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -81,7 +85,7 @@ test("the star of a team, a view, a project and a task adds it at the end of Fav
     body: { name: `Launch ${key}`, leadTeamId: team.id },
   });
   const task = await newTask("Tie the ropes");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const group = sidebar(page).getByRole("heading", { name: "Favorites" });
   await expect(sidebar(page).getByText(team.name)).toBeVisible();
   await expect(group).toHaveCount(0);
@@ -121,8 +125,7 @@ test("the command menu adds the open page to Favorites and removes it, and offer
 }) => {
   const { reader, newTask } = await seed();
   const task = await newTask("Paint the buoy");
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(star(page, "Add to favorites")).toBeVisible();
   await runFromTheCommandMenu(page, "Add to favorites");
   await expect(links(page)).toHaveText([new RegExp(task.title)]);
@@ -148,7 +151,7 @@ test("Move up and Move down change the order by mouse and by keyboard alone, kee
     "Second",
     "Third",
   )) as [string, string, string];
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(links(page)).toHaveText([first, second, third]);
 
   await actionsOf(page, third).click();
@@ -178,7 +181,7 @@ test("a second tab of the same browser shows an added and a removed favorite wit
 }) => {
   const { reader, newTask } = await seed();
   const task = await newTask("Fill the lamp");
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   const other = await context.newPage();
   await stopFollowingChanges(other);
   let reads = 0;
@@ -202,8 +205,11 @@ test("a renamed favorite shows its new name, an archived task stays with the wor
   const task = await newTask("Sand the deck");
   await favor("team", team.id);
   await favor("task", task.id);
-  await signIn(page, reader.credentials);
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  await openSignedIn(page, reader.api);
   await expect(links(page)).toHaveText([new RegExp(team.name), task.title]);
+  await following;
 
   const inTime = { timeout: 15_000 };
   const name = `Quay ${team.key}`;
@@ -212,6 +218,7 @@ test("a renamed favorite shows its new name, an archived task stays with the wor
     body: { name },
   });
   await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await nextChangeCheck(page);
   await expect(links(page)).toHaveText(
     [new RegExp(name), `${task.title}Archived`],
     inTime,
@@ -219,12 +226,14 @@ test("a renamed favorite shows its new name, an archived task stays with the wor
 
   const membership = { key: team.key, actorId: reader.user.id };
   await api.request(removeProjectMemberRoute, { params: membership });
+  await nextChangeCheck(page);
   await expect(links(page)).toHaveCount(0, inTime);
   await expect(page.getByText(task.title)).toHaveCount(0);
   await api.request(setProjectMemberRoute, {
     params: membership,
     body: { role: "member" },
   });
+  await nextChangeCheck(page);
   await expect(links(page)).toHaveCount(2, inTime);
 });
 
@@ -240,7 +249,7 @@ test("the 51st favorite is refused with the reason below the header, and the nam
   });
   const task = await newTask("One too many");
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const main = page.getByRole("main");
   for (const path of [
     `/teams/${key}`,
@@ -278,7 +287,7 @@ test("at 390 px the drawer lists favorites with whole menu buttons, moving one k
     string,
   ];
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.getByRole("button", { name: "Open navigation" }).click();
   const drawer = page.getByRole("dialog", { name: workspaceName });
   await expect(links(drawer)).toHaveText([first, second]);
@@ -302,7 +311,7 @@ test("the app opens with the favorites in place, and opens without them when the
 }) => {
   const { team, reader, favorTasks } = await seed();
   const [title] = await favorTasks("Fetch the oars");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const teamLink = sidebar(page).getByRole("link", {
     name: team.name,
     exact: true,
@@ -343,7 +352,7 @@ test("a team's tasks accept focus while favorites are still loading", async ({
   const task = await newTask("Check the mooring");
   await favor("task", task.id);
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const favorite = links(page).filter({ hasText: task.title });
   await expect(favorite).toBeVisible();
   await page.goto("about:blank");
@@ -412,7 +421,7 @@ test("at 390 px the star of every header stands beside the title, the buttons st
     body: { projectId: team.id, title: `Count the spare buffers ${key}` },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const main = page.getByRole("main");
   for (const path of [
     `/teams/${key}`,
@@ -456,8 +465,7 @@ test("a double click on the star sends one request, says that it is busy and kee
 }) => {
   const { reader, newTask } = await seed();
   const task = await newTask("Ring the bell");
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const sent: string[] = [];
   let held = Promise.withResolvers<void>();
   await page.route(/\/api\/v1\/favorites/, async (route) => {
@@ -491,8 +499,7 @@ test("exactly one favorite is marked at every moment while a chosen page is load
   const task = await newTask("Read the gauge");
   await favor("team", team.id);
   await favor("task", task.id);
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${key}/active`);
+  await openSignedIn(page, reader.api, `/teams/${key}/active`);
   await expect(marked(page)).toHaveText([new RegExp(team.name)]);
   await expect(titleOf(page)).toHaveText(team.name);
   await page.evaluate(`{
@@ -521,7 +528,7 @@ test("when a favorite goes away while its menu is open, the focus goes to the me
 }) => {
   const { reader, favorTasks } = await seed();
   const titles = await favorTasks("First", "Second", "Third", "Fourth");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(links(page)).toHaveText(titles);
   const { data } = await reader.api.request(listFavoritesRoute);
   const [first, second, third, fourth] = data as [

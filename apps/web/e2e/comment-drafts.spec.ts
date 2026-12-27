@@ -9,7 +9,7 @@ import type { Client } from "@resolay/sdk";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -149,7 +149,7 @@ test("sending on a slow connection clears the draft before the answer so returni
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Slow comment ${suffix()}`);
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.goto(`/tasks/${task.identifier}`);
 
   let release = () => {};

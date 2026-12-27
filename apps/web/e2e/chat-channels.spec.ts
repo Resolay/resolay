@@ -12,7 +12,7 @@ import {
 } from "@resolay/schema";
 import { agentApi, signedInApi } from "./api.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -26,13 +26,12 @@ async function firstProject() {
 test("a project admin adds a Slack channel that shows only the URL's host and last four characters, then pauses, resumes, and deletes it", async ({
   page,
 }) => {
-  const { project } = await firstProject();
+  const { api, project } = await firstProject();
   const url = "http://127.0.0.1:9/services/T0001/B0001/s3cr3tAbcd";
   const hint = "127.0.0.1:9…Abcd";
   const name = `Slack channel ${hint}`;
 
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings`);
   const channels = page.getByRole("region", { name: "Chat channels" });
   await expect(channels.getByText("No channels.")).toBeVisible();
   await channels.getByLabel("Service").selectOption({ label: "Slack" });
@@ -78,10 +77,9 @@ test("a project admin sends a test message, the Discord channel receives only th
   try {
     const { port } = receiver.address() as AddressInfo;
     const name = `Discord channel 127.0.0.1:${port}…test`;
-    const { project } = await firstProject();
+    const { api, project } = await firstProject();
 
-    await signIn(page, admin);
-    await page.goto(`/teams/${project.key}/settings`);
+    await openSignedIn(page, api, `/teams/${project.key}/settings`);
     const channels = page.getByRole("region", { name: "Chat channels" });
     await channels.getByLabel("Service").selectOption({ label: "Discord" });
     await channels
@@ -119,10 +117,9 @@ test("a project admin sends a test message, the Discord channel receives only th
 test("a webhook URL on a private address that the egress allow list does not name is refused at save, and no channel is added", async ({
   page,
 }) => {
-  const { project } = await firstProject();
+  const { api, project } = await firstProject();
 
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings`);
   const channels = page.getByRole("region", { name: "Chat channels" });
   await channels.getByLabel("Webhook URL").fill("http://10.0.0.1/hook");
   await channels.getByRole("button", { name: "Add channel" }).click();
@@ -159,7 +156,7 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     });
     const asAgent = await agentApi(agent, "read tasks:write");
 
-    await signIn(page, admin);
+    await openSignedIn(page, api);
     const menu = await openWorkspaceMenu(page);
     await menu.getByRole("menuitem", { name: "Settings" }).click();
     await expect(

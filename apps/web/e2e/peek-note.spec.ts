@@ -12,7 +12,7 @@ import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -76,8 +76,7 @@ test("Peek shows the whole note of the hand-off above the description, and a tas
     body: { body: "The samples are dry" },
   });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, asked).focus();
   await page.keyboard.press("Space");
   const note = noteIn(page, asked);
@@ -129,7 +128,7 @@ test("steps faster than the answers show each task its own note, once, with one 
     await handOver(`${color} bowl`, `Note for the ${color} bowl`);
   await stopFollowingChanges(page);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const lists: string[] = [];
   const open = new Set<Request>();
   page.on("request", (request) => open.add(request));
@@ -216,8 +215,7 @@ test("an answer without the field and a refused one show no note", async ({
   await stopFollowingChanges(page);
   await page.clock.install();
   await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).focus();
   await page.keyboard.press("Space");
   await expect(noteIn(page, task)).toContainText("Is 1,200 degrees right?");

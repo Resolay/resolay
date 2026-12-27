@@ -5,9 +5,9 @@ import {
   createTaskRoute,
   listTasksRoute,
 } from "@resolay/schema";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Page, type Route, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -55,9 +55,8 @@ async function capture(page: Page, name: string) {
 test("dismissing an edited template asks before discarding and an untouched template closes immediately", async ({
   page,
 }) => {
-  const { project } = await team();
-  await signIn(page, admin);
-  await page.goto(`/teams/${project.key}/settings#templates`);
+  const { api, project } = await team();
+  await openSignedIn(page, api, `/teams/${project.key}/settings#templates`);
   const add = page
     .getByRole("region", { name: "Templates" })
     .getByRole("button", { name: "New" });
@@ -280,10 +279,9 @@ async function refuseDraftWrites(page: Page) {
 test("a draft storage failure announces one warning and typing continues until storage recovers", async ({
   page,
 }) => {
-  const { makeTask } = await team();
+  const { api, makeTask } = await team();
   const task = await makeTask("Review the proof");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const comment = page.getByRole("textbox", { name: "Comment", exact: true });
   await expect(comment).toBeVisible();
   await refuseDraftWrites(page);

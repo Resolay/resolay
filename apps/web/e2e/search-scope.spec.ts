@@ -9,7 +9,7 @@ import {
 import { agentApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -45,7 +45,7 @@ async function prepare(page: Page, count = 0) {
       },
     });
   }
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   return { api, tag, team, task, params, reader, add };
 }
 

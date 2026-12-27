@@ -11,10 +11,10 @@ import {
   updateTaskRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { teamCleanup } from "./team-cleanup.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
@@ -99,7 +99,7 @@ test("a priority change by key puts the focused task first as soon as it saves",
   const { project, me, newTask } = await team();
   await newTask("Stack the plates");
   await newTask("Stack the bowls");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/teams/${project.key}`);
   const links = page.locator("main a[data-row]");
   const path = await links.nth(1).getAttribute("href");
@@ -122,7 +122,7 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   const taken = await newTask("Mend the net");
   const free = await newTask("Paint the hull");
   await assign(taken, other.user.id);
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
 
   await open(page, `/tasks/${taken.identifier}`);
   await property(page, "Assignee").focus();
@@ -177,7 +177,7 @@ test("at 200% zoom the assignee menu shows a present assignee from far down the 
     await route.fulfill({ response, json: { ...body, assigneeId: last } });
   });
   await page.setViewportSize({ width: 640, height: 400 });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/tasks/${task.identifier}`);
   await expect(page.getByRole("button", { name: "Properties" })).toBeVisible();
   await expect(page.getByText("Three long blasts.").last()).toBeAttached();
@@ -193,7 +193,7 @@ test("the status, priority and assignee menus mark the present value and no othe
   const { me, project, newTask, assign } = await team();
   const task = await newTask("Coil the rope");
   await assign(task, me.user.id);
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const expectMarks = async (focused?: Locator) => {
     for (const [key, value] of [
       ["s", "Backlog"],
@@ -233,7 +233,7 @@ test("Escape in a menu opened by a command focuses its button when the next fram
 }) => {
   const { me, newTask } = await team();
   const { identifier } = await newTask("Check the winch");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/tasks/${identifier}`);
   await property(page, "Priority").focus();
   await page.evaluate(() => {
@@ -265,7 +265,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
   await team("public");
   const task = await newTask("Check the anchor");
   const { identifier } = task;
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/tasks/${identifier}`);
   const before = await commandsOf(page, identifier);
   expect(before[0]).toBe("Rename task");
@@ -328,7 +328,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
 test("a workspace owner outside a private team is not offered Assign to me, and I leaves the task as it is", async ({
   page,
 }) => {
-  const { me, stored } = await team();
+  const { api, me, stored } = await team();
   const suffix = uniqueSuffix().toUpperCase();
   const shed = await me.api.request(createProjectRoute, {
     body: { key: `Q${suffix}`, name: `Shed ${suffix}`, visibility: "private" },
@@ -336,7 +336,7 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   const { task } = await me.api.request(createTaskRoute, {
     body: { projectId: shed.id, title: "Lock the shed" },
   });
-  await signIn(page, admin);
+  await installApiSession(page, api);
   await open(page, `/tasks/${task.identifier}`);
   const offered = await commandsOf(page, task.identifier);
   expect(offered).toContain("Change assignee…");
@@ -373,7 +373,7 @@ test("on a task page S, P, A and L open their menus and I assigns the task, but 
 }) => {
   const { me, newTask, stored } = await team();
   const task = await newTask("Trim the sail");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/tasks/${task.identifier}`);
   const menu = page.getByRole("menu");
   for (const [key, name] of [
@@ -430,7 +430,7 @@ for (const layout of ["list", "board"] as const)
         preferences: { fieldPriority: false },
       },
     });
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await open(page, `/teams/${project.key}?view=${layout}`);
     const link = page.getByRole("link", { name: task.identifier });
     await expect(link).toBeVisible();
@@ -499,7 +499,7 @@ for (const layout of ["list", "board"] as const)
       params: { ref: task.id },
       body: { labelIds: [rust.id] },
     });
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await open(page, `/teams/${project.key}?view=${layout}`);
     const link = page.getByRole("link", { name: task.identifier });
     await link.focus();
@@ -538,7 +538,7 @@ test("on an archived task the keys do nothing, on its page and in a row, and its
     body: { outcomeId: outcome.id },
   });
   await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const sent = patchesOf(page);
   const expectNoKeys = async () => {
     for (const key of ["i", "s", "p", "a", "l"]) {
@@ -577,7 +577,7 @@ test("a quick Enter in the assignee menu changes nothing when the assignee is su
     params: { id: other.user.id },
     body: { deactivated: true },
   });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const sent = patchesOf(page);
   const row = page.locator("a[data-row]");
   const expectNoChange = async (focused?: Locator) => {
@@ -625,7 +625,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
     body: { name: "Rust", color: "#aa5500", projectId: project.id },
   });
   const task = await newTask("Raise the flag");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/tasks/${task.identifier}`);
   const changes = [
     "Change status…",
@@ -694,7 +694,7 @@ test.describe("at 390 pixels", () => {
   }) => {
     const { me, newTask, stored } = await team();
     const task = await newTask("Tar the planks");
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await open(page, `/tasks/${task.identifier}`);
     await expectUnderTitle(page);
 
@@ -755,7 +755,7 @@ test.describe("at 390 pixels", () => {
     const { api, me, newTask, stored } = await team();
     const task = await newTask("Sell the old mast");
     await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await open(page, `/tasks/${task.identifier}`);
     await expect(page.getByText("This task is archived.")).toBeVisible();
     await expectUnderTitle(page);
@@ -789,7 +789,7 @@ test.describe("at 390 pixels", () => {
       params: { ref: task.id },
       body: { description: "Heat the pitch.\n\n".repeat(30) },
     });
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await open(page, `/tasks/${task.identifier}`);
     await toggle(page).click();
     const due = page.getByLabel(/^Due date/);
@@ -858,7 +858,7 @@ test("opening a row with J, K and Enter focuses the task heading", async ({
   const { project, me, newTask } = await team();
   await newTask("Set the sail");
   await newTask("Check the ropes");
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await open(page, `/teams/${project.key}`);
   const rows = page.locator("a[data-row]");
   await expect(rows).toHaveCount(2);

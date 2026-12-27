@@ -8,10 +8,10 @@ import {
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function tabTo(page: Page, target: Locator) {
@@ -38,7 +38,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
     body: { name: `Coast only ${suffix}`, leadTeamId: first.id },
   });
   const me = await api.request(meRoute);
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   await page.goto(`/projects?team=${first.key}`);
   const excluded = page.getByRole("link", { name: onlyFirst.name });
   await expect(excluded).toBeVisible();
@@ -208,8 +208,7 @@ test("the Enter that confirms a conversion neither saves the name of a project n
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Before ${suffix}`, leadTeamId: team.id },
   });
-  await signIn(page, admin);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
   const name = page.getByLabel("Project name");
   const saved: unknown[] = [];
   page.on("request", (request) => {
@@ -232,8 +231,7 @@ test("narrow navigation and creation work with a keyboard", async ({
   const { api, project: team } = await workspace();
   const reader = await newReader(api, team);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto("/my-tasks/assigned");
+  await openSignedIn(page, reader.api, "/my-tasks/assigned");
   await tabTo(page, page.getByRole("button", { name: "Open navigation" }));
   await page.keyboard.press("Enter");
   await tabTo(
@@ -292,8 +290,7 @@ test("adding a team from an outdated page shows the conflict and keeps the team 
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Shared ${suffix}`, leadTeamId: project.id },
   });
-  await signIn(page, admin);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
   await expect(page.getByLabel("Project name")).toHaveValue(outcome.name);
   await api.request(updateOutcomeRoute, {
     params: { id: outcome.id },
@@ -332,8 +329,7 @@ test("clean fields follow the server and refused drafts require an explicit retr
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
   const name = page.getByLabel("Project name");
   const description = page.getByRole("textbox", { name: "Description" });
   await expect(description).toHaveText(outcome.description);
@@ -421,7 +417,7 @@ test("status changes refresh progress on the project, its board, its list and af
       title: "Measure progress",
     },
   });
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   await page.goto("/projects");
   const row = page.getByRole("row").filter({ hasText: outcome.name });
   await row.getByRole("link").click();
@@ -475,8 +471,7 @@ test("a project description is saved when the focus moves to the formatting tool
   const { id } = await api.request(createOutcomeRoute, {
     body: { name: "Lay the path", leadTeamId: project.id },
   });
-  await signIn(page, admin);
-  await page.goto(`/project/${id}`);
+  await openSignedIn(page, api, `/project/${id}`);
   const description = page.getByRole("textbox", { name: "Description" });
   await description.fill("Sand and gravel");
   await description.press("ControlOrMeta+A");

@@ -14,7 +14,7 @@ import {
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -106,8 +106,7 @@ test("selected tasks in a list and on a board delegate with one note from the ba
   const second = await newTask("Check radar");
   const third = await newTask("Trim ballast");
 
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await expect(links(page)).toHaveCount(3);
 
   await page.keyboard.press("?");
@@ -224,7 +223,7 @@ test("tasks that changed meanwhile or that the recipient may not have stay selec
     },
   });
 
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await stopFollowingChanges(page);
   await page.goto("/my-tasks/assigned");
   await selectAll(page, 3);
@@ -285,8 +284,7 @@ test("a delegation whose answer is lost repeats with the same idempotency key wi
   const first = await newTask("Sound tank");
   const second = await newTask("Log pressure");
 
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await selectAll(page, 2);
 
   const keys: (string | undefined)[] = [];
@@ -331,7 +329,7 @@ test("a queued delegation after a status write does not overwrite a teammate's h
   const nextStatus = statuses.find((s) => s.id !== first.statusId);
   if (!nextStatus) throw new Error("Missing second status");
 
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await selectAll(page, 2);
@@ -399,8 +397,7 @@ test("delegating to someone who is already a task's assignee leaves its delegate
   });
   const open = await newTask("Check helm");
 
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await selectAll(page, 2);
 
   const patched: string[] = [];
@@ -437,7 +434,7 @@ for (const selected of [false, true]) {
     const { project, me, mate, agent, newTask, stored, notesOf } =
       await setup();
     const task = await newTask("Mark the chart", { delegateId: mate.user.id });
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await stopFollowingChanges(page);
     await page.goto(`/teams/${project.key}`);
     if (selected) await selectAll(page, 1);
@@ -512,7 +509,7 @@ test("a canceled selection draft does not carry into another selection and a ref
     },
   });
 
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await stopFollowingChanges(page);
   await page.goto("/my-tasks/assigned");
   await expect(links(page)).toHaveCount(3);
@@ -586,8 +583,7 @@ test("Delegate offers only recipients who can change at least one selected task"
     },
   });
 
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await selectAll(page, 2);
   await page.keyboard.press("d");
   const dialog = page.getByRole("dialog", { name: "Delegate to…" });
@@ -620,8 +616,7 @@ test("a queued delegation keeps its note if all tasks already have its recipient
   const { project, me, agent, newTask, notesOf } = await setup();
   const first = await newTask("Fit oars");
   const second = await newTask("Check rudder");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await selectAll(page, 2);
 
   let release!: () => void;
@@ -660,7 +655,7 @@ for (const cancel of [true, false]) {
     const first = await newTask("Rig sail");
     await newTask("Stow line");
 
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await stopFollowingChanges(page);
     await page.goto(`/teams/${project.key}`);
     await selectAll(page, 2);
@@ -734,8 +729,7 @@ test("selecting tasks across teams reads team members only when Delegate or Assi
       memberReads.push(request.url());
   });
 
-  await signIn(page, me.credentials);
-  await page.goto("/my-tasks/assigned");
+  await openSignedIn(page, me.api, "/my-tasks/assigned");
   await expect(links(page)).toHaveCount(2);
   memberReads.length = 0;
 

@@ -3,7 +3,7 @@ import { createProjectRoute, createTaskRoute } from "@resolay/schema";
 import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -34,8 +34,7 @@ test("? opens Keyboard shortcuts, focuses search, filters by key and text, runs 
   page,
 }) => {
   const { project, reader, task } = await setup();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   const rowLink = page
     .getByRole("main")
     .getByRole("link", { name: task.identifier });
@@ -106,8 +105,7 @@ test("workspace menu and command menu open Keyboard shortcuts, close the menu fi
   page,
 }) => {
   const { project, reader } = await setup();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
 
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
@@ -138,8 +136,7 @@ test("single-key shortcuts off matches real handlers in Inbox, on Inbox-opened t
   page,
 }) => {
   const { project, reader, task } = await setup();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await page.evaluate(
     'localStorage.setItem("resolay.single-key-shortcuts.off", "true")',
@@ -230,8 +227,7 @@ test("editor owns ? and Mod+K, selection keys work from page heading, and help w
   const { task: second } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Second task" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await page
     .getByRole("checkbox", { name: `Select ${task.identifier}` })
     .click();
@@ -274,8 +270,7 @@ test("shows Mac symbols and spoken modifier names on macOS", async ({
     Object.defineProperty(navigator, "platform", { value: "MacIntel" });
   });
   const { project, reader } = await setup();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
   await page.keyboard.press("?");
@@ -299,8 +294,7 @@ test.describe("at 390 pixels", () => {
     page,
   }) => {
     const { project, reader } = await setup();
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}`);
 
     const navButton = page.getByRole("button", { name: "Open navigation" });
     await navButton.click();

@@ -14,7 +14,7 @@ import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -90,7 +90,7 @@ test("search jumps locally to folded entries and keeps the reply draft in place"
     },
   });
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await stopFollowingChanges(page);
   await page.goto(`/tasks/${params.ref}`);
   const url = page.url();
@@ -196,8 +196,7 @@ test("open results follow additions, edits, and deletions without typing again",
   const { reader, writer, params, say } = await discussion(
     "Review dock lighting",
   );
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${params.ref}`);
+  await openSignedIn(page, reader.api, `/tasks/${params.ref}`);
   const heading = activity(page).getByRole("heading", { name: "Activity" });
   await expect(heading).toBeVisible();
   await expect(opener(page)).toHaveCount(0);
@@ -251,7 +250,7 @@ test("each keystroke scans 300 bodies once", async ({ page }) => {
   for (let index = 0; index < 300; index += 1) {
     await say(`Inventory line ${index}: quayside supplies.`);
   }
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await stopFollowingChanges(page);
   await page.goto(`/tasks/${params.ref}`);
   await expect(activity(page).getByRole("article")).toHaveCount(300);

@@ -15,7 +15,7 @@ import {
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -148,8 +148,7 @@ test.describe("with controlled task writes", () => {
     const { project, reader, statusId, newTask, stored } =
       await setupTeam("Drag");
     const task = await newTask("Move across columns");
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}?view=board`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
     let releasePatch: (() => void) | undefined;
     const patchHeld = new Promise<void>((resolve) => {
@@ -210,8 +209,7 @@ test.describe("with controlled task writes", () => {
       await setupTeam("Concurrent");
     const first = await newTask("First slow card");
     const second = await newTask("Second fast card");
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}?view=board`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
     let releaseFirst: (() => void) | undefined;
     const firstHeld = new Promise<void>((resolve) => {
@@ -294,8 +292,7 @@ test("dragging a card moves it between priority columns", async ({
 }) => {
   const { project, reader, newTask, stored } = await setupTeam("Priority");
   const task = await newTask("Raise priority", { priority: 2 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
   await page.getByRole("button", { name: "Display options" }).click();
   const menu = page.getByRole("menu", { name: "Display options" });
@@ -322,8 +319,7 @@ test("dropping on the same column, outside a column, canceling a drag, or draggi
 }) => {
   const { project, reader, newTask } = await setupTeam("Noop");
   const task = await newTask("Stay put");
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
   const patches = patchesOf(page);
 
   const todoCol = column(page, "Todo");
@@ -423,8 +419,7 @@ test("a refresh that removes the dragged card ends the drag and stops edge scrol
   const task = await newTask("Disappears mid drag");
   await page.clock.install();
   await page.setViewportSize({ width: 800, height: 700 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
   const boardEl = board(page);
   const todoCol = column(page, "Todo");
@@ -520,8 +515,7 @@ test("columns that cannot take a card refuse the drop while valid ones accept", 
     status: "In Progress",
     outcomeId: outcome.id,
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, reader.api, `/project/${outcome.id}`);
 
   await page.getByRole("button", { name: "Display options" }).click();
   const menu = page.getByRole("menu", { name: "Display options" });
@@ -596,8 +590,7 @@ test.describe("with server refusal", () => {
     const { api, project, reader, newTask, statusId } =
       await setupTeam("Refusal");
     const task = await newTask("Server checks");
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}?view=board`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
     const todoCol = column(page, "Todo");
     const inProgressCol = column(page, "In Progress");
@@ -689,8 +682,7 @@ test("dragging a card while offline changes nothing", async ({
 }) => {
   const { project, reader, newTask } = await setupTeam("Offline");
   const task = await newTask("Offline card");
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
   const patches = patchesOf(page);
 
   const todoCol = column(page, "Todo");
@@ -721,8 +713,7 @@ test("holding a dragged card near the board edge scrolls the board sideways", as
   }
   const task = await newTask("Scroll along");
   await page.setViewportSize({ width: 800, height: 700 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
   const boardEl = board(page);
   const card = cardIn(page, column(page, "Todo"), task);

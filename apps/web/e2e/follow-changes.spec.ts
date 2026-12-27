@@ -13,7 +13,7 @@ import {
 import { nextChangeCheck } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 function questionsOf(page: Page) {
@@ -48,7 +48,7 @@ async function setUp(page: Page) {
   const change = (ref: string, body: UpdateTask) =>
     api.request(updateTaskRoute, { params: { ref }, body });
   await page.clock.install();
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   return { api, key, reader, status, create, change };
 }
 

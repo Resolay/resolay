@@ -4,7 +4,7 @@ import { admin, uniqueSuffix } from "./instance.ts";
 import { boxesOf, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -39,7 +39,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(bob.getByText("You belong to no teams yet")).toBeVisible();
 
   const ada = await (await browser.newContext()).newPage();
-  await signIn(ada, admin);
+  await openSignedIn(ada, api);
   await ada
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: project.name, exact: true })

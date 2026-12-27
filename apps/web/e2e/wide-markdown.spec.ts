@@ -1,6 +1,6 @@
 import { createCommentRoute, createTaskRoute } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 const line = "pnpm --filter web exec playwright test --project=webkit";
@@ -29,8 +29,7 @@ test("Tab stops at code and tables in a comment only while they scroll sideways"
     body: { body: blocks.join("\n\n") },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   const code = page.locator("pre", { hasText: line });
   const wideTable = page.locator(".markdown table", { hasText: "Guide" });

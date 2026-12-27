@@ -17,6 +17,11 @@ export function answered(page: Page, method: string, path: RegExp) {
 
 const changesRequest = /\/api\/v1\/events\?.*changesOnly=true/;
 
+export const changeCheckAnswered = (page: Page) =>
+  page.waitForResponse(
+    (response) => changesRequest.test(response.url()) && response.ok(),
+  );
+
 export const nextChangeCheck = (page: Page) => page.clock.fastForward(5_000);
 
 export async function stopFollowingChanges(page: Page) {
@@ -34,7 +39,7 @@ export async function signedInApi(
   credentials: { email: string; password: string; code?: string },
   address: string = ownAddress(),
   baseUrl: URL = serverUrl,
-): Promise<Client> {
+) {
   let session: string | null = null;
   const fetchAsBrowser: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
@@ -53,7 +58,19 @@ export async function signedInApi(
     fetch: fetchAsBrowser,
   });
   await api.request(loginRoute, { body: credentials });
-  return api;
+  return Object.assign(api, {
+    sessionCookie() {
+      if (!session) throw new Error("The API client has no session");
+      return {
+        name: sessionCookieName,
+        value: session.slice(sessionCookieName.length + 1),
+        url: baseUrl.origin,
+        httpOnly: true,
+        secure: baseUrl.protocol === "https:",
+        sameSite: "Lax" as const,
+      };
+    },
+  });
 }
 
 export async function agentApi(

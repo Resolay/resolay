@@ -12,7 +12,7 @@ import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 function suffix() {
@@ -99,8 +99,7 @@ test("the title of a new task wraps and grows, turns pasted line breaks into spa
   });
   const reader = await newReader(api, team);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, reader.api, `/teams/${team.key}`);
   await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
   await page.getByRole("button", { name: "Create new task" }).click();
 
@@ -173,8 +172,7 @@ async function openNewTask(page: Page, name: string) {
     body: { key, name: `${name} ${key}` },
   });
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, reader.api, `/teams/${team.key}`);
   await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
   await page.getByRole("button", { name: "Create new task" }).click();
   const dialog = page.getByRole("dialog", { name: "New task" });
@@ -250,8 +248,7 @@ test("in a low window and when only the visual viewport shrinks, New task and ot
   });
   const reader = await newReader(api, team);
   await page.setViewportSize({ width: 844, height: 195 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, reader.api, `/teams/${team.key}`);
   await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
   await page.getByRole("button", { name: "Create new task" }).click();
 
@@ -384,8 +381,7 @@ test("at 200% text size and 390 pixels wide, the team, heading and every field o
   const reader = await newReader(api, team);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, reader.api, `/teams/${team.key}`);
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
   });
@@ -530,8 +526,7 @@ test("a desktop window over 768 pixels wide keeps its sidebar, an open workspace
   });
   const reader = await newReader(api, team);
   await page.setViewportSize({ width: 1200, height: 600 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${team.key}`);
+  await openSignedIn(page, reader.api, `/teams/${team.key}`);
 
   const nav = page.getByRole("navigation", { name: "Main" });
   await expect(nav).toBeVisible();
@@ -564,8 +559,7 @@ test.describe("by touch", () => {
     });
     const reader = await newReader(api, team);
     await page.setViewportSize({ width: 844, height: 390 });
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${team.key}`);
+    await openSignedIn(page, reader.api, `/teams/${team.key}`);
 
     const trigger = page.getByRole("button", { name: "Open navigation" });
     await expect(trigger).toBeVisible();

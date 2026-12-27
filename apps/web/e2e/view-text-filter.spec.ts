@@ -6,9 +6,9 @@ import {
   updateViewRoute,
   ViewId,
 } from "@resolay/schema";
-import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -35,8 +35,11 @@ test("a shared view preserves text in a save and draft, and a stale save keeps t
       body: { projectId: project.id, title, description, priority },
     });
   }
-  await signIn(page, admin);
-  await page.goto(`/teams/${key}?priority=1&q=${encodeURIComponent(q)}`);
+  await openSignedIn(
+    page,
+    api,
+    `/teams/${key}?priority=1&q=${encodeURIComponent(q)}`,
+  );
   const steel = page.getByText("Sort the steel fittings", { exact: true });
   const valve = page.getByText("Inspect the pressure valve", { exact: true });
   await expect(steel).toBeVisible();
@@ -93,8 +96,7 @@ test("a shared view preserves text in a save and draft, and a stale save keeps t
     serviceWorkers: "block",
   });
   try {
-    await signIn(other, reader.credentials);
-    await other.goto(link);
+    await openSignedIn(other, reader.api, link);
     await expect(
       other.getByText("Inspect the pressure valve", { exact: true }),
     ).toBeVisible();

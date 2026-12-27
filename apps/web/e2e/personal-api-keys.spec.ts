@@ -10,7 +10,7 @@ import {
   stacked,
 } from "./key-tables.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
@@ -224,8 +224,7 @@ for (const width of [390, 800, 1280]) {
       });
     }
     await page.setViewportSize({ width, height: 844 });
-    await signIn(page, reader.credentials);
-    await page.goto("/settings/account/api-keys");
+    await openSignedIn(page, reader.api, "/settings/account/api-keys");
     const table = page
       .getByRole("region", { name: "API keys" })
       .getByRole("table");
@@ -298,7 +297,7 @@ test("a member is offered only the permissions a member holds, and a full access
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const keys = await openApiKeys(page);
 
   const permissions = keys.getByRole("group", { name: "Permissions" });

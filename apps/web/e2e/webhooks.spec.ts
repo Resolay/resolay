@@ -19,7 +19,7 @@ import { signedInApi } from "./api.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
@@ -247,8 +247,7 @@ test("the form creates a workspace webhook without a team, and the list names it
     resource: "team",
     teamId: project.id,
   });
-  await signIn(page, admin);
-  await page.goto("/settings/admin/webhooks");
+  await openSignedIn(page, api, "/settings/admin/webhooks");
   await page.getByRole("button", { name: "New webhook" }).click();
   const form = page.getByRole("form", { name: "New webhook" });
   const ofWorkspace = form.getByRole("radio", { name: "The workspace" });
@@ -305,8 +304,7 @@ test("the create form keeps the chosen team while the workspace is chosen, offer
   const team = await api.request(createProjectRoute, {
     body: { key: `K${suffix.toUpperCase()}`, name: `Kept ${suffix}` },
   });
-  await signIn(page, admin);
-  await page.goto("/settings/admin/webhooks");
+  await openSignedIn(page, api, "/settings/admin/webhooks");
   await page.getByRole("button", { name: "New webhook" }).click();
   const form = page.getByRole("form", { name: "New webhook" });
   const ofTeam = form.getByRole("combobox", { name: "Team" });
@@ -392,8 +390,7 @@ test("at 390 pixels a team name of 69 characters without a break widens neither 
     await expectNoHorizontalScroll(page);
   };
   await page.setViewportSize({ width, height: 844 });
-  await signIn(page, admin);
-  await page.goto("/settings/admin/webhooks");
+  await openSignedIn(page, api, "/settings/admin/webhooks");
   await fits("Team webhook");
   await fits("Older webhook");
   await page.getByRole("button", { name: "New webhook" }).click();
@@ -499,8 +496,7 @@ test("saving the edit form keeps what another admin changed in other fields sinc
   page.on("request", (request) => {
     if (request.method() === "PATCH") changes.push(request.postDataJSON());
   });
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/webhooks/${id}`);
+  await openSignedIn(page, api, `/settings/admin/webhooks/${id}`);
   const edit = page.getByRole("form", { name: "Edit webhook" });
   const label = edit.getByRole("textbox", { name: "Label" });
   const url = edit.getByRole("textbox", { name: "URL" });
@@ -560,8 +556,7 @@ test("the edit form's fields are disabled while a save runs, and usable again af
     url: `http://127.0.0.1:9/held/${suffix}`,
     customHeaders: [{ name: "Authorization", value: "Bearer test" }],
   });
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/webhooks/${id}`);
+  await openSignedIn(page, api, `/settings/admin/webhooks/${id}`);
   const edit = page.getByRole("form", { name: "Edit webhook" });
   const label = edit.getByRole("textbox", { name: "Label" });
   const url = edit.getByRole("textbox", { name: "URL" });
@@ -621,8 +616,7 @@ test("going back from one webhook's page straight to another's shows the other's
       description,
     });
   }
-  await signIn(page, admin);
-  await page.goto("/settings/admin/webhooks");
+  await openSignedIn(page, api, "/settings/admin/webhooks");
   const label = page
     .getByRole("form", { name: "Edit webhook" })
     .getByRole("textbox", { name: "Label" });
@@ -663,8 +657,7 @@ test("replaying from an event retention already removed offers to start from the
       }),
     }),
   );
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/webhooks/${webhook.id}`);
+  await openSignedIn(page, api, `/settings/admin/webhooks/${webhook.id}`);
   await page.getByRole("button", { name: "Replay…" }).click();
   const replay = page.getByRole("dialog", { name: "Replay deliveries" });
   await replay.getByLabel("From event").fill("1");
@@ -694,8 +687,7 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
     params: { id: agentWebhook.id },
     body: { disabledReason: "paused" },
   });
-  await signIn(page, admin);
-  await page.goto("/settings/admin/webhooks");
+  await openSignedIn(page, api, "/settings/admin/webhooks");
   const listed = page.getByRole("listitem").filter({ hasText: url });
   await expect(listed).toContainText(`Relay ${suffix}`);
 
@@ -750,8 +742,7 @@ test("a team owner who is a member creates, sees the creator of, pings, edits, a
 
     const label = `Team deploys ${suffix}`;
     const url = `${receiver.origin}/team/${suffix}`;
-    await signIn(page, teamOwner.credentials);
-    await page.goto(`/teams/${owned.key}/settings`);
+    await openSignedIn(page, teamOwner.api, `/teams/${owned.key}/settings`);
     const section = page.getByRole("region", { name: "Webhooks" });
     await expect(section).toBeVisible();
     const existingRow = section

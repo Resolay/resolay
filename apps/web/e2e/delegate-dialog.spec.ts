@@ -7,10 +7,10 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test("delegate dialog groups people before agents, marks agents with their owner, and omits headings when only one group exists", async ({
@@ -56,8 +56,7 @@ test("delegate dialog groups people before agents, marks agents with their owner
   });
 
   const agentLabel = `${agent.displayName} · agent of ${me.displayName}`;
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
   await page.getByRole("button", { name: "Delegate to…" }).click();
@@ -145,8 +144,7 @@ test("Cancel closes Delegate and Take back without changing the task, returns fo
   const stored = () =>
     api.request(getTaskRoute, { params: { ref: task.id }, query: {} });
 
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const delegateTrigger = page.getByRole("button", { name: "Delegate to…" });
   await delegateTrigger.click();
   const delegateDialog = page.getByRole("dialog", { name: "Delegate to…" });
@@ -218,8 +216,7 @@ test("closing the task page's Delegate dialog clears an earlier error", async ({
     },
   });
 
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const trigger = page.getByRole("button", { name: "Delegate to…" });
   await expect(trigger).toBeVisible();
 

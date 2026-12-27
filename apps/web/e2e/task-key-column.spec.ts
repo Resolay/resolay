@@ -7,7 +7,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -218,7 +218,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
     }));
     await route.fulfill({ response, json: body });
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(page.getByRole("link", { name: longIdentifier })).toBeVisible();
   await expect(
     page.getByText(`Delegated to ${delegate.user.displayName}`),
