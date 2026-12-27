@@ -35,6 +35,7 @@ import {
   type AnyColumn,
   and,
   asc,
+  count,
   desc,
   eq,
   exists,
@@ -157,6 +158,8 @@ export type TaskWriteRefusal =
   | { problem: "not-found" };
 
 const resolvedTypes: StatusType[] = ["completed", "canceled"];
+const openTasks = notInArray(status.type, resolvedTypes);
+const unarchivedTasks = isNull(task.archivedAt);
 
 const waitsOnBlocker = sql<boolean>`exists(select 1 from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id join ${status} as blocker_status on blocker_status.id = blocker.status_id where edge.blocked_id = ${task.id} and blocker_status.type not in ('completed', 'canceled'))`;
 
@@ -2061,6 +2064,25 @@ export function listTasks(
   }, readSnapshot);
 }
 
+export function agentTaskCounts(db: Queryable, caller: Caller) {
+  return db
+    .select({
+      open: count(),
+      blocked: sql`count(*) filter (where ${isBlockedColumn})`.mapWith(Number),
+    })
+    .from(task)
+    .innerJoin(status, eq(status.id, task.statusId))
+    .innerJoin(actor, eq(actor.id, task.holderId))
+    .where(
+      and(
+        visibleTo(caller),
+        openTasks,
+        unarchivedTasks,
+        eq(actor.kind, "agent"),
+      ),
+    );
+}
+
 export async function taskPage(
   db: Queryable,
   caller: Caller,
@@ -2205,7 +2227,7 @@ export async function taskPage(
         query.open === undefined
           ? undefined
           : query.open
-            ? notInArray(status.type, resolvedTypes)
+            ? openTasks
             : inArray(status.type, resolvedTypes),
         query.assignee === undefined
           ? undefined
@@ -2255,7 +2277,7 @@ export async function taskPage(
           ? undefined
           : gt(task.updatedAt, new Date(query.updatedAfter)),
         query.q === undefined ? undefined : searchCondition(query.q),
-        query.archived ? isNotNull(task.archivedAt) : isNull(task.archivedAt),
+        query.archived ? isNotNull(task.archivedAt) : unarchivedTasks,
         after === null
           ? undefined
           : descending
