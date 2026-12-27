@@ -1302,8 +1302,21 @@ export function TaskBoard({
   const rows = groups.flatMap((g) => g.rows);
   const keys = new Set(groups.map((g) => g.key));
   const dest = (id: string) => (keys.has(moves[id] ?? "") ? moves[id] : null);
+  const delta = new Map<string, number>();
+  if (groups !== latest && Object.keys(moves).length) {
+    for (const group of latest) {
+      for (const { task } of group.rows) {
+        const target = dest(task.id);
+        if (!target || target === group.key) continue;
+        delta.set(group.key, (delta.get(group.key) ?? 0) - 1);
+        delta.set(target, (delta.get(target) ?? 0) + 1);
+      }
+    }
+  }
   const shown = groups.map((g) => ({
     ...g,
+    count:
+      typeof g.count === "number" ? g.count + (delta.get(g.key) ?? 0) : g.count,
     rows: [
       ...g.rows.filter((r) => (dest(r.task.id) ?? g.key) === g.key),
       ...rows.filter((r) => dest(r.task.id) === g.key && !g.rows.includes(r)),

@@ -168,6 +168,7 @@ test.describe("with controlled task writes", () => {
     const todoCol = column(page, "Todo");
     const inProgressCol = column(page, "In Progress");
     await expect(cardIn(page, todoCol, task)).toBeVisible();
+    await cardIn(page, todoCol, task).hover();
 
     await dragCard(
       page,
