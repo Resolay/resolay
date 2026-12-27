@@ -10,6 +10,7 @@ import { loadMarkdownView, type MentionSource } from "../ui/markdown.tsx";
 import { ShortWhen } from "../ui/when.tsx";
 import { useUnsent } from "../unsent.ts";
 import { Handoff } from "./task.tsx";
+import { BlockingTasks } from "./task-relations.tsx";
 
 export const markdownViewQuery = queryOptions({
   queryKey: ["markdown-view"],
@@ -100,6 +101,7 @@ export function HandedBackBox({ task, mentions, returned, onSent }: Props) {
       {item.handoff?.deletedAt
         ? "The note was deleted."
         : item.handoff && <Note source={item.handoff.body} />}
+      <BlockingTasks task={task} />
       {giving || available ? (
         <div>
           <Handoff

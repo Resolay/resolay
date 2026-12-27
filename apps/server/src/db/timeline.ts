@@ -9,14 +9,14 @@ import {
   type TaskId,
   type TimelineItem,
 } from "@resolay/schema";
-import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, notInArray } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
 import { actor, comment, status, task, taskChange } from "./schema.ts";
-import { isWaitingColumn, visibleTo } from "./tasks.ts";
+import { visibleTo } from "./tasks.ts";
 
 export async function changeItemsOf(
   db: Queryable,
@@ -141,7 +141,9 @@ export async function currentHandoffOf(
       and(
         eq(task.id, taskId),
         eq(task.holderId, me),
-        isWaitingColumn,
+        task.awaitsHolder,
+        isNull(task.archivedAt),
+        notInArray(status.type, ["completed", "canceled"]),
         visibleTo(reader),
       ),
     );

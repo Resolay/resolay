@@ -206,6 +206,10 @@ const taskColumns = {
   completedAt: task.completedAt,
   canceledAt: task.canceledAt,
   archivedAt: task.archivedAt,
+  waitingSince:
+    sql<Date | null>`case when ${isWaitingColumn} then greatest(${task.statusSince}, ${task.holderSince}, (select max(${taskChange.createdAt}) from ${taskChange} where ${taskChange.taskId} = ${task.id} and ${taskChange.createdAt} > greatest(${task.statusSince}, ${task.holderSince}) and ${taskChange.changes} ? 'archivedAt')) end`.mapWith(
+      task.statusSince,
+    ),
   since: {
     statusSince: task.statusSince,
     holderSince: task.holderSince,
@@ -259,6 +263,7 @@ export function toTask(
     completedAt: isoOrNull(row.completedAt),
     canceledAt: isoOrNull(row.canceledAt),
     archivedAt: isoOrNull(row.archivedAt),
+    waitingSince: row.waitingSince?.toISOString(),
   });
 }
 

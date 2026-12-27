@@ -7,10 +7,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { isLive, olderCommentQuery, peekQuery } from "../api.ts";
+import { isLive, olderCommentQuery, peekQuery, taskQuery } from "../api.ts";
 import { serverName } from "../inbox.ts";
 import { LinksAsText } from "../markdown/links.ts";
 import { useActorNames } from "../names.ts";
+import { BlockingTasks } from "../screens/task-relations.tsx";
 import { pageHeading } from "../shell/command-host.tsx";
 import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
@@ -86,12 +87,16 @@ export function PeekButton({
 function CurrentHandoff({ task }: Pick<TaskRowData, "task">) {
   const { data, error } = useQuery(peekQuery(task.identifier));
   const names = useActorNames();
-  const note = error || !task.isWaiting ? undefined : data?.currentHandoff;
+  const note = error ? undefined : data?.currentHandoff;
+  const { data: detail } = useQuery({
+    ...taskQuery(task.identifier),
+    enabled: task.isBlocked && !!note,
+  });
   return (
     <div
       aria-live="polite"
       aria-relevant="additions"
-      className="contents max-md:hidden"
+      className={task.isBlocked ? "contents" : "contents max-md:hidden"}
     >
       {note && note.at === task.holderSince && (
         <section
@@ -106,6 +111,7 @@ function CurrentHandoff({ task }: Pick<TaskRowData, "task">) {
           <LinksAsText value>
             <Markdown source={note.body} />
           </LinksAsText>
+          <BlockingTasks task={detail ?? task} />
         </section>
       )}
     </div>

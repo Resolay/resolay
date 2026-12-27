@@ -48,7 +48,7 @@ function Since({
   const shown = useSyncExternalStore(everyTenSeconds, () =>
     elapsed(millisecondsSince(at)),
   );
-  const since = `since ${startFormat.format(new Date(at))}${waits && `. ${waits}`}`;
+  const since = `since ${startFormat.format(new Date(at))}${waits && waits !== who ? `. ${waits}` : ""}`;
   const lasting = shown === "now" ? "just now" : `for ${shown}`;
   return (
     <span
@@ -91,8 +91,11 @@ function showHolderTime(
   }: Place & { row: Row; onlyWaiting?: boolean },
 ) {
   const { who, waits } = words(row.task.holderId, row.task.isWaiting);
-  const at = heldSince(row);
+  const held = heldSince(row);
+  const at = (waits && row.task.waitingSince) || held;
   if (at === null || (onlyWaiting && !waits)) return null;
+  if (at !== held)
+    return <Since {...place} {...{ at, who: waits, spoken: waits, waits }} />;
   return (
     <Since
       {...place}
