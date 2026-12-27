@@ -306,6 +306,7 @@ test("an open menu stays open while its task moves, and the list shows the move 
   expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
+  await page.mouse.move(0, 0);
   await nextQuestion(page);
   await expect(
     page

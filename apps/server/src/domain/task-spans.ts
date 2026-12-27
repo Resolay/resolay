@@ -11,7 +11,7 @@ export function spansOf(
   task: Pick<
     Task,
     "statusId" | "holderId" | "createdAt" | "isWaiting" | "archivedAt"
-  >,
+  > & { waitingSince?: string | null | undefined },
   {
     entries,
     types,
@@ -62,7 +62,12 @@ export function spansOf(
     starts.push({ from: instant, ...place, waiting });
   }
   const { statusId, holderId, isWaiting: waiting = false } = task;
-  const from = starts.pop()?.from ?? Date.parse(task.createdAt);
+  const previousSpan = starts.pop();
+  const latest = previousSpan?.from ?? Date.parse(task.createdAt);
+  const from =
+    waiting && task.waitingSince ? Date.parse(task.waitingSince) : latest;
+  if (from > latest && previousSpan)
+    starts.push({ ...previousSpan, waiting: false });
   const shown = [...starts, { from, statusId, holderId, waiting }].map(
     (span) => {
       const start = new Date(Math.max(span.from, since.getTime()));
@@ -74,7 +79,7 @@ export function spansOf(
   const spans = shown.flatMap((span, n) => {
     const to = shown[n + 1]?.from ?? null;
     if (to === span.from) return [];
-    if (!span.waiting || !at || at <= span.from || (to && at > to))
+    if (!span.waiting || !to || !at || at <= span.from || at > to)
       return [{ ...span, to }];
     const blocked = { ...span, to: at, waiting: false };
     return at === to ? [blocked] : [blocked, { ...span, from: at, to }];

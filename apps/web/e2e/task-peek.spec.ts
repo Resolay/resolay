@@ -290,6 +290,9 @@ test("a click opens the same row after a teammate archives the row above it", as
   const release = await refresh();
   const target = linkOf(page, second);
   await target.hover();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await expect(target).toBeFocused();
   const box = await target.boundingBox();
   if (!box) throw new Error("The second task is off screen");
   release();
@@ -412,7 +415,7 @@ for (const [layout, input] of [
       await target.dispatchEvent("pointerup", { pointerType: "touch" });
     else if (input === "keyboard") {
       await expect(target).toBeFocused();
-      await page.clock.fastForward(16_000);
+      await page.clock.fastForward(5_000);
     } else {
       expect(
         await target.evaluate((row) => row.closest("li")?.matches(":hover")),
@@ -469,7 +472,7 @@ for (const input of ["pointer", "keyboard"] as const)
       await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
       await expect(words.first()).toBeHidden();
       await expect(words.nth(1)).toBeVisible();
-      await page.clock.fastForward(16_000);
+      await page.clock.fastForward(5_000);
       await expect(rows.first()).toContainText(second.title);
       await expect(target).toBeFocused();
     }
