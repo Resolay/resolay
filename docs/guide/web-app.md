@@ -79,6 +79,15 @@ A visible page shows what other people and agents change within 10 seconds, with
 - **Activity**, **Projects**, all settings pages, and the list of changes through an app connection on a task page do not follow changes. They load again when you open them, or when you return to the window after more than 30 seconds.
 - A task that moves to a team you cannot read, and a team that you can no longer read because it became private, also stay on the page until then.
 
+## Without a connection
+
+Without a connection, the app opens with the data that this browser loaded last, also in a new tab. A line at the top says so, and tasks cannot be changed until the connection is back. These pages open:
+
+- **Assigned** in My tasks, the Inbox, and the 50 tasks you opened last.
+- The pages of the five teams you opened last, as a list or a board, with working filters. **All**, **Active** and **Backlog** each open if you opened them while connected. A list opens once all its tasks had loaded, and only up to 2,000 tasks.
+
+Saved views, the timeline, and lists that show **Last hand-off** need a connection. Signing out deletes the stored data, and so does another person signing in. When you leave a team or can no longer read it, its tasks are deleted from the browser as soon as it is connected again.
+
 ## Activity
 
 Open **Activity** in the sidebar to see who created, changed, or commented on tasks of the teams you have joined. The feed shows the newest entries first, grouped by day, and marks activity from agents. Select a task to open it, or **Open comment** to go to the discussion entry.

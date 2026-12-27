@@ -13,9 +13,11 @@ import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import { useOnline } from "../ui/use-online.ts";
 
 export function LeaveTeam({ team }: { team: Project }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const online = useOnline();
   const [confirming, setConfirming] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const left = useRef(false);
@@ -62,8 +64,9 @@ export function LeaveTeam({ team }: { team: Project }) {
           <button
             ref={trigger}
             type="button"
-            className="min-h-7 w-6 rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+            className="min-h-7 w-6 rounded-md text-ink-muted not-disabled:hover:bg-hover not-disabled:hover:text-ink disabled:opacity-50"
             aria-label={`${team.name} actions`}
+            disabled={!online}
           >
             ⋯
           </button>

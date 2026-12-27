@@ -136,6 +136,10 @@ describe("offlineRuleFor", () => {
 
   test.each([
     "/api/v1/tasks?project=ENG&sort=priority&limit=200",
+    "/api/v1/tasks?project=ENG&open=true&limit=200&rowContext=true",
+    "/api/v1/tasks?project=ENG&limit=200&rowContext=true&handoffLine=true",
+    "/api/v1/tasks?project=ENG&limit=200&rowContext=true&view=0190f6a0-0000-7000-8000-00000000000b",
+    "/api/v1/tasks?sort=priority&limit=200&rowContext=true",
     "/api/v1/tasks?subscriber=me",
     "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
@@ -145,25 +149,37 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?view=0190f6a0-0000-7000-8000-00000000000b&assignee=me",
     "/api/v1/tasks?delegate=me&view=0190f6a0-0000-7000-8000-00000000000b",
   ])(
-    "the task list %s is not saved, because only the Assigned list of My tasks is offline",
+    "the task list %s is not saved, because only the Assigned list of My tasks and the plain list of a team are offline",
     (path) => {
       expect(offlineRuleFor(get(path))).toBeNull();
     },
   );
 
+  test("the display options of a My tasks tab that is not offline are not saved", () => {
+    expect(
+      offlineRuleFor(
+        get("/api/v1/view-preferences?viewType=myTasksCreatedByMe"),
+      ),
+    ).toBeNull();
+  });
+
   test.each([
-    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
-    "/api/v1/view-preferences?viewType=myTasksCreatedByMe",
-  ])(
-    "the display options %s are not saved, because only the Assigned list of My tasks is offline",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
+    ["/api/v1/projects/ENG", "team"],
+    ["/api/v1/view-preferences?viewType=allTasks&project=ENG", "team"],
+    [
+      "/api/v1/tasks?project=ENG&sort=priority&limit=200&rowContext=true",
+      "teamList",
+    ],
+    [
+      "/api/v1/tasks?project=ENG&sort=priority&limit=200&rowContext=true&cursor=abc",
+      "teamList",
+    ],
+  ])("GET %s is saved as part of the team, as %s", (path, kind) => {
+    expect(offlineRuleFor(get(path))).toEqual({ kind, ref: "ENG" });
+  });
 
   test.each([
     "/api/v1/agents?limit=200",
-    "/api/v1/projects/ENG",
     "/api/v1/projects/ENG/chat-integrations?limit=200",
     "/api/v1/tasks/ENG-7/graph",
     "/api/v1/tasks/ENG-7/comments",

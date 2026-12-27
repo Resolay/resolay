@@ -4,6 +4,10 @@ export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
 
+export const offlineTeamLimit = 5;
+
+export const offlineListPages = 10;
+
 export function readJson(response: Response) {
   const copy = response.clone();
   return copy.json().catch(() => null);
@@ -23,7 +27,9 @@ export type OfflineRule =
   | { kind: "owner" }
   | { kind: "public" }
   | { kind: "personal" }
-  | { kind: "task"; ref: string };
+  | { kind: "task"; ref: string }
+  | { kind: "team"; ref: string }
+  | { kind: "teamList"; ref: string };
 
 export type OfflineRequest = { method: string; url: string; headers: Headers };
 
@@ -37,6 +43,15 @@ type SavedRoute = {
 
 const personal: OfflineRule = { kind: "personal" };
 
+const ofTeam = (kind: "team" | "teamList", ref: string | null) =>
+  ref === null ? null : { kind, ref };
+
+const plainListQuery = /^(?:cursor|limit|project|rowContext|sort)$/;
+
+const isPlainList = (query: URLSearchParams) =>
+  query.get("rowContext") === "true" &&
+  [...query.keys()].every((name) => plainListQuery.test(name));
+
 const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
   { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
@@ -49,18 +64,26 @@ const savedRoutes: readonly SavedRoute[] = [
     ruleOf: () => personal,
   },
   {
+    path: /^\/api\/v1\/projects\/([^/]+)$/,
+    ruleOf: ([, ref = ""]) => ofTeam("team", decodeURIComponent(ref)),
+  },
+  {
     path: /^\/api\/v1\/tasks$/,
     ruleOf: (_, query) =>
       !query.has("view") &&
       query.get("handoffLine") !== "true" &&
       [query.get("assignee"), query.get("delegate")].includes("me")
         ? personal
-        : null,
+        : isPlainList(query)
+          ? ofTeam("teamList", query.get("project"))
+          : null,
   },
   {
     path: /^\/api\/v1\/view-preferences$/,
     ruleOf: (_, query) =>
-      query.get("viewType") === "myTasks" ? personal : null,
+      query.get("viewType") === "myTasks"
+        ? personal
+        : ofTeam("team", query.get("project")),
   },
   {
     path: /^\/api\/v1\/tasks\/([^/]+)(?:\/timeline|\/subscribers)?$/,
@@ -211,10 +234,31 @@ export async function forgetSavedAnswers<LiveCache>({
 export function openTask(
   order: readonly string[],
   ref: string,
+  limit = offlineTaskLimit,
 ): { order: string[]; evicted: string[] } {
   const opened = [ref, ...order.filter((earlier) => earlier !== ref)];
   return {
-    order: opened.slice(0, offlineTaskLimit),
-    evicted: opened.slice(offlineTaskLimit),
+    order: opened.slice(0, limit),
+    evicted: opened.slice(limit),
   };
+}
+
+export type ListPart = {
+  cursor: string | null;
+  page: Promise<{ data: object[]; nextCursor: string | null } | null>;
+};
+
+export async function wholeListOf(
+  parts: readonly ListPart[],
+): Promise<Response | "too long" | null> {
+  const rows: object[] = [];
+  let next: string | null = null;
+  for (const { cursor, page } of parts) {
+    const read = await page;
+    if (!Array.isArray(read?.data) || cursor !== next) return null;
+    rows.push(...read.data);
+    next = read.nextCursor;
+  }
+  if (next === null) return Response.json({ data: rows, nextCursor: null });
+  return parts.length < offlineListPages ? null : "too long";
 }

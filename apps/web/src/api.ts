@@ -113,6 +113,7 @@ import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import {
   changesSession,
   liveOnlyHeader,
+  offlineRuleFor,
   readJson,
   savedAnswerReasonOf,
   sessionRefused,
@@ -233,7 +234,9 @@ export const apiFetch: typeof fetch = async (input, init) => {
   )
     return response;
   if (session === currentSession() && !session.ended) {
-    if (!workerSaves && !changesSession(request))
+    const kind = offlineRuleFor(request)?.kind;
+    const newlySaved = kind === "team" || kind === "teamList";
+    if ((!workerSaves || newlySaved) && !changesSession(request))
       workerWhenSent?.postMessage(type);
     void checkTheSession().catch(() => {});
   }

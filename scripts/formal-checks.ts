@@ -238,10 +238,17 @@ export const inventory = {
       "endSession",
       "receive401",
       "denyTask",
+      "askFirstPage",
+      "askNextPage",
+      "receivePage",
+      "denyTeam",
       "runNextWrite",
     ],
     invariants: [
       "endedSessionAnswersStayDeleted",
+      "savedListIsOneReading",
+      "endedSessionPagesStayDeleted",
+      "deniedTeamStaysForgotten",
       "laterAnswerIsNotReplaced",
       "queuedWritesCheckOrder",
       "completeAnswerSurvives",
@@ -775,7 +782,7 @@ export const checks = {
   },
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
-    minimumStates: 3000,
+    minimumStates: 4000,
     singleWorker: true,
   },
   "formal/sub-task-queue.tla.ts": {
@@ -1546,6 +1553,36 @@ export const checks = {
     "runNextWrite denyTask(*)",
     valueIs("denied", true),
     valueIs("otherTask", false),
+  ),
+  "formal/mutants/saved-answers-mix-tabs.tla.ts": mutant(
+    "saved-answers",
+    "savedListIsOneReading",
+    "receivePage(*) receivePage(*) askNextPage(*) receivePage(*) runNextWrite",
+    describes("list holds pages of two tabs", (last) => {
+      const list = field(last, "list");
+      return at(list, 0, "tab") !== at(list, 1, "tab");
+    }),
+  ),
+  "formal/mutants/saved-answers-each-page.tla.ts": mutant(
+    "saved-answers",
+    "savedListIsOneReading",
+    "askFirstPage(*) receivePage(*) runNextWrite",
+    valueIs("queue", []),
+  ),
+  "formal/mutants/saved-answers-last-session.tla.ts": mutant(
+    "saved-answers",
+    "endedSessionPagesStayDeleted",
+    "receivePage(*) endSession askNextPage(*) receivePage(*) runNextWrite",
+    valueIs("deletedBefore", 1),
+    valueIs("list", 0, 0, "session"),
+    valueIs("list", 1, 1, "session"),
+  ),
+  "formal/mutants/saved-answers-late-page.tla.ts": mutant(
+    "saved-answers",
+    "deniedTeamStaysForgotten",
+    "askNextPage(*) denyTeam runNextWrite",
+    valueIs("teamForgotten", true),
+    valueIs("teamDenied", true),
   ),
   "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
     "sub-task-queue",

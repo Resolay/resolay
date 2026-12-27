@@ -276,6 +276,7 @@ async function browser(
   const send = async (
     input: Request | string,
     init?: RequestInit,
+    clientId = "tab",
   ): Promise<Response> => {
     if (input instanceof Request && handled.has(input)) return answer(input);
     const request = new Request(
@@ -286,6 +287,7 @@ async function browser(
     let response: Promise<Response> | undefined;
     listeners.get("fetch")?.({
       request,
+      clientId,
       respondWith: (answered: Promise<Response>) => {
         response = answered;
       },
@@ -360,6 +362,7 @@ async function browser(
       send(path, { method }),
     openTheApp: () => send("/api/v1/me"),
     open: send,
+    openIn: (tab: string, path: string) => send(path, undefined, tab),
     shownOffline,
     openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> =>
@@ -1375,8 +1378,17 @@ test.each([
     kept: ["/api/v1/me", "/api/v1/projects"],
   },
   {
+    teams: "the person has left a team that stays in the team list",
+    now: [{ id: "orchard" }, { id: "garden", myRole: null }],
+    kept: ["/api/v1/me", "/api/v1/projects"],
+  },
+  {
     teams: "the team list gains a team",
-    now: [{ id: "orchard" }, { id: "garden" }, { id: "meadow" }],
+    now: [
+      { id: "orchard" },
+      { id: "garden", myRole: "member" },
+      { id: "meadow", myRole: null },
+    ],
     kept: [
       "/api/v1/me",
       "/api/v1/projects",
@@ -1387,7 +1399,7 @@ test.each([
   },
 ])("when $teams, the saved answers are $kept", async ({ now, kept }) => {
   const device = await adaSignedIn();
-  const before = [{ id: "orchard" }, { id: "garden" }];
+  const before = [{ id: "orchard" }, { id: "garden", myRole: "member" }];
   device.answer.mockResolvedValueOnce(Response.json({ data: before }));
   await device.openProjects();
   for (const path of ["/api/v1/projects/GAR/members", "/api/v1/tasks/GAR-1"]) {
@@ -1452,6 +1464,296 @@ test("a team list that no longer has a next page deletes the other saved answers
     "/api/v1/me",
     "/api/v1/projects",
   ]);
+});
+
+const listOf = (team: string) =>
+  `/api/v1/tasks?project=${team}&sort=priority&limit=200&rowContext=true`;
+const displayOf = (team: string) =>
+  `/api/v1/view-preferences?viewType=allTasks&project=${team}`;
+const myTasks = "/api/v1/tasks?assignee=me&limit=200";
+
+async function answered(
+  device: Device,
+  path: string,
+  body: object,
+  tab?: string,
+) {
+  device.answer.mockResolvedValueOnce(Response.json(body));
+  await (tab ? device.openIn(tab, path) : device.open(path));
+}
+
+const pageOf = (title: string, nextCursor: string | null) => ({
+  data: [{ title }],
+  nextCursor,
+});
+
+async function readPages(device: Device, team: string, titles: string[]) {
+  let path = listOf(team);
+  for (const [at, title] of titles.entries()) {
+    const next = at + 1 < titles.length ? `after-${title}` : null;
+    await answered(device, path, pageOf(title, next));
+    path = `${listOf(team)}&cursor=${next}`;
+  }
+}
+
+async function openTeam(device: Device, team: string, titles: string[]) {
+  await answered(device, displayOf(team), { data: [] });
+  await device.failures();
+  await readPages(device, team, titles);
+  expect(await device.failures()).toEqual([]);
+}
+
+async function titlesOffline(device: Device, team: string) {
+  const list = await device.shownOffline(listOf(team));
+  if (list === null) return null;
+  expect(list.nextCursor).toBeNull();
+  return list.data.map(({ title }: { title: string }) => title);
+}
+
+describe("the list of a team", () => {
+  test("opens whole offline after the worker restarted", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig", "Sow", "Reap"]);
+
+    const restarted = await restartTheWorker(device);
+
+    expect(await titlesOffline(restarted, "GAR")).toEqual([
+      "Dig",
+      "Sow",
+      "Reap",
+    ]);
+    expect(await restarted.shownOffline(displayOf("GAR"))).toEqual({
+      data: [],
+    });
+  });
+
+  test("keeps the earlier reading until the last page of the next one", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig", "Sow", "Reap"]);
+    const list = listOf("GAR");
+
+    await answered(device, list, pageOf("Weed", "a"));
+    await device.failures();
+    expect(await titlesOffline(device, "GAR")).toEqual(["Dig", "Sow", "Reap"]);
+    await answered(device, `${list}&cursor=a`, pageOf("Dig", "b"));
+    await device.failures();
+    expect(await titlesOffline(device, "GAR")).toEqual(["Dig", "Sow", "Reap"]);
+    await answered(device, `${list}&cursor=b`, pageOf("Reap", null));
+    await device.failures();
+
+    expect(await titlesOffline(device, "GAR")).toEqual(["Weed", "Dig", "Reap"]);
+  });
+
+  test("is not saved from a reading whose page broke off", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig"]);
+    await answered(device, listOf("GAR"), pageOf("Weed", "a"));
+    device.answer.mockResolvedValueOnce(new Response('{"data": ['));
+    await device.open(`${listOf("GAR")}&cursor=a`);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toEqual(["Dig"]);
+  });
+
+  test("holds the pages of one tab when two tabs read it at the same time", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig"]);
+    const second = `${listOf("GAR")}&cursor=same`;
+    await answered(device, listOf("GAR"), pageOf("Old 1", "same"), "old");
+    await answered(device, listOf("GAR"), pageOf("New 1", "same"), "new");
+    await answered(device, second, pageOf("Old 2", null), "old");
+    await device.failures();
+    expect(await titlesOffline(device, "GAR")).toEqual(["Old 1", "Old 2"]);
+    await answered(device, second, pageOf("New 2", null), "new");
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toEqual(["New 1", "New 2"]);
+  });
+
+  test("is not joined from two readings of one tab", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig"]);
+    await answered(device, listOf("GAR"), pageOf("Old 1", "a"));
+    await answered(device, listOf("GAR"), pageOf("New 1", "b"));
+    const second = `${listOf("GAR")}&cursor=a`;
+    await answered(device, second, pageOf("Old 2", null));
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toEqual(["Dig"]);
+  });
+
+  test("is not replaced by a reading that began earlier and ends later", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig"]);
+    await answered(device, listOf("GAR"), pageOf("Old 1", "a"), "old");
+    await answered(device, listOf("GAR"), pageOf("New", null), "new");
+    await device.failures();
+    const second = `${listOf("GAR")}&cursor=a`;
+    await answered(device, second, pageOf("Old 2", null), "old");
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toEqual(["New"]);
+  });
+
+  test("is saved with ten pages, and an eleventh page removes it", async () => {
+    const device = await adaSignedIn();
+    const ten = Array.from({ length: 10 }, (_, at) => `Row ${at + 1}`);
+    await openTeam(device, "GAR", ten);
+    expect(await titlesOffline(device, "GAR")).toEqual(ten);
+
+    await readPages(device, "GAR", [...ten, "Row 11"]);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toBeNull();
+  });
+
+  test("goes away when the person opens a sixth team, unless they opened it again", async () => {
+    const device = await adaSignedIn();
+    await answered(device, myTasks, { data: [] });
+    const teams = ["ONE", "TWO", "THREE", "FOUR", "FIVE"];
+    for (const team of teams) await openTeam(device, team, [team]);
+    await openTeam(device, "ONE", ["ONE again"]);
+
+    await openTeam(device, "SIX", ["SIX"]);
+
+    expect(await titlesOffline(device, "TWO")).toBeNull();
+    expect(await device.shownOffline(displayOf("TWO"))).toBeNull();
+    expect(await titlesOffline(device, "ONE")).toEqual(["ONE again"]);
+    for (const team of ["THREE", "FOUR", "FIVE", "SIX"])
+      expect(await titlesOffline(device, team)).toEqual([team]);
+    expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+  });
+
+  test("is not saved for a team that the person did not open", async () => {
+    const device = await adaSignedIn();
+    await readPages(device, "GAR", ["Dig"]);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toBeNull();
+  });
+
+  test.each(sessionEnds)(
+    "is gone, also with a page still coming, when $how",
+    async ({ endSession }) => {
+      const device = await adaSignedIn();
+      await openTeam(device, "GAR", ["Dig"]);
+      await answered(device, listOf("GAR"), pageOf("Weed", "a"));
+      const page = holdNext(device.answer, async () =>
+        Response.json(pageOf("Sow", null)),
+      );
+      const second = device.open(`${listOf("GAR")}&cursor=a`);
+      await page.reached;
+
+      await endSession(device);
+      page.release();
+      await second;
+
+      expect(await device.failures()).toEqual([]);
+      expect(await titlesOffline(device, "GAR")).toBeNull();
+    },
+  );
+
+  test("is not joined from pages of two people", async () => {
+    const device = await adaSignedIn();
+    await openTeam(device, "GAR", ["Dig"]);
+    await answered(device, listOf("GAR"), pageOf("Of Ada", "a"));
+    await device.signIn("grace");
+    await device.openTheApp();
+    await answered(device, displayOf("GAR"), { data: [] });
+    await device.failures();
+    const second = `${listOf("GAR")}&cursor=a`;
+    await answered(device, second, pageOf("Of Grace", null));
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toBeNull();
+    expect(await device.shownOffline(displayOf("GAR"))).toEqual({ data: [] });
+  });
+
+  test.each([
+    { refused: "the team", path: "/api/v1/projects/GAR" },
+    { refused: "its display options", path: displayOf("GAR") },
+    { refused: "its list", path: listOf("GAR") },
+    { refused: "a later page", path: `${listOf("GAR")}&cursor=z` },
+  ])(
+    "goes away alone when $refused answers 404, also with a page still coming",
+    async ({ path }) => {
+      const device = await adaSignedIn();
+      await answered(device, myTasks, { data: [] });
+      await openTeam(device, "GAR", ["Dig"]);
+      await openTeam(device, "ORC", ["Prune"]);
+      await answered(device, listOf("GAR"), pageOf("Weed", "a"));
+      const page = holdNext(device.answer, async () =>
+        Response.json(pageOf("Sow", null)),
+      );
+      const second = device.open(`${listOf("GAR")}&cursor=a`);
+      await page.reached;
+
+      device.answer.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await device.openIn("other", path);
+      page.release();
+      await second;
+
+      expect(await device.failures()).toEqual([]);
+      expect(await titlesOffline(device, "GAR")).toBeNull();
+      expect(await device.shownOffline(displayOf("GAR"))).toBeNull();
+      expect(await titlesOffline(device, "ORC")).toEqual(["Prune"]);
+      expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+    },
+  );
+
+  test("stays while access was lost offline, and goes away with the next list of teams, also with a page still coming", async () => {
+    const device = await adaSignedIn();
+    await answered(device, "/api/v1/projects?limit=200", {
+      data: [{ id: "garden" }],
+    });
+    await openTeam(device, "GAR", ["Dig"]);
+    expect(await titlesOffline(device, "GAR")).toEqual(["Dig"]);
+    await answered(device, listOf("GAR"), pageOf("Weed", "a"));
+    await answered(device, "/api/v1/projects?limit=200", { data: [] });
+    await device.failures();
+    const second = `${listOf("GAR")}&cursor=a`;
+    await answered(device, second, pageOf("Sow", null));
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titlesOffline(device, "GAR")).toBeNull();
+  });
+
+  test("reaches the page and leaves the saved answers as they are when the storage refuses it", async () => {
+    const device = await adaSignedIn();
+    await answered(device, myTasks, { data: [] });
+    await openTeam(device, "GAR", ["Dig"]);
+    const full = new DOMException("The storage is full", "QuotaExceededError");
+    device.cache.put.mockRejectedValueOnce(full);
+    device.answer.mockResolvedValueOnce(Response.json(pageOf("Weed", null)));
+
+    const shown = await device.open(listOf("GAR"));
+
+    expect(await shown.json()).toEqual(pageOf("Weed", null));
+    expect(await device.failures()).toEqual([full]);
+    expect(await titlesOffline(device, "GAR")).toEqual(["Dig"]);
+    expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+  });
+
+  test("ends offline access when it is refused beside a worker that does not save it", async () => {
+    const device = await adaSignedIn();
+    const { apiFetch } = await import("./api.ts");
+    const { confirmThePerson } = await import("./session-tabs.ts");
+    confirmThePerson("ada");
+    vi.stubGlobal("fetch", (request: Request) =>
+      request.url.endsWith(listOf("GAR"))
+        ? device.answer(request)
+        : device.open(request),
+    );
+    device.server.signedIn = null;
+    device.server.shownOffline = "/api/v1/me";
+    device.answer.mockResolvedValueOnce(problem("unauthenticated"));
+
+    void apiFetch(listOf("GAR")).catch(() => {});
+
+    await vi.waitFor(() => expect(device.postMessage).toHaveBeenCalledOnce());
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBeNull();
+  });
 });
 
 describe.each([

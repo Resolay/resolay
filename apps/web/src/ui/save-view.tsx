@@ -21,6 +21,7 @@ import { SelectField } from "./fields.tsx";
 import { FormAlert } from "./form-alert.tsx";
 import { focusFilterButton, useFilterWords } from "./task-filters.tsx";
 import { TextField } from "./text-field.tsx";
+import { useOnline } from "./use-online.ts";
 
 type Named = { name: string; shared: boolean };
 
@@ -100,6 +101,7 @@ export function SaveView(p: Shown & { label?: string }) {
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const gone = useFilterWords(project.key, statuses).goneIn(filters);
   const tooMany = Object.values(filters).some((values) => values.length > 100);
+  const online = useOnline();
   const [isOpen, setOpen] = useState(false);
   const [key, setKey] = useState(idempotencyKey);
   const opener = useRef<Element>(null);
@@ -142,13 +144,13 @@ export function SaveView(p: Shown & { label?: string }) {
     await navigate({ to: "/teams/$key/views/{-$id}", params });
     requestAnimationFrame(focusPageHeading);
   };
-  usePageCommands("View", () => [
-    { id: "save-view", label, shortcut: "Alt+V", run: open },
-  ]);
+  usePageCommands("View", () =>
+    online ? [{ id: "save-view", label, shortcut: "Alt+V", run: open }] : [],
+  );
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const { altKey, code, ctrlKey, metaKey, shiftKey } = event;
     if (!altKey || code !== "KeyV" || ctrlKey || metaKey || shiftKey) return;
-    if (event.repeat || insideKeyOwner(event.target)) return;
+    if (!online || event.repeat || insideKeyOwner(event.target)) return;
     event.preventDefault();
     open();
   });
@@ -170,6 +172,7 @@ export function SaveView(p: Shown & { label?: string }) {
         className="h-7 px-2 text-xs"
         aria-keyshortcuts="Alt+V"
         title={`${label} (Alt+V)`}
+        disabled={!online}
         onClick={() => open()}
       >
         {label}
