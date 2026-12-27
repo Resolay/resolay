@@ -1,14 +1,32 @@
 import { listEventsRoute } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   focusManager,
   type Query,
   type QueryClient,
+  type QueryPersister,
   queryOptions,
 } from "@tanstack/react-query";
-import { api, myTasksQueryKey } from "./api.ts";
+import { api, myTasksQueryKey, networkFailures, savedReads } from "./api.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
-const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: false };
+const unknown = { lastSeq: Number.MAX_SAFE_INTEGER };
+const owed = new WeakMap<Query, object>();
+
+export const rememberRead: QueryPersister = async (read, context, query) => {
+  const debt = owed.get(query);
+  if (!debt) return read(context);
+  const { signal } = context;
+  savedReads.delete(signal);
+  const result = await (async () => read(context))().catch((error: unknown) => {
+    if (owed.get(query) !== debt || !isProblem(error)) throw error;
+    if (error.status >= 400 && error.status < 500) owed.delete(query);
+    throw error;
+  });
+  if (signal.aborted || savedReads.has(signal)) return result;
+  if (owed.get(query) === debt && result !== undefined) owed.delete(query);
+  return result;
+};
 export const readVisitKey = ["read-visit"];
 const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/i;
 const openOverlay =
@@ -54,12 +72,23 @@ export const changesQuery = queryOptions({
     });
     if (isBusy(client)) return held;
     const filters = { predicate: isFollowed };
-    if (changed || held.readOnceMore)
-      void client.invalidateQueries(filters, { cancelRefetch: !changed });
-    return { lastSeq, readOnceMore: changed || held === unknown };
+    for (const query of client.getQueryCache().findAll(filters)) {
+      const active = query.isActive() && !query.isStatic();
+      if (changed || held === unknown) {
+        query.invalidate();
+        if (active) owed.set(query, {});
+      }
+      if (active && owed.has(query) && query.state.fetchStatus === "idle")
+        void query.fetch().catch(() => {});
+    }
+    return { lastSeq };
   },
   retry: false,
-  refetchInterval: ({ state }) => (state.status === "error" ? 60_000 : 5_000),
+  refetchInterval: ({ state: { error } }) => {
+    const timedOut =
+      error instanceof DOMException && error.name === "TimeoutError";
+    return error && !networkFailures.has(error) && !timedOut ? 60_000 : 5_000;
+  },
   refetchOnWindowFocus: "always",
   refetchOnReconnect: "always",
 });
