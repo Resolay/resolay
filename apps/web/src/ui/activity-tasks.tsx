@@ -1,17 +1,30 @@
 import {
   listActivityTasksRoute,
   reviewMark as mark,
+  type TaskReport,
   ValidationProblem,
 } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useState } from "react";
-import type { ActivitySearch } from "../activity.ts";
-import { apiFetch, meQuery, onMismatch, projectsQuery } from "../api.ts";
+import { type ActivitySearch, isReport } from "../activity.ts";
+import {
+  apiFetch,
+  everyActorQuery,
+  meQuery,
+  onMismatch,
+  projectsQuery,
+} from "../api.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { duration } from "../elapsed.ts";
 import { liveOnlyHeader } from "../offline.ts";
+import {
+  groupReport,
+  reportMarkdown,
+  reportRange,
+  reportStart,
+} from "../task-report.ts";
 import { ClippedName } from "./actor-name.tsx";
 import { Button } from "./button.tsx";
 import { LoadingRows } from "./loading-rows.tsx";
@@ -59,22 +72,25 @@ async function review(key: string, next?: Mark, refused?: Mark) {
 type Props = {
   search: ActivitySearch;
   change: (next: ActivitySearch) => void;
-  filter: ReactNode;
+  filter: (actors?: GroupedReport["actors"]) => ReactNode;
 };
 const keyOf = (me: string, teams?: string) =>
   `review:${me}:${teams ?? "joined"}`;
-async function load(
-  me: string,
-  { teams, period }: ActivitySearch,
-  signal: AbortSignal,
-) {
+async function load(me: string, search: ActivitySearch, signal: AbortSignal) {
+  const { teams, period, view } = search;
+  const joined = teams || view ? "false" : "true";
+  if (isReport(search)) {
+    const since = reportStart(period);
+    const query = { mode: "report", since, joined, view } as const;
+    const data = await live.request(listActivityTasksRoute, { query, signal });
+    if (!("quietOpen" in data) || data.view?.id !== view)
+      throw new Error("Expected report.");
+    return { ...data, since };
+  }
   const storage = keyOf(me, teams);
   const { saved, local } = await review(storage);
   const read = async (start?: Mark, refused?: Mark) => {
-    const days = period === "7d" ? 7 : 1;
-    const since =
-      start?.asOf ?? new Date(Date.now() - days * 86400000).toISOString();
-    const joined = teams ? "false" : "true";
+    const since = start?.asOf ?? reportStart(period);
     const after = start?.lastSeq.toString();
     const query = { mode: "changes", since, joined, after } as const;
     const data = await live.request(listActivityTasksRoute, { query, signal });
@@ -91,15 +107,20 @@ async function load(
     return read(undefined, saved);
   }
 }
+
+type Snapshot = Awaited<ReturnType<typeof load>>;
+type GroupedReport = ReturnType<typeof groupReport>;
+
 export function ActivityTasks({ search, change, filter }: Props) {
-  const { teams, period } = search;
+  const { teams, period, by, view } = search;
+  const report = isReport(search);
   const online = useOnline();
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const key = keyOf(me.id, teams);
   const access = projects.map((t) => [t.id, t.myRole, t.visibility]);
   const feed = useQuery({
-    queryKey: [key, period, me.workspaceRole, access],
+    queryKey: [key, period, report, view, me.workspaceRole, access],
     enabled: online,
     gcTime: 0,
     retry: false,
@@ -107,18 +128,26 @@ export function ActivityTasks({ search, change, filter }: Props) {
     queryFn: ({ signal }) => load(me.id, search, signal),
   });
   const { isFetching, error, data } = feed;
-  const fallback = isProblem(error) && error.status === 400;
-  const failure = fallback ? (
-    <Button onClick={() => change({ period: "day" })}>Last 24 hours</Button>
-  ) : (
-    "Try By day."
-  );
-  const refresh = () => void feed.refetch();
+  const invalid = ValidationProblem.safeParse(
+    isProblem(error, "validation") ? error.problem : null,
+  ).data;
+  const overflow = report && invalid?.errors[0]?.pointer === "/since";
+  const { data: directory } = useQuery({
+    ...everyActorQuery,
+    enabled: online && !!by,
+  });
+  const snapshot = data && "quietOpen" in data ? data : undefined;
+  const name = directory?.find((a) => a.id === by)?.displayName;
+  const shown = snapshot && groupReport(snapshot, search, name);
+  const fallback = !report && isProblem(error) && error.status === 400;
   return (
     <>
       <div className="my-4 flex flex-wrap items-center gap-2">
-        {filter}
-        <Button disabled={!online || isFetching} onClick={refresh}>
+        {filter(shown?.actors)}
+        <Button
+          disabled={!online || isFetching}
+          onClick={() => void feed.refetch()}
+        >
           {feed.isError ? "Retry" : "Refresh"}
         </Button>
       </div>
@@ -128,29 +157,123 @@ export function ActivityTasks({ search, change, filter }: Props) {
         <LoadingRows />
       ) : error ? (
         <div role="alert">
-          {fallback ? "Choose a later start." : "Could not load changes."}{" "}
-          {failure}
+          {overflow
+            ? "This report exceeds 5,000 rows. Open This week from a saved Team view or choose a shorter period."
+            : fallback
+              ? "Choose a later start."
+              : report
+                ? "Could not load report."
+                : "Could not load changes."}{" "}
+          {fallback ? (
+            <Button onClick={() => change({ period: "day" })}>
+              Last 24 hours
+            </Button>
+          ) : (
+            "Try By day."
+          )}
         </div>
+      ) : snapshot && shown ? (
+        <ReportList
+          key={JSON.stringify([feed.dataUpdatedAt, by, shown.filter])}
+          shown={shown}
+          range={reportRange(snapshot.since, snapshot.asOf)}
+        />
       ) : (
-        data && <List key={feed.dataUpdatedAt} {...data} />
+        data &&
+        !("quietOpen" in data) && <List key={feed.dataUpdatedAt} {...data} />
       )}
     </>
   );
 }
 
-function List(data: Awaited<ReturnType<typeof load>>) {
-  const { asOf, me, since, storage, period } = data;
+function useActivityRows(items: Pick<TaskReport["rows"][number], "task">[]) {
   const ref = useRowNavigation<HTMLDivElement>();
   const remember = useReturnFocus(ref);
   const back = useSavedRow();
-  const index = data.rows.findIndex((r) => r.task.identifier === back);
+  const index = items.findIndex((r) => r.task.identifier === back);
+  useLayoutEffect(() => {
+    if (back && index < 0) document.getElementById("activity")?.focus();
+  }, [index, back]);
+  return { ref, remember, index };
+}
+
+function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
+  const { ref, remember } = useActivityRows(
+    shown.groups.flatMap((g) => g.items),
+  );
+  const count = shown.groups.reduce((n, g) => n + g.items.length, 0);
+  const [clipboard, setClipboard] = useState<string | null>();
+  const copy = async () => {
+    const text = reportMarkdown(shown, range, location.origin);
+    try {
+      await navigator.clipboard.writeText(text);
+      setClipboard(null);
+    } catch {
+      setClipboard(text);
+    }
+  };
+  return (
+    <div ref={ref} className="grid min-w-0 gap-3 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2 text-ink-muted">
+        <Button onClick={copy}>
+          Copy {count} {count === 1 ? "task" : "tasks"} as Markdown
+        </Button>
+        <span>Share only with people who can read these tasks.</span>
+      </div>
+      <p role="status" className="wrap-anywhere text-ink-muted">
+        {shown.scope} · {shown.filter} · {range} · Approximate times
+        <br />
+        {shown.groups.map((g) => g.heading).join(" · ")}
+      </p>
+      <output className="empty:hidden">
+        {clipboard === null
+          ? "Copied."
+          : clipboard && "Select and copy the Markdown."}
+      </output>
+      {clipboard && (
+        <textarea
+          aria-label="Report Markdown"
+          readOnly
+          className="w-full rounded border p-2 font-mono"
+          rows={6}
+          value={clipboard}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
+      {shown.groups.map(({ heading, note, items }) => (
+        <section key={heading}>
+          <h2 className="mb-1 font-semibold">{heading}</h2>
+          {note && <p className="mb-1 text-ink-muted">{note}</p>}
+          {items.length > 0 && (
+            <ul className={rows}>
+              {items.map((r) => (
+                <TaskRow
+                  key={r.task.id}
+                  rowData={r}
+                  remember={remember}
+                  when={r.time}
+                  wrap
+                >
+                  {[r.person, ...r.times.map(([short]) => short)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </TaskRow>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function List(data: Exclude<Snapshot, TaskReport>) {
+  const { asOf, me, since, storage, period } = data;
+  const { ref, remember, index } = useActivityRows(data.rows);
   const [limit, show] = useState(
     Math.max(50, Math.ceil((index + 1) / 50) * 50),
   );
   const [done, set] = useState<Awaited<ReturnType<typeof review>>>();
-  useLayoutEffect(() => {
-    if (back && index < 0) document.getElementById("activity")?.focus();
-  }, [index, back]);
   const groups = Map.groupBy(data.rows.slice(0, limit), (r) =>
     r.isWaiting && r.holder?.id === me && !r.snoozed
       ? "Waiting for you"
@@ -191,7 +314,7 @@ function List(data: Awaited<ReturnType<typeof load>>) {
           <h2 className="mb-1 font-semibold">{title}</h2>
           <ul className={rows}>
             {items.map((r) => {
-              const { id, identifier, title } = r.task;
+              const { id } = r.task;
               const { request, holderSince, finishedAt, actor, action } = r;
               const waiting = r.isWaiting && r.holder?.id === me;
               const wait = r.waitingSince && age(r.waitingSince);
@@ -223,52 +346,22 @@ function List(data: Awaited<ReturnType<typeof load>>) {
                   `${r.unreadComments} unread comment${r.unreadComments === 1 ? "" : "s"}`,
               ].filter(Boolean);
               return (
-                <li key={id} className={row}>
-                  <Link
-                    data-row
-                    to="/tasks/$identifier"
-                    params={{ identifier }}
-                    onClick={(e) => remember(identifier, e)}
-                    aria-label={`${identifier} ${title}`}
-                    aria-describedby={`${id}-time ${id}`}
-                    className="grid w-full min-w-0 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="font-mono text-ink-muted text-xs">
-                        {identifier}
-                      </span>
-                      <span title={r.status.name}>
-                        <StatusDot status={r.status} />
-                      </span>
-                      <bdi
-                        className="min-w-0 flex-1 truncate font-semibold"
-                        title={title}
-                      >
-                        {title}
-                      </bdi>
-                      <span id={`${id}-time`} className="shrink-0">
-                        <span className="sr-only">{r.status.name} </span>
-                        <ShortWhen at={r.at} />
-                      </span>
-                    </span>
-                    <span id={id}>
-                      {note && (
-                        <span className="line-clamp-2 text-ink">{note}</span>
-                      )}
-                      <span className="flex flex-wrap items-center gap-x-3 text-ink-muted text-xs">
-                        {r.isBlocked && <BlockedSign />}
-                        {finishedAt ? (
-                          `${r.outcome === "completed" ? "Completed" : "Canceled"} by ${r.closer?.name ?? "Unknown"}${closed ? "" : ` · ${age(finishedAt)} ago`}`
-                        ) : (
-                          <ClippedName label={r.holder?.name ?? "Unassigned"} />
-                        )}
-                        {details.map((detail) => (
-                          <span key={String(detail)}>{detail}</span>
-                        ))}
-                      </span>
-                    </span>
-                  </Link>
-                </li>
+                <TaskRow
+                  key={id}
+                  rowData={r}
+                  remember={remember}
+                  when={r.at}
+                  note={note}
+                >
+                  {finishedAt ? (
+                    `${r.outcome === "completed" ? "Completed" : "Canceled"} by ${r.closer?.name ?? "Unknown"}${closed ? "" : ` · ${age(finishedAt)} ago`}`
+                  ) : (
+                    <ClippedName label={r.holder?.name ?? "Unassigned"} />
+                  )}
+                  {details.map((detail) => (
+                    <span key={String(detail)}>{detail}</span>
+                  ))}
+                </TaskRow>
               );
             })}
           </ul>
@@ -286,5 +379,63 @@ function List(data: Awaited<ReturnType<typeof load>>) {
         </div>
       )}
     </div>
+  );
+}
+
+function TaskRow({
+  rowData: {
+    task: { id, identifier, title },
+    status,
+    isBlocked,
+  },
+  when,
+  wrap,
+  note,
+  remember,
+  children,
+}: {
+  rowData: Pick<TaskReport["rows"][number], "task" | "status" | "isBlocked">;
+  when: string;
+  wrap?: boolean;
+  note?: ReactNode;
+  remember: ReturnType<typeof useReturnFocus>;
+  children: ReactNode;
+}) {
+  return (
+    <li className={row}>
+      <Link
+        data-row
+        to="/tasks/$identifier"
+        params={{ identifier }}
+        onClick={(e) => remember(identifier, e)}
+        aria-label={`${identifier} ${title}`}
+        aria-describedby={`${id}-status ${id}-facts`}
+        className="grid w-full min-w-0 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
+      >
+        <span className="flex items-center gap-2">
+          <span className="font-mono text-ink-muted text-xs">{identifier}</span>
+          <span title={status.name}>
+            <StatusDot status={status} />
+          </span>
+          <bdi
+            className={`min-w-0 flex-1 font-semibold ${wrap ? "" : "truncate"}`}
+            title={title}
+          >
+            {title}
+          </bdi>
+          <span id={`${id}-status`} className="shrink-0">
+            <span className="sr-only">{status.name} </span>
+            <ShortWhen at={when} />
+          </span>
+        </span>
+        <span id={`${id}-facts`}>
+          {note && <span className="line-clamp-2 text-ink">{note}</span>}
+          <span className="flex flex-wrap items-center gap-x-3 text-ink-muted text-xs">
+            {isBlocked && <BlockedSign />}
+            {children}
+          </span>
+        </span>
+      </Link>
+    </li>
   );
 }

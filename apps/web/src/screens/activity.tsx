@@ -17,12 +17,16 @@ import {
   type ActivitySearch,
   activitySentence,
   groupByDay,
+  isReport,
   kindLabels,
   kindsOf,
+  outcomes,
+  thisWeek,
 } from "../activity.ts";
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
 import { serverName } from "../inbox.ts";
 import { useLoadedActorNames } from "../names.ts";
+import type { groupReport } from "../task-report.ts";
 import { ActivityTasks } from "../ui/activity-tasks.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
@@ -52,8 +56,14 @@ export function ActivityScreen({ search }: Props) {
     { value: "task", label: "By task" },
   ];
   const choose = (value: string) =>
-    change({ group: value === "task" ? "task" : undefined, period: undefined });
-  const filter = scope(search, change);
+    void navigate({
+      search: {
+        group: value === "task" ? "task" : undefined,
+        teams: search.teams,
+        actor: search.actor,
+        kind: search.kind,
+      },
+    });
   return (
     <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 sm:px-8 sm:py-8">
       <div className="flex flex-wrap items-center gap-2">
@@ -72,7 +82,11 @@ export function ActivityScreen({ search }: Props) {
         />
       </div>
       {tasks ? (
-        <ActivityTasks {...{ search, change, filter }} />
+        <ActivityTasks
+          search={search}
+          change={change}
+          filter={(actors) => scope(search, change, actors)}
+        />
       ) : (
         <Days search={search} />
       )}
@@ -310,37 +324,78 @@ function kindMenu(
   );
 }
 
-function scope(search: ActivitySearch, change: Change) {
-  function menu<K extends "teams" | "period">(
+function scope(
+  search: ActivitySearch,
+  change: Change,
+  actors?: ReturnType<typeof groupReport>["actors"],
+) {
+  function menu<K extends "teams" | "period" | "outcome" | "by">(
     field: K,
     label: string,
-    options: Record<string, ActivitySearch[K]>,
+    choices: (readonly [string, ActivitySearch[K]])[],
+    selected = search[field],
   ) {
-    const choices = Object.entries(options);
-    const selected = search[field];
     const current = choices.find(([, value]) => value === selected);
+    const resetBy = field === "period" || field === "outcome";
     return filterMenu(
       `${label}: ${current?.[0]}`,
       choices.map(([name, value]) => (
         <MenuCheckboxItem
-          key={name}
+          key={value ?? name}
           checked={value === selected}
-          onSelect={() => change({ ...search, [field]: value })}
+          onSelect={() =>
+            change({
+              [field]: value,
+              ...(field === "period" && { outcome: undefined }),
+              ...(resetBy && { by: undefined }),
+            })
+          }
         >
           {name}
         </MenuCheckboxItem>
       )),
     );
   }
+  const { period, view, outcome } = search;
+  const changes = period === "day" && !view;
   return (
     <>
-      {menu("teams", "Teams", { Joined: undefined, All: "all" })}
-      {search.group &&
-        menu("period", "Period", {
-          "Since last review": undefined,
-          "Last 24 hours": "day",
-          "Last 7 days": "7d",
-        })}
+      {view ? (
+        <Link
+          to="/activity"
+          search={{ ...thisWeek, period: period ?? "week" }}
+          className="underline"
+        >
+          All visible teams
+        </Link>
+      ) : (
+        menu("teams", "Teams", [
+          ["Joined", undefined],
+          ["All", "all"],
+        ])
+      )}
+      {menu("period", "Period", [
+        ...(!view ? [["Since last review", undefined] as const] : []),
+        ["Last 24 hours", "day"],
+        ["Last 7 days", "7d"],
+        ["This week", "week"],
+      ])}
+      {(period === "day" || isReport(search)) &&
+        menu(
+          "outcome",
+          "Outcome",
+          [
+            ...(changes ? [["Changes", undefined] as const] : []),
+            ...Object.entries(outcomes).map(
+              ([key, name]) =>
+                [name, key as ActivitySearch["outcome"]] as const,
+            ),
+          ],
+          outcome ?? (changes ? undefined : "all"),
+        )}
+      {actors &&
+        (outcome === "completed" || outcome === "canceled") &&
+        menu("by", "By", [["Anyone", undefined], ...actors])}
     </>
   );
 }

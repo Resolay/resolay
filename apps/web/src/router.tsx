@@ -16,7 +16,7 @@ import {
   type ParsedLocation,
   redirect,
 } from "@tanstack/react-router";
-import { activitySearchOf } from "./activity.ts";
+import { activitySearchOf, thisWeek } from "./activity.ts";
 import {
   actorsQuery,
   findProject,
@@ -320,6 +320,13 @@ const agentWorkRoute = createRoute({
     ...(!s.agent &&
       (s.blocked === true || s.blocked === "true") && { blocked: true }),
   }),
+  beforeLoad: ({ search }) => {
+    if (search.closed)
+      throw redirect({
+        to: "/activity",
+        search: { ...thisWeek, period: "day", outcome: "closed" },
+      });
+  },
   component: AgentWorkScreen,
 });
 

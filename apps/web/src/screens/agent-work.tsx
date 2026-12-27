@@ -11,18 +11,17 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Suspense, useId, useRef } from "react";
+import { thisWeek } from "../activity.ts";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { taskRows } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
-import { Chevron } from "../ui/chevron.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { forgetClosures, RecentClosures } from "../ui/recent-closures.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useSnoozed } from "./inbox.tsx";
@@ -85,20 +84,10 @@ function agentTasks(
 
 export function AgentWorkScreen() {
   const online = useOnline();
-  const { agent, closed, blocked } = useSearch({ from: "/app/agents" });
-  const navigate = useNavigate({ from: "/agents" });
-  const client = useQueryClient();
+  const { agent, blocked } = useSearch({ from: "/app/agents" });
   const { data } = useQuery(queries.everyActorQuery);
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
-  const toggleClosed = () => {
-    if (!closed) forgetClosures(client);
-    const search = {
-      ...(blocked && { blocked }),
-      ...(!closed && { closed: true as const }),
-    };
-    void navigate({ search, replace: true });
-  };
   const offline = <EmptyState title="Not available offline" />;
   const view = `${agent}${blocked}`;
   return (
@@ -107,34 +96,31 @@ export function AgentWorkScreen() {
         <h1 className="text-base font-semibold">{title}</h1>
         {blocked && (
           <p className="mr-auto text-sm text-ink-muted [&_a]:underline">
-            Only blocked tasks ·{" "}
-            <Link to="/agents" search={closed ? { closed } : {}}>
-              Show all
-            </Link>
+            Only blocked tasks · <Link to="/agents">Show all</Link>
           </p>
         )}
         {agent && <Link to="/agents">All agents</Link>}
-        {agent ? (
+        {selected && (
           <Link
             to="/activity"
-            search={{ teams: "all", kind: "status", actor: selected?.id }}
+            search={{ teams: "all", kind: "status", actor: selected.id }}
             className="text-sm text-ink-muted underline"
           >
             Status changes across teams
           </Link>
-        ) : (
-          <Button
-            variant="ghost"
-            aria-expanded={Boolean(closed)}
-            aria-controls="recent-closures"
-            onClick={toggleClosed}
+        )}
+        {(!agent || selected) && (
+          <Link
+            to="/activity"
+            search={{
+              ...thisWeek,
+              ...(selected && { outcome: "completed", by: selected.id }),
+            }}
           >
-            Closed in the last 24 hours
-            <Chevron className={closed ? "rotate-180" : ""} />
-          </Button>
+            This week
+          </Link>
         )}
       </header>
-      {closed && <RecentClosures />}
       <Suspense fallback={<LoadingRows />}>
         {online ? <AgentGroups key={view} only={agent} /> : offline}
       </Suspense>
