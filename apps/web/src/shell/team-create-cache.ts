@@ -1,7 +1,7 @@
 import { listProjectsRoute, type Project } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { apiFetch, captureSession, projectsQuery } from "../api.ts";
+import { apiFetch, captureSession, onMismatch, projectsQuery } from "../api.ts";
 import { savedAnswerReasonOf } from "../offline.ts";
 import {
   pendingTeams,
@@ -10,6 +10,7 @@ import {
 } from "../pending-teams.ts";
 
 const currentTeams = createClient({
+  onMismatch,
   fetch: async (input, init) => {
     const response = await apiFetch(input, init);
     if (savedAnswerReasonOf(response) !== null)

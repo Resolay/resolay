@@ -128,7 +128,11 @@ function NotShown({
       ) : stops(error) ? (
         <EmptyState
           title={reload}
-          action={<Button onClick={() => location.reload()}>Reload</Button>}
+          action={
+            <Button data-reload onClick={() => location.reload()}>
+              Reload
+            </Button>
+          }
         />
       ) : error && !isProblem(error, "not-found") ? (
         <LoadError error={error} onRetry={() => void refetch()} />

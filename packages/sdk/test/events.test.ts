@@ -73,6 +73,17 @@ describe("readEvents", () => {
     await expect(client.request(listEventsRoute, { query })).rejects.toThrow(
       ZodError,
     );
+    const onUnreadable = () => {};
+    await expect(
+      client.request(listEventsRoute, { query, onUnreadable }),
+    ).resolves.toEqual({
+      data: [],
+      lastSeq: 2,
+    });
+    const incomplete = { seq: 2, type: "volcano.exploded" };
+    await expect(
+      clientOf([incomplete]).request(listEventsRoute, { query, onUnreadable }),
+    ).rejects.toThrow(ZodError);
     const { lastSeq } = await readEvents(client, query);
     expect(await readEvents(client, { after: lastSeq, limit: 1 })).toEqual({
       data: [{ known: true, event: ping(3) }],
