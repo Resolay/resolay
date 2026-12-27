@@ -142,6 +142,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `session-user-changed`       | 409    | The session belongs to another person than Resolay-Expected-User names       |
 | `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
 | `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
+| `too-many-favorites`         | 409    | A person has at most 50 favorites. Remove one first.                         |
 | `outcome-team-has-tasks`     | 409    | The team still has tasks in the project                                      |
 | `github-already-connected`   | 409    | GitHub is already connected                                                  |
 | `events-pruned`              | 410    | Retention already pruned the requested events                                |
@@ -303,6 +304,23 @@ An `Idempotency-Key` on creation works for 24 hours. The server replays the save
 Each page names the view and the version whose filter it used, as `"view": { "id": "…", "version": 3 }`. Check that every page names the view you asked for. An older server ignores `view` and returns an ordinary page of tasks. An SDK that knows `view` in the answer makes this check and throws an error, and an older SDK does not.
 
 A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
+
+## Favorites
+
+Favorites are a person's own short list of teams, saved views, projects and tasks, in an order that the person chooses. Nobody else sees the list. Reads require `read` and writes require `tasks:write`. An agent has no favorites and gets `403 humans-only`.
+
+| Request under `/api/v1`  | Result                                                                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /favorites`         | Your favorites in your order. The list is short and has no pages.                                                                                                |
+| `POST /favorites`        | Adds what you name with `type` and `id` at the end and returns it with status `201`. One that is there already stays in its place and returns with status `200`. |
+| `PATCH /favorites/{id}`  | Moves a favorite next to another one. Send `{ "before": id }` or `{ "after": id }` with the ID of the other favorite.                                            |
+| `DELETE /favorites/{id}` | Removes a favorite and returns `204`, also when you have no such favorite.                                                                                       |
+
+`type` is `team`, `view`, `outcome` or `task`, where `outcome` is a project. `targetId` is the ID of the thing itself, and `id` is the ID of the favorite. `name`, `path`, `status` and `archivedAt` are what the thing has now.
+
+A favorite that you cannot read any more is missing from the list, and comes back in its place when you can read it again. Adding something that you cannot read returns `404 not-found`, like an unknown ID. When the thing is deleted, its favorite is deleted too.
+
+The limit of 50 holds when you add a favorite, and only those that you can read count. One more returns `409 too-many-favorites`. Favorites that come back can bring the list above 50, and then you can add one again when fewer than 50 are left. Favorites write no events.
 
 ## Safe retries
 

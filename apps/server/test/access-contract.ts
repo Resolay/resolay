@@ -7,6 +7,7 @@ import {
   CreatedInvite,
   CreatedPersonalAccessToken,
   contractRoutes,
+  Favorite,
   Label,
   LabelGroup,
   type mcpReadOnlyResourceMetadataRoute,
@@ -502,6 +503,10 @@ export const accessContract = defineAccessContract({
     "delete /api/v1/view-preferences/{id}",
     peopleWriteTasks,
   ),
+  listFavorites: operation("get /api/v1/favorites", peopleRead),
+  createFavorite: operation("post /api/v1/favorites", peopleWriteTasks),
+  moveFavorite: operation("patch /api/v1/favorites/{id}", peopleWriteTasks),
+  deleteFavorite: operation("delete /api/v1/favorites/{id}", peopleWriteTasks),
   listEvents: operation("get /api/v1/events", read),
   listWebhooks: operation("get /api/v1/webhooks", manageWebhooks),
   createWebhook: operation("post /api/v1/webhooks", manageWebhooks),
@@ -1198,6 +1203,11 @@ async function seedAccessResources(
     },
     ViewPreferences,
   );
+  const favorite = await create(
+    "/api/v1/favorites",
+    { type: "team", id: project.id },
+    Favorite,
+  );
   await preparePushKeys(db, secretKey);
   const vapidPublicKey = await instanceKey(workspace);
   const otherBrowser = session(
@@ -1269,6 +1279,7 @@ async function seedAccessResources(
     identity,
     view,
     viewToDelete,
+    favorite,
     push,
     pushBody,
   };
@@ -1790,6 +1801,13 @@ function requestFixtures(
       body: { preferences: { taskGrouping: "none" } },
     },
     deleteViewPreferences: { params: { id: r.viewToDelete.id } },
+    listFavorites: {},
+    createFavorite: { body: { type: "view", id: r.savedView.id } },
+    moveFavorite: {
+      params: { id: r.favorite.id },
+      body: { before: r.favorite.id },
+    },
+    deleteFavorite: { params: { id: r.favorite.id } },
     listEvents: { query: {} },
     listWebhooks: { query: {} },
     createWebhook: { body: validBodies.createWebhook },
