@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   ConnectionEvent,
+  Event,
   EventsPage,
   page,
   TaskWriteResult,
 } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { dispatchOnce, pruneExpired } from "../src/events/dispatcher.ts";
 import {
@@ -224,6 +225,17 @@ describe("GET /events", () => {
     const filtered = await pull(workspace, "after=0&types=actor.*");
     expect(filtered.data).toHaveLength(1);
     expect(filtered.lastSeq).toBe(seqs.at(-1));
+  });
+
+  test("a full page decodes each event once", async () => {
+    const workspace = await setUpWorkspace();
+    const after = await lastSeq(workspace);
+    await appendPings(workspace, 100);
+
+    using decode = vi.spyOn(Event, "parse");
+    const page = await pull(workspace, `after=${after}&limit=100`);
+    expect(page.data).toHaveLength(100);
+    expect(decode).toHaveBeenCalledTimes(100);
   });
 
   test("asking for pruned events answers 410 with the oldest kept seq", async () => {
