@@ -109,9 +109,14 @@ export async function loadProject(
         );
         if (fieldLastHandoff || (q && connectivity.current() === "offline"))
           return;
-        void queryClient.prefetchQuery(
-          projectTasksQuery(project.key, sortOf[viewOrdering], false, q),
+        const tasks = projectTasksQuery(
+          project.key,
+          sortOf[viewOrdering],
+          false,
+          q,
         );
+        if (q) return void queryClient.prefetchQuery(tasks);
+        return queryClient.ensureQueryData(tasks).catch(() => {});
       }),
     loadTeam(queryClient, project),
   ]);

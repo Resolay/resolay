@@ -307,9 +307,19 @@ function MyTasksResults({
     </Link>
   );
   const named = groups.some(({ key }) => key === "mentions");
-  const { empty } = myTasksViews[view];
   const noTeam = projects.every(({ myRole }) => myRole === null);
-  const browse = <Link to="/teams">Browse teams</Link>;
+  const empty = q
+    ? { title: "No tasks match these filters" }
+    : noTeam
+      ? {
+          title: "You belong to no teams yet",
+          body: (
+            <u>
+              <Link to="/teams">Browse teams</Link>
+            </u>
+          ),
+        }
+      : myTasksViews[view].empty;
   const count = !offline && result.data ? rows.length : undefined;
   return (
     <>
@@ -323,9 +333,7 @@ function MyTasksResults({
       ) : result.isPending ? (
         <LoadingRows />
       ) : groups.length === 0 ? (
-        <EmptyState title={noTeam ? "You belong to no teams yet" : empty.title}>
-          {noTeam ? <u>{browse}</u> : empty.body}
-        </EmptyState>
+        <EmptyState title={empty.title}>{empty.body}</EmptyState>
       ) : (
         <TaskList
           groups={groups.map((group) =>

@@ -111,4 +111,7 @@ test("text applies to every My tasks tab, both Assigned reads, and later pages",
   await main.getByRole("button", { name: "Remove Text filter" }).click();
   await expect(byTitle("Check the roof")).toBeVisible();
   await context.setOffline(false);
+
+  await page.goto("/my-tasks/assigned?holder=me&q=astrolabe");
+  await expect(byTitle("No tasks match these filters")).toBeVisible();
 });
