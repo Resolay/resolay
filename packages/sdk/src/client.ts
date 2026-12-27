@@ -35,10 +35,16 @@ type BodyOption<R> =
     ? { body: z.input<Schema> }
     : unknown;
 
+type ReadOptions = {
+  signal?: AbortSignal;
+  onUnreadable?: (index: number, item: unknown) => void;
+};
+
 export type RequestOptions<R extends ContractRoute> = PartOption<R, "params"> &
   PartOption<R, "query"> &
   PartOption<R, "headers"> &
-  BodyOption<R> & { signal?: AbortSignal };
+  BodyOption<R> &
+  ReadOptions;
 
 type OptionsArgument<R extends ContractRoute> =
   object extends RequestOptions<R>
@@ -47,8 +53,14 @@ type OptionsArgument<R extends ContractRoute> =
 
 type SuccessStatus = 200 | 201 | 202 | 204;
 
+type WithCount<T> = T extends { data: unknown[] }
+  ? T & { unreadableCount?: number }
+  : T;
+
 type BodyOf<Response> =
-  Response extends JsonContent<infer Schema> ? z.output<Schema> : undefined;
+  Response extends JsonContent<infer Schema>
+    ? WithCount<z.output<Schema>>
+    : undefined;
 
 export type ResponseBody<R extends ContractRoute> = {
   [Status in keyof R["responses"] & SuccessStatus]: BodyOf<
@@ -105,15 +117,44 @@ type Route = {
   >;
 };
 
-type Options = {
+type Options = ReadOptions & {
+  offset?: number;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   headers?: Record<string, string | undefined>;
   body?: unknown;
-  signal?: AbortSignal;
 };
 
-type Page = { data: unknown[]; nextCursor: string | null };
+type Page = WithCount<{ data: unknown[]; nextCursor: string | null }>;
+
+function parseAnswer(schema: z.ZodType, body: unknown, options: Options) {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  if (!body || typeof body !== "object" || !("data" in body))
+    throw parsed.error;
+  if (!Array.isArray(body.data)) throw parsed.error;
+  const skipped = new Set<number>();
+  for (const issue of parsed.error.issues) {
+    const [field, index] = issue.path;
+    const unknownValue =
+      issue.code === "invalid_value" &&
+      issue.values.every((value) => typeof value === "string");
+    const unknownTag = issue.code === "invalid_union" && issue.discriminator;
+    if (field !== "data" || typeof index !== "number") throw parsed.error;
+    if (!unknownValue && !unknownTag) throw parsed.error;
+    const value = issue.path.reduce<unknown>(
+      (item, key) => Reflect.get(item as object, key),
+      body,
+    );
+    if (typeof value !== "string") throw parsed.error;
+    skipped.add(index);
+  }
+  const data = body.data.filter((_, index) => !skipped.has(index));
+  const page = schema.parse({ ...body, data }) as Page;
+  for (const index of skipped)
+    options.onUnreadable?.((options.offset ?? 0) + index, body.data[index]);
+  return { ...page, unreadableCount: skipped.size };
+}
 
 const idempotencyKeyHeader = "idempotency-key";
 
@@ -232,7 +273,9 @@ export function createClient(options: ClientOptions = {}): Client {
       route.responses[response.status]?.content?.["application/json"]?.schema;
     const empty = view !== undefined && !(await response.clone().text());
     const answer =
-      schema && !empty ? schema.parse(await response.json()) : undefined;
+      schema && !empty
+        ? parseAnswer(schema, await response.json(), options)
+        : undefined;
     if (view !== undefined) refuseOtherView(answer, String(view));
     return answer;
   }
@@ -240,10 +283,12 @@ export function createClient(options: ClientOptions = {}): Client {
   async function callAll(route: Route, options: Options = {}) {
     const items: unknown[] = [];
     let cursor: string | null = null;
+    let offset = 0;
     do {
       const query = { ...options.query, cursor: cursor ?? undefined };
-      const page = (await call(route, { ...options, query })) as Page;
+      const page = (await call(route, { ...options, query, offset })) as Page;
       items.push(...page.data);
+      offset += page.data.length + (page.unreadableCount ?? 0);
       cursor = page.nextCursor;
     } while (cursor !== null);
     return items;

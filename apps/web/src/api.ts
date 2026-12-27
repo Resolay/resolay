@@ -59,6 +59,7 @@ import {
   listWebhooksRoute,
   logoutRoute,
   meRoute,
+  Notification,
   type OutcomeId,
   type OutcomeState,
   type Project,
@@ -719,11 +720,15 @@ export function activityQuery(
 export function timelineQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier, "timeline"],
-    queryFn: ({ signal }) =>
-      api.request(getTaskTimelineRoute, {
+    queryFn: async ({ signal }) => {
+      const missing: number[] = [];
+      const page = await api.request(getTaskTimelineRoute, {
         params: { ref: identifier },
         signal,
-      }),
+        onUnreadable: (index) => missing.push(index),
+      });
+      return missing.length ? { ...page, missing } : page;
+    },
   });
 }
 
@@ -782,13 +787,32 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
+const noticePosition = Notification.pick({
+  id: true,
+  readAt: true,
+  snoozedUntilAt: true,
+}).extend({ inboxTab: Notification.shape.inboxTab.catch(undefined) });
+
+export const unreadableItem =
+  "Something happened that this page cannot show. Reload the page.";
+
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listNotificationsRoute, {
-      query: { includeSnoozed: "true", limit: 200 },
-      signal,
-    }),
+  queryFn: async ({ signal }) => {
+    type Position = ReturnType<typeof noticePosition.parse>;
+    const missing = new Map<number, Position>();
+    const rows: (Notification | Position)[] = await api.requestAll(
+      listNotificationsRoute,
+      {
+        query: { includeSnoozed: "true", limit: 200 },
+        signal,
+        onUnreadable: (index, value) =>
+          missing.set(index, noticePosition.parse(value)),
+      },
+    );
+    for (const [index, item] of missing) rows.splice(index, 0, item);
+    return rows;
+  },
 });
 
 export const unreadInboxBadgeQuery = queryOptions({

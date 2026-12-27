@@ -128,11 +128,13 @@ export const unreadBadgePageSize = 100;
 export function unreadBadgeOf(page: {
   data: readonly unknown[];
   nextCursor: string | null;
+  unreadableCount?: number;
 }): string | null {
-  if (page.nextCursor !== null || page.data.length >= unreadBadgePageSize) {
+  const count = page.data.length + (page.unreadableCount ?? 0);
+  if (page.nextCursor !== null || count >= unreadBadgePageSize) {
     return `${unreadBadgePageSize - 1}+`;
   }
-  return page.data.length === 0 ? null : String(page.data.length);
+  return count === 0 ? null : String(count);
 }
 
 type Tabbed = Pick<Notification, "inboxTab" | "readAt" | "snoozedUntilAt">;

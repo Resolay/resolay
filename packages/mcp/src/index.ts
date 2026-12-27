@@ -67,6 +67,12 @@ const { version } = JSON.parse(
 
 type Answer = Record<string, unknown> | undefined;
 
+function withWarning(result: CallToolResult, count: unknown): CallToolResult {
+  if (typeof count !== "number") return result;
+  const text = `Could not read ${count} ${count === 1 ? "item" : "items"}.`;
+  return { ...result, content: [...result.content, { type: "text", text }] };
+}
+
 function resultOf(body: Answer): CallToolResult {
   return body === undefined
     ? { content: [] }
@@ -83,7 +89,8 @@ function refused(error: unknown): CallToolResult {
 
 async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   try {
-    return resultOf(await call());
+    const body = await call();
+    return withWarning(resultOf(body), body?.unreadableCount);
   } catch (error) {
     return refused(error);
   }
@@ -662,15 +669,18 @@ export function createMcpServer(
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
       try {
-        const { data } = await client.request(listStatusesRoute, {
+        const page = await client.request(listStatusesRoute, {
           params: { key: key.data.project },
         });
-        const status = data.find(
+        const status = page.data.find(
           (each) => each.id === id || each.name === name,
         );
-        return status === undefined
-          ? noMatchingStatus
-          : resultOf(withTeamId(status));
+        return withWarning(
+          status === undefined
+            ? noMatchingStatus
+            : resultOf(withTeamId(status)),
+          page.unreadableCount,
+        );
       } catch (error) {
         return refused(error);
       }

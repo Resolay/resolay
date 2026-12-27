@@ -10,16 +10,25 @@ type ProgressComment = Extract<DiscussionComment, { type: "agent_progress" }>;
 
 type Thread = CommentTimelineItem & { replies: DiscussionComment[] };
 
+type Missing = { kind: "missing"; index: number };
+
 export type TimelineRow =
+  | Missing
   | ChangeTimelineItem
   | Thread
   | { kind: "progress"; comments: [ProgressComment, ...ProgressComment[]] };
 
-export function rowsOf(items: readonly TimelineItem[]): TimelineRow[] {
+export function rowsOf(
+  items: readonly TimelineItem[],
+  missing: number[] = [],
+): TimelineRow[] {
   const rows: TimelineRow[] = [];
   const threads = new Map<CommentId, Thread>();
-  for (const item of items) {
-    if (item.kind === "change") {
+  const ordered: (TimelineItem | Missing)[] = [...items];
+  for (const index of missing)
+    ordered.splice(index, 0, { kind: "missing", index });
+  for (const item of ordered) {
+    if (item.kind !== "comment") {
       rows.push(item);
       continue;
     }

@@ -155,7 +155,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
           <p>Activity could not load.</p>
           <Button onClick={() => void feed.refetch()}>Retry</Button>
         </div>
-      ) : entries.length === 0 ? (
+      ) : entries.length === 0 && !feed.hasNextPage ? (
         <p className="mt-12 text-center text-ink-muted">
           {filtered
             ? "No activity matches these filters"
