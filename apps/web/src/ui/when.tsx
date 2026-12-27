@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { shortTime } from "../activity.ts";
-import { calendarDay } from "../due.ts";
+import { calendarDay, shortDay } from "../due.ts";
 
 const timeFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -37,6 +37,23 @@ export const useToday = (timeZone?: string) =>
   useSyncExternalStore(everyTenSeconds, () =>
     calendarDay(new Date(), timeZone),
   );
+
+export function SnoozedUntil({ id, at }: { id: string; at: string }) {
+  const [end, today] = [new Date(at), useToday()];
+  const day = calendarDay(end);
+  const nights = (Date.parse(day) - Date.parse(today)) / 86_400_000;
+  const time = end.toLocaleTimeString(undefined, { timeStyle: "short" });
+  const later = nights === 1 ? "tomorrow" : shortDay(day, today);
+  return (
+    <span
+      id={id}
+      title={shownTime(at)}
+      className="relative z-10 shrink-0 whitespace-nowrap text-ink-muted text-xs md:order-1"
+    >
+      Snoozed until {nights ? later : time}
+    </span>
+  );
+}
 
 export function ShortWhen({ at }: { at: string }) {
   const time = () => shortTime(at, new Date());

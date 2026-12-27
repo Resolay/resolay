@@ -14,6 +14,7 @@ import {
   apiFetch,
   holderMentionsQuery,
   inboxQuery,
+  myTasksQuery,
   offlineMessage,
   outcomeQuery,
   saveChange,
@@ -25,6 +26,7 @@ import {
   viewsQuery,
 } from "./api.ts";
 import { connectivity } from "./connectivity.ts";
+import { resolveDisplay, storedDisplay, untouched } from "./display-options.ts";
 import { savedAnswerHeader } from "./offline.ts";
 
 afterEach(() => {
@@ -420,6 +422,27 @@ test("the mentions ask only for the groups that have one, on every page", async 
   const path =
     "/api/v1/notifications?unreadOnly=true&holderMentionOnly=true&limit=200";
   expect(requested).toEqual([path, `${path}&cursor=next`]);
+});
+
+test("My tasks still lists every task when the hand-off notes cannot be read", async () => {
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
+  const requested: string[] = [];
+  vi.stubGlobal("fetch", async ({ url }: Request) => {
+    const { searchParams } = new URL(url);
+    requested.push(searchParams.get("handoffLine") ?? "none");
+    if (searchParams.has("handoffLine")) throw new TypeError("Failed to fetch");
+    return Response.json({ data: [], nextCursor: null });
+  });
+  const display = resolveDisplay("myTasks", storedDisplay([]), untouched);
+  const tasks = await new QueryClient().fetchQuery({
+    ...myTasksQuery("assigneeOrDelegate", display),
+    retry: false,
+  });
+  expect(tasks).toEqual([]);
+  expect(requested.sort()).toEqual(["none", "none", "true"]);
 });
 
 test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes, and never the mentions", async () => {

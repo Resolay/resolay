@@ -118,6 +118,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   }, []);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const canTake = ({ projectId }: TaskRowData["task"]) => {
+    const team = projectById(projects, projectId);
+    return team?.visibility === "public" || Boolean(team?.myRole);
+  };
+  const ownerFor: Parameters<TaskWrite["change"]>[2] = (task, to) =>
+    !task.assigneeId && to !== me.id && to !== task.delegateId && canTake(task)
+      ? { assigneeId: me.id }
+      : null;
   const count = selection.rows.length;
   const all = groups.flatMap((group) => group.rows);
   const one = opened?.row;
@@ -183,8 +191,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
       return setOpened({ key, row, anchor: link.closest("li"), from: link });
     }
-    const canTake = team.visibility === "public" || team.myRole !== null;
-    if (canTake && row.task.assigneeId !== me.id)
+    if (canTake(row.task) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
   const assignable = key === "assignee" || key === "delegate" ? teams : [];
@@ -242,7 +249,13 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     const refused =
       one && task
         ? (await write.change([task], body)).size === 0
-        : await selection.change(write, body);
+        : await selection.change(
+            {
+              ...write,
+              change: (tasks) => write.change(tasks, body, ownerFor),
+            },
+            body,
+          );
     if (refused) close();
     if (
       refused instanceof Set &&
@@ -376,6 +389,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
               others: delegable.others.filter(canDelegate),
             }}
             isPublic={isPublic}
+            owned={(to) => rows.filter((row) => ownerFor(row.task, to)).length}
+            total={rows.length}
             mentions={{
               people: [...delegable.members, ...delegable.others].map((a) => ({
                 handle: a.handle,

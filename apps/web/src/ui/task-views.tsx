@@ -79,7 +79,7 @@ import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
-import { everyTenSeconds, ShortWhen } from "./when.tsx";
+import { everyTenSeconds, ShortWhen, SnoozedUntil } from "./when.tsx";
 
 export type TaskPresentation = {
   fields: Pick<
@@ -99,7 +99,11 @@ export type TaskChange =
 
 export type TaskWrite = {
   available: boolean;
-  change: (tasks: ListedTask[], body: TaskChange) => Promise<Set<string>>;
+  change: (
+    tasks: ListedTask[],
+    body: TaskChange,
+    ownerFor?: (task: ListedTask, to: string) => UpdateTask | null,
+  ) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
   movedByKey: (task: ListedTask) => boolean;
@@ -226,7 +230,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     return lastOrder.current[0] === path ? lastOrder.current : [path];
   };
   const followFocus = (task: ListedTask) => restoreFocus(orderOf(task));
-  const change = async (tasks: ListedTask[], body: TaskChange) => {
+  const change: TaskWrite["change"] = async (tasks, body, ownerFor) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
     const heading = pageHeading();
@@ -251,9 +255,11 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
         (held && (seen.assigneeId === held || seen.delegateId === held))
       )
         return void changed.add(task.id);
-      const fields = (now === "archive" ? {} : now) as Partial<Task>;
+      const owner = held && ownerFor?.(seen, held);
+      const sent = owner ? { ...(now as UpdateTask), ...owner } : now;
+      const fields = (sent === "archive" ? {} : sent) as Partial<Task>;
       const at = now === "archive" && own ? { ...seen, ...own } : seen;
-      const answer = await send(at, now, body);
+      const answer = await send(at, sent, body);
       const { before, task: saved } = answer;
       const { assigneeId, delegateId, version } = saved;
       written.current.set(task.id, {
@@ -616,6 +622,7 @@ function HeldTime({
   presentation: { fields, holder },
   inRow = false,
 }: Parameters<typeof Holder>[0]) {
+  if (row.snoozedUntil) return <SnoozedUntil id={id} at={row.snoozedUntil} />;
   if (!fields.fieldAssignee || !fields.fieldTimeWithHolder) return null;
   if (inRow && holder === "name" && heldSince(row) === null)
     return (

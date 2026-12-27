@@ -821,6 +821,7 @@ function Properties({
           }}
           dialog={pickerState("delegate")}
           isPublic={project.visibility === "public"}
+          owned={(to) => Number(!task.assigneeId && canTake && to !== me.id)}
         />
       </div>
     </DetailDisclosure>
@@ -1303,7 +1304,12 @@ type HandoffProps = {
       returned?: TaskChangeId;
       over?: boolean;
     }
-  | { candidates: ReturnType<typeof useTeamActors>; isPublic: boolean }
+  | {
+      candidates: ReturnType<typeof useTeamActors>;
+      isPublic: boolean;
+      owned: (to: string) => number;
+      total?: number;
+    }
 );
 
 export function Handoff(
@@ -1402,6 +1408,8 @@ export function HandoffForm(
   const readOnly = write.isPending || over;
   const blocked = readOnly || empty || (needsNote && blank);
   const targets = props.many ? "these tasks" : "this task";
+  const { owned, total = 1 } = "owned" in props ? props : {};
+  const mine = owned?.(chosenId) ?? 0;
   return (
     <DialogContent
       title={props.title}
@@ -1437,7 +1445,10 @@ export function HandoffForm(
               setDraftSaved(keepCommentDraft(me.id, slot, ""));
             if (formRef.current) props.onDone();
           };
-          const change = note === "" ? {} : { handoffNote: note };
+          const change = {
+            ...(note && { handoffNote: note }),
+            ...(task && mine && { assigneeId: me.id }),
+          };
           void send({ delegateId, ...change }).then(sent);
         }}
       >
@@ -1465,6 +1476,12 @@ export function HandoffForm(
             )}
             {group("Agents", agents)}
           </SelectField>
+        )}
+        {!empty && mine > 0 && (
+          <p className="text-[13px] text-ink-muted">
+            You become the assignee
+            {mine < total && ` of ${mine} ${mine > 1 ? "tasks" : "task"}`}.
+          </p>
         )}
         <MarkdownField
           onSubmit={() => {

@@ -178,7 +178,7 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
 
 const longestTimeoutMs = 2_147_483_647;
 
-function useReloadWhenASnoozeEnds(wakeAt: number | null) {
+export function useReloadWhenASnoozeEnds(wakeAt: number | null) {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (wakeAt === null) return;

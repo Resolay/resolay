@@ -311,6 +311,79 @@ test("a task in the backlog, a blocked one, and an archived one do not wait, and
   }
 });
 
+test("a task that an agent hands back waits in every open status, and one that is only filed or passed on in the backlog does not", async () => {
+  const { workspace, ada, bo, coder, ids, by } = await team();
+  const triage = (await addStatus(workspace, "ENG", "Triage", "triage")).id;
+  const withCoder = { assigneeId: ada.id, delegateId: coder.id };
+  const returned: string[] = [];
+  for (const statusId of [triage, ids.backlog, ids.todo, ids.doing]) {
+    const task = await by(ada).create({ ...withCoder, statusId });
+    const back = { delegateId: null };
+    const sent = await patchTask(workspace, coder.credentials, task.id, back);
+    expect(written(sent).task).toMatchObject({ statusId, isWaiting: true });
+    returned.push(task.id);
+  }
+  const owned = await by(ada).create({
+    assigneeId: coder.id,
+    statusId: ids.backlog,
+  });
+  await by(coder).write(owned, { assigneeId: ada.id });
+  returned.push(owned.id);
+
+  const filed = { statusId: ids.backlog };
+  await by(bo).create({ ...filed, assigneeId: ada.id });
+  await by(coder).create({ ...filed, assigneeId: ada.id });
+  const passedOn = await by(bo).create(filed);
+  await by(coder).write(passedOn, { assigneeId: ada.id });
+  const takenBack = await by(ada).create({ ...withCoder, ...filed });
+  await by(bo).write(takenBack, { delegateId: null });
+  const byPerson = await by(ada).create({
+    ...filed,
+    assigneeId: ada.id,
+    delegateId: bo.id,
+  });
+  await by(bo).write(byPerson, { delegateId: null });
+  const done = await by(ada).create({ ...withCoder, statusId: ids.done });
+  await by(coder).write(done, { delegateId: null });
+
+  const waiting = async (value: boolean) =>
+    (
+      await listTasks(
+        workspace,
+        ada.credentials,
+        `holder=me&waiting=${value}&sort=holderSince`,
+      )
+    ).data;
+  const listed = await waiting(true);
+  expect(listed.map(({ id }) => id)).toEqual(returned);
+  expect(listed.every(({ isWaiting }) => isWaiting)).toBe(true);
+  const others = await waiting(false);
+  expect(others).toHaveLength(6);
+  expect(others.some(({ isWaiting }) => isWaiting)).toBe(false);
+});
+
+test("a task handed back by an agent keeps waiting when others move it in and out of the backlog, until its holder moves it, and a reopened one starts again", async () => {
+  const { ada, bo, coder, ids, by, times } = await team();
+  const task = await by(ada).create({
+    assigneeId: ada.id,
+    delegateId: coder.id,
+  });
+  await by(coder).write(task, { delegateId: null });
+  const waits = async () => (await times(task)).isWaiting;
+  for (const statusId of [ids.backlog, ids.doing, ids.backlog]) {
+    await by(bo).write(task, { statusId });
+    expect(await waits()).toBe(true);
+  }
+  await by(bo).write(task, { statusId: ids.done });
+  expect(await waits()).toBe(false);
+  await by(bo).write(task, { statusId: ids.backlog });
+  expect(await waits()).toBe(false);
+  await by(bo).write(task, { statusId: ids.todo });
+  expect(await waits()).toBe(true);
+  await by(ada).write(task, { statusId: ids.backlog });
+  expect(await waits()).toBe(false);
+});
+
 test("statusSince and holderSince sort the longest first, also over pages of equal times and over all holders that waiting=true keeps, and holderSince alone is a 400", async () => {
   const { workspace, ada, bo, by } = await team();
   const tasks: Task[] = [];
@@ -562,12 +635,13 @@ function replay(
     };
     const possible = typesOf(statusId).flatMap((statusType): Standing[] => {
       const after = { statusId, statusType, holderId };
-      const write = { by, at, pickedStatus: !mapped.has(at) };
-      if (!before) return [standingAfter(null, after, write)];
+      const picked = !mapped.has(at);
+      const write = { by: { id: by, kind: "human" as const }, at, changes };
+      if (!before) return [standingAfter(null, after, write, picked)];
       if (before.statusId === statusId)
-        return [standingAfter({ ...before, statusType }, after, write)];
+        return [standingAfter({ ...before, statusType }, after, write, picked)];
       return typesOf(before.statusId).map((left) =>
-        standingAfter({ ...before, statusType: left }, after, write),
+        standingAfter({ ...before, statusType: left }, after, write, picked),
       );
     });
     const [first] = possible;
@@ -737,7 +811,7 @@ test("over generated histories the stored times are those that the history repla
             };
             const moves = next.kind === "move";
             if (moves) key = key === "ENG" ? "OPS" : "ENG";
-            const { change } = written(
+            const { change, task: answered } = written(
               await patchTask(workspace, as(next.by), task.id, {
                 ...(moves && { projectId: teams[key].id }),
                 ...(status !== undefined && { statusId: await at(status) }),
@@ -747,6 +821,10 @@ test("over generated histories the stored times are those that the history repla
             );
             if (moves && status === undefined && change)
               mapped.add(change.change.createdAt);
+            const read = await readTask(workspace, workspace.admin, task.id);
+            expect(read.isWaiting).toBe(answered.isWaiting);
+            if (read.isWaiting && types.get(read.statusId) === "backlog")
+              count("waits in the backlog");
           } else if (next.kind === "deleteStatus") {
             const target = (await at(next.to)) as string;
             const { id } = await addStatus(workspace, key, "Gone", next.type);
@@ -823,6 +901,7 @@ test("over generated histories the stored times are those that the history repla
     "by the server",
     "reopened",
     "awaits its holder",
+    "waits in the backlog",
   ])
     expect([what, (seen.get(what) ?? 0) > 2]).toEqual([what, true]);
 

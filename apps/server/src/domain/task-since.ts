@@ -1,12 +1,16 @@
-import type { ActorId, StatusType, Task } from "@resolay/schema";
+import type { StatusType, Task, TaskChanges } from "@resolay/schema";
 import { isResolved } from "./graph.ts";
+import type { Writer } from "./tasks.ts";
 
 export type Standing = {
   statusType: StatusType;
   statusSince: string;
   holderSince: string | null;
   awaitsHolder: boolean;
+  handedBack: boolean;
 };
+
+export type Write = { by: Writer; at: string; changes: TaskChanges };
 
 export type Place = Pick<Task, "statusId" | "holderId"> &
   Pick<Standing, "statusType">;
@@ -14,38 +18,43 @@ export type Place = Pick<Task, "statusId" | "holderId"> &
 export function standingAfter(
   before: (Place & Standing) | null,
   { statusId, statusType, holderId }: Place,
-  { by, at, pickedStatus }: { by: ActorId; at: string; pickedStatus: boolean },
+  { by, at, changes }: Write,
+  pickedStatus = true,
 ): Standing {
   const entered = before?.statusId !== statusId;
   const statusSince = before && !entered ? before.statusSince : at;
   if (!holderId) {
-    return { statusType, statusSince, holderSince: null, awaitsHolder: false };
+    const none = { holderSince: null, awaitsHolder: false, handedBack: false };
+    return { statusType, statusSince, ...none };
   }
   const reopened =
     before && isResolved(before.statusType) && !isResolved(statusType);
   if (before?.holderId !== holderId || reopened) {
-    const awaitsHolder = by !== holderId;
-    return { statusType, statusSince, holderSince: at, awaitsHolder };
+    const gaveUp = [changes.assigneeId?.from, changes.delegateId?.from];
+    const handedBack = by.kind === "agent" && gaveUp.includes(by.id);
+    const given = { awaitsHolder: by.id !== holderId, handedBack };
+    return { statusType, statusSince, holderSince: at, ...given };
   }
-  const actedOn = entered && pickedStatus && by === holderId;
+  const actedOn = entered && pickedStatus && by.id === holderId;
   return {
     statusType,
     statusSince,
     holderSince: before.holderSince,
     awaitsHolder: before.awaitsHolder && !actedOn,
+    handedBack: before.handedBack,
   };
 }
 
 export function withTimes<Shown extends Pick<Task, "isBlocked" | "archivedAt">>(
   task: Shown,
-  { statusType, statusSince, holderSince, awaitsHolder }: Standing,
+  { statusType, awaitsHolder, handedBack, ...since }: Standing,
 ) {
   const isPlanned = statusType === "unstarted" || statusType === "started";
+  const isDue = isPlanned || (handedBack && !isResolved(statusType));
   return {
     ...task,
-    statusSince,
-    holderSince,
+    ...since,
     isWaiting:
-      awaitsHolder && isPlanned && !task.isBlocked && task.archivedAt === null,
+      awaitsHolder && isDue && !task.isBlocked && task.archivedAt === null,
   };
 }

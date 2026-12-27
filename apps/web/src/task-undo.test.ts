@@ -217,6 +217,20 @@ test("undo of a delegation gives each task back to its earlier delegate without 
   );
 });
 
+test("undo of a delegation that also made somebody the assignee takes both back, and is named after the delegate", async () => {
+  const [ada, agent] = [id(201), id(204)];
+  const undo = await steps({ assigneeId: ada, delegateId: agent }, [
+    changed(taskOf(1), { assigneeId: ada, delegateId: agent }),
+    changed(taskOf(2, { assigneeId: ada }), { delegateId: agent }),
+  ]);
+  expect(undo.done).toBe("Changed delegate of 2 tasks");
+  await undo.request();
+  expect(writes).toEqual([
+    ["ENG-1", { assigneeId: null, delegateId: null }],
+    ["ENG-2", { delegateId: null }],
+  ]);
+});
+
 test("after a network failure the message says so, and a second try sends only what is left", async () => {
   const undo = await steps(
     { priority: 1 },

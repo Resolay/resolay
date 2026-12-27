@@ -162,7 +162,9 @@ const waitsOnBlocker = sql<boolean>`exists(select 1 from ${dependency} as edge j
 
 export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed', 'canceled') and ${waitsOnBlocker})`;
 
-const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and ${status.type} in ('unstarted', 'started') and not ${waitsOnBlocker})`;
+const handedBackColumn = sql<boolean>`(${task.awaitsHolder} and exists(select 1 from ${taskChange} as handed join ${actor} as giver on giver.id = handed.actor_id and giver.kind = 'agent' where handed.task_id = ${task.id} and handed.relay and handed.created_at = ${task.holderSince} and handed.actor_id::text in (handed.changes #>> '{delegateId,from}', handed.changes #>> '{assigneeId,from}')))`;
+
+const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and (${status.type} in ('unstarted', 'started') or ${status.type} in ('backlog', 'triage') and ${handedBackColumn}) and not ${waitsOnBlocker})`;
 
 const childCountsOf = (counted: SQL) =>
   sql<
@@ -201,6 +203,7 @@ const taskColumns = {
     statusSince: task.statusSince,
     holderSince: task.holderSince,
     awaitsHolder: task.awaitsHolder,
+    handedBack: handedBackColumn,
   },
 };
 
@@ -258,6 +261,7 @@ function standingOf({ statusType, since }: TaskRow): Standing {
     statusSince: since.statusSince.toISOString(),
     holderSince: isoOrNull(since.holderSince),
     awaitsHolder: since.awaitsHolder,
+    handedBack: since.handedBack,
   };
 }
 
