@@ -1012,6 +1012,7 @@ test("Set as default gives another member without options of their own the same 
       fieldLabels: true,
       fieldParent: true,
       fieldSubTasks: true,
+      fieldLastHandoff: false,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
       fieldTimeInStatus: true,
