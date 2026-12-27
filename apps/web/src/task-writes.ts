@@ -76,10 +76,22 @@ export function keepingNewerShownTasks<Key extends QueryKey>(
 ) {
   return async (context: QueryFunctionContext<Key>) => {
     const fetched = await fetchTasks(context);
-    const shown = context.client.getQueryData<ListedTask[]>(context.queryKey);
-    return withNewerVersions(fetched, shown ?? [], "id", "version").map(
+    const { client, queryKey } = context;
+    const shown = client.getQueryData<ListedTask[]>(queryKey) ?? [];
+    const plainKey = [...queryKey.slice(0, -1), undefined];
+    const plain = client.getQueryData<ListedTask[]>(plainKey) ?? [];
+    const currentRows =
+      queryKey.at(-1) === "true"
+        ? [...plain, ...shown].map((row) => ({
+            ...row,
+            lastHandoff: row.lastHandoff,
+          }))
+        : shown;
+    return withNewerVersions(fetched, currentRows, "id", "version").map(
       (row, index) => {
         const current = fetched[index];
+        if (row !== current && row.lastHandoff === undefined)
+          delete row.lastHandoff;
         return !current || row === current
           ? row
           : {
