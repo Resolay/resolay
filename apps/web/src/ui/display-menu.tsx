@@ -284,6 +284,13 @@ export function DisplayMenu({
               />
             ),
           )}
+          {!localOnly && choices.layout !== null && layout === "list" && (
+            <CheckChoice
+              label="Last hand-off"
+              checked={display.fieldLastHandoff}
+              onChange={(fieldLastHandoff) => change({ fieldLastHandoff })}
+            />
+          )}
         </DropdownMenu.Group>
         {options.setAsDefault && options.resetToDefault && !localOnly && (
           <>
