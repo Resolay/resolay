@@ -58,8 +58,12 @@ async function spanReader(tx: Transaction, current: Caller) {
     const { changes, taskId, actorId, createdAt, id } = taskChange;
     const by = { id: actorId, kind: actor.kind };
     const fields = sql<schema.TaskChanges>`jsonb_build_object('statusId', ${changes}->'statusId', 'assigneeId', ${changes}->'assigneeId', 'delegateId', ${changes}->'delegateId', 'archivedAt', ${changes}->'archivedAt')`;
+    const at = sql<string>`${createdAt}`;
+    const deleted = sql<
+      boolean | null
+    >`(${changes} #>> '{statusId,to}') not in (select id::text from status)`;
     const entries = await tx
-      .select({ taskId, by, at: sql<string>`${createdAt}`, changes: fields })
+      .select({ taskId, by, at, changes: fields, deleted })
       .from(taskChange)
       .innerJoin(actor, eq(actor.id, actorId))
       .where(
@@ -128,7 +132,7 @@ export function listActivityTasks(
         const closer =
           close?.changes.statusId &&
           closes.length === 1 &&
-          types.get(close.changes.statusId.to) === outcome
+          (close.deleted || types.get(close.changes.statusId.to) === outcome)
             ? actors.get(close.by.id)
             : null;
         result.rows.push({

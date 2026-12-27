@@ -16004,8 +16004,7 @@
                 "openMs",
                 "agentMs",
                 "waitMs"
-              ],
-              "additionalProperties": false
+              ]
             },
             "maxItems": 5000
           }
@@ -16016,8 +16015,7 @@
           "pruned",
           "quietOpen",
           "rows"
-        ],
-        "additionalProperties": false
+        ]
       },
       "OAuthTokenResponse": {
         "type": "object",

@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { TaskReport, TaskSpansPage } from "@resolay/schema";
+import {
+  listActivityTasksRoute,
+  TaskReport,
+  TaskSpansPage,
+} from "@resolay/schema";
+import { createClient } from "@resolay/sdk";
 import { expect, test, vi } from "vitest";
 import { appFor, send } from "./client.ts";
 import {
@@ -449,6 +454,56 @@ test("one current outcome per task includes creation, cancellation, reopening an
     agentMs: elapsed,
     waitMs: 0,
   });
+});
+
+test("the SDK accepts additional fields on a task report and its rows", async () => {
+  const { w, create } = await team();
+  await create();
+  const current = await report(w);
+  const sdk = createClient({
+    fetch: async () =>
+      Response.json({
+        ...current,
+        total: current.rows.length,
+        rows: current.rows.map((row) => ({ ...row, priority: 1 })),
+      }),
+  });
+  expect(
+    await sdk.request(listActivityTasksRoute, {
+      query: { mode: "report", since, joined: "true" },
+    }),
+  ).toEqual(current);
+});
+
+test("replacing a deleted completed status preserves the original closer", async () => {
+  const { w, create, write, done } = await team();
+  const writer = await addUser(w, "writer");
+  await setMember(w, "ENG", writer.id);
+  const final = await addStatus(w, "ENG", "Published", "completed");
+  const task = await create();
+  await write(task.id, { statusId: final.id }, writer.credentials);
+  await act(
+    w,
+    w.admin,
+    "DELETE",
+    `/api/v1/statuses/${final.id}?moveTo=${done}`,
+  );
+  expect((await report(w)).rows).toMatchObject([
+    { task: { id: task.id }, status: { id: done }, closer: { id: writer.id } },
+  ]);
+});
+
+test("a status change of another type at the finish leaves the closer unknown", async () => {
+  const { w, create, done } = await team();
+  const task = await create({ statusId: done });
+  const canceled = await statusIdOf(w, "ENG", "canceled");
+  await w.pool.query(
+    "update task_change set changes=jsonb_set(changes,'{statusId,to}',to_jsonb($2::uuid)) where task_id=$1",
+    [task.id, canceled],
+  );
+  expect((await report(w)).rows).toMatchObject([
+    { outcome: "completed", closer: null },
+  ]);
 });
 
 test("moved work has only its current key and unreadable or incomplete history leaves times unknown", async () => {

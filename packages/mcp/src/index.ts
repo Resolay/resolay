@@ -354,7 +354,7 @@ export function createMcpServer(
     "get_task_report",
     {
       description:
-        "Report tasks still open or closed since an instant in the last 90 days. quietOpen counts open tasks without a row. Use joined=false with a view. Filter by closing actor ID with completed or canceled.",
+        "Report tasks still open or closed since an instant in the last 90 days. Only teams you joined are included, even with joined=false. Use joined=false with a view. quietOpen counts open tasks without a row. rows[].closer names who closed each task when known. Filter by closing actor ID with completed or canceled.",
       inputSchema: z.strictObject({
         since: ActivityTasksQuery.shape.since,
         joined: z.boolean().default(true),

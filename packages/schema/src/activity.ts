@@ -219,7 +219,7 @@ export type ActivityTasksQuery = z.infer<typeof ActivityTasksQuery>;
 
 const time = z.iso.datetime();
 const elapsed = z.int().nonnegative().nullable();
-const summary = z.strictObject({
+const summary = z.object({
   task: ActivityTask,
   status: ActivityStatus,
   holder: z.union([ActivityActor, z.null()]),
@@ -235,7 +235,7 @@ const summary = z.strictObject({
 const times = { openMs: elapsed, agentMs: elapsed, waitMs: elapsed };
 export const taskReportLimit = 5000;
 export const TaskReport = z
-  .strictObject({
+  .object({
     asOf: time,
     lastSeq: z.int().nonnegative(),
     pruned: z.boolean(),
