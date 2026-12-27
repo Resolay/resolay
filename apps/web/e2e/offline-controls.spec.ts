@@ -36,6 +36,8 @@ async function checkPickers(
     await expect(picker).toHaveAttribute("aria-disabled", "true");
     await expect(picker).toHaveAccessibleDescription("You're offline");
     if (showsValue) {
+      await expect(picker).toBeVisible();
+      await expect(picker).toHaveAccessibleName(/: .+/);
       await expect(picker).toHaveCSS("opacity", "1");
       await picker.hover();
       await expect(picker).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -85,7 +87,13 @@ test("offline property values stay readable and read menus still open", async ({
 
   await page.keyboard.press("Control+k");
   const commands = page.getByRole("dialog", { name: "Command menu" });
-  await commands.getByRole("option", { name: "Change status…" }).click();
+  await expect(
+    commands.getByRole("option", { name: "Write a comment" }),
+  ).toBeVisible();
+  await expect(
+    commands.getByRole("option", { name: "Change status…" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(commands).toBeHidden();
   await expect(page.getByRole("menu")).toHaveCount(0);
   const actions = page.getByRole("button", { name: "Task actions" });

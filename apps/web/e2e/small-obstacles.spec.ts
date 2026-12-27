@@ -701,17 +701,14 @@ test("the command menu opens Move to team", async ({ page }) => {
   await expect(offered).toHaveCount(0);
 });
 
-test("a long delegate is cut on the task page and named in full by its tooltip, with Take back below it", async ({
+test("a long delegate is cut on the task page and named in full by its tooltip, with Take back beside it", async ({
   page,
 }) => {
   const { api, project, me, newTask } = await team();
   const long = await newReader(api, project, "Bartholomew ".repeat(6).trim());
   const short = await newReader(api, project, "Bo");
   await signIn(page, me.credentials);
-  for (const [person, below] of [
-    [long, true],
-    [short, false],
-  ] as const) {
+  for (const person of [long, short]) {
     const task = await newTask("Mend the press", {
       assigneeId: me.user.id,
       delegateId: person.user.id,
@@ -727,7 +724,9 @@ test("a long delegate is cut on the task page and named in full by its tooltip, 
       .getByRole("button", { name: "Take back" })
       .boundingBox();
     if (!words || !back) throw new Error("The delegate is not shown");
-    expect(back.y >= words.y + words.height).toBe(below);
+    expect(back.x).toBeGreaterThanOrEqual(words.x + words.width);
+    expect(back.y).toBeLessThan(words.y + words.height);
+    expect(back.y + back.height).toBeGreaterThan(words.y);
   }
 });
 

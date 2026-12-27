@@ -868,10 +868,10 @@ function Properties({
           underTitle,
         )}
       <Property label="Delegate">
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
           <span
             dir="auto"
-            className="min-w-0 max-w-full grow truncate px-2 text-[13px]"
+            className="truncate px-2 text-[13px]"
             title={task.delegateId ? actorText(task.delegateId) : undefined}
           >
             {task.delegateId === null ? (
@@ -880,7 +880,6 @@ function Properties({
               <ActorName id={task.delegateId} nameIsIsolated />
             )}
           </span>
-          {task.delegateId !== null && holderTime}
           {task.delegateId === null ? null : (
             <Handoff
               task={task}
@@ -893,6 +892,9 @@ function Properties({
                 fromActions.current ? returnToActions : undefined
               }
             />
+          )}
+          {task.delegateId !== null && (
+            <div className="col-span-full">{holderTime}</div>
           )}
         </div>
       </Property>
@@ -1108,6 +1110,7 @@ function useBranchCopy(task: TaskDetail) {
   const copyBranch = {
     id: "copy-branch-name",
     label: "Copy git branch name",
+    worksOffline: true,
     run: () =>
       navigator.clipboard.writeText(branch).then(
         () => setCopied(`Copied ${branch}`),
@@ -1438,6 +1441,10 @@ export function Handoff(
   const returned = "returned" in props ? props.returned : undefined;
   const back = returned ? (`${returned}/give` as const) : "back";
   const slot = "candidates" in props ? "to" : back;
+  const draftSlot: DraftSlot =
+    slot === "back"
+      ? `${task.id}/${task.assigneeId ?? "unassigned"}/back`
+      : `${task.id}/${slot}`;
   const offline = useWriteTrigger(slot === "to");
   return (
     <Dialog {...dialog}>
@@ -1448,8 +1455,9 @@ export function Handoff(
       </DialogTrigger>
       {dialog.open && (
         <HandoffForm
+          key={draftSlot}
           {...props}
-          slot={`${task.id}/${slot}`}
+          slot={draftSlot}
           onDone={() => dialog.onOpenChange(false)}
         />
       )}
@@ -2385,6 +2393,7 @@ export function CommentForm({
           {
             id: "comment",
             label: "Write a comment",
+            worksOffline: true,
             run: () => editor.current?.focus(),
           },
         ],
