@@ -49,7 +49,7 @@ function ConfirmSignIn({
   const signIn = useMutation({
     mutationFn: () =>
       api.request(signInWithLinkTokenRoute, { body: { token } }),
-    onSuccess: () => startOverInEveryTab("/"),
+    onSuccess: ({ id }) => startOverInEveryTab("/", id),
   });
   if (isProblem(signIn.error, "not-found")) return <UnusableLink />;
   return (

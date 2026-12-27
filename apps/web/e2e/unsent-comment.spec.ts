@@ -42,8 +42,8 @@ const commentBox = (page: Page) =>
 const sendButton = (page: Page) =>
   page.getByRole("button", { name: "Comment", exact: true });
 
-const offline =
-  "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.";
+const waiting = (page: Page) =>
+  page.getByRole("region", { name: "Unsent comment" });
 
 async function postedComments(
   { reader, task }: Awaited<ReturnType<typeof commentOnAPrivateTask>>,
@@ -57,7 +57,7 @@ async function postedComments(
   ).length;
 }
 
-test("a comment sent without a connection is reported as not sent until the connection is back", async ({
+test("a comment sent without a connection stands above the empty box until it is sent with the connection back", async ({
   page,
   context,
 }) => {
@@ -66,66 +66,50 @@ test("a comment sent without a connection is reported as not sent until the conn
 
   await context.setOffline(true);
   await sendButton(page).click();
-  await expect(page.getByRole("alert")).toHaveText(offline);
-  await expect(commentBox(page)).toHaveText(text);
+  await expect(waiting(page)).toContainText(text);
+  await expect(waiting(page)).toContainText(
+    "Not sent yet. It is sent when you are back online.",
+  );
+  await expect(commentBox(page)).toHaveText("");
+  expect(await postedComments(opened, text)).toBe(0);
 
   await context.setOffline(false);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(commentBox(page)).toHaveText(text);
-  await sendButton(page).click();
-  await expect(commentBox(page)).toHaveText("");
+  await expect(waiting(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Activity" })).toContainText(
     text,
   );
   expect(await postedComments(opened, text)).toBe(1);
 });
 
-test("sending again after the answer was lost does not post the comment twice", async ({
+test("a comment whose answer was lost is posted once, and the same text written again is a new comment", async ({
   page,
   context,
 }) => {
   const text = "Saved before the answer was lost.";
   const opened = await commentOnAPrivateTask(page, text);
-  const comments = `**/api/v1/tasks/${opened.task.identifier}/comments`;
-  const loseTheAnswer = () =>
-    page.route(
-      comments,
-      async (route) => {
-        const answer = await fetchFromItsOwnAddress(route, context);
-        expect(answer.status()).toBe(201);
-        await route.abort();
-      },
-      { times: 1 },
-    );
-  const reconnect = async () => {
-    await context.setOffline(true);
-    await context.setOffline(false);
-    await expect(page.getByRole("alert")).toHaveCount(0);
-  };
-  const sendAndSeeItAccepted = async () => {
-    await sendButton(page).click();
-    await expect(commentBox(page)).toHaveText("");
-  };
-
-  await loseTheAnswer();
+  const keys: (string | undefined)[] = [];
+  await page.route(
+    `**/api/v1/tasks/${opened.task.identifier}/comments`,
+    async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      const answer = await fetchFromItsOwnAddress(route, context);
+      expect(answer.status()).toBe(201);
+      if (keys.length === 1) await route.abort();
+      else await route.fulfill({ response: answer });
+    },
+  );
   await sendButton(page).click();
-  await expect(page.getByRole("alert")).toHaveText(offline);
-  await reconnect();
-  await sendAndSeeItAccepted();
+  await expect.poll(() => keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+  await expect(waiting(page)).toHaveCount(0);
+  await expect(commentBox(page)).toHaveText("");
   expect(await postedComments(opened, text)).toBe(1);
 
   await commentBox(page).click();
   await page.keyboard.type(text);
-  await loseTheAnswer();
   await sendButton(page).click();
-  await expect(page.getByRole("alert")).toHaveText(offline);
-  expect(await postedComments(opened, text)).toBe(2);
-  await reconnect();
-  await commentBox(page).click();
-  await page.keyboard.press("End");
-  await page.keyboard.type(" Changed.");
-  await sendAndSeeItAccepted();
-  expect(await postedComments(opened, `${text} Changed.`)).toBe(1);
+  await expect.poll(() => postedComments(opened, text)).toBe(2);
+  expect(keys[2]).not.toBe(keys[0]);
 });
 
 test("a letter typed and removed while a comment is sent does not bring the comment back", async ({
