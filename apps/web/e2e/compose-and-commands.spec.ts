@@ -2274,3 +2274,69 @@ test("going back in the browser closes the open command menu so it does not keep
     0,
   );
 });
+
+test("command menu shows a plain marked excerpt once for a description match, without a second request or overflow at 390 px", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const word = `ferrocyan${suffix()}`;
+  const longWord = "x".repeat(120);
+  const { task: byBody } = await api.request(createTaskRoute, {
+    body: {
+      projectId: garden.id,
+      title: `Check outbox ${suffix()}`,
+      description: `## Notes\n\nCheck **${word}** and [docs](https://example.test/x) ${longWord}`,
+    },
+  });
+  const { task: byTitle } = await api.request(createTaskRoute, {
+    body: {
+      projectId: garden.id,
+      title: `Title ${word}`,
+      description: `Other ${word} note`,
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+
+  const taskRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/v1/tasks")) {
+      taskRequests.push(`${url.pathname}${url.search}`);
+    }
+  });
+
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  await menu.getByRole("combobox").fill(word);
+
+  const bodyOption = menu.getByRole("option", {
+    name: new RegExp(byBody.identifier),
+  });
+  await expect(bodyOption).toBeVisible();
+  await expect(bodyOption.locator("mark")).toHaveText([word]);
+  await expect(bodyOption).not.toContainText("**");
+  await expect(bodyOption).not.toContainText("##");
+  await expect(bodyOption).toHaveAccessibleDescription("");
+  const name = await bodyOption.evaluate((el) => el.textContent ?? "");
+  expect(name.split(word).length - 1).toBe(1);
+
+  const titleOption = menu.getByRole("option", {
+    name: `${byTitle.identifier} ${byTitle.title}`,
+    exact: true,
+  });
+  await expect(titleOption).toBeVisible();
+  await expect(titleOption.locator("mark")).toHaveText([word]);
+
+  expect(taskRequests).toEqual([`/api/v1/tasks?q=${word}&limit=10`]);
+  const overflows = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth > window.innerWidth ||
+      [...document.querySelectorAll('[role="option"]')].some(
+        (el) => el.scrollWidth > el.clientWidth + 1,
+      ),
+  );
+  expect(overflows).toBe(false);
+});

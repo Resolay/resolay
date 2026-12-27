@@ -4,6 +4,7 @@ export type Command = {
   id: string;
   label: string;
   keywords?: string;
+  note?: string;
   icon: ReactNode;
   shortcut?: string;
   run: () => void;
@@ -51,6 +52,37 @@ export function splitAtMatches(text: string, query: string): string[] {
     return slice;
   });
   return [...parts, text.slice(cursor)];
+}
+
+export function matchExcerpt(
+  markdown: string,
+  query: string,
+  limit = 90,
+): string | null {
+  const plain = markdown
+    .replace(
+      /```[^\n]*\n?|~~~[^\n]*\n?|^\s*(?:\|?(?:\s*:?-+:?\s*\|)+|(?:[-*_]\s*){3,})\s*$/gm,
+      " ",
+    )
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(
+      /^\s{0,3}(?:#{1,6}\s+|>\s*|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)|[*`~]|(?<!\w)_+|_+(?!\w)/gm,
+      "",
+    )
+    .replace(/\\([\\`*{}[\]()#+\-.!_>~|])/g, "$1")
+    .replace(/[|\s]+/g, " ")
+    .trim();
+  const parts = splitAtMatches(plain, query);
+  if (parts.length < 2) return null;
+  const units = [...graphemes.segment(plain)].map(({ segment }) => segment);
+  if (units.length <= limit) return plain;
+  const before = [...graphemes.segment(parts[0] ?? "")].length;
+  const start = Math.max(
+    0,
+    Math.min(before - Math.floor(limit / 3), units.length - limit),
+  );
+  const end = Math.min(units.length, start + limit);
+  return `${start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${end < units.length ? "…" : ""}`;
 }
 
 export function matchingCommands(
