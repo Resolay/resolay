@@ -10,9 +10,11 @@ import {
   creating,
   displayViews,
   type LocalDisplay,
+  layoutChange,
   personalSave,
   resolveDisplay,
   savable,
+  shownLayout,
   storedDisplay,
   untouched,
   viewDisplay,
@@ -26,6 +28,7 @@ const optional = {
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
 };
+const ofTeam = { ...optional, showTimeline: false };
 
 function record(
   type: "user" | "workspace",
@@ -65,7 +68,7 @@ test("each option comes from the person's own record, then the shared default, t
     fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
-    ...optional,
+    ...ofTeam,
   });
   expect(resolveDisplay("allTasks", storedDisplay([]), untouched)).toEqual(
     displayViews.allTasks.builtIn,
@@ -112,7 +115,7 @@ test("Set as default saves every option the view offers, and leaves out those it
     fieldLabels: true,
     showEmptyGroupsList: false,
     showEmptyGroupsBoard: true,
-    ...optional,
+    ...ofTeam,
   });
   expect(savable("myTasks", displayViews.myTasks.builtIn)).toEqual({
     taskGrouping: "statusType",
@@ -137,7 +140,7 @@ test("the active and backlog views of a team start grouped by status and ordered
       fieldLabels: true,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
-      ...optional,
+      ...ofTeam,
     });
     expect(displayViews[viewType].choices).toEqual(
       displayViews.allTasks.choices,
@@ -191,7 +194,7 @@ test("a project's record names its project, and a My tasks record names none", (
 
 test("a saved view that names no display option gets the built-in display of a team's list", () => {
   const { showCompletedTasks: _, ...builtIn } = displayViews.allTasks.builtIn;
-  expect({ ...optional, ...ViewDisplay.parse({}) }).toEqual(builtIn);
+  expect({ ...ofTeam, ...ViewDisplay.parse({}) }).toEqual(builtIn);
 });
 
 test("Time in status counts only in the record that the ordering is taken from", () => {
@@ -231,9 +234,45 @@ test("a page from before the time options reads a saved record and shows the ord
   });
 });
 
+test("the timeline counts only in the record that the layout is taken from", () => {
+  const timeline = { layout: "board", showTimeline: true } as const;
+  const layoutOf = (
+    shared: ViewPreferencesValues,
+    personal: ViewPreferencesValues,
+  ) => {
+    const records = [record("workspace", shared), record("user", personal)];
+    return shownLayout(
+      resolveDisplay("allTasks", storedDisplay(records), untouched),
+    );
+  };
+  expect(layoutOf(timeline, { layout: "list" })).toBe("list");
+  expect(layoutOf({ layout: "list" }, timeline)).toBe("timeline");
+  expect(layoutOf(timeline, { taskGrouping: "none" })).toBe("timeline");
+});
+
+test("the timeline is saved beside the layout chosen before, which a page from before it reads and shows", () => {
+  const changes = layoutChange("timeline", displayViews.allTasks.builtIn);
+  const sent = personalSave("allTasks", storedDisplay([]), {
+    base: "personal",
+    changes,
+  });
+  expect(sent).toEqual({ layout: "list", showTimeline: true });
+  const before = ViewPreferences.extend({
+    preferences: ViewPreferencesValues.omit({ showTimeline: true }),
+  });
+  const saved = record("user", sent as ViewPreferencesValues);
+  expect(before.parse(saved).preferences).toEqual({ layout: "list" });
+  expect(layoutChange("board", { layout: "list", showTimeline: true })).toEqual(
+    { layout: "board", showTimeline: false },
+  );
+  expect(savable("myTasks", { showTimeline: true })).toEqual({});
+});
+
 test("a view stores a time option only when it differs from the built-in one", () => {
   const { builtIn } = displayViews.allTasks;
   const plain = viewDisplay("allTasks", builtIn);
+  const timeline = viewDisplay("allTasks", { ...builtIn, showTimeline: true });
+  expect(timeline).toEqual({ ...plain, showTimeline: true });
   expect(plain).toEqual(ViewDisplay.parse({}));
   expect(
     viewDisplay("allTasks", {

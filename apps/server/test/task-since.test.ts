@@ -386,6 +386,49 @@ test("a held task that an earlier version stored without a time with its holder 
   );
 });
 
+test.each(["statusSince", "holderSince"])(
+  "a task inserted with the default time appears once when paging by %s",
+  async (sort) => {
+    const { workspace, ada, bo, by } = await team();
+    const { pool } = workspace;
+    const { id } = await by(bo).create({ assigneeId: ada.id });
+    const insert = () =>
+      pool.query<{ id: string }>(
+        `WITH place AS (
+          INSERT INTO task_alias (project_id, number, task_id)
+          SELECT project_id, number + 1, uuidv7() FROM task
+          WHERE id = $1 AND now() <> date_trunc('milliseconds', now())
+          RETURNING project_id, number, task_id
+        )
+        INSERT INTO task (id, project_id, number, title, status_id, creator_id, assignee_id)
+        SELECT place.task_id, place.project_id, place.number, 'Inserted task', status_id, creator_id, assignee_id
+        FROM place CROSS JOIN task WHERE task.id = $1
+        RETURNING id`,
+        [id],
+      );
+    let inserted: { id: string } | undefined;
+    for (let attempt = 0; attempt < 10 && !inserted; attempt++)
+      [inserted] = (await insert()).rows;
+    if (!inserted) throw new Error("Expected an insert within a millisecond");
+    await pool.query(
+      "UPDATE task SET status_since = '2100-01-01', holder_since = NULL WHERE id = $1",
+      [id],
+    );
+
+    const query = `holder=me&sort=${sort}&limit=1`;
+    const first = await listTasks(workspace, ada.credentials, query);
+    expect(first.data.map(({ id }) => id)).toEqual([inserted.id]);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await listTasks(
+      workspace,
+      ada.credentials,
+      `${query}&cursor=${first.nextCursor}`,
+    );
+    expect(second.data.map((task) => task.id)).toEqual([id]);
+    expect(second.nextCursor).toBeNull();
+  },
+);
+
 test("tasks without history whose creation time has microseconds come once each over the pages of both sorts", async () => {
   const { workspace, ada, bo, by } = await team();
   const { pool } = workspace;
