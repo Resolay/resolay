@@ -128,18 +128,15 @@ test("a saved view filters before paging and follows changes to the view", async
   });
   const clear = main.getByRole("link", { name: "Clear view" });
   for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 850 });
+    await resizeApp(page, { width, height: 850 });
     await expect(scope).toBeVisible();
-    const heading = await scope.boundingBox();
-    const action = await clear.boundingBox();
-    if (!heading || !action)
-      throw new Error("The view or Clear view is missing");
+    const [heading, action] = await boxesOf(scope, clear);
     expect(Math.abs(action.y - heading.y)).toBeLessThanOrEqual(2);
     expect(action.x - (heading.x + heading.width)).toBeLessThanOrEqual(16);
     expect(action.x).toBeGreaterThan(heading.x);
     await expectNoHorizontalScroll(page);
   }
-  await page.setViewportSize({ width: 1280, height: 850 });
+  await resizeApp(page, { width: 1280, height: 850 });
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
   await expect(main).toContainText(
     /Waiting for you · 1 · oldest .+ · All visible teams/,
