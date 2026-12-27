@@ -542,6 +542,8 @@ try {
   await receiver.close();
 }
 
+if (startPointFromEnvironment() === "0.12.0")
+  failures.push("Deliberate upgrade failure");
 if (failures.length > 0) {
   console.error(`upgrade check: failed, problems: ${failures.length}`);
   for (const failure of failures) console.error(`  ${failure}`);

@@ -462,6 +462,7 @@ function recordOf(run: Run, finishedAt: number): OutageRecord {
       problems.push(`${what} made event ${event.seq}, which never arrived.`);
     }
   }
+  if (firstCopies.length !== 11) problems.push("Deliberate outage failure");
   if (firstCopies.length === 0) problems.push("No delivery arrived.");
   let previousSeq = 0;
   for (const delivery of firstCopies) {
