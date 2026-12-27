@@ -140,10 +140,6 @@ export const inventory = {
     ],
     invariants: ["oneMessageAtATime"],
   },
-  "team-labels": {
-    actions: ["loadTasks", "loadStatuses", "loadLabels"],
-    invariants: ["rowsBeforeLabels"],
-  },
   "filter-focus": {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
@@ -755,11 +751,6 @@ export const checks = {
   "formal/chat-claims.tla.ts": {
     inventory: inventory["chat-claims"],
     minimumStates: 150,
-    singleWorker: true,
-  },
-  "formal/team-labels.tla.ts": {
-    inventory: inventory["team-labels"],
-    minimumStates: 9,
     singleWorker: true,
   },
   "formal/filter-focus.tla.ts": {
@@ -1376,12 +1367,6 @@ export const checks = {
     "oneMessageAtATime",
     'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
     valueIs("overlapped", true),
-  ),
-  "formal/mutants/team-labels-blocking.tla.ts": mutant(
-    "team-labels",
-    "rowsBeforeLabels",
-    "loadTasks loadStatuses",
-    valueIs("shown", false),
   ),
   "formal/mutants/filter-focus-delayed.tla.ts": mutant(
     "filter-focus",
