@@ -328,6 +328,12 @@ A favorite that you cannot read any more is missing from the list, and comes bac
 
 The limit of 50 holds when you add a favorite, and only those that you can read count. One more returns `409 too-many-favorites`. Favorites that come back can bring the list above 50, and then you can add one again when fewer than 50 are left. Favorites write no events.
 
+## Inbox
+
+`GET /api/v1/tasks/{ref}/timeline` returns `lastSeq`, the newest event sequence number read before the entries, so every event up to `lastSeq` is in `data`.
+
+`POST /api/v1/tasks/{ref}/notifications/read` (for people, requiring `tasks:write`) takes `{ "upToEventSeq": <number> }` and marks the caller's unread, unarchived, awake notifications on that task with an event sequence number up to `upToEventSeq` as read, except mentions by the agent currently holding the task. Snoozed notifications stay snoozed. Repeating the call with the same `upToEventSeq` changes nothing.
+
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.

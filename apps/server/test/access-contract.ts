@@ -454,6 +454,10 @@ export const accessContract = defineAccessContract({
     "post /api/v1/notifications/read-all",
     peopleWriteTasks,
   ),
+  readTaskNotifications: operation(
+    "post /api/v1/tasks/{ref}/notifications/read",
+    peopleWriteTasks,
+  ),
   archiveReadNotifications: operation(
     "post /api/v1/notifications/archive-read",
     peopleWriteTasks,
@@ -1781,6 +1785,7 @@ function requestFixtures(
     readAllNotifications: {
       body: { upToId: r.readAllNotification.notification.id },
     },
+    readTaskNotifications: { params: { ref }, body: { upToEventSeq: 0 } },
     archiveReadNotifications: {
       body: { upToId: r.archiveReadNotification.notification.id },
       query: {},
