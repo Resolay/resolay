@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { mentionedHandles } from "../src/domain/tasks.ts";
+import { markdownReader, mentionedHandles } from "../src/domain/tasks.ts";
 
 test.each([
   ["inline code", "Run `@ada` with @bob", ["bob"]],
@@ -67,18 +67,9 @@ test("a mention in a table after a long one with short cells is found", () => {
   expect(mentionedHandles(body)).toEqual(["ada"]);
 });
 
-test("the work to find mentions in a table with many columns is close to that in one with all cells", () => {
-  const fastest = (table: string) =>
-    Math.min(
-      ...Array.from({ length: 5 }, () => {
-        const start = performance.now();
-        mentionedHandles(`@ada\n\n${table}`);
-        return performance.now() - start;
-      }),
-    );
-  const all = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(2000)}`);
-  const missing = fastest(
-    `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(9700)}`,
-  );
-  expect(missing / all).toBeLessThan(7);
+test("a table with many columns and missing cells is read as fewer than four tokens for each character", () => {
+  const table = `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(9700)}`;
+  const tokens = markdownReader(false).parse(table, {}).length;
+  expect(tokens / table.length).toBeLessThan(4);
+  expect(mentionedHandles(`@ada\n\n${table}`)).toEqual(["ada"]);
 });
