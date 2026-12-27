@@ -86,6 +86,9 @@ export function PreferencesScreen() {
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </SelectField>
+      <p className="-mt-8 text-xs text-ink-muted">
+        Applies to this browser only.
+      </p>
       {appearanceSaved ? null : (
         <p role="status" className="-mt-8 text-xs text-ink-muted">
           Could not save this choice. It applies to this page only.

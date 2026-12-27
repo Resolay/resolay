@@ -19,6 +19,7 @@ import {
 import {
   type Command,
   type CommandGroup,
+  matchExcerpt,
   matchingCommands,
   splitAtMatches,
 } from "../commands.ts";
@@ -38,7 +39,11 @@ const liveTasks = createClient({
   headers: { [liveOnlyHeader]: "true" },
 });
 
-type Option = Omit<Command, "id" | "label"> & { key: string; label: ReactNode };
+type Option = Omit<Command, "id" | "label"> & {
+  key: string;
+  label: ReactNode;
+  excerpt?: string | null;
+};
 
 type OptionGroup = { label: string; options: Option[] };
 
@@ -194,6 +199,10 @@ export function CommandPalette({
         )}
       </>
     ),
+    excerpt:
+      splitAtMatches(task.title, query).length === 1
+        ? matchExcerpt(task.description, query)
+        : null,
     run: () => onOpenTask(task.identifier),
   });
   const shown: OptionGroup[] = [
@@ -296,18 +305,35 @@ export function CommandPalette({
                   role="option"
                   tabIndex={-1}
                   aria-selected={option.key === active}
-                  aria-description={option.shortcut}
+                  aria-description={option.shortcut ?? option.note}
                   onMouseDown={(event) => {
                     event.preventDefault();
                     if (event.button === 0) option.run();
                   }}
                   onMouseMove={() => setChosen(option.key)}
-                  className="relative flex h-9 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
+                  className="relative flex min-h-9 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
                   <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
                     {option.icon}
                   </span>
-                  {option.label}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {option.label}
+                    </div>
+                    {option.excerpt && (
+                      <div className="flex min-w-0 text-xs text-ink-muted sm:pl-22">
+                        <Marked text={option.excerpt} query={query} />
+                      </div>
+                    )}
+                    {option.note && (
+                      <div
+                        aria-hidden
+                        className="truncate text-xs text-ink-muted"
+                      >
+                        {option.note}
+                      </div>
+                    )}
+                  </div>
                   {option.shortcut && (
                     <kbd aria-hidden className="ml-auto text-xs text-ink-muted">
                       {option.shortcut}
