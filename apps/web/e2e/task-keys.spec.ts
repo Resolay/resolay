@@ -283,6 +283,36 @@ for (const overlay of ["menu", "dialog"] as const)
     await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
   });
 
+test("C opens New task after leaving a team with a filter submenu open", async ({
+  page,
+}) => {
+  const { me, project, newTask } = await team();
+  const task = await newTask("Check the moorings");
+  await signIn(page, me.credentials);
+  const path = `/teams/${project.key}`;
+  await page.locator(`a[href="${path}"]`).first().click();
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+  const row = page.getByRole("link", { name: task.identifier });
+  await row.focus();
+  await page.keyboard.press("f");
+  await page
+    .getByRole("menuitem", { name: "Status", exact: true })
+    .press("ArrowRight");
+  const todo = page.getByRole("menuitemcheckbox", {
+    name: "Todo",
+    exact: true,
+  });
+  await todo.press("Enter");
+  await expect(row).toHaveCount(0);
+  await expect(todo).toBeFocused();
+  await page.evaluate(() => history.go(-2));
+  await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator("body")).toBeFocused();
+  await page.keyboard.press("c");
+  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
+});
+
 test("the command menu of a task assigns, labels, delegates, adds a sub-task and goes to the comment field, and leaves out what the person cannot use", async ({
   page,
 }) => {
