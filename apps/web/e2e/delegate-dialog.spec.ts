@@ -186,3 +186,62 @@ test("Cancel closes Delegate and Hand back without changing the task, returns fo
     "Keep this hand-back draft.",
   );
 });
+
+test("closing the task page's Delegate dialog clears an earlier error", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const me = await api.request(meRoute);
+  const suffix = randomBytes(3).toString("hex");
+  const team = await api.request(createTeamRoute, {
+    body: {
+      key: `E${suffix.toUpperCase()}`,
+      name: `Errors ${suffix}`,
+      visibility: "private",
+    },
+  });
+  const person = await joinByInvite(api, {
+    displayName: `Rae Helper ${suffix}`,
+    handle: `rae-${suffix}`,
+    email: `rae-${suffix}@example.test`,
+    password: passphrases.reader,
+    role: "member",
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: person.id },
+    body: { role: "member" },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: `Stale error ${suffix}`,
+      assigneeId: me.id,
+    },
+  });
+
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const trigger = page.getByRole("button", { name: "Delegate to…" });
+  await expect(trigger).toBeVisible();
+
+  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) => {
+    const request = route.request();
+    return request.method() === "PATCH"
+      ? route.fallback({ headers: { ...request.headers(), "if-match": '"2"' } })
+      : route.fallback();
+  });
+
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Delegate to…" });
+  await dialog.getByLabel("Delegate").selectOption(person.id);
+  await dialog.getByLabel("Hand-off note").fill("Check the task.");
+  await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
