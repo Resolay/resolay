@@ -7,8 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { latestCommentQuery } from "../api.ts";
+import { isLive, olderCommentQuery, peekQuery } from "../api.ts";
+import { serverName } from "../inbox.ts";
 import { LinksAsText } from "../markdown/links.ts";
+import { useActorNames } from "../names.ts";
 import { pageHeading } from "../shell/command-host.tsx";
 import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
@@ -81,8 +83,42 @@ export function PeekButton({
   );
 }
 
+function CurrentHandoff({ task }: Pick<TaskRowData, "task">) {
+  const { data, error } = useQuery(peekQuery(task.identifier));
+  const names = useActorNames();
+  const note = error || !task.isWaiting ? undefined : data?.currentHandoff;
+  return (
+    <div
+      aria-live="polite"
+      aria-relevant="additions"
+      className="contents max-md:hidden"
+    >
+      {note && note.at === task.holderSince && (
+        <section
+          key={task.id}
+          aria-label="Handed to you"
+          className="grid min-w-0 gap-1 rounded-lg border border-line px-3 py-2.5 text-[13px] wrap-anywhere"
+        >
+          <p className="font-medium">
+            Handed to you by {names(note.actorId, serverName)} ·{" "}
+            <ShortWhen at={note.at} />
+          </p>
+          <LinksAsText value>
+            <Markdown source={note.body} />
+          </LinksAsText>
+        </section>
+      )}
+    </div>
+  );
+}
+
 function LatestComment({ identifier }: { identifier: string }) {
-  const { data: comment, error } = useQuery(latestCommentQuery(identifier));
+  const { data: read, error: unread } = useQuery(peekQuery(identifier));
+  const recent = read?.comments?.findLast(isLive);
+  const buried = !recent && read?.hasOlderComments === true;
+  const older = useQuery({ ...olderCommentQuery(identifier), enabled: buried });
+  const comment = buried ? older.data : recent;
+  const error = unread ?? (buried ? older.error : null);
   if (error && (!comment || isProblem(error, "not-found")))
     return (
       <p className="text-[13px] text-ink-muted">
@@ -178,6 +214,7 @@ export function TaskPeek({
           <dt>Holder</dt>
           <dd>{task.holderId ? actorText(task.holderId) : "No holder"}</dd>
         </dl>
+        {!saved && <CurrentHandoff task={task} />}
         <p className="whitespace-pre-wrap wrap-anywhere">
           {characters.slice(0, 1000).join("") || "No description"}
         </p>

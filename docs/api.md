@@ -218,6 +218,8 @@ Every task answer carries these fields:
 
 `GET /tasks?waiting=true` keeps the tasks that wait. `sort=statusSince` and `sort=holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `GET /tasks?holder={id}&waiting=true&sort=holderSince` lists what waits for one person or agent. An older server ignores `waiting` but answers `400` to the new sorts, so send both. Everybody who can read a task gets these fields. Events leave them out.
 
+`GET /tasks/{ref}?include=comments` adds `currentHandoff: { actorId, at, body }` while the task waits for you as its holder: who handed it to you, when, and the whole note. The field is absent when that hand-off has no note or the note was deleted, when the task came back by reopening alone, when more than one change could be the hand-off, and on an older server.
+
 For a task from before the upgrade that added these fields, the server takes them from its history. Where a status that was deleted since, or a move by the holder, leaves open what happened, it takes the later time and counts the task as not waiting.
 
 ### Where a task stood
