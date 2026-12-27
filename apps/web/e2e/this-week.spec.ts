@@ -168,9 +168,9 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   await page.goto("/activity?group=task&period=week");
   const copy = page.getByRole("button", { name: "Copy 40 tasks as Markdown" });
   await expect(copy).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Still open 32" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Still open 32" })).toHaveText(
+    "Still open 32",
+  );
   await expect(
     page.getByRole("button", { name: "Include 17 quiet tasks" }),
   ).toBeVisible();
@@ -339,15 +339,14 @@ test("quiet tasks replace the report, stay through refresh, and can return to th
   );
   await signIn(page, reader.credentials);
   await page.clock.setFixedTime(new Date(summary.asOf));
-  const path = `/activity?group=task&period=week&view=${view.id}`;
+  const path = `/activity?group=task&period=week&view=${view.id}&outcome=open`;
   await page.goto(path);
   const include = page.getByRole("button", { name: "Include 1 quiet task" });
   const rows = page.locator("main [data-row]");
   await expect(include).toBeVisible();
   await expect(rows).toHaveCount(1);
-  await expect(
-    page.getByRole("heading", { name: "Still open 2" }),
-  ).toBeVisible();
+  const heading = page.getByRole("heading", { name: "Still open 2" });
+  await expect(heading).toHaveText("Still open");
   const reportStatus = page
     .getByRole("status")
     .filter({ hasText: "Approximate times" });
@@ -372,9 +371,7 @@ test("quiet tasks replace the report, stay through refresh, and can return to th
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("Approve the cover");
   await expect(reportStatus).not.toHaveText(originalStatus ?? "");
-  await expect(
-    page.getByRole("heading", { name: "Still open 2" }),
-  ).toBeVisible();
+  await expect(heading).toHaveText("Still open");
   expect(requests[0]?.get("view")).toBe(view.id);
   expect(requests[0]?.get("joined")).toBe("false");
   const expected = new URLSearchParams(requests[0]);
@@ -388,6 +385,7 @@ test("quiet tasks replace the report, stay through refresh, and can return to th
   const manual = page.getByRole("textbox", { name: "Report Markdown" });
   await expect(manual).toHaveValue(/Order paper/);
   const text = await manual.inputValue();
+  expect(text).toContain("### Still open 2");
   expect([...text.matchAll(/^- \[(.*?)\]/gm)].map((entry) => entry[1])).toEqual(
     [listed.task.identifier, quiet.task.identifier],
   );
@@ -467,9 +465,13 @@ test("Agents links and saved filter links open the named report scope", async ({
   ).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(by).toBeFocused();
+  const completed = page.getByRole("heading", { name: "Completed 0" });
+  await expect(completed).toHaveText("Completed");
   await expect(
-    page.getByRole("heading", { name: "Completed 0" }),
-  ).toBeVisible();
+    page.getByRole("status").filter({
+      hasText: "Approximate times",
+    }),
+  ).toContainText("Completed 0");
 
   const path = `/teams/${team.key}/views/${view.id}`;
   await page.goto(path);

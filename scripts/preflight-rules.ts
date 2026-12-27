@@ -187,7 +187,7 @@ export const checks: Record<CheckId, Check> = {
       `--eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')`,
       'echo "$hash"',
       '[[ $hash == "arm64 \\$argon2id\\$"* ]]',
-      "bash scripts/upgrade-test.sh",
+      "bash scripts/agent-outage-and-upgrade.sh",
     ],
     inputs: [
       ...productSources,
@@ -197,6 +197,7 @@ export const checks: Record<CheckId, Check> = {
       "scripts/install-cosign.sh",
       "scripts/published-release-digest.sh",
       "scripts/image-layout.sh",
+      "scripts/agent-outage-and-upgrade.sh",
       "scripts/upgrade-test.sh",
       "scripts/upgrade-*.ts",
       "scripts/agent-common.ts",
@@ -222,7 +223,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "agent-outage": {
     cost: "ci-only",
-    ciCommands: ["bash scripts/agent-outage.sh"],
+    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh"],
     local: [],
     inputs: agentRuns,
   },

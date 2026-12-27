@@ -215,9 +215,13 @@ html:has([data-task-context]:not(.invisible)) [data-task-actions-trigger] {
     @apply min-h-16;
   }
 
-  .md-editor .md-placeholder::before {
-    @apply pointer-events-none absolute text-ink-muted;
-    content: attr(data-placeholder);
+  .md-editor .md-placeholder {
+    @apply relative;
+
+    &::before {
+      @apply pointer-events-none absolute inset-x-0 text-ink-muted wrap-break-word;
+      content: attr(data-placeholder);
+    }
   }
 
   .md-editor .selectedCell {

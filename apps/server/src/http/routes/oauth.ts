@@ -461,9 +461,12 @@ const pageTexts = {
 
 function refusalPage(
   c: Context<AppEnv>,
+  webApp: AppDependencies["webApp"],
   reason: keyof typeof pageTexts,
   status: 400 | 401 | 403 = 400,
 ): Response {
+  const styles =
+    webApp?.indexHtml.match(/<link rel="stylesheet"[^>]*>/g)?.join("\n") ?? "";
   const clientBlocked = reason === "client-not-allowed";
   const heading = clientBlocked
     ? "This app cannot connect"
@@ -471,8 +474,13 @@ function refusalPage(
   return c.html(
     `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Resolay</title></head>
-<body><h1>${heading}</h1><p>${pageTexts[reason]}</p>${clientBlocked ? '<a href="/">Go to Resolay</a>' : ""}</body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Resolay</title>
+${webApp ? '<script src="/appearance.js"></script>' : ""}${styles}</head>
+<body><main class="grid min-h-dvh place-items-center px-4 py-12"><div class="w-full max-w-sm">
+<h1 class="text-lg font-semibold tracking-tight break-words">${heading}</h1>
+<p class="mt-1 text-ink-muted">${pageTexts[reason]}</p>
+${clientBlocked ? '<a class="underline" href="/">Go to Resolay</a>' : ""}
+</div></main></body>
 </html>
 `,
     clientBlocked ? 403 : status,
@@ -780,7 +788,7 @@ function registerSignInRoutes(
   app: OpenAPIHono<AppEnv>,
   dependencies: AppDependencies,
 ): void {
-  const { db, publicUrl, secretKey, now } = dependencies;
+  const { db, publicUrl, secretKey, now, webApp } = dependencies;
   const issuer = issuerOf(publicUrl);
   const clientSendingTo = authorizationClients(dependencies);
 
@@ -826,12 +834,12 @@ function registerSignInRoutes(
       case "issued":
         return backToClient(c, pending, { code: issuance.code });
       case "signed-out":
-        return refusalPage(c, "signed-out", 401);
+        return refusalPage(c, webApp, "signed-out", 401);
       case "agent-not-available":
       case "agent-in-private-team":
-        return refusalPage(c, issuance.outcome, 403);
+        return refusalPage(c, webApp, issuance.outcome, 403);
       case "client-not-allowed":
-        return refusalPage(c, "client-not-allowed");
+        return refusalPage(c, webApp, "client-not-allowed");
     }
   };
 
@@ -906,7 +914,7 @@ function registerSignInRoutes(
   app.get(oauthAuthorizeRoute.path, async (c) => {
     const url = new URL(c.req.url);
     const request = parseAuthorizationRequest(url);
-    if (!request) return refusalPage(c, "malformed");
+    if (!request) return refusalPage(c, webApp, "malformed");
     const session = signedIn(c);
     if (session === null) {
       const signIn = new URL("/sign-in", publicUrl);
@@ -917,7 +925,7 @@ function registerSignInRoutes(
       return c.redirect(signIn.href, 302);
     }
     const client = await clientSendingTo(request.client, request.redirectUri);
-    if (typeof client === "string") return refusalPage(c, client);
+    if (typeof client === "string") return refusalPage(c, webApp, client);
     const asked = grantRequestOf(publicUrl, request);
     if (typeof asked === "string") {
       return backToClient(c, request, { error: asked });
@@ -934,12 +942,12 @@ function registerSignInRoutes(
 
   app.post(oauthDecisionRoute.path, async (c) => {
     if (c.req.header("origin") !== publicUrl.origin) {
-      return refusalPage(c, "foreign-origin", 403);
+      return refusalPage(c, webApp, "foreign-origin", 403);
     }
     const session = signedIn(c);
-    if (session === null) return refusalPage(c, "signed-out", 401);
+    if (session === null) return refusalPage(c, webApp, "signed-out", 401);
     const form = await formOf(c);
-    if ("error" in form) return refusalPage(c, "malformed");
+    if ("error" in form) return refusalPage(c, webApp, "malformed");
     const sealed = form.get("request");
     const decision = OAuthDecision.safeParse(form.get("decision"));
     const access = OAuthAccess.safeParse(form.get("access") ?? "read");
@@ -952,22 +960,22 @@ function registerSignInRoutes(
       (decision.data === "approve" && agentId.data !== null) ||
       (decision.data === "approve-as-agent" && agentId.data === null)
     ) {
-      return refusalPage(c, "malformed");
+      return refusalPage(c, webApp, "malformed");
     }
     const pending = openConsent(secretKey, sealed, now());
     if (!pending || !madeIn(pending, session)) {
-      return refusalPage(c, "expired");
+      return refusalPage(c, webApp, "expired");
     }
     const client = await clientSendingTo(
       clientRefOf(pending.clientId),
       pending.redirectUri,
     );
-    if (typeof client === "string") return refusalPage(c, client);
+    if (typeof client === "string") return refusalPage(c, webApp, client);
     if (decision.data === "cancel") {
       return backToClient(c, pending, { error: "access_denied" });
     }
     if (!within(access.data, pending.access)) {
-      return refusalPage(c, "access-exceeded");
+      return refusalPage(c, webApp, "access-exceeded");
     }
     return issue(c, pending, {
       access: access.data,

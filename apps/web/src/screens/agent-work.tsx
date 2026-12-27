@@ -2,6 +2,7 @@ import {
   type ActorId,
   type ListedTask,
   listTasksRoute,
+  type SavedView,
   type TaskListPage,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
@@ -128,12 +129,17 @@ export function AgentWorkScreen() {
   const { data } = useQuery(queries.everyActorQuery);
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
-  const offline = <EmptyState title="Not available offline" />;
+  const saved = useQuery({
+    ...queries.viewQuery(view ?? ""),
+    enabled: online && !!view,
+  });
+  const found = saved.isSuccess && saved.data?.id === view ? saved.data : null;
+  const teams = useQuery({ ...queries.projectsQuery, enabled: false }).data;
+  const team = teams?.find(({ id }) => id === found?.teamId);
   const across = view !== undefined && " · All visible teams";
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 [&>a]:underline">
-        <h1 className="text-base font-semibold wrap-anywhere">{title}</h1>
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2">
         <Segments
           label="Layout"
           value={timeline ? "timeline" : "list"}
@@ -141,59 +147,88 @@ export function AgentWorkScreen() {
           onChoose={(layout) =>
             choose(layout === "timeline" ? (timeline ?? 7) : undefined)
           }
-        />
+        >
+          <h1 className="text-base font-semibold wrap-anywhere">{title}</h1>
+        </Segments>
         {view !== undefined && (
-          <Link to="/agents" search={unfiltered}>
-            Clear view
-          </Link>
+          <div className="flex min-w-0 items-baseline gap-x-2 text-sm wrap-anywhere [&>a]:shrink-0 [&>a]:underline">
+            {online && found && !found.missing.length && (
+              <h2 className="font-medium">
+                {team && `${team.key} · `}
+                {found.name} · Open agent tasks
+              </h2>
+            )}
+            <Link to="/agents" search={unfiltered}>
+              Clear view
+            </Link>
+          </div>
         )}
         {blocked && (
-          <p className="mr-auto text-sm text-ink-muted [&_a]:underline">
+          <p className="text-sm text-ink-muted [&_a]:underline">
             Only blocked tasks ·{" "}
             <Link to="/agents" search={unblocked}>
               Show all
             </Link>
           </p>
         )}
-        {agent && (
-          <Link to="/agents" search={allAgents}>
-            All agents
-          </Link>
-        )}
-        {selected && (
-          <Link
-            to="/activity"
-            search={{ teams: "all", kind: "status", actor: selected.id }}
-            className="text-sm text-ink-muted underline"
-          >
-            {across ? `Status changes${across}` : "Status changes across teams"}
-          </Link>
-        )}
-        {(!agent || selected) && (
-          <Link
-            to="/activity"
-            search={{
-              ...thisWeek,
-              ...(selected && { outcome: "completed", by: selected.id }),
-            }}
-          >
-            This week{across}
-          </Link>
-        )}
+        <nav
+          aria-label="Agent pages"
+          className="flex flex-wrap gap-x-4 gap-y-1 sm:ml-auto sm:justify-end [&>a]:underline"
+        >
+          {agent && (
+            <Link to="/agents" search={allAgents}>
+              All agents
+            </Link>
+          )}
+          {selected && (
+            <Link
+              to="/activity"
+              search={{ teams: "all", kind: "status", actor: selected.id }}
+              className="text-sm text-ink-muted underline"
+            >
+              {across
+                ? `Status changes${across}`
+                : "Status changes across teams"}
+            </Link>
+          )}
+          {(!agent || selected) && (
+            <Link
+              to="/activity"
+              search={{
+                ...thisWeek,
+                ...(selected && { outcome: "completed", by: selected.id }),
+              }}
+            >
+              This week{across}
+            </Link>
+          )}
+        </nav>
       </header>
       <Suspense fallback={<LoadingRows />}>
-        {online ? <AgentGroups key={key} choose={choose} /> : offline}
+        {online ? (
+          <AgentGroups
+            key={key}
+            choose={choose}
+            found={saved.isPending ? undefined : found}
+          />
+        ) : (
+          <EmptyState title="Not available offline" />
+        )}
       </Suspense>
     </div>
   );
 }
 
-function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
+function AgentGroups({
+  choose,
+  found,
+}: {
+  choose: (days?: AxisDays) => void;
+  found: SavedView | null | undefined;
+}) {
   const search = useSearch({ from: "/app/agents" });
   const { agent: only, blocked = false, view, timeline } = search;
   const scoped = view !== undefined;
-  const saved = useQuery({ ...queries.viewQuery(view ?? ""), enabled: !!view });
-  const found = saved.isSuccess && saved.data?.id === view ? saved.data : null;
   const today = useToday(found?.timeZone);
   const scope =
     found && !found.missing.length
@@ -242,7 +277,7 @@ function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
   const side = [waiting, ...statusQueries];
   const ready = useRef(false);
-  if (view && saved.isPending) return <LoadingRows />;
+  if (view && found === undefined) return <LoadingRows />;
   if (only && !agents.length && (!scoped || scope))
     return <EmptyState title="Agent not found" />;
   ready.current ||=
@@ -253,7 +288,6 @@ function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
   const unavailable =
     scoped &&
     (!scope || results.some(({ error }) => error && unavailableView(error)));
-  const team = projects.find(({ id }) => id === found?.teamId);
   const across = scoped && " · All visible teams";
   const none = scoped
     ? unavailable
@@ -358,12 +392,6 @@ function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
             Retry
           </Button>
         </div>
-      )}
-      {found && !unavailable && (
-        <h2 className="mx-2 mt-4 text-sm font-medium wrap-anywhere">
-          {team && `${team.key} · `}
-          {found.name} · Open agent tasks
-        </h2>
       )}
       <Rows
         onList={() => choose()}

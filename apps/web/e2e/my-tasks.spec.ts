@@ -38,7 +38,7 @@ function tabs(page: Page) {
   return page.getByRole("navigation", { name: "My tasks" });
 }
 
-function breadcrumb(page: Page) {
+function headingBlock(page: Page) {
   return page
     .getByRole("heading", { name: "My tasks", level: 1 })
     .locator("xpath=..");
@@ -55,7 +55,7 @@ async function expectTab(page: Page, label: string, path: string) {
     "page",
   );
   await expect(tabs(page).locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(breadcrumb(page)).toHaveText(`My tasks›${label}`);
+  await expect(headingBlock(page)).toHaveText("My tasks");
   await expect(
     page
       .getByRole("navigation", { name: "Main" })
@@ -644,7 +644,7 @@ test("a trailing slash on a My tasks tab still selects that tab and uses its Dis
   await expect(
     tabs(page).getByRole("link", { name: "Created" }),
   ).toHaveAttribute("aria-current", "page");
-  await expect(breadcrumb(page)).toHaveText("My tasks›Created");
+  await expect(headingBlock(page)).toHaveText("My tasks");
   await page.getByRole("button", { name: "Display options" }).click();
   await expect(
     page

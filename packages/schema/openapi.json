@@ -8761,7 +8761,7 @@
           },
           "changed": {
             "type": "boolean",
-            "description": "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it."
+            "description": "Only with `changesOnly=true`: whether something the caller may read changed after `after`, or retention already pruned events."
           }
         },
         "required": [
