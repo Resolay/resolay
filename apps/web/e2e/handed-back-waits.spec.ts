@@ -316,6 +316,7 @@ test("the dialog for several tasks counts only those of teams that accept the ag
   await signIn(page, reader.credentials);
   const read: string[] = [];
   page.on("request", (request) => {
+    if (!page.url().endsWith("/my-tasks/created")) return;
     if (request.url().includes("includeSnoozed")) read.push(request.url());
   });
   await page.goto("/my-tasks/created");
