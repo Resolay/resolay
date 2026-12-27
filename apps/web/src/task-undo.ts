@@ -15,6 +15,7 @@ const words = {
   statusId: "status",
   priority: "priority",
   assigneeId: "assignee",
+  delegateId: "delegate",
   dueOn: "due date",
   labelIds: "labels",
 };
@@ -58,7 +59,8 @@ export function undoOf(
         .union(old.difference(applied));
       return { labelIds: [...labelIds] };
     };
-    const { task } = await saveChange(saved, values(saved), values);
+    const retry = field === "delegateId" ? () => null : values;
+    const { task } = await saveChange(saved, values(saved), retry);
     showSavedTask(client, task, session, saved);
   };
   const undo: Undo & { task: Target; settled: Promise<void> } = {

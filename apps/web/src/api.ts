@@ -633,17 +633,35 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
   return JSON.stringify([task.projectId, task.archivedAt, values]);
 }
 
+const changeKeys = new Map<string, string>();
+
 export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
   changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
-  keyOf?: (seen: TaskDetail) => string,
+  onAttempt?: (seen: TaskDetail) => void,
 ) {
   const params = { ref: seen.identifier };
-  const send = (from: TaskDetail, body: UpdateTask) => {
-    const key = keyOf && { "idempotency-key": keyOf(from) };
-    const headers = { "if-match": `"${from.version}"`, ...key };
-    return api.request(updateTaskRoute, { params, headers, body });
+  const send = async (from: TaskDetail, body: UpdateTask) => {
+    const { id, version } = from;
+    const headers = { "if-match": `"${version}"` };
+    if (!("delegateId" in body))
+      return api.request(updateTaskRoute, { params, headers, body });
+    onAttempt?.(from);
+    const slot = `${id}:${version}:${JSON.stringify(body)}`;
+    const key = changeKeys.get(slot) ?? idempotencyKey();
+    changeKeys.set(slot, key);
+    try {
+      const headers = { "idempotency-key": key, "if-match": `"${version}"` };
+      const sent = () =>
+        api.request(updateTaskRoute, { params, headers, body });
+      const answer = await (onAttempt ? sent() : confirmWrite(sent));
+      changeKeys.delete(slot);
+      return answer;
+    } catch (error) {
+      if (!unconfirmed(error)) changeKeys.delete(slot);
+      throw error;
+    }
   };
   try {
     return { ...(await send(seen, change)), before: seen, repeated: false };
@@ -664,17 +682,7 @@ export const unconfirmed = (error: unknown) =>
   error.status >= 500 ||
   isProblem(error, "idempotency-key-in-use");
 
-export async function saveArchived(
-  { id, version }: Pick<Task, "id" | "version">,
-  archived: boolean,
-  key = idempotencyKey(),
-) {
-  const send = () =>
-    api.request(setTaskArchiveStateRoute, {
-      params: { ref: id },
-      headers: { "idempotency-key": key, "if-match": `"${version}"` },
-      body: { archived },
-    });
+async function confirmWrite<Answer>(send: () => Promise<Answer>) {
   const offline = connectivity.current() === "offline";
   try {
     return await send();
@@ -686,6 +694,20 @@ export async function saveArchived(
       throw new Error("The change could not be confirmed.");
     });
   }
+}
+
+export async function saveArchived(
+  { id, version }: Pick<Task, "id" | "version">,
+  archived: boolean,
+  key = idempotencyKey(),
+) {
+  const send = () =>
+    api.request(setTaskArchiveStateRoute, {
+      params: { ref: id },
+      headers: { "idempotency-key": key, "if-match": `"${version}"` },
+      body: { archived },
+    });
+  return confirmWrite(send);
 }
 
 export function taskTitleQuery(identifier: string) {
