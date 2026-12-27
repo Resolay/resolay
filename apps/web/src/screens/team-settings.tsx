@@ -4,9 +4,11 @@ import {
   createLabelRoute,
   createProjectChatIntegrationRoute,
   createStatusRoute,
+  createTemplateRoute,
   defaultStatusColors,
   deleteLabelRoute,
   deleteStatusRoute,
+  deleteTemplateRoute,
   type Project,
   type ProjectId,
   type ProjectRole,
@@ -15,9 +17,12 @@ import {
   type Status,
   StatusType,
   setProjectMemberRoute,
+  type TaskTemplate,
+  TemplateFields,
   updateLabelRoute,
   updateProjectRoute,
   updateStatusRoute,
+  updateTemplateRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
@@ -41,6 +46,7 @@ import {
   projectChatIntegrationsQuery,
   projectsQuery,
   statusesQuery,
+  templatesQuery,
   webhooksQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
@@ -69,6 +75,7 @@ export async function loadProjectSettings(
     queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(labelGroupsQuery(project.key)),
     queryClient.ensureQueryData(labelsQuery(project.key)),
+    queryClient.ensureQueryData(templatesQuery(project.key)),
     queryClient.ensureQueryData(actorsQuery),
     managesProject(project, me)
       ? queryClient.ensureQueryData(projectChatIntegrationsQuery(project.key))
@@ -130,6 +137,7 @@ const sections = [
     title: "Pull requests",
     Content: PullRequestStatusFields,
   },
+  { id: "templates", title: "Templates", Content: Templates },
   { id: "labels", title: "Labels", Content: Labels },
   { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
   { id: "webhooks", title: "Webhooks", Content: TeamWebhooksSection },
@@ -925,6 +933,145 @@ function Labels({ project }: { project: Project }) {
           <ErrorAlert error={createGroup.error} />
         </div>
       </form>
+    </Section>
+  );
+}
+
+function Templates({ project }: { project: Project }) {
+  const { data, refetch } = useSuspenseQuery(templatesQuery(project.key));
+  const [editing, setEditing] = useState<TaskTemplate | null>();
+  const opener = useRef<HTMLButtonElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [invalidName, setInvalidName] = useState(false);
+  const save = useSettingsWrite(project, async (form: FormData | null) => {
+    const body = form && TemplateFields.parse(Object.fromEntries(form));
+    if (!editing && body)
+      return api.request(createTemplateRoute, {
+        body: { ...body, teamId: project.id },
+      });
+    if (!editing) return;
+    const params = { id: editing.id };
+    const headers = { "if-match": `"${editing.version}"` };
+    try {
+      return body
+        ? await api.request(updateTemplateRoute, { params, headers, body })
+        : await api.request(deleteTemplateRoute, { params, headers });
+    } catch (error) {
+      if (!isProblem(error, "precondition-failed")) throw error;
+      const current = (await refetch()).data?.find((t) => t.id === editing.id);
+      if (!current) throw error;
+      setEditing((previous) =>
+        previous === editing
+          ? { ...editing, version: current.version }
+          : previous,
+      );
+      throw new Error(
+        "The template changed. Save again to replace it or reopen to see the latest text.",
+      );
+    }
+  });
+  const close = () => {
+    setInvalidName(false);
+    setEditing(undefined);
+    save.reset();
+  };
+  const submit = (form: FormData | null) =>
+    save.mutate(form, { onSuccess: close });
+  function open(button: HTMLButtonElement, item: TaskTemplate | null) {
+    opener.current = button;
+    setEditing(item);
+  }
+  const field = (name: keyof typeof TemplateFields.shape) => ({
+    name,
+    defaultValue: editing?.[name],
+    maxLength: TemplateFields.shape[name].maxLength ?? undefined,
+  });
+  const disabled = save.isPending;
+  return (
+    <Section title="Templates">
+      <ul className={rows}>
+        {data.map((t) => (
+          <li key={t.id} className={row}>
+            <span className="mr-auto truncate">{t.name}</span>
+            <Button
+              variant="ghost"
+              aria-label={`Edit ${t.name}`}
+              onClick={(e) => open(e.currentTarget, t)}
+            >
+              Edit
+            </Button>
+          </li>
+        ))}
+        <li className={row}>
+          <Button
+            onClick={(e) => open(e.currentTarget, null)}
+            disabled={data.length >= 50}
+          >
+            New
+          </Button>
+          {data.length >= 50 &&
+            "This team has reached the limit of 50 templates."}
+        </li>
+      </ul>
+      <Dialog open={editing !== undefined} onOpenChange={close}>
+        <DialogContent
+          title={editing ? "Edit template" : "New template"}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const button = opener.current;
+            if (button?.isConnected && !button.disabled) button.focus();
+            else focusHeading("templates");
+          }}
+        >
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              if (!textOf(form, "name").trim()) return setInvalidName(true);
+              submit(form);
+            }}
+          >
+            <TextField
+              label="Name"
+              required
+              {...field("name")}
+              onInput={() => setInvalidName(false)}
+              error={invalidName ? "Enter a name." : undefined}
+            />
+            <TextField label="Title" {...field("title")} />
+            <label className="grid gap-1.5 text-[13px] font-medium">
+              Description
+              <textarea
+                className="min-h-32 rounded-md border border-field-boundary bg-surface p-2 text-sm font-normal"
+                {...field("description")}
+              />
+            </label>
+            <ErrorAlert error={save.error} />
+            <div className="flex justify-end gap-2">
+              {editing && (
+                <ConfirmRevoke
+                  confirming={confirming}
+                  setConfirming={setConfirming}
+                  revoke={save}
+                  onRevoke={() => {
+                    setConfirming(false);
+                    submit(null);
+                  }}
+                  action="Delete"
+                  actionLabel={`Delete ${editing.name}`}
+                  title={`Delete ${editing.name}?`}
+                  description="Tasks created from this template will stay as they are."
+                />
+              )}
+              <Button onClick={close}>Cancel</Button>
+              <Button type="submit" disabled={disabled} variant="primary">
+                Save
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </Section>
   );
 }

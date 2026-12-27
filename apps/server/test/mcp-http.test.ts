@@ -64,6 +64,7 @@ const readTools = [
   "get_team",
   "list_outcomes",
   "get_outcome",
+  "list_templates",
   "list_views",
 ];
 
@@ -495,7 +496,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(25);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
