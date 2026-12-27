@@ -91,19 +91,24 @@ export function registerEventRoutes(
           ...auth.caller,
           visits: viewer.publicProjectIds.size > 0,
         });
+        const events = rows.map(toEvent);
         const shown = (reads: Parameters<typeof shownTo>[3]) =>
-          rows.map((row) =>
-            shownTo(viewer, toEvent(row), visibleOutcome, reads),
-          );
+          events.map((entry) => shownTo(viewer, entry, visibleOutcome, reads));
         const neighbours = new Set<TaskId>();
-        shown((id) => !neighbours.add(id));
-        const located = await tx
-          .select({ id: task.id, teamId: task.projectId })
-          .from(task)
-          .where(inArray(task.id, [...neighbours]));
-        const teamNow = new Map(located.map((row) => [row.id, row.teamId]));
+        let data = shown((id) => {
+          neighbours.add(id);
+          return false;
+        });
+        if (neighbours.size > 0) {
+          const located = await tx
+            .select({ id: task.id, teamId: task.projectId })
+            .from(task)
+            .where(inArray(task.id, [...neighbours]));
+          const teamNow = new Map(located.map((row) => [row.id, row.teamId]));
+          data = shown((id, teamId) => teamNow.get(id) === teamId);
+        }
         return {
-          data: shown((id, teamId) => teamNow.get(id) === teamId),
+          data,
           lastRow: rows.at(-1),
           headSeq,
           oldestSeq,
