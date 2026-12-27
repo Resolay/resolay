@@ -191,7 +191,7 @@ test("an agent that is the assignee gets its task back only with a note", async 
   await handed(page)
     .getByRole("button", { name: "Give back to Cobalt…" })
     .click();
-  await expect(dialog(page)).toContainText("Write a note");
+  await expect(dialog(page)).toContainText("Add a note");
   await expect(giveBack(page)).toBeDisabled();
   await note(page).click();
   await page.keyboard.press("ControlOrMeta+Enter");

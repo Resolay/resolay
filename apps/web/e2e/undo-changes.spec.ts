@@ -52,7 +52,9 @@ const group = (page: Page, name: string) =>
 const undoButton = (page: Page) =>
   page.getByRole("button", { name: "Undo", exact: true });
 const message = (page: Page) =>
-  page.getByRole("status").filter({ hasText: /^(Changed|Archived) / });
+  page
+    .getByRole("status")
+    .filter({ hasText: /^(Changed|Notification archived) / });
 const property = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name}: `) });
 
@@ -479,7 +481,7 @@ for (const second of ["on that page", "back in the Inbox"] as const)
     await linkOf(page, archived).focus();
     await page.keyboard.press("Backspace");
     await expect(message(page)).toContainText(
-      `Task archived · ${archived.identifier}`,
+      `Notification archived · ${archived.identifier}`,
     );
     await expect.poll(inbox).toBe(1);
     await linkOf(page, kept).click();

@@ -729,12 +729,13 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
 }) => {
   const { api } = await workspace();
   const project = await newProject(api, "Garden");
+  const receiver = await newReader(api, project);
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Prune the roses ${suffix()}`);
   const handoffNote = `Use the sharp shears and follow the pruning sequence marked on the garden plan. The reference for the climbing roses is ${"RoseBedPruningReference".repeat(8)}.`;
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
-    body: { delegateId: reader.user.id, handoffNote },
+    body: { delegateId: receiver.user.id, handoffNote },
   });
   await api.request(createCommentRoute, {
     params: { ref: task.identifier },
