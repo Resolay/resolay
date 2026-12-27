@@ -88,9 +88,12 @@ import {
   ProblemError,
 } from "@resolay/sdk";
 import {
+  hashKey,
   infiniteQueryOptions,
+  type PlaceholderDataFunction,
   type QueryClient,
   type QueryFunctionContext,
+  type QueryKey,
   queryOptions,
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
@@ -99,11 +102,17 @@ import {
   evidenceOf,
   workerSavesTheRequest,
 } from "./connectivity.ts";
-import { type Display, type DisplayView, sortOf } from "./display-options.ts";
+import {
+  type Display,
+  type DisplayView,
+  showsHandoffLine,
+  sortOf,
+} from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import {
   changesSession,
+  liveOnlyHeader,
   readJson,
   savedAnswerReasonOf,
   sessionRefused,
@@ -183,6 +192,8 @@ export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const session = currentSession();
   const request = requestAsSent(input, init);
+  if (new URL(request.url).searchParams.get("handoffLine") === "true")
+    request.headers.set(liveOnlyHeader, "true");
   const person = confirmedPerson();
   if (person !== undefined && !request.url.endsWith(logoutRoute.path))
     request.headers.set("Resolay-Expected-User", person);
@@ -378,13 +389,29 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   });
 }
 
-export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
+function taskListKey(queryKey: QueryKey) {
+  const scope = hashKey(queryKey.slice(0, -1));
+  const placeholderData: PlaceholderDataFunction<ListedTask[]> = (
+    rows,
+    query,
+  ) =>
+    query && hashKey(query.queryKey.slice(0, -1)) === scope ? rows : undefined;
+  return { queryKey, placeholderData };
+}
+
+export function projectTasksQuery(
+  key: ProjectKey,
+  sort: TaskSort,
+  withHandoff = false,
+) {
+  const handoffLine = withHandoff ? "true" : undefined;
   return queryOptions({
-    queryKey: ["tasks", "project", key, sort],
+    ...taskListKey(["tasks", "project", key, sort, handoffLine]),
+    ...(withHandoff && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200, rowContext },
+          query: { project: key, sort, limit: 200, rowContext, handoffLine },
           signal,
         }),
       ),
@@ -509,10 +536,14 @@ export function viewQuery(id: string) {
 
 export function viewTasksQuery(view: SavedView, day: string) {
   const { id, version } = view;
-  const sort = sortOf[displayOf(view).viewOrdering];
+  const display = displayOf(view);
+  const sort = sortOf[display.viewOrdering];
+  const handoffLine = showsHandoffLine(display) ? "true" : undefined;
   const byDay = view.filter.some(({ field }) => field === "due");
+  const key = ["tasks", "view", id, version, sort, byDay && day, handoffLine];
   return queryOptions({
-    queryKey: ["tasks", "view", id, version, sort, byDay && day],
+    ...taskListKey(key),
+    ...(handoffLine && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
       const tasks = clientFor((answer) => {
         const named = (answer as { view?: Partial<SavedView> } | null)?.view;
@@ -521,9 +552,11 @@ export function viewTasksQuery(view: SavedView, day: string) {
           void client.invalidateQueries(viewQuery(id));
         return true;
       });
-      const query = { view: id, sort, limit: 200, rowContext } as const;
       return uniqueById(
-        await tasks.requestAll(listTasksRoute, { query, signal }),
+        await tasks.requestAll(listTasksRoute, {
+          query: { view: id, sort, limit: 200, rowContext, handoffLine },
+          signal,
+        }),
       );
     }),
     select: withoutArchived,
@@ -608,7 +641,16 @@ export function showSavedTask(
     if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
       continue;
     const row = { ...saved, parentIdentifier: undefined };
-    const rows = withNewerVersions(data, [row], "id", "version");
+    const rows = data.map((shown: ListedTask) => {
+      if (shown.id !== saved.id || shown.version >= saved.version) return shown;
+      const merged = { ...shown, ...row };
+      if (
+        shown.assigneeId !== saved.assigneeId ||
+        shown.delegateId !== saved.delegateId
+      )
+        delete merged.lastHandoff;
+      return merged;
+    });
     queryClient.setQueryData(query.queryKey, rows, { updatedAt });
     if (isInvalidated) query.invalidate();
   }
