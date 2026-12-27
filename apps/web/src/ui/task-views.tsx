@@ -235,14 +235,27 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       if (!own) written.current.delete(task.id);
       const seen = { ...task, ...own, version: task.version };
       const now = typeof body === "function" ? body(seen) : body;
-      if (now === null) return void changed.add(task.id);
+      const held =
+        typeof now === "object" && now && "delegateId" in now && now.delegateId;
+      if (
+        now === null ||
+        (held && (seen.assigneeId === held || seen.delegateId === held))
+      )
+        return void changed.add(task.id);
       const fields = (now === "archive" ? {} : now) as Partial<Task>;
       const at = now === "archive" && own ? { ...seen, ...own } : seen;
       const answer = await send(at, now, body);
       const { before, task: saved } = answer;
-      const cleared = fields.assigneeId === seen.delegateId;
-      const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
-      written.current.set(task.id, { ...kept, version: saved.version });
+      const { assigneeId, delegateId, version } = saved;
+      written.current.set(task.id, {
+        ...own,
+        ...fields,
+        ...(("assigneeId" in fields || "delegateId" in fields) && {
+          assigneeId,
+          delegateId,
+        }),
+        version,
+      });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
       if (answer.changed) done.push({ before, saved });
@@ -267,6 +280,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (!session?.isCurrent()) return changed;
     const refused = notChanged(tasks, changed, reasons);
     if (refused) setProblem(refused);
+    else if (!done.length && typeof body === "object" && body.delegateId) {
+      setProblem("The selected tasks already have this recipient.");
+      return new Set<string>();
+    }
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     if (!order || !session.isCurrent()) return changed;
     restoreFocus(order, heading);
@@ -608,7 +625,7 @@ function HeldTime({
 }
 
 const stretchedLink =
-  "outline-none in-data-selecting:scroll-mb-28 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
+  "outline-none in-data-selecting:scroll-mb-40 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
 
 type ItemProps = {
   row: TaskRowData;

@@ -765,8 +765,10 @@ export function useInboxUndo(
         asked = 1,
       ) => {
         const step = undoOf(queryClient, change, sent, asked);
-        const show =
-          asked > 1 || told || typeof change === "string" || "dueOn" in change;
+        const modal =
+          typeof change === "object" &&
+          ("dueOn" in change || "delegateId" in change);
+        const show = asked > 1 || told || typeof change === "string" || modal;
         if (!step) return;
         steps.push(step);
         await step.settled;
