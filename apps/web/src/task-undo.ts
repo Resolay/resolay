@@ -79,7 +79,10 @@ export function undoOf(
       archived = left.length;
       const some = left.length < asked ? `${left.length} of ${asked}` : asked;
       if (field === archive)
-        undo.done = `Archived ${asked > 1 ? `${some} tasks` : undo.task.identifier}`;
+        undo.done =
+          asked > 1
+            ? `Archived ${some} tasks`
+            : `Task archived · ${undo.task.identifier}`;
       else
         undo.done = `Changed ${words[field]} of ${left.length > 1 ? `${left.length} tasks` : undo.task.identifier}`;
     }),

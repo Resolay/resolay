@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { membersQuery, meQuery } from "../api.ts";
 import { handedBack } from "../hand-back.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
+import { useTeamActors } from "../team-actors.ts";
 import { useActorLookup } from "../ui/actor-name.tsx";
 import { loadMarkdownView, type MentionSource } from "../ui/markdown.tsx";
 import { ShortWhen } from "../ui/when.tsx";
@@ -22,18 +23,27 @@ export function useHandedBack(
 ) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
-  const item = handedBack(timeline, task, me.id);
-  const { actor, name } = useActorLookup()(item?.change.actorId ?? null);
-  if (!item || actor?.kind !== "agent") return null;
-  const isMember = members.some((each) => each.actor.id === actor.id);
+  const eligible = useTeamActors(project, members);
+  const shown = handedBack(timeline, task, me.id);
+  const { actor, name } = useActorLookup()(shown?.item.change.actorId ?? null);
+  if (!shown || !actor) return null;
+  const canGiveBack =
+    shown.canReturn &&
+    [...eligible.members, ...eligible.others].some(({ id }) => id === actor.id);
   const hint = `${name} does not get this comment unless you mention it.`;
-  return { item, name, hint: isMember && !actor.deactivatedAt && hint };
+  return {
+    ...shown,
+    name,
+    canGiveBack,
+    hint: canGiveBack && actor.kind === "agent" && hint,
+  };
 }
 
 type Props = {
   task: TaskDetail;
   mentions: MentionSource;
   returned: ReturnType<typeof useHandedBack>;
+  onSent: () => void;
 };
 
 function Note({ source }: { source: string }) {
@@ -52,13 +62,13 @@ function Note({ source }: { source: string }) {
   );
 }
 
-export function HandedBackBox({ task, mentions, returned }: Props) {
+export function HandedBackBox({ task, mentions, returned, onSent }: Props) {
   const headingId = useId();
   const [giving, setGiving] = useState<Props["returned"]>(null);
   const shown = giving ?? returned;
   const title = `Give back to ${shown?.name}…`;
   const start = { id: "give-back", label: title, run: () => setGiving(shown) };
-  usePageCommands(task.identifier, () => (shown?.hint ? [start] : []));
+  usePageCommands(task.identifier, () => (shown?.canGiveBack ? [start] : []));
   if (!shown) return null;
   const { name, item } = shown;
   const { id, actorId, createdAt } = item.change;
@@ -66,7 +76,7 @@ export function HandedBackBox({ task, mentions, returned }: Props) {
   const over = returned?.item.change.id !== id;
   const description = over
     ? "This task was closed, archived or handed on, so you cannot give it back. Your note is not kept when you close this."
-    : `${name} gets this task back.${assigned ? " Write a note, so that it hears of this." : ""}`;
+    : `${name} gets this task back.${assigned ? " Add a note to notify them." : ""}`;
   const onOpenChange = (open: boolean) => setGiving(open ? shown : null);
   return (
     <section
@@ -80,20 +90,21 @@ export function HandedBackBox({ task, mentions, returned }: Props) {
       {item.handoff?.deletedAt
         ? "The note was deleted."
         : item.handoff && <Note source={item.handoff.body} />}
-      {shown.hint ? (
+      {shown.canGiveBack ? (
         <div>
           <Handoff
             {...{ task, mentions, title, description, returned: id, over }}
+            onSent={onSent}
             delegateId={assigned ? null : actorId}
             dialog={{ open: giving !== null, onOpenChange }}
           />
         </div>
-      ) : (
+      ) : shown.canReturn ? (
         <p className="text-ink-muted">
           {name} can no longer take this task. Use Delegate to… to give it to
           someone else.
         </p>
-      )}
+      ) : null}
     </section>
   );
 }
