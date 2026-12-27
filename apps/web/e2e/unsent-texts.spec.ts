@@ -107,9 +107,9 @@ test("texts that wait are counted in one line on every page, survive a reload, a
   await expect(waiting).toBeVisible();
   await waiting.locator("summary").click();
   await expect(waiting.getByRole("listitem")).toHaveText([
-    `${task.identifier} title`,
-    `${task.identifier} comment`,
-    `${task.identifier} comment`,
+    `${task.identifier} title · Mend the long fence`,
+    `${task.identifier} comment · Bring nails.`,
+    `${task.identifier} comment · And a hammer.`,
   ]);
   await waiting.getByRole("link", { name: task.identifier }).first().click();
   await expect(titleField(page)).toHaveValue("Mend the long fence");
