@@ -838,3 +838,27 @@ test.describe("at 390 pixels", () => {
     });
   });
 });
+
+test("opening a row with J, K and Enter focuses the task heading", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  await newTask("Set the sail");
+  await newTask("Check the ropes");
+  await signIn(page, me.credentials);
+  await open(page, `/teams/${project.key}`);
+  const rows = page.locator("a[data-row]");
+  await expect(rows).toHaveCount(2);
+  for (const [key, index] of [
+    ["j", 0],
+    ["j", 1],
+    ["k", 0],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(rows.nth(index)).toBeFocused();
+  }
+  const path = await rows.first().getAttribute("href");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(path ?? "");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
