@@ -50,11 +50,17 @@ export function useActorText(): (id: ActorId) => string {
   };
 }
 
-export function ActorName({ id }: { id: ActorId }) {
+export function ActorName({
+  id,
+  nameIsIsolated = false,
+}: {
+  id: ActorId;
+  nameIsIsolated?: boolean;
+}) {
   const { name, agentOf } = named(useActorLookup(), id);
   return (
     <>
-      <bdi>{name}</bdi>
+      {nameIsIsolated ? name : <bdi>{name}</bdi>}
       {agentOf === null ? null : (
         <span className="text-ink-muted">
           {" "}

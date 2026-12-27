@@ -790,11 +790,11 @@ function Properties({
             {...trigger("assignee")}
             aria-label={`Assignee: ${assignee}`}
           >
-            <span className="truncate" title={assignee}>
+            <span dir="auto" className="truncate" title={assignee}>
               {task.assigneeId === null ? (
                 assignee
               ) : (
-                <ActorName id={task.assigneeId} />
+                <ActorName id={task.assigneeId} nameIsIsolated />
               )}
             </span>
           </MenuTrigger>
@@ -828,13 +828,14 @@ function Properties({
       <Property label="Delegate">
         <div className="flex flex-wrap items-center gap-1">
           <span
+            dir="auto"
             className="min-w-0 max-w-full grow truncate px-2 text-[13px]"
             title={task.delegateId ? actorText(task.delegateId) : undefined}
           >
             {task.delegateId === null ? (
               "None"
             ) : (
-              <ActorName id={task.delegateId} />
+              <ActorName id={task.delegateId} nameIsIsolated />
             )}
           </span>
           {task.delegateId !== null && holderTime}
