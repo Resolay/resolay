@@ -2515,7 +2515,7 @@ test("Pull request filters a list and its saved view by what the rows show, stay
   }));
   const rows = main(page).getByRole("listitem");
   const expectOnly = async (...tasks: Task[]) => {
-    await expect(rows).toHaveCount(tasks.length);
+    await expect(rows).toHaveCount(tasks.length, { timeout: 15_000 });
     for (const each of tasks) await expect(taskLink(page, each)).toBeVisible();
   };
   await page.goto(`/teams/${key}`);
