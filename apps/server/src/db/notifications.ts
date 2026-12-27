@@ -427,11 +427,16 @@ export async function updateGroup(
 
 export async function readAnsweredMentions(
   db: Queryable,
-  answers: readonly { id: string; beforeSeq: number }[],
+  answers: readonly {
+    id: string;
+    beforeSeq: number;
+    resolver: string | null;
+  }[],
 ): Promise<void> {
   if (answers.length === 0) return;
   const given = answers.map(
-    ({ id, beforeSeq }) => sql`(${id}::uuid, ${beforeSeq}::bigint)`,
+    ({ id, beforeSeq, resolver }) =>
+      sql`(${id}::uuid, ${beforeSeq}::bigint, ${resolver}::uuid)`,
   );
   await updateInIdOrder(
     db,
@@ -439,11 +444,12 @@ export async function readAnsweredMentions(
       isNull(notification.readAt),
       sql`${notification.id} IN (
         WITH RECURSIVE answer AS (
-          SELECT c.id, c.task_id, c.author_id, c.parent_id, given.before_seq
-          FROM (VALUES ${sql.join(given, sql`, `)}) given (id, before_seq)
+          SELECT c.id, c.task_id, coalesce(given.resolver, c.author_id) AS author_id, c.parent_id, given.before_seq,
+            c.parent_id IS NOT NULL OR given.resolver IS NOT NULL AS in_thread
+          FROM (VALUES ${sql.join(given, sql`, `)}) given (id, before_seq, resolver)
           JOIN ${comment} c ON c.id = given.id
         ), line AS (
-          SELECT id, parent_id, task_id FROM answer WHERE parent_id IS NOT NULL
+          SELECT id, parent_id, task_id FROM answer WHERE in_thread
           UNION SELECT up.id, up.parent_id, up.task_id
           FROM line JOIN ${comment} up ON up.id = line.parent_id
         ), thread AS (
@@ -452,7 +458,7 @@ export async function readAnsweredMentions(
           FROM thread JOIN ${comment} reply ON reply.task_id = thread.task_id AND reply.parent_id = thread.id
         ), answered AS (
           SELECT answer.author_id, answer.task_id, thread.root_id, max(answer.before_seq) AS before_seq
-          FROM answer LEFT JOIN thread ON thread.id = answer.id AND answer.parent_id IS NOT NULL
+          FROM answer LEFT JOIN thread ON thread.id = answer.id AND answer.in_thread
           GROUP BY answer.author_id, answer.task_id, thread.root_id
         )
         SELECT n.id FROM answered JOIN ${notification} n
