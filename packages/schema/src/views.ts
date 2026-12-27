@@ -53,6 +53,7 @@ export const ViewFilter = z
     z.discriminatedUnion("field", [
       condition("status", StatusId),
       condition("assignee", z.union([z.enum(["me", "none"]), ActorId])),
+      condition("holder", z.union([z.enum(["me", "none"]), ActorId])),
       condition("priority", z.enum(["0", "1", "2", "3", "4"])),
       condition("label", z.union([z.literal("none"), LabelId])),
       condition("due", z.enum(["overdue", "soon", "none"])),
