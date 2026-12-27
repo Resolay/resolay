@@ -42,7 +42,9 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 }
 
 type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
-const rowHoldMs = 15_000;
+type Hold<G> = { key: string; groups: G[]; picture?: G[]; pointer?: boolean };
+const pointerHoldMs = 15_000;
+const focusHoldMs = 3_000;
 
 export function useRowOrder<G extends Group>(
   groups: G[],
@@ -51,7 +53,7 @@ export function useRowOrder<G extends Group>(
 ) {
   const key = JSON.stringify([location.href, display]);
   const saving = useIsMutating();
-  const held = useRef<{ key: string; groups: G[]; picture?: G[] }>(null);
+  const held = useRef<Hold<G>>(null);
   const [, redraw] = useState(0);
   if (saving || held.current?.key !== key) held.current = null;
   const timer = useRef<number>(undefined);
@@ -61,14 +63,18 @@ export function useRowOrder<G extends Group>(
     held.current = null;
   }
   function hold(e: React.SyntheticEvent) {
+    const pointer = "pointerType" in e;
+    if (!pointer && held.current?.pointer) return;
     clearTimeout(timer.current);
     const departed =
       e.target instanceof Element && e.target.closest("[data-departed]");
     if (saving || !(rowLinkAt(e.target) || departed)) return release();
     held.current ??= { key, groups };
-    if (keepPicture && "pointerType" in e) held.current.picture ??= shown;
-    if (!("pointerType" in e && e.pointerType === "touch"))
-      timer.current = window.setTimeout(release, rowHoldMs);
+    held.current.pointer = pointer;
+    if (keepPicture && pointer) held.current.picture ??= shown;
+    const ms = pointer ? pointerHoldMs : focusHoldMs;
+    if (!(pointer && e.pointerType === "touch"))
+      timer.current = window.setTimeout(release, ms);
   }
   const events: React.HTMLAttributes<HTMLElement> = {
     onPointerDown: hold,
