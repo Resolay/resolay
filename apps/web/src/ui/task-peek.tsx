@@ -169,9 +169,15 @@ export function TaskPeek({
   const task = left && data ? data : row.task;
   const status = row.statusChoices.find((s) => s.id === task.statusId);
   let reason = task.archivedAt ? "Archived" : "Left this list";
-  if (task.isWaiting && task.holderId)
-    reason = `Handed back to ${actorText(task.holderId)}`;
+  if (task.holderId && task.holderId !== row.task.holderId) {
+    const name = actorText(task.holderId);
+    if (task.delegateId) reason = `Delegated to ${name}`;
+    else if (task.assigneeId === row.task.assigneeId)
+      reason = `Handed back to ${name}`;
+    else reason = `Assigned to ${name}`;
+  }
   if (task.completedAt) reason = "Completed";
+  if (task.canceledAt) reason = "Canceled";
   const characters = Array.from(task.description.trim());
   return (
     <Dialog open onOpenChange={close}>

@@ -1,3 +1,4 @@
+import { useIsMutating } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   composing,
@@ -42,15 +43,22 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 
 type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
 
-export function useRowOrder<G extends Group>(groups: G[]) {
-  const [held, setHeld] = useState<G[]>();
+export function useRowOrder<G extends Group>(groups: G[], display?: object) {
+  const key = JSON.stringify([location.href, display]);
+  const saving = useIsMutating();
+  const held = useRef<{ key: string; groups: G[]; changed: boolean }>(null);
+  const [, redraw] = useState(0);
+  if (saving || held.current?.key !== key) held.current = null;
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const release = () => setHeld(undefined);
+  function release() {
+    if (held.current?.changed) redraw((n) => n + 1);
+    held.current = null;
+  }
   function hold(e: React.SyntheticEvent) {
     clearTimeout(timer.current);
-    if (!rowLinkAt(e.target)) return release();
-    setHeld((previous) => previous ?? groups);
+    if (saving || !rowLinkAt(e.target)) return release();
+    held.current ??= { key, groups, changed: false };
     if (!("pointerType" in e && e.pointerType === "touch"))
       timer.current = window.setTimeout(release, 3000);
   }
@@ -63,16 +71,27 @@ export function useRowOrder<G extends Group>(groups: G[]) {
     onFocus: (e) => e.target.matches(":focus-visible") && hold(e),
     onBlur: release,
   };
-  if (!held) return [events, groups] as const;
+  const snapshot = held.current;
+  if (!snapshot) return [events, groups, release] as const;
   const rows = groups.flatMap((g) => g.rows);
   const latest = new Map(rows.map((r) => [r.task.id, r]));
-  const ordered = held.map((g) => {
+  const ordered = snapshot.groups.map((g) => {
     const current = groups.find((each) => each.key === g.key);
     const count = current?.count ?? current?.rows.length ?? 0;
     const rows = g.rows.flatMap((r) => latest.get(r.task.id) ?? []);
     return { ...g, ...current, count, rows };
   });
-  return [events, ordered] as const;
+  snapshot.changed =
+    ordered.length !== groups.length ||
+    ordered.some((g, i) => {
+      const now = groups[i];
+      return (
+        g.key !== now?.key ||
+        g.rows.length !== now.rows.length ||
+        g.rows.some((r, j) => r !== now.rows[j])
+      );
+    });
+  return [events, ordered, release] as const;
 }
 
 export function useRowNavigation<List extends HTMLElement>(

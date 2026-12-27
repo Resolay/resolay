@@ -294,7 +294,9 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       (showSnoozed || item.snoozedUntilAt === null) &&
       (inboxTab === undefined || item.inboxTab === inboxTab),
   );
-  const [events, groups] = useRowOrder([{ key: tab, rows: visible }]);
+  const [events, groups] = useRowOrder([{ key: tab, rows: visible }], {
+    showSnoozed,
+  });
   const items = groups[0]?.rows ?? visible;
   const unreadInOther = unreadCountOf("other", everyGroup);
   const otherTab = useRef<HTMLAnchorElement>(null);

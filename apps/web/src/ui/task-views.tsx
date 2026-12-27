@@ -209,7 +209,11 @@ async function send(
 }
 
 type Region = RefObject<HTMLElement | null>;
-function useTaskWrite(region: Region, peek?: ListedTask): TaskWrite {
+function useTaskWrite(
+  region: Region,
+  release: () => void,
+  peek?: ListedTask,
+): TaskWrite {
   const available = useOnline();
   const offline = useWriteTrigger();
   const notice = useContext(UndoNotice);
@@ -292,6 +296,7 @@ function useTaskWrite(region: Region, peek?: ListedTask): TaskWrite {
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
       if (answer.changed) done.push({ before, saved });
+      release();
       showSavedTask(queryClient, saved, session, task);
     };
     const changeOne = (task: ListedTask) =>
@@ -324,6 +329,7 @@ function useTaskWrite(region: Region, peek?: ListedTask): TaskWrite {
       return new Set<string>();
     }
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    release();
     if (!order || !session.isCurrent()) return changed;
     restoreFocus(order, heading);
     const rows = taskLinks(region.current);
@@ -1159,7 +1165,7 @@ export function TaskList({
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   selected?: Parameters<typeof useTaskSelection>[2];
 }) {
-  const [events, groups] = useRowOrder(latest);
+  const [events, groups, release] = useRowOrder(latest, presentation.fields);
   const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
@@ -1173,7 +1179,7 @@ export function TaskList({
   const peek = useTaskPeek(groups);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
-  const write = useTaskWrite(listRef, peek.row?.task);
+  const write = useTaskWrite(listRef, release, peek.row?.task);
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
@@ -1258,7 +1264,7 @@ export function TaskBoard({
 }: ViewProps & {
   onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
 }) {
-  const [events, groups] = useRowOrder(latest);
+  const [events, groups, release] = useRowOrder(latest, presentation.fields);
   const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
@@ -1270,7 +1276,7 @@ export function TaskBoard({
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
-  const write = useTaskWrite(boardRef, peek.row?.task);
+  const write = useTaskWrite(boardRef, release, peek.row?.task);
   useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
