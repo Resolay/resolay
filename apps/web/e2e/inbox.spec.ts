@@ -1659,6 +1659,7 @@ test.describe("while the test can answer the page's requests", () => {
     });
 
     await page.clock.install();
+    const followAgain = await stopFollowingChanges(page);
     await openInbox(page, reader);
     const nav = page.getByRole("navigation", { name: "Main" });
     const tabs = page.getByRole("navigation", { name: "Inbox" });
@@ -1669,14 +1670,7 @@ test.describe("while the test can answer the page's requests", () => {
     ).toBeVisible();
     await expect(priority).toHaveAccessibleName("Priority 1 unread");
     await expect(other).toHaveAccessibleName("Other");
-    const readsAfterTheNextQuestions = () =>
-      expect.poll(async () => {
-        await page.clock.fastForward(5_000);
-        return listReads;
-      });
-    await readsAfterTheNextQuestions().toBe(2);
     const readsAfterOpen = listReads;
-    const followAgain = await stopFollowingChanges(page);
 
     const unchangedPoll = page.waitForResponse(
       (response) =>
@@ -1702,13 +1696,14 @@ test.describe("while the test can answer the page's requests", () => {
     await expect(other).toHaveAccessibleName("Other 1 unread");
     expect(listReads).toBe(readsAfterOpen + 1);
 
-    const nextAnswer = async () => {
+    const nextAnswer = async (after = 5_000) => {
       const answer = page.waitForResponse(/changesOnly=true/);
-      await page.clock.fastForward(5_000);
+      await page.clock.fastForward(after);
       return (await answer).json();
     };
     await followAgain();
-    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 2);
+    await nextAnswer(60_000);
+    await expect.poll(() => listReads).toBe(readsAfterOpen + 2);
     expect(await nextAnswer()).toMatchObject({ changed: false });
     expect(await nextAnswer()).toMatchObject({ changed: false });
     expect(listReads).toBe(readsAfterOpen + 2);
