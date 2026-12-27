@@ -1944,7 +1944,7 @@ for (const { on, use } of [
           return item?.unreadMentionCommentId;
         };
         await expect.poll(unreadMention).toBe(place.id);
-        await page.route("**/api/v1/events?*", (route) => route.abort());
+        await stopFollowingChanges(page);
         await page.reload();
         const menu = page.getByRole("button", { name: "Open navigation" });
         const link = page
