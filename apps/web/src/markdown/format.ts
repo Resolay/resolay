@@ -16,10 +16,8 @@ import {
   type MarkdownSerializerState,
 } from "prosemirror-markdown";
 import { Fragment, Mark, type Node } from "prosemirror-model";
-import { safeHref } from "./links.ts";
+import { mentionPattern, safeHref } from "./links.ts";
 import { type CellAlignment, marks, nodes, schema } from "./schema.ts";
-
-const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
 const endsInHandle = /(?<![\w@.-])@[a-z0-9][a-z0-9_-]{0,37}$/i;
 
