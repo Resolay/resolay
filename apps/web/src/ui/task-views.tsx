@@ -48,10 +48,12 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
+import { MentionLine } from "./agent-mention.tsx";
 import {
   HolderTime,
   heldSince,
   isClosed,
+  LastUpdate,
   StatusTime,
   Total,
 } from "./elapsed.tsx";
@@ -68,11 +70,15 @@ import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
+import { ShortWhen } from "./when.tsx";
 
 export type TaskPresentation = {
-  fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
+  fields: Pick<
+    Display,
+    Extract<keyof Display, `field${string}`> | "orderByRecentlyFinished"
+  >;
   statusInHeading: boolean;
-  holder: "name" | "role";
+  holder: "name" | "role" | "group";
   timeZone?: string | undefined;
   axis?: Axis;
 };
@@ -309,7 +315,7 @@ function StatusPicker({
     <span id={id} className="contents">
       <Menu>
         <MenuTrigger
-          disabled={!write.available}
+          disabled={!write.available || !statusChoices.length}
           aria-label={`Status: ${status?.name ?? "Unknown"}`}
           className={pickerTrigger}
         >
@@ -386,6 +392,7 @@ function useRowIds() {
     labels: `${base}labels`,
     spans: `${base}spans`,
     selected: `${base}selected`,
+    mention: `${base}mention`,
   };
 }
 
@@ -398,15 +405,16 @@ function holderInSpans({ id }: ListedTask, axis: Axis | undefined) {
 
 function describedBy(
   ids: RowIds,
-  { task }: TaskRowData,
+  { task, mention }: TaskRowData,
   { fields, holder, axis }: TaskPresentation,
 ): string {
   const holderShown =
     fields.fieldAssignee &&
-    (holder === "name" || task.delegateId !== null) &&
+    (holder === "name" || (holder === "role" && task.delegateId !== null)) &&
     !holderInSpans(task, axis);
   return [
     ids.selected,
+    mention ? ids.mention : null,
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
@@ -513,7 +521,7 @@ function Holder({
   inRow?: boolean;
 }) {
   const actorName = useActorNames();
-  if (!fields.fieldAssignee) return null;
+  if (!fields.fieldAssignee || holder === "group") return null;
   if (holder === "name" && task.delegateId === null) {
     return (
       <span
@@ -551,6 +559,8 @@ const heldInRow =
   "max-md:-ml-2 max-md:h-4 max-md:min-w-0 max-md:shrink-[9999] max-md:flex-wrap max-md:overflow-hidden max-md:before:w-1 max-md:before:content-[''] md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
 const sinceInRow =
   "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
+const finishedInRow =
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:w-18";
 
 function rowContext(
   id: string,
@@ -601,12 +611,15 @@ function HeldTime({
     return (
       <span className="max-md:hidden md:order-1 md:@max-[44rem]/rows:hidden md:w-18" />
     );
+  if (holder === "group" && row.task.holderActedAt !== undefined)
+    return <LastUpdate id={id} row={row} className="md:order-1" />;
   return (
     <HolderTime
       id={id}
       row={row}
       onlyWaiting={holder === "role" && row.task.delegateId === null}
-      className={inRow ? heldInRow : ""}
+      inWords={holder === "group"}
+      className={inRow ? (holder === "group" ? "md:order-1" : heldInRow) : ""}
     />
   );
 }
@@ -677,13 +690,47 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   );
 }
 
+function RowTime({
+  id,
+  row,
+  presentation: { fields },
+  inRow = false,
+}: {
+  id: string;
+  row: TaskRowData;
+  presentation: TaskPresentation;
+  inRow?: boolean;
+}) {
+  const at = row.task.completedAt ?? row.task.canceledAt;
+  const className = inRow
+    ? fields.orderByRecentlyFinished
+      ? finishedInRow
+      : sinceInRow
+    : "max-md:ml-auto";
+  if (fields.orderByRecentlyFinished && at)
+    return (
+      <span
+        id={id}
+        className={`relative z-10 flex shrink-0 pointer-coarse:pointer-events-none items-center whitespace-nowrap ${className}`}
+      >
+        <span className="sr-only">Finished </span>
+        <ShortWhen at={at} />
+      </span>
+    );
+  return fields.fieldTimeInStatus ? (
+    <StatusTime id={id} row={row} className={className} />
+  ) : inRow && fields.orderByRecentlyFinished ? (
+    <span aria-hidden className={`shrink-0 ${className}`} />
+  ) : null;
+}
+
 const axisRow =
   "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
 const rowPadding =
   "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
 function TaskRow(item: ItemProps) {
-  const { row, presentation, write, selection } = item;
+  const { row, presentation, write, selection, onOpen } = item;
   const { axis } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
@@ -694,7 +741,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : row.mention ? "md:h-16 md:pb-6" : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -734,7 +781,7 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -764,10 +811,17 @@ function TaskRow(item: ItemProps) {
           row={row}
           presentation={presentation}
         />
-        {presentation.fields.fieldTimeInStatus && (
-          <StatusTime id={ids.since} row={row} className={sinceInRow} />
-        )}
+        <RowTime id={ids.since} row={row} presentation={presentation} inRow />
       </div>
+      {row.mention && (
+        <MentionLine
+          id={ids.mention}
+          mention={row.mention}
+          onOpen={onOpen}
+          onKeyDown={item.peek.onRowKey(task.id)}
+          className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
+        />
+      )}
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}
@@ -786,7 +840,10 @@ function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
 }
 
 function TaskCard(
-  props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
+  props: ItemProps & {
+    active: boolean;
+    onDrag: ((on: boolean) => void) | null;
+  },
 ) {
   const { row, presentation, write, selection, peek, active, onDrag } = props;
   const selected = selection.ids?.has(row.task.id);
@@ -795,12 +852,12 @@ function TaskCard(
   const context = rowContext(ids.context, props);
   return (
     <li
-      draggable={write.available}
+      draggable={write.available && !!onDrag}
       data-dragging={active ? "" : undefined}
       data-selected={selected || undefined}
       onDragStart={(e) => {
         const src = e.target;
-        if (!write.available || !(src instanceof Element)) return;
+        if (!onDrag || !write.available || !(src instanceof Element)) return;
         if (src !== e.currentTarget && !src.matches("a[data-row]")) return;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && sel.containsNode(src, true)) return;
@@ -810,7 +867,7 @@ function TaskCard(
         e.dataTransfer.setData("text/plain", url);
         onDrag(true);
       }}
-      onDragEnd={() => onDrag(false)}
+      onDragEnd={() => onDrag?.(false)}
       className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint ${context ? "pb-8" : ""}`}
     >
       <span id={ids.selected} hidden>
@@ -854,9 +911,7 @@ function TaskCard(
           presentation={presentation}
         />
         <PeekButton task={task} peek={peek} className="relative ml-auto" />
-        {presentation.fields.fieldTimeInStatus && (
-          <StatusTime id={ids.since} row={row} className="max-md:ml-auto" />
-        )}
+        <RowTime id={ids.since} row={row} presentation={presentation} />
       </div>
     </li>
   );
@@ -866,7 +921,7 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
   const actorText = useActorText();
   return (heading) => {
     if (heading.kind === "status") return heading.status.name;
-    if (heading.kind !== "assignee" || !heading.actorId) return heading.label;
+    if (!("actorId" in heading) || !heading.actorId) return heading.label;
     const text = actorText(heading.actorId);
     return heading.handle ? `${text} @${heading.handle}` : text;
   };
@@ -875,12 +930,20 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
 function GroupTitle({
   heading,
   count,
+  accessibleName,
+  handle,
 }: {
   heading: GroupHeading;
   count: number | string;
+  accessibleName?: string | undefined;
+  handle?: string | undefined;
 }) {
+  const shownHandle = "actorId" in heading ? heading.handle : handle;
   return (
-    <h2 className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
+    <h2
+      aria-label={accessibleName}
+      className="flex min-w-0 items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted"
+    >
       {heading.kind === "status" ? <StatusDot status={heading.status} /> : null}
       {heading.kind === "priority" ? (
         <PriorityIcon priority={heading.priority} decorative />
@@ -888,18 +951,18 @@ function GroupTitle({
       <span className="min-w-0 truncate text-ink">
         {heading.kind === "status" ? (
           heading.status.name
-        ) : heading.kind === "assignee" && heading.actorId ? (
+        ) : "actorId" in heading && heading.actorId ? (
           <ActorName id={heading.actorId} />
         ) : (
           heading.label
         )}
       </span>
-      {heading.kind === "assignee" && heading.handle ? (
+      {shownHandle ? (
         <span
-          className="max-w-1/2 shrink-0 truncate"
-          title={`@${heading.handle}`}
+          className={`max-w-1/2 shrink-0 ${handle ? "wrap-anywhere" : "truncate"}`}
+          title={`@${shownHandle}`}
         >
-          @{heading.handle}
+          @{shownHandle}
         </span>
       ) : null}
       <span className="shrink-0 text-ink-muted">
@@ -919,7 +982,7 @@ type NewTaskStart = { statusId: StatusId } | { assigneeId: ActorId | null };
 
 function startOf(heading: GroupHeading): NewTaskStart | null {
   if (heading.kind === "status") return { statusId: heading.status.id };
-  return heading.kind === "assignee" && heading.startable
+  return "actorId" in heading && heading.startable
     ? { assigneeId: heading.actorId }
     : null;
 }
@@ -955,13 +1018,21 @@ type ViewProps = {
   presentation: TaskPresentation;
   empty?: ReactNode;
 };
+type GroupDetails = {
+  accessibleName?: string;
+  footer?: ReactNode;
+  handle?: string | undefined;
+};
 
 export function TaskList({
   groups,
   presentation,
   empty,
   selected,
-}: ViewProps & { selected?: Parameters<typeof useTaskSelection>[2] }) {
+}: Omit<ViewProps, "groups"> & {
+  groups: (TaskGroup<TaskRowData> & GroupDetails)[];
+  selected?: Parameters<typeof useTaskSelection>[2];
+}) {
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
     groups,
@@ -995,6 +1066,12 @@ export function TaskList({
       ))}
     </ul>
   );
+  const groupContents = (group: (typeof groups)[number]) => (
+    <>
+      {(group.heading === null || group.rows.length > 0) && rowsOf(group)}
+      {group.footer}
+    </>
+  );
   return (
     <div
       ref={listRef}
@@ -1011,14 +1088,20 @@ export function TaskList({
       {groups.length === 0 ? empty : null}
       {groups.map((group) =>
         group.heading === null ? (
-          <div key={group.key}>{rowsOf(group)}</div>
+          <div key={group.key}>{groupContents(group)}</div>
         ) : (
-          <section key={group.key} aria-label={headingLabel(group.heading)}>
+          <section
+            key={group.key}
+            aria-label={headingLabel(group.heading)}
+            id={group.key === "waiting" ? "waiting" : undefined}
+          >
             <GroupTitle
               heading={group.heading}
               count={group.count ?? group.rows.length}
+              accessibleName={group.accessibleName}
+              handle={group.handle}
             />
-            {group.rows.length === 0 ? null : rowsOf(group)}
+            {groupContents(group)}
           </section>
         ),
       )}
@@ -1130,6 +1213,8 @@ export function TaskBoard({
         >
           <div ref={lanesRef} className="flex w-max items-start gap-3">
             {shown.map((group) => {
+              const dragCard =
+                group.heading?.kind === "holder" ? null : onCardDrag;
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
               const start = group.heading && startOf(group.heading);
@@ -1191,7 +1276,7 @@ export function TaskBoard({
                         selection={selection}
                         peek={peek}
                         active={dragging?.task.id === row.task.id}
-                        onDrag={onCardDrag(row.task.id, group.key)}
+                        onDrag={dragCard?.(row.task.id, group.key) ?? null}
                       />
                     ))}
                   </ul>

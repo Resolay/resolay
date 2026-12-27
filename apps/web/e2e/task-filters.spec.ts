@@ -129,6 +129,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
   await expect(menu.getByRole("menuitem")).toHaveText([
     "Status",
     "Assignee",
+    "Holder",
     "Priority",
     "Labels",
     "Due date",
@@ -340,6 +341,7 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
 
   await page.keyboard.press("f");
   await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Priority" })).toBeFocused();
@@ -734,6 +736,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
   await expect(filterMenu.getByRole("menuitem")).toHaveText([
     "Status",
     "Assignee",
+    "Holder",
     "Priority is not",
     "Labels",
     "Due date",

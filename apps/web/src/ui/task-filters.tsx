@@ -23,6 +23,7 @@ import {
   Menu,
   MenuCheckboxItem,
   MenuContent,
+  MenuLabel,
   MenuTrigger,
   menuItem,
   menuSurface,
@@ -37,6 +38,7 @@ const dueText: Record<string, string> = {
 const fields: readonly [FilterKey, string][] = [
   ["status", "Status"],
   ["assignee", "Assignee"],
+  ["holder", "Holder"],
   ["priority", "Priority"],
   ["label", "Labels"],
   ["due", "Due date"],
@@ -46,6 +48,7 @@ type Props = {
   filters: TaskFilters;
   statuses: readonly Status[];
   onChange: (next: TaskFilters) => void;
+  saved?: boolean;
   start?: string;
   children?: ReactNode;
 };
@@ -70,6 +73,7 @@ const useLabels = (k: ProjectKey) =>
 
 export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   const { projectKey, filters, statuses, onChange, tasks } = p;
+  const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: members } = useSuspenseQuery(membersQuery(projectKey));
   const { data: actors } = useSuspenseQuery(everyActorQuery);
@@ -99,25 +103,24 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
     ...new Set<ActorId>([
       me.id,
       ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
-      ...tasks.flatMap((t) => (t.assigneeId ? [t.assigneeId] : [])),
-      ...(filters.assignee.filter(
+      ...tasks.flatMap((t) => t.assigneeId ?? []),
+      ...tasks.flatMap((t) => t.holderId ?? []),
+      ...([...filters.assignee, ...filters.holder].filter(
         (id) => id !== "me" && id !== "none",
       ) as ActorId[]),
     ]),
   ];
   const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
+  const people = ids.map((id): [string, string] => [
+    id,
+    actorLabel(byId.get(id), dupes),
+  ]);
   const choices: Record<FilterKey, [string, string][]> = {
     status: [...statuses]
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
-    assignee: [
-      ["me", "Me"],
-      ["none", "No assignee"],
-      ...ids.map((id): [string, string] => [
-        id,
-        actorLabel(byId.get(id), dupes),
-      ]),
-    ],
+    assignee: [["me", "Me"], ["none", "No assignee"], ...people],
+    holder: [["me", "Me"], ["none", "No one"], ...people],
     priority: priorities.map((x) => [String(x.value), x.label]),
     label: [
       ["none", "No label"],
@@ -168,14 +171,23 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
+                aria-describedby={full(k) ? `limit-${k}` : undefined}
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
                 className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
               >
+                {k === "holder" && <MenuLabel>Who has the task now</MenuLabel>}
+                {full(k) && (
+                  <p id={`limit-${k}`} className="sticky top-0 bg-surface p-2">
+                    A condition holds at most 100 values.
+                  </p>
+                )}
                 {choices[k].map(([v, text]) => (
                   <MenuCheckboxItem
                     key={v}
                     checked={filters[k].includes(v)}
+                    disabled={full(k) && !filters[k].includes(v)}
+                    className="data-disabled:opacity-50"
                     onCheckedChange={() =>
                       onChange(toggleFilter(filters, k, v))
                     }
@@ -207,6 +219,7 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
               actors.find((x) => x.id === v),
               dupes,
             ),
+    holder: (v) => (v === "none" ? "No one" : nameOf.assignee(v)),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>
       v === "none"

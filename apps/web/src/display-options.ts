@@ -39,6 +39,7 @@ const optionalDefaults = {
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
+  orderByRecentlyFinished: false,
   showTimeline: false,
 } as const;
 
@@ -59,6 +60,7 @@ export const emptyGroupsKey = {
 
 const statusTypeGrouping = { value: "statusType", label: "Status" } as const;
 const priorityGrouping = { value: "priority", label: "Priority" } as const;
+const holder = { value: "holder", label: "Holder" } as const;
 const noGrouping = { value: "none", label: "No grouping" } as const;
 
 const orderings = [
@@ -92,7 +94,7 @@ export const layoutChange = (
 
 const myTasksChoices: DisplayChoices = {
   layout: null,
-  taskGrouping: [statusTypeGrouping, priorityGrouping, noGrouping],
+  taskGrouping: [statusTypeGrouping, priorityGrouping, holder, noGrouping],
   viewOrdering: orderings,
   showCompletedTasks: [
     { value: "all", label: "All" },
@@ -124,6 +126,7 @@ const teamView: ViewDisplay = {
       { value: "status", label: "Status" },
       priorityGrouping,
       { value: "assignee", label: "Assignee" },
+      holder,
       noGrouping,
     ],
     viewOrdering: orderings,
@@ -166,6 +169,7 @@ export const displayViews: Record<ViewType, ViewDisplay> = {
       taskGrouping: [
         statusTypeGrouping,
         priorityGrouping,
+        holder,
         { value: "activityDate", label: "Activity date" },
         noGrouping,
       ],
@@ -209,14 +213,23 @@ export type LocalDisplay = {
 
 export const untouched: LocalDisplay = { base: "personal", changes: {} };
 
+function withOrdering(options: Partial<Display>) {
+  if (options.orderByRecentlyFinished)
+    return { ...options, orderByTimeInStatus: false };
+  if (options.orderByTimeInStatus)
+    return { ...options, orderByRecentlyFinished: false };
+  return options.viewOrdering
+    ? { ...options, orderByTimeInStatus: false, orderByRecentlyFinished: false }
+    : options;
+}
+
 function optionsOf(record: ViewPreferences | null): Partial<Display> {
   if (record === null) return {};
   const { viewOrderingDirection: _, ...options } = record.preferences;
-  return {
-    ...(options.viewOrdering && { orderByTimeInStatus: false }),
+  return withOrdering({
     ...(options.layout && { showTimeline: false }),
     ...options,
-  } as Partial<Display>;
+  } as Partial<Display>);
 }
 
 export function resolveDisplay(
@@ -228,7 +241,7 @@ export function resolveDisplay(
     ...displayViews[viewType].builtIn,
     ...optionsOf(stored.shared),
     ...(local.base === "personal" ? optionsOf(stored.personal) : {}),
-    ...local.changes,
+    ...withOrdering(local.changes),
   };
 }
 
@@ -258,7 +271,7 @@ export function personalSave(
 ): Partial<Display> {
   return savable(viewType, {
     ...(local.base === "personal" ? optionsOf(stored.personal) : {}),
-    ...local.changes,
+    ...withOrdering(local.changes),
   });
 }
 

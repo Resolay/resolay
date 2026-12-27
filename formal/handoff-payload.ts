@@ -210,6 +210,8 @@ export function expectedPayload(
           deletedAt: null,
           type: "handoff",
           changeId,
+          resolvedById: null,
+          resolvedAt: null,
         };
   const envelope = {
     actor: by,

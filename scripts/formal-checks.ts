@@ -140,8 +140,14 @@ export const inventory = {
     invariants: ["oneMessageAtATime"],
   },
   "inbox-archive-read": {
-    actions: ["archiveElsewhere", "archiveRead", "undoArchiveRead"],
-    invariants: ["undoMatchesBulkArchive"],
+    actions: [
+      "archiveElsewhere",
+      "makeIneligible",
+      "beginArchiveRead",
+      "archiveRead",
+      "undoArchiveRead",
+    ],
+    invariants: ["undoMatchesBulkArchive", "archiveReadKeepsIneligible"],
   },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
@@ -163,6 +169,7 @@ export const inventory = {
       "beginNotificationFanOut",
       "commitNotificationFanOut",
       "viewInbox",
+      "visitTask",
       "resolveNotificationId",
       "applyInboxChange",
       "expireSnoozes",
@@ -223,8 +230,24 @@ export const inventory = {
     invariants: ["unseenTextStays"],
   },
   "saved-answers": {
-    actions: ["answerArrives", "readBody", "endSession", "runNextWrite"],
-    invariants: ["endedSessionAnswersStayDeleted", "laterAnswerIsNotReplaced"],
+    actions: [
+      "startRequest",
+      "readBody",
+      "interruptBody",
+      "endSession",
+      "receive401",
+      "denyTask",
+      "runNextWrite",
+    ],
+    invariants: [
+      "endedSessionAnswersStayDeleted",
+      "laterAnswerIsNotReplaced",
+      "queuedWritesCheckOrder",
+      "completeAnswerSurvives",
+      "lostPersonRequestShowsNothing",
+      "refusalKeepsSession",
+      "onlyDeniedTaskIsRemoved",
+    ],
   },
   "sub-task-queue": {
     actions: [
@@ -241,6 +264,14 @@ export const inventory = {
       "titlesAreSavedInTheOrderTyped",
     ],
   },
+  "task-moves": {
+    actions: ["reserve", "commit", "rollback"],
+    invariants: ["aliasesFollowCommitOrder"],
+  },
+  templates: {
+    actions: ["requestTemplate", "commitTemplate"],
+    invariants: ["teamHasRoom"],
+  },
   "label-writes": {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
@@ -252,6 +283,24 @@ export const inventory = {
   "archive-undo": {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
+  },
+  "favorite-moves": {
+    actions: ["readList", "saveMove"],
+    invariants: ["movesFollowOneAnother"],
+  },
+  "thread-resolution": {
+    actions: [
+      "beginResolve",
+      "removeMember",
+      "lockComment",
+      "commitResolve",
+      "lockForDelete",
+      "commitDelete",
+    ],
+    invariants: [
+      "resolutionChangesOnceOnLiveThread",
+      "removedCallerCannotResolve",
+    ],
   },
   "delegate-many": {
     actions: ["changeByOther", "send", "retry", "undo"],
@@ -720,6 +769,15 @@ export const checks = {
     minimumStates: 400,
     singleWorker: true,
   },
+  "formal/task-moves.tla.ts": {
+    inventory: inventory["task-moves"],
+    minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/templates.tla.ts": {
+    inventory: inventory.templates,
+    minimumStates: 5,
+  },
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
     minimumStates: 10,
@@ -731,6 +789,14 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
+  },
+  "formal/favorite-moves.tla.ts": {
+    inventory: inventory["favorite-moves"],
+    minimumStates: 100,
+  },
+  "formal/thread-resolution.tla.ts": {
+    inventory: inventory["thread-resolution"],
+    minimumStates: 40,
   },
   "formal/delegate-many.tla.ts": {
     inventory: inventory["delegate-many"],
@@ -1225,8 +1291,14 @@ export const checks = {
   "formal/mutants/inbox-archive-read-cached-row.tla.ts": mutant(
     "inbox-archive-read",
     "undoMatchesBulkArchive",
-    "archiveElsewhere(1) archiveRead undoArchiveRead",
+    "archiveElsewhere(1) beginArchiveRead archiveRead undoArchiveRead",
     valueIs("wrongUndo", true),
+  ),
+  "formal/mutants/inbox-archive-read-stale-eligibility.tla.ts": mutant(
+    "inbox-archive-read",
+    "archiveReadKeepsIneligible",
+    "beginArchiveRead makeIneligible(*) archiveRead",
+    valueIs("archivedIneligible", true),
   ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",
@@ -1252,6 +1324,18 @@ export const checks = {
     afterView("read-all"),
     describes(
       "bulk read marks a newer row read while resolving the viewed boundary",
+      (last, before) => {
+        const { newer, resolved, boundary } = arrivalRows(before, last);
+        return resolved === boundary && at(newer, "read") === true;
+      },
+    ),
+  ),
+  "formal/mutants/inbox-unbounded-visit.tla.ts": mutant(
+    "inbox",
+    "newArrivalsStayUnread",
+    "visitTask(*) appendEvent(*) beginNotificationFanOut commitNotificationFanOut applyInboxChange",
+    describes(
+      "task visit without event bound marks an event that arrived after the page snapshot as read",
       (last, before) => {
         const { newer, resolved, boundary } = arrivalRows(before, last);
         return resolved === boundary && at(newer, "read") === true;
@@ -1349,6 +1433,11 @@ export const checks = {
     "send readLatest repeat",
     valueIs("unseenChangeLost", true),
   ),
+  "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
+    "task-moves",
+    "aliasesFollowCommitOrder",
+    "reserve(*,*) reserve(*,*) commit(*) commit(*)",
+  ),
   "formal/mutants/repeated-writes-no-version.tla.ts": mutant(
     "repeated-writes",
     "unseenChangeStays",
@@ -1379,17 +1468,58 @@ export const checks = {
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",
     "endedSessionAnswersStayDeleted",
-    "answerArrives endSession readBody(0) runNextWrite runNextWrite",
+    "startRequest endSession readBody(0) runNextWrite runNextWrite",
     valueIs("saved", 0),
     valueIs("deletedBefore", 1),
     valueIs("answers", 0, 0, "session"),
   ),
   "formal/mutants/saved-answers-no-latest-check.tla.ts": mutant(
     "saved-answers",
+    "queuedWritesCheckOrder",
+    "readBody(*) readBody(*) runNextWrite",
+    valueIs("obsoleteWrite", true),
+  ),
+  "formal/mutants/saved-answers-arrival-order.tla.ts": mutant(
+    "saved-answers",
     "laterAnswerIsNotReplaced",
-    "answerArrives answerArrives readBody(1) readBody(0) runNextWrite runNextWrite",
+    "startRequest startRequest readBody(1) runNextWrite readBody(0) runNextWrite",
     valueIs("saved", 0),
     valueIs("answers", true, 1, "written"),
+  ),
+  "formal/mutants/saved-answers-count-interrupted.tla.ts": mutant(
+    "saved-answers",
+    "completeAnswerSurvives",
+    "startRequest startRequest interruptBody runNextWrite",
+    valueIs("interrupted", true),
+    valueIs("latest", 1),
+  ),
+  "formal/mutants/saved-answers-ignore-401.tla.ts": mutant(
+    "saved-answers",
+    "lostPersonRequestShowsNothing",
+    'runNextWrite receive401("unauthenticated")',
+    valueIs("refusal", "expired"),
+    valueIs("saved", 0),
+  ),
+  "formal/mutants/saved-answers-any-401.tla.ts": mutant(
+    "saved-answers",
+    "refusalKeepsSession",
+    "runNextWrite receive401(*)",
+    valueIs("refusal", "other"),
+    valueIs("session", 1),
+  ),
+  "formal/mutants/saved-answers-keep-task.tla.ts": mutant(
+    "saved-answers",
+    "onlyDeniedTaskIsRemoved",
+    "runNextWrite denyTask(*)",
+    valueIs("denied", true),
+    valueIs("task", true, "timeline"),
+  ),
+  "formal/mutants/saved-answers-all-tasks.tla.ts": mutant(
+    "saved-answers",
+    "onlyDeniedTaskIsRemoved",
+    "runNextWrite denyTask(*)",
+    valueIs("denied", true),
+    valueIs("otherTask", false),
   ),
   "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
     "sub-task-queue",
@@ -1417,6 +1547,25 @@ export const checks = {
     "send(*) changeByOther(*) undo",
     valueIs("changeLost", true),
   ),
+  "formal/mutants/favorite-moves-no-lock.tla.ts": mutant(
+    "favorite-moves",
+    "movesFollowOneAnother",
+    "readList(*,*,*) readList(*,*,*) saveMove(*) saveMove(*)",
+    valueIs("saved", 2),
+  ),
+  "formal/mutants/thread-resolution-read-before-lock.tla.ts": mutant(
+    "thread-resolution",
+    "resolutionChangesOnceOnLiveThread",
+    "beginResolve(*) lockForDelete commitDelete lockComment(*) commitResolve",
+    valueIs("badTransition", true),
+  ),
+  "formal/mutants/thread-resolution-unheld-access.tla.ts": mutant(
+    "thread-resolution",
+    "removedCallerCannotResolve",
+    "beginResolve(0) commitResolve",
+    valueIs("unauthorizedWrite", true),
+    valueIs("member0", false),
+  ),
   "formal/mutants/delegate-many-new-key.tla.ts": mutant(
     "delegate-many",
     "atMostOneDelegation",
@@ -1434,6 +1583,12 @@ export const checks = {
     "laterLabelsStay",
     "addLabel(*) send readLatest retry",
     valueIs("labels", 1),
+  ),
+  "formal/mutants/templates-before-lock.tla.ts": mutant(
+    "templates",
+    "teamHasRoom",
+    "requestTemplate requestTemplate commitTemplate commitTemplate",
+    valueIs("count", 51),
   ),
   "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
     "label-writes",

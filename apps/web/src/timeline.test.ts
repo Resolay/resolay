@@ -1,4 +1,4 @@
-import { TimelineItem } from "@resolay/schema";
+import { Handle, TimelineItem } from "@resolay/schema";
 import { expect, test } from "vitest";
 import { rowsOf } from "./timeline.ts";
 
@@ -33,8 +33,13 @@ function comment(
   });
 }
 
+const actors = [
+  { kind: "human" as const, handle: Handle.parse("mira") },
+  { kind: "agent" as const, handle: Handle.parse("juniper") },
+];
+
 const shape = (items: TimelineItem[]) =>
-  rowsOf(items).map((row) =>
+  rowsOf(items, actors).map((row) =>
     row.kind === "progress"
       ? row.comments.map((each) => each.body)
       : row.kind === "comment"
@@ -68,8 +73,23 @@ test("a comment between progress comments splits them into two rows, and a lone 
   ).toEqual([["One."], "Question?", ["Two."]]);
 });
 
+test("a progress update that mentions a person stands on its own, and one that mentions an agent does not", () => {
+  expect(
+    shape([
+      comment("agent_progress", "One."),
+      comment("agent_progress", "**@Mira**, euro or dollar?"),
+      comment("agent_progress", "@juniper takes over."),
+      comment("agent_progress", "Mail mira@example.test."),
+    ]),
+  ).toEqual([
+    ["One."],
+    "**@Mira**, euro or dollar?",
+    ["@juniper takes over.", "Mail mira@example.test."],
+  ]);
+});
+
 const threads = (items: TimelineItem[]) =>
-  rowsOf(items).map((row) =>
+  rowsOf(items, actors).map((row) =>
     row.kind === "comment"
       ? [row.comment.body, ...row.replies.map((each) => each.body)]
       : row.kind,
@@ -87,7 +107,7 @@ test("replies stand under their first comment in time order, and a reply to a re
   ]);
 });
 
-test("a reply never joins a run of progress updates, whether it answers one or is one", () => {
+test("a reply never joins a run of progress updates, and an update that has one stands on its own with its replies", () => {
   const update = comment("agent_progress", "One.");
   const question = comment("comment", "Why?");
   expect(
@@ -102,10 +122,8 @@ test("a reply never joins a run of progress updates, whether it answers one or i
     ]),
   ).toEqual([
     ["Why?", "Because."],
+    ["One.", "About one.", "More on one."],
     "progress",
-    ["About one."],
-    "progress",
-    ["More on one."],
   ]);
 });
 

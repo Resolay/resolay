@@ -3,7 +3,7 @@ import {
   type ActorKind,
   type ActorRef,
   applyLinkRules,
-  type CommentId,
+  CommentId,
   type HandoffComment,
   type LabelGroupId,
   type LabelId,
@@ -105,7 +105,7 @@ export type TaskContext = {
   links?: LinkEdits | undefined;
   movedBy?: TaskChanges["pullRequest"];
   at: string;
-  ids: { change: TaskChangeId; comment: CommentId };
+  ids: { change: TaskChangeId; comment?: CommentId };
 };
 
 export type TaskRefusal =
@@ -499,7 +499,7 @@ export function applyTaskPatch(
     handoffNote === undefined
       ? null
       : {
-          id: context.ids.comment,
+          id: CommentId.parse(context.ids.comment),
           taskId: task.id,
           authorId: by.id,
           parentId: null,
@@ -509,6 +509,8 @@ export function applyTaskPatch(
           deletedAt: null,
           type: "handoff",
           changeId: change.id,
+          resolvedById: null,
+          resolvedAt: null,
         };
 
   const refOf = (id: ActorId | null): ActorRef | null => {

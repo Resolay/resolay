@@ -1,6 +1,8 @@
 import {
   accountSecurityPath,
+  type Favorite,
   logoutRoute,
+  moveFavoriteRoute,
   type Project,
 } from "@resolay/schema";
 import {
@@ -15,6 +17,7 @@ import {
   Link,
   Outlet,
   type ParsedLocation,
+  useLocation,
   useMatch,
   useRouter,
   useRouterState,
@@ -31,6 +34,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  actorsQuery,
   api,
   instanceQuery,
   managesProject,
@@ -40,17 +44,24 @@ import {
   unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
+import {
+  favoritesQuery,
+  followOtherTabs,
+  useFavoriteChange,
+} from "../favorites.ts";
 import { changesQuery } from "../follow-changes.ts";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
 import {
   ComposeIcon,
   InboxIcon,
   MenuIcon,
   MyTasksIcon,
+  OutcomeIcon,
   PrivateTeamIcon,
   TeamTile,
   ViewsIcon,
@@ -65,6 +76,7 @@ import {
   MenuTrigger,
 } from "../ui/menu.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 const skipProps = {
@@ -87,6 +99,7 @@ export function AppShell() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const workspaceName = instance.workspaceName ?? "Resolay";
   const queryClient = useQueryClient();
+  useEffect(() => followOtherTabs(queryClient), [queryClient]);
   useEffect(() => {
     void renewPushAtStart(queryClient);
     return new QueryObserver(queryClient, changesQuery).subscribe(() => {});
@@ -321,6 +334,7 @@ function WorkspaceSidebar({
   workspaceName: string;
   actions?: ReactNode;
 }) {
+  const { data: actors } = useQuery(actorsQuery);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <div className="flex items-center gap-1">
@@ -333,6 +347,11 @@ function WorkspaceSidebar({
       >
         <InboxLink />
         <MyTasksLink />
+        {actors?.some(({ kind }) => kind === "agent") && (
+          <Link to="/agents" className={sidebarItem}>
+            Agents
+          </Link>
+        )}
         <Link
           to="/activity"
           activeOptions={{ exact: true, includeSearch: false }}
@@ -343,6 +362,7 @@ function WorkspaceSidebar({
         <Link to="/projects" search={{}} className={sidebarItem}>
           Projects
         </Link>
+        <FavoritesNav />
         <ProjectNav />
       </nav>
     </div>
@@ -450,15 +470,90 @@ function ProjectNav() {
   );
 }
 
-const viewsItem =
+const rowAction =
   "relative grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
 
+function useOpenTeam(): string | undefined {
+  const path = useLocation({ select: ({ pathname }) => pathname });
+  return /^\/teams\/([^/]+)(?!\/views\b)(?:\/|$)/.exec(path)?.[1];
+}
+
+const keepFocus = (row: HTMLElement | null) => () => {
+  if (!row?.querySelector("[data-state=open]")) return;
+  const near = [...(row.parentElement?.querySelectorAll("button") ?? [])];
+  const at = near.findIndex((button) => row.contains(button));
+  near.push(...near.splice(0, at).reverse());
+  queueMicrotask(() => near.find((button) => button.isConnected)?.focus());
+};
+
+function FavoritesNav() {
+  const { data: favorites = [] } = useQuery(favoritesQuery);
+  const { error, mutate } = useFavoriteChange("order");
+  const openTeam = `/teams/${useOpenTeam()}`;
+  if (favorites.length === 0) return null;
+  const rowOf = ({ id, name, path, ...favorite }: Favorite, at: number) => {
+    const [above, below] = [favorites[at - 1]?.id, favorites[at + 1]?.id];
+    const moves = {
+      "Move up": above && { before: above },
+      "Move down": below && { after: below },
+    };
+    return (
+      <li key={id} ref={keepFocus} className="flex items-center gap-0.5">
+        <Link
+          to={path}
+          activeOptions={{ exact: true, includeSearch: false }}
+          aria-current={path === openTeam ? "page" : undefined}
+          title={name}
+          className={`${sidebarItem} min-w-0 flex-1`}
+        >
+          <span className="grid size-4.5 shrink-0 place-items-center">
+            {favorite.type === "team" && <TeamTile name={name} />}
+            {favorite.type === "view" && <ViewsIcon />}
+            {favorite.type === "outcome" && <OutcomeIcon />}
+            {favorite.status && <StatusDot status={favorite.status} />}
+          </span>
+          <span className="truncate">{name}</span>
+          {favorite.archivedAt && (
+            <span className="ml-auto text-xs">Archived</span>
+          )}
+        </Link>
+        <Menu>
+          <MenuTrigger aria-label={`${name} actions`} className={rowAction}>
+            ⋯
+          </MenuTrigger>
+          <MenuContent align="end">
+            {Object.entries(moves).map(([label, body]) => (
+              <MenuItem
+                key={label}
+                disabled={!body}
+                onSelect={() =>
+                  body &&
+                  mutate(() =>
+                    api.request(moveFavoriteRoute, { params: { id }, body }),
+                  )
+                }
+              >
+                {label}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      </li>
+    );
+  };
+  return (
+    <>
+      <h2 className={sidebarHeading}>Favorites</h2>
+      <ErrorAlert error={error} />
+      <ul aria-label="Favorites" className="grid grid-cols-1 gap-px">
+        {favorites.map(rowOf)}
+      </ul>
+    </>
+  );
+}
+
 function TeamLinks({ teams }: { teams: Project[] }) {
-  const viewsId = "/app/teams/$key/views/{-$id}";
-  const atTeam = useMatch({ from: "/app/teams/$key", shouldThrow: false });
-  const atViews = useMatch({ from: viewsId, shouldThrow: false });
-  const current = (key: string) =>
-    atTeam?.params.key === key && !atViews ? "page" : undefined;
+  const openTeam = useOpenTeam();
   return (
     <ul className="grid grid-cols-1 gap-px">
       {teams.map((project) => (
@@ -467,7 +562,7 @@ function TeamLinks({ teams }: { teams: Project[] }) {
             to="/teams/$key"
             params={{ key: project.key }}
             activeOptions={{ exact: true, includeSearch: false }}
-            aria-current={current(project.key)}
+            aria-current={project.key === openTeam ? "page" : undefined}
             title={privateTeamTitle(project)}
             className={`${sidebarItem} min-w-0 flex-1`}
           >
@@ -479,7 +574,7 @@ function TeamLinks({ teams }: { teams: Project[] }) {
             activeOptions={{ includeSearch: false }}
             aria-label={`Views of ${project.name}`}
             title={`Views of ${project.name}`}
-            className={viewsItem}
+            className={rowAction}
           >
             <ViewsIcon />
           </Link>

@@ -18,6 +18,10 @@ export type CommentChangeRefusal =
   | { problem: "forbidden" }
   | { problem: "comment-deleted" };
 
+export type CommentResolutionRefusal = {
+  problem: "comment-deleted" | "comment-not-thread";
+};
+
 export type StaleComment = { problem: "precondition-failed"; comment: Comment };
 
 export type CommentWrite = { comment: Comment; events: NewEvent[] };
@@ -29,6 +33,8 @@ export type CommentDraft = {
   at: string;
   mentions: readonly ActorId[];
 };
+
+const unresolved = { resolvedById: null, resolvedAt: null };
 
 export const lastWrittenAt = ({ createdAt, editedAt }: Comment) =>
   editedAt ?? createdAt;
@@ -63,6 +69,7 @@ export function postComment(
     deletedAt: null,
     type,
     changeId: null,
+    ...unresolved,
   };
   return {
     comment,
@@ -125,7 +132,7 @@ export function deleteComment(
   if (stored.deletedAt !== null) {
     return { comment: shownComment(stored), events: [] };
   }
-  const comment = shownComment({ ...stored, deletedAt: at });
+  const comment = shownComment({ ...stored, deletedAt: at, ...unresolved });
   return {
     comment,
     events: [
@@ -138,5 +145,32 @@ export function deleteComment(
         comment.taskId,
       ),
     ],
+  };
+}
+
+export function setCommentResolved(
+  stored: Comment,
+  projectId: ProjectId,
+  by: Writer,
+  resolved: boolean,
+  { at, mentions }: Omit<CommentDraft, "id">,
+): CommentWrite | CommentResolutionRefusal {
+  if (stored.type === "handoff" || stored.parentId !== null)
+    return { problem: "comment-not-thread" };
+  if (stored.deletedAt !== null) return { problem: "comment-deleted" };
+  if (resolved === (stored.resolvedAt !== null))
+    return { comment: stored, events: [] };
+  const next = resolved ? { resolvedById: by.id, resolvedAt: at } : unresolved;
+  const comment: Comment = { ...stored, ...next };
+  const previous = {
+    resolvedById: stored.resolvedById,
+    resolvedAt: stored.resolvedAt,
+  };
+  const data = { object: comment, previous, mentions: [...mentions] };
+  const subject = { type: "comment" as const, id: stored.id };
+  const type = "comment.resolution_changed";
+  return {
+    comment,
+    events: [newEvent(type, by, subject, data, projectId, stored.taskId)],
   };
 }

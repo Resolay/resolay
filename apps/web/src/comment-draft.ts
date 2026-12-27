@@ -1,36 +1,16 @@
 import type { ActorId, CommentId, TaskChangeId, TaskId } from "@resolay/schema";
+import { createTabDraftStore } from "./tab-draft.ts";
 
 export type DraftSlot =
   | TaskId
   | `${TaskId}/${CommentId | `${CommentId}/edit` | `${TaskChangeId}/give` | "to" | "back"}`;
 
 type Draft = string | [text: string, detail: string];
-type Stored = { userId: string; drafts: Record<string, string> };
-const key = "resolay-comment-drafts";
+const store = createTabDraftStore<Record<string, string>>(
+  "resolay-comment-drafts",
+);
 
-function read(): Stored | null {
-  try {
-    const raw = globalThis.sessionStorage?.getItem(key);
-    return raw ? (JSON.parse(raw) as Stored) : null;
-  } catch {
-    return null;
-  }
-}
-
-function write(stored: Stored | null): void {
-  try {
-    if (!stored || Object.keys(stored.drafts).length === 0)
-      globalThis.sessionStorage?.removeItem(key);
-    else globalThis.sessionStorage?.setItem(key, JSON.stringify(stored));
-  } catch {}
-}
-
-function draftsOf(user: ActorId): Record<string, string> {
-  const stored = read();
-  if (stored?.userId === user) return stored.drafts;
-  if (stored) write(null);
-  return {};
-}
+const draftsOf = (user: ActorId) => store.read(user) ?? {};
 
 export function keptCommentDraft(user: ActorId, slot: DraftSlot): string {
   return draftsOf(user)[slot] ?? "";
@@ -51,7 +31,7 @@ export function keepCommentDraft(user: ActorId, slot: DraftSlot, draft: Draft) {
   else delete drafts[`recipient/${slot}`];
   if (text.trim() === "") delete drafts[slot];
   else drafts[slot] = text;
-  write({ userId: user, drafts });
+  store.write(user, Object.keys(drafts).length === 0 ? undefined : drafts);
 }
 
 export function restoreCommentDraft(
@@ -63,5 +43,5 @@ export function restoreCommentDraft(
 }
 
 export function forgetCommentDrafts(keepForUserId?: string): void {
-  if (!keepForUserId || read()?.userId !== keepForUserId) write(null);
+  store.forget(keepForUserId);
 }

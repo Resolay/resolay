@@ -60,7 +60,11 @@ export function composing(
 const singleKeysOff = "resolay.single-key-shortcuts.off";
 
 export function singleKeyShortcutsOn(): boolean {
-  return localStorage.getItem(singleKeysOff) === null;
+  try {
+    return localStorage.getItem(singleKeysOff) === null;
+  } catch {
+    return true;
+  }
 }
 
 export function setSingleKeyShortcuts(on: boolean): void {

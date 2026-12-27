@@ -247,6 +247,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
   page,
 }) => {
   const { api, project, me, newTask, stored } = await team();
+  await team("public");
   const task = await newTask("Check the anchor");
   const { identifier } = task;
   await signIn(page, me.credentials);
@@ -260,6 +261,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
       "Delegate to…",
       "Add sub-task",
       "Write a comment",
+      "Move to team…",
     ]),
   );
   expect(before).not.toContain("Change labels…");
