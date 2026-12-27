@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
+  createCommentRoute,
   createLabelRoute,
   createProjectRoute,
   createTaskRoute,
   createViewRoute,
   listStatusesRoute,
   setProjectMemberRoute,
+  unsubscribeFromTaskRoute,
   updateTaskRoute,
   updateViewRoute,
 } from "@resolay/schema";
@@ -307,6 +309,68 @@ for (const name of ["QA", "Harbor Maintenance Review Coordinator"]) {
     );
   });
 }
+
+test("an arriving comment keeps the open command menu in place", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { api, team, owner, task } = await delegatedTask(page);
+  const params = { ref: task.identifier };
+  await owner.api.request(unsubscribeFromTaskRoute, {
+    params: { ...params, userId: "me" },
+  });
+  await owner.api.request(createViewRoute, {
+    body: { teamId: team.id, name: "Pier inspections" },
+  });
+  await page.reload();
+  const activity = page.getByRole("region", {
+    name: "Activity",
+    includeHidden: true,
+  });
+  await expect(
+    activity.getByRole("button", { name: "Subscribe", exact: true }),
+  ).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/views?*", async (route) => {
+    await release.promise;
+    await route.fallback();
+  });
+  try {
+    await openMenu(page);
+    const options = menu(page)
+      .getByRole("group", { name: task.identifier, exact: true })
+      .getByRole("option");
+    await options.filter({ hasText: /^Subscribe$/ }).hover();
+    const chosen = menu(page).getByRole("option", { selected: true });
+    await expect(chosen).toHaveText("Subscribe");
+    const before = await options.allTextContents();
+    await api.request(createCommentRoute, {
+      params,
+      body: { body: `The west mooring is clear. @${owner.user.handle}` },
+    });
+    await page.clock.fastForward(31_000);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+      activity.getByText("The west mooring is clear.", { exact: false }),
+    ).toBeVisible();
+    await expect(
+      activity.getByRole("button", {
+        name: "Unsubscribe",
+        includeHidden: true,
+      }),
+    ).toBeVisible();
+    release.resolve();
+    await expect(
+      menu(page).getByRole("option", { name: "Go to view: Pier inspections" }),
+    ).toBeVisible();
+    await expect(options).toHaveText(before);
+    await expect(chosen).toHaveText("Subscribe");
+  } finally {
+    release.resolve();
+  }
+});
 
 for (const width of [1280, 390]) {
   test(`an open command menu follows connectivity at ${width} pixels`, async ({

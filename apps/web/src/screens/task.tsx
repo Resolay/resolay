@@ -1498,10 +1498,6 @@ export function HandoffForm(
     slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),
   );
   const note = slot ? keptCommentDraft(me.id, slot) : draft?.handoffNote;
-  const earlierNote =
-    task &&
-    slot?.endsWith("/back") &&
-    keptCommentDraft(me.id, `${task.id}/back`);
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
@@ -1613,11 +1609,6 @@ export function HandoffForm(
           <p className="text-[13px] text-ink-muted">
             You become the assignee
             {mine < total && ` of ${mine} ${mine > 1 ? "tasks" : "task"}`}.
-          </p>
-        )}
-        {earlierNote && (
-          <p className="whitespace-pre-wrap wrap-anywhere text-[13px]">
-            Earlier note without a recorded recipient: {earlierNote}
           </p>
         )}
         <MarkdownField

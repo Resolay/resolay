@@ -7,7 +7,8 @@ import {
 } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import type { ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import {
   api,
   apiFetch,
@@ -153,8 +154,15 @@ export function CommandPalette({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const online = useOnline();
-  const [commands, setCommands] = useState(() => groups(online));
-  useEffect(() => setCommands(groups(online)), [groups, online]);
+  const [{ online: wasOnline, commands }, setSnapshot] = useState(() => ({
+    online,
+    commands: groups(online),
+  }));
+  const refresh = useEffectEvent((next: boolean) => {
+    if (wasOnline !== next)
+      setSnapshot({ online: next, commands: groups(next) });
+  });
+  useEffect(() => refresh(online), [online]);
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
