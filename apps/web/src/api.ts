@@ -195,7 +195,8 @@ export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const session = currentSession();
   const request = requestAsSent(input, init);
-  if (new URL(request.url).searchParams.get("handoffLine") === "true")
+  const { searchParams } = new URL(request.url);
+  if (searchParams.get("handoffLine") === "true" || searchParams.has("q"))
     request.headers.set(liveOnlyHeader, "true");
   const person = confirmedPerson();
   if (person !== undefined && !request.url.endsWith(logoutRoute.path))
@@ -431,15 +432,17 @@ export function projectTasksQuery(
   key: ProjectKey,
   sort: TaskSort,
   withHandoff = false,
+  q?: string,
 ) {
   const handoffLine = withHandoff ? "true" : undefined;
+  const scope = q ? [key, sort, q] : [key, sort];
   return queryOptions({
-    ...taskListKey(["tasks", "project", key, sort, handoffLine]),
+    ...taskListKey(["tasks", "project", ...scope, handoffLine]),
     ...(withHandoff && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200, rowContext, handoffLine },
+          query: { project: key, sort, limit: 200, rowContext, handoffLine, q },
           signal,
         }),
       ),

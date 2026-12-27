@@ -23,6 +23,7 @@ import {
   viewPreferencesQuery,
 } from "../api.ts";
 import { type ComposeContext, defaultStatusOf } from "../compose-draft.ts";
+import { connectivity } from "../connectivity.ts";
 import {
   boardGrouping,
   type Display,
@@ -95,6 +96,7 @@ export async function loadProject(
   queryClient: QueryClient,
   project: Project,
   viewType: TeamViewType,
+  q?: string,
 ): Promise<void> {
   await Promise.all([
     queryClient
@@ -105,10 +107,11 @@ export async function loadProject(
           storedDisplay(records),
           untouched,
         );
-        if (fieldLastHandoff) return;
-        return queryClient
-          .ensureQueryData(projectTasksQuery(project.key, sortOf[viewOrdering]))
-          .catch(() => {});
+        if (fieldLastHandoff || (q && connectivity.current() === "offline"))
+          return;
+        void queryClient.prefetchQuery(
+          projectTasksQuery(project.key, sortOf[viewOrdering], false, q),
+        );
       }),
     loadTeam(queryClient, project),
   ]);
@@ -161,13 +164,15 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       saved.change(changes);
     },
   };
-  const tasks = useQuery(
-    projectTasksQuery(
+  const tasks = useQuery({
+    ...projectTasksQuery(
       project.key,
       sortOf[options.display.viewOrdering],
       showsHandoffLine(options.display),
+      filters.q,
     ),
-  );
+    enabled: useOnline() || !filters.q,
+  });
   return (
     <TeamTasks
       {...view}
@@ -198,7 +203,13 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           count={count}
           onChange={setFilters}
         >
-          <SaveView {...view} filters={filters} display={saved.persisted} />
+          {filters.q ? (
+            <Button variant="ghost" className="h-7 px-2 text-xs" disabled>
+              Save view
+            </Button>
+          ) : (
+            <SaveView {...view} filters={filters} display={saved.persisted} />
+          )}
         </TaskFilterChips>
       )}
     />
@@ -233,6 +244,7 @@ export function TeamTasks({
     conditions: (statuses: readonly Status[], count?: number) => ReactNode;
   }) {
   const { project, viewType } = results;
+  const offlineSearch = !useOnline() && !!filters.q;
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const status =
@@ -255,7 +267,7 @@ export function TeamTasks({
     projectId: project.id,
     start,
     hidden(draft) {
-      if (draft.projectId !== project.id) return true;
+      if (filters.q || draft.projectId !== project.id) return true;
       const statusId = draft.statusId ?? defaultStatusOf(statuses)?.id;
       if (!statusId) return false;
       const holderId = draft.delegateId ?? draft.assigneeId;
@@ -271,7 +283,7 @@ export function TeamTasks({
     statuses,
     today,
   );
-  const count = tasks.data && filtered.length;
+  const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (
     <div className="px-4 py-6">
       <ProjectTaskHeader
@@ -282,7 +294,9 @@ export function TeamTasks({
         newTask={newTask}
       />
       {conditions(statuses, count)}
-      {tasks.data !== undefined ? (
+      {offlineSearch ? (
+        <EmptyState title="Connect to search" />
+      ) : tasks.data !== undefined ? (
         <ProjectTaskResults
           {...results}
           tasks={filtered}

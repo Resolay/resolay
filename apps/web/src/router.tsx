@@ -10,6 +10,8 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  defaultParseSearch,
+  defaultStringifySearch,
   Outlet,
   type ParsedLocation,
   redirect,
@@ -372,8 +374,9 @@ function teamViewRoute<Path extends string>(
   return createRoute({
     getParentRoute: () => projectRoute,
     path,
-    loader: ({ context: { queryClient, project } }) =>
-      project && loadProject(queryClient, project, viewType),
+    loaderDeps: ({ search }) => ({ q: search.q }),
+    loader: ({ context: { queryClient, project }, deps }) =>
+      project && loadProject(queryClient, project, viewType, deps.q),
     component: function TeamViewRoute() {
       const { project } = projectRoute.useRouteContext();
       const search: TeamSearch = projectRoute.useSearch();
@@ -787,6 +790,15 @@ const routeTree = rootRoute.addChildren([
 export function createAppRouter(queryClient: QueryClient) {
   return createRouter({
     routeTree,
+    parseSearch: (search) => ({
+      ...defaultParseSearch(search),
+      q: new URLSearchParams(search).get("q") ?? undefined,
+    }),
+    stringifySearch: ({ q, ...search }) => {
+      const rest = defaultStringifySearch(search);
+      if (typeof q !== "string") return rest;
+      return `${rest ? `${rest}&` : "?"}q=${encodeURIComponent(q)}`;
+    },
     context: { queryClient },
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
