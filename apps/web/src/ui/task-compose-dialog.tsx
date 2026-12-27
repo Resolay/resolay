@@ -67,7 +67,7 @@ import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
-import { ErrorAlert } from "./form-alert.tsx";
+import { DraftWarning, ErrorAlert } from "./form-alert.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
 import {
@@ -172,7 +172,10 @@ export function TaskComposeDialog({
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
-  const [edited, setEdited] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(true);
+  const [edited, setEdited] = useState(
+    () => keptComposeDraft(me.id) !== emptyDraft,
+  );
   const [partDate, setPartDate] = useState(false);
   const [queued, setQueued] = useState<SubmitEvent | null>(null);
   const [created, setCreated] = useState("");
@@ -256,7 +259,7 @@ export function TaskComposeDialog({
 
   useEffect(() => {
     if (edited && session?.isCurrent())
-      keepComposeDraft(session.userId, ownDraft);
+      setDraftSaved(keepComposeDraft(session.userId, ownDraft));
   }, [edited, ownDraft, session]);
 
   useLayoutEffect(() => {
@@ -381,8 +384,10 @@ export function TaskComposeDialog({
       const payload = JSON.stringify(body);
       if (retry.current?.body !== payload) {
         retry.current = { body: payload, key: idempotencyKey() };
-        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current });
       }
+      setDraftSaved(
+        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current }),
+      );
       const headers = { "idempotency-key": retry.current.key };
       return api.request(createTaskRoute, { body, headers });
     },
@@ -405,6 +410,7 @@ export function TaskComposeDialog({
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
       setEdited(false);
+      setDraftSaved(true);
       lastTemplate.current = null;
       setColumn(undefined);
       const { assigneeId: _, ...start } = context?.start ?? {};
@@ -628,6 +634,7 @@ export function TaskComposeDialog({
               )}
             </Suspense>
           </div>
+          <DraftWarning saved={draftSaved} />
           <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}

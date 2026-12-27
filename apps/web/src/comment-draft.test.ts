@@ -184,4 +184,19 @@ describe("comment draft store", () => {
     expect(keptCommentDraft(ada, firstTask)).toBe("");
     expect(() => forgetCommentDrafts()).not.toThrow();
   });
+
+  test("reports when storage refuses to remove or restore the last draft", () => {
+    installMemoryStorage();
+    expect(keepCommentDraft(ada, firstTask, "Proof")).toBe(true);
+    const remove = sessionStorage.removeItem;
+    sessionStorage.removeItem = () => {
+      throw new DOMException("Storage refused");
+    };
+    expect(keepCommentDraft(ada, firstTask, "")).toBe(false);
+    expect(keptCommentDraft(ada, firstTask)).toBe("Proof");
+    sessionStorage.removeItem = remove;
+    expect(keepCommentDraft(ada, firstTask, "")).toBe(true);
+    installRefusingStorage();
+    expect(restoreCommentDraft(ada, firstTask, "Proof")).toBe(false);
+  });
 });
