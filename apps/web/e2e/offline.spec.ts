@@ -573,6 +573,20 @@ test("a comment written offline waits through a reload and is sent once back onl
 }) => {
   const title = `Check the tyres ${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
+  let commentCanSend = false;
+  await page.exposeFunction("commentCanSend", () => commentCanSend);
+  await page.addInitScript((path) => {
+    const send = window.fetch;
+    const browser: Window & { commentCanSend?(): Promise<boolean> } = window;
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const createsComment =
+        request.method === "POST" && new URL(request.url).pathname === path;
+      if (createsComment && !(await browser.commentCanSend?.()))
+        throw new TypeError("Failed to fetch");
+      return send(request);
+    };
+  }, `/api/v1/tasks/${task.identifier}/comments`);
   await signInWithTheWorker(page, admin);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
@@ -600,11 +614,10 @@ test("a comment written offline waits through a reload and is sent once back onl
   };
   expect(await comments()).toHaveLength(0);
 
+  commentCanSend = true;
   await context.setOffline(false);
-  if (browserName === "firefox") {
-    await page.waitForFunction(() => navigator.onLine);
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  }
+  await page.waitForFunction(() => navigator.onLine);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(waiting).toHaveCount(0);
   await expect(offlineBanner(page)).toBeHidden();
   await expect(page.getByRole("region", { name: "Activity" })).toContainText(
@@ -1067,12 +1080,15 @@ async function replaceTheFirstPersonsSession(page: Page) {
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .not.toContain(`/api/v1${firstTaskPath}`);
-  await page.goto("/");
-  await expect(page.getByRole("link", { name: secondTitle })).toBeVisible();
+  const secondPage = await page.context().newPage();
+  await page.close();
+  await secondPage.goto("/");
+  const secondTask = secondPage.getByRole("link", { name: secondTitle });
+  await expect(secondTask).toBeVisible();
   await expect
-    .poll(() => savedOutsideTheAppShell(page))
+    .poll(() => savedOutsideTheAppShell(secondPage))
     .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
-  return { firstTitle, firstTaskPath, secondTitle };
+  return { firstTitle, firstTaskPath, secondTitle, page: secondPage };
 }
 
 test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
@@ -1082,13 +1098,13 @@ test("when a second person's session replaces the first person's, the first pers
 });
 
 test("after a second person's session replaced the first person's, the first person's task does not open offline", async ({
-  page,
+  page: firstPage,
   context,
   browserName,
 }) => {
   skipWhereTheWorkerCannotGoOffline(browserName);
-  const { firstTitle, firstTaskPath, secondTitle } =
-    await replaceTheFirstPersonsSession(page);
+  const { firstTitle, firstTaskPath, secondTitle, page } =
+    await replaceTheFirstPersonsSession(firstPage);
 
   await context.setOffline(true);
   await page.reload();

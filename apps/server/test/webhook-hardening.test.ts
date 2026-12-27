@@ -272,6 +272,7 @@ describe("webhook hardening", () => {
     const transaction = deps.db.transaction.bind(deps.db);
     deps.db.transaction = async (work, config) => {
       const isRenewal = renewing;
+      renewing = false;
       if (now >= leaseMs) {
         await workspace.pool.query(
           "UPDATE webhook_delivery SET next_attempt_at = clock_timestamp() WHERE subscription_id = $1",
