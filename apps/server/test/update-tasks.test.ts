@@ -477,20 +477,19 @@ test.each(transports)(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let requests = 0;
+    const answers: ReturnType<typeof inner>[] = [];
     let threeRun = () => {};
     const running = new Promise<void>((resolve) => {
       threeRun = resolve;
     });
     let closed: Promise<unknown> = Promise.resolve();
     app.fetch = async (request, ...rest) => {
-      if (new URL(request.url).pathname === "/mcp" && requests === 0)
+      if (new URL(request.url).pathname === "/mcp" && !answers.length)
         closed = once(request.signal, "abort");
       if (!request.url.endsWith("/comments")) return inner(request, ...rest);
-      requests += 1;
-      if (requests === 3) threeRun();
-      await gate;
-      return inner(request, ...rest);
+      const answer = gate.then(() => inner(request, ...rest));
+      if (answers.push(answer) === 3) threeRun();
+      return answer;
     };
     const items = (await team.tasks(8)).map(({ task }) => ({
       identifier: task.identifier,
@@ -519,12 +518,13 @@ test.each(transports)(
     }
     await canceled;
     release();
+    await Promise.all(answers);
     const next =
       transport === "stdio" ? mcp : await over("http", app, team.token.secret);
     expect(await update(next, "next", items.slice(7))).toMatchObject([
       { comment: { result: "done" } },
     ]);
-    expect(requests).toBe(4);
+    expect(answers).toHaveLength(4);
     expect(await writesSince(team, start)).toEqual({ updates: 0, comments: 4 });
   },
 );
