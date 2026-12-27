@@ -392,6 +392,8 @@ export const HandoffComment = z
     ...commentFields,
     type: z.literal("handoff"),
     changeId: TaskChangeId,
+    resolvedById: z.null().default(null),
+    resolvedAt: z.null().default(null),
   })
   .openapi("HandoffComment", {
     description: "The note on one hand-off, linked to its change.",
@@ -402,12 +404,16 @@ const PlainComment = z.object({
   ...commentFields,
   type: z.literal("comment"),
   changeId: z.null(),
+  resolvedById: z.union([ActorId, z.null()]).default(null),
+  resolvedAt: z.iso.datetime().nullable().default(null),
 });
 
 const AgentProgressComment = z.object({
   ...commentFields,
   type: z.literal("agent_progress"),
   changeId: z.null(),
+  resolvedById: z.union([ActorId, z.null()]).default(null),
+  resolvedAt: z.iso.datetime().nullable().default(null),
 });
 
 export const Comment = z
