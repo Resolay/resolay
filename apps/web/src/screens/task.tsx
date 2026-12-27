@@ -234,7 +234,7 @@ export function TaskScreen({ identifier }: { identifier: string }) {
         aria-hidden
         className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 sidebar:top-0"
       >
-        {task.identifier} · {task.title}
+        <bdi dir="ltr">{task.identifier}</bdi> · <bdi>{task.title}</bdi>
       </div>
       <TaskDetailView key={task.id} task={task} project={project} />
     </>
@@ -790,11 +790,11 @@ function Properties({
             {...trigger("assignee")}
             aria-label={`Assignee: ${assignee}`}
           >
-            <span className="truncate" title={assignee}>
+            <span dir="auto" className="truncate" title={assignee}>
               {task.assigneeId === null ? (
                 assignee
               ) : (
-                <ActorName id={task.assigneeId} />
+                <ActorName id={task.assigneeId} nameIsIsolated />
               )}
             </span>
           </MenuTrigger>
@@ -828,13 +828,14 @@ function Properties({
       <Property label="Delegate">
         <div className="flex flex-wrap items-center gap-1">
           <span
+            dir="auto"
             className="min-w-0 max-w-full grow truncate px-2 text-[13px]"
             title={task.delegateId ? actorText(task.delegateId) : undefined}
           >
             {task.delegateId === null ? (
               "None"
             ) : (
-              <ActorName id={task.delegateId} />
+              <ActorName id={task.delegateId} nameIsIsolated />
             )}
           </span>
           {task.delegateId !== null && holderTime}

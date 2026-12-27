@@ -139,7 +139,7 @@ export function RecentClosures() {
                   className={linkClass}
                 >
                   <span className={monoClass}>{t.identifier}</span>
-                  <span className={titleClass}>{t.title}</span>
+                  <bdi className={titleClass}>{t.title}</bdi>
                 </Link>
                 <span className={metaClass}>
                   {t.completedAt ? "Completed" : "Canceled"}

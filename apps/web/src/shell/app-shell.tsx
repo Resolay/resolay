@@ -514,7 +514,7 @@ function FavoritesNav() {
             {favorite.type === "outcome" && <OutcomeIcon />}
             {favorite.status && <StatusDot status={favorite.status} />}
           </span>
-          <span className="truncate">{name}</span>
+          <bdi className="truncate">{name}</bdi>
           {favorite.archivedAt && (
             <span className="ml-auto text-xs">Archived</span>
           )}
@@ -594,7 +594,7 @@ function ProjectName({ project }: { project: Project }) {
   return (
     <>
       <TeamTile name={project.name} />
-      <span className="truncate">{project.name}</span>
+      <bdi className="truncate">{project.name}</bdi>
       {project.visibility === "private" ? <PrivateTeamIcon /> : null}
     </>
   );

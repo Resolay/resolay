@@ -51,7 +51,7 @@ function reachableWhileScrolling(box: HTMLElement | null) {
 function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
   switch (node.type.name) {
     case "paragraph":
-      return <p>{inlineOf(node, lookup)}</p>;
+      return <p dir="auto">{inlineOf(node, lookup)}</p>;
     case "heading":
       return (
         <Heading level={node.attrs.level}>{inlineOf(node, lookup)}</Heading>
@@ -95,7 +95,7 @@ function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
 function Heading({ level, children }: { level: number; children: ReactNode }) {
   const Tag =
     (["h1", "h2", "h3", "h4", "h5", "h6"] as const)[level - 1] ?? "h6";
-  return <Tag>{children}</Tag>;
+  return <Tag dir="auto">{children}</Tag>;
 }
 
 function Table({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
@@ -150,7 +150,7 @@ function inlineOf(parent: Node, lookup: MarkdownLookup): ReactNode[] {
     if (link === null) return <Fragment key={offset}>{content}</Fragment>;
     const identifier = taskIdentifierOfUrl(link.attrs.href, lookup.origin);
     if (identifier !== null) {
-      return <span key={offset}>{lookup.taskLink(identifier)}</span>;
+      return <bdi key={offset}>{lookup.taskLink(identifier)}</bdi>;
     }
     return (
       <ExternalLink
@@ -205,11 +205,11 @@ function Inline({
       const handle: string = node.attrs.handle;
       const name = lookup.personName(handle.toLowerCase());
       return name === undefined ? (
-        `@${handle}`
+        <bdi dir="ltr">@{handle}</bdi>
       ) : (
-        <span className="md-mention" title={`@${handle}`}>
+        <bdi className="md-mention" title={`@${handle}`}>
           {name}
-        </span>
+        </bdi>
       );
     }
     case "image": {
