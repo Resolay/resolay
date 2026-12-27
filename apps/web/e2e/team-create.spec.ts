@@ -5,11 +5,12 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { admin } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress } from "./test.ts";
 
 const key = () => `T${randomBytes(4).toString("hex").toUpperCase()}`;
 const rule = "Use 2 to 10 uppercase letters or digits, starting with a letter.";
@@ -201,9 +202,10 @@ test("opens the created team when its list refresh fails", async ({ page }) => {
 });
 
 test("a member without teams can create the first team and then create tasks", async ({
-  page,
+  emptyWorkspace,
 }) => {
-  const api = await signedInApi(admin);
+  const { page, url } = emptyWorkspace;
+  const api = await signedInApi(admin, undefined, url);
   const suffix = randomBytes(4).toString("hex");
   const credentials = {
     email: `first-${suffix}@example.test`,

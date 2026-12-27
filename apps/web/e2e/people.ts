@@ -27,20 +27,23 @@ export type Person = {
   role: WorkspaceRole;
 };
 
-export function fromTheApp(address: string = ownAddress()): Client {
+export function fromTheApp(
+  address: string = ownAddress(),
+  base = serverUrl,
+): Client {
   return createClient({
-    baseUrl: serverUrl.origin,
+    baseUrl: base.origin,
     fetch: (input, init) => {
       const headers = new Headers(init?.headers);
-      headers.set("origin", serverUrl.origin);
+      headers.set("origin", base.origin);
       headers.set(forwardedFor, address);
       return fetch(input, { ...init, headers });
     },
   });
 }
 
-export async function workspace() {
-  const api = await signedInApi(admin);
+export async function workspace(base = serverUrl) {
+  const api = await signedInApi(admin, undefined, base);
   const [project] = await api.requestAll(listProjectsRoute);
   if (!project) throw new Error("Setup creates a first project");
   return { api, project };
@@ -50,6 +53,7 @@ export async function newReader(
   api: Client,
   project: Project,
   name?: string,
+  base = serverUrl,
 ): Promise<Reader> {
   const suffix = randomBytes(4).toString("hex");
   const credentials = {
@@ -71,7 +75,11 @@ export async function newReader(
     params: { key: project.key, actorId: user.id },
     body: { role: "member" },
   });
-  return { user, api: await signedInApi(credentials, address), credentials };
+  return {
+    user,
+    api: await signedInApi(credentials, address, base),
+    credentials,
+  };
 }
 
 export async function joinByInvite(
@@ -82,11 +90,10 @@ export async function joinByInvite(
   const invite = await api.request(createInviteRoute, {
     body: { email: person.email, role: person.role },
   });
-  const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
-    "token",
-  );
+  const url = new URL(invite.url);
+  const token = new URLSearchParams(url.hash.slice(1)).get("token");
   if (token === null) throw new Error("An invite URL carries its token");
-  return fromTheApp(address).request(acceptInviteWithTokenRoute, {
+  return fromTheApp(address, url).request(acceptInviteWithTokenRoute, {
     body: {
       token,
       handle: person.handle,
