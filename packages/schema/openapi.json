@@ -16159,7 +16159,8 @@
                 },
                 "waitingSince": {
                   "type": "string",
-                  "format": "date-time"
+                  "format": "date-time",
+                  "description": "Current wait start from the task list, present for tasks waiting for the caller."
                 }
               },
               "required": [
@@ -35826,7 +35827,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Changes returns one row per changed task. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+            "description": "Changes returns one row per changed task. Unsnoozed tasks waiting for the caller come first, by waitingSince then task ID, both ascending. Other rows are ordered by change time then task ID, both descending. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
             "content": {
               "application/json": {
                 "schema": {

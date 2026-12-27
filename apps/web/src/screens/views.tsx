@@ -584,13 +584,14 @@ function ViewTasks({ project, view, draft }: At) {
           <TaskFilterMenu {...props} statuses={shown} tasks={found} saved />
           <DisplayMenu options={options} />
           {!change && (
-            <Link
-              to="/activity"
-              search={{ ...thisWeek, view: view.id }}
-              className="text-sm underline"
-            >
-              This week
-            </Link>
+            <span className="flex items-center gap-2 text-sm [&>a]:underline">
+              <Link to="/activity" search={{ ...thisWeek, view: view.id }}>
+                This week
+              </Link>
+              <Link to="/agents" search={{ view: view.id }}>
+                Agents
+              </Link>
+            </span>
           )}
           {!change && options.hasPersonal && <div hidden>{saveAsNew}</div>}
         </>

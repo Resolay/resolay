@@ -24,21 +24,27 @@ export function TaskAxis({
   presentation,
   empty,
   onList,
-}: Parameters<typeof TaskList>[0] & { onList: () => void }) {
-  const [days, setDays] = useState<AxisDays>(7);
+  byAgent,
+}: Parameters<typeof TaskList>[0] & {
+  onList: () => void;
+  byAgent?: { days: AxisDays; onChoose: (days: AxisDays) => void };
+}) {
+  const [local, setDays] = useState<AxisDays>(7);
+  const days = byAgent?.days ?? local;
   const [asked, setAsked] = useState(pageSize);
   const selected = useSelectedIds();
   const region = useRef<HTMLDivElement>(null);
   const online = useOnline();
   const all = groups.flatMap((group) => group.rows);
-  const first = all.slice(0, asked);
-  const rest = all.slice(asked);
+  const limit = byAgent ? all.length : asked;
+  const first = all.slice(0, limit);
+  const rest = all.slice(limit);
   const kept = rest.filter(({ task }) => selected[0]?.has(task.id));
   const rows = new Set([...first, ...kept]);
-  const ids = [...rows].map(({ task }) => task.id);
+  const tasks = [...rows].map(({ task }) => task);
   const reads = useQueries({
-    queries: ids.map((id) => ({
-      ...taskSpansQuery(id, days),
+    queries: tasks.map((task) => ({
+      ...taskSpansQuery(task, days, !!byAgent),
       enabled: online,
     })),
   });
@@ -49,10 +55,16 @@ export function TaskAxis({
         action={<Button onClick={onList}>Show the list</Button>}
       />
     );
-  const spans = new Map(ids.map((id, n) => [id, reads[n]?.data]));
+  const spans = new Map(
+    tasks.map(({ id }, n) => [
+      id,
+      byAgent && reads[n]?.isError ? undefined : reads[n]?.data,
+    ]),
+  );
   const failed = reads.filter((read) => read.isError);
   const error = failed[0]?.error;
   const shown = groups.map((group) => {
+    if (byAgent) return group;
     const own = group.rows.filter((row) => rows.has(row));
     const [some, every] = [own.length, group.rows.length];
     const count = some < every ? `${some} of ${every}` : every;
@@ -73,7 +85,7 @@ export function TaskAxis({
           label="Time shown"
           value={days}
           choices={dayChoices}
-          onChoose={setDays}
+          onChoose={byAgent?.onChoose ?? setDays}
         />
       </div>
       {error && (

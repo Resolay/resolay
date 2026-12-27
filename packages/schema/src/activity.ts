@@ -269,7 +269,11 @@ const changed = summary.extend({
   request: request.nullable(),
   snoozed: z.boolean(),
   unreadComments: z.int().nonnegative(),
-  waitingSince: time.optional(),
+  waitingSince: time
+    .describe(
+      "Current wait start from the task list, present for tasks waiting for the caller.",
+    )
+    .optional(),
 });
 export const reviewMark = TaskReport.pick({ asOf: true, lastSeq: true });
 export const ChangedTasks = reviewMark
@@ -291,7 +295,7 @@ export const listActivityTasksRoute = createRoute({
     ...listTasksRoute.responses,
     200: {
       description:
-        "Changes returns one row per changed task. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+        "Changes returns one row per changed task. Unsnoozed tasks waiting for the caller come first, by waitingSince then task ID, both ascending. Other rows are ordered by change time then task ID, both descending. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
       content: {
         "application/json": { schema: z.union([TaskReport, ChangedTasks]) },
       },

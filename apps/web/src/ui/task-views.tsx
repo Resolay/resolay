@@ -444,7 +444,8 @@ function describedBy(
     ids.context,
     fields.fieldLabels ? ids.labels : null,
     ids.since,
-    axis ? ids.spans : ids.held,
+    !axis || holder === "group" ? ids.held : null,
+    axis ? ids.spans : null,
     holderShown ? ids.holder : null,
   ]
     .filter((id) => id !== null)
@@ -907,7 +908,7 @@ function TaskRow(item: ItemProps) {
         className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 overflow-hidden md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
         <span
-          className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : task.delegateId === null && presentation.holder === "name" ? "max-md:flex max-md:min-w-0 max-md:flex-wrap max-md:items-center max-md:gap-x-2" : ""}`}
+          className={`contents ${presentation.holder !== "group" && holderInSpans(task, axis) ? "max-md:hidden" : task.delegateId === null && presentation.holder === "name" ? "max-md:flex max-md:min-w-0 max-md:flex-wrap max-md:items-center max-md:gap-x-2" : ""}`}
         >
           <Holder id={ids.holder} row={row} presentation={presentation} inRow />
           <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
@@ -920,15 +921,6 @@ function TaskRow(item: ItemProps) {
         />
         <RowTime id={ids.since} row={row} presentation={presentation} inRow />
       </div>
-      {row.mention && (
-        <MentionLine
-          id={ids.mention}
-          mention={row.mention}
-          onOpen={onOpen}
-          onKeyDown={item.peek.onRowKey(task.id)}
-          className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
-        />
-      )}
     </>
   );
   return (
@@ -939,7 +931,9 @@ function TaskRow(item: ItemProps) {
       className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {axis ? (
-        <div className="contents md:@max-[60rem]/rows:flex md:@max-[60rem]/rows:h-14 md:@max-[60rem]/rows:items-center md:@max-[60rem]/rows:gap-2 md:@max-[60rem]/rows:pb-5">
+        <div
+          className={`contents md:@max-[60rem]/rows:flex md:@max-[60rem]/rows:h-14 md:@max-[60rem]/rows:items-center md:@max-[60rem]/rows:gap-2 md:@max-[60rem]/rows:pb-5 ${presentation.holder === "group" ? "md:@max-[44rem]/rows:pr-8" : ""}`}
+        >
           {contents}
         </div>
       ) : (
@@ -948,6 +942,15 @@ function TaskRow(item: ItemProps) {
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}
+        />
+      )}
+      {row.mention && (
+        <MentionLine
+          id={ids.mention}
+          mention={row.mention}
+          onOpen={onOpen}
+          onKeyDown={item.peek.onRowKey(task.id)}
+          className={`w-full text-xs ${axis ? "col-span-full row-start-3" : "md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"}`}
         />
       )}
     </Row>

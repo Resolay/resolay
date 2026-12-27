@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   ChangedTasks,
   listActivityTasksRoute,
+  TaskListPage,
   TaskReport,
   TaskSpansPage,
 } from "@resolay/schema";
@@ -620,6 +621,18 @@ async function changes(w: Workspace, as = w.admin, filters = "", from = since) {
   return ChangedTasks.parse(response.body);
 }
 
+async function listedWait(w: Workspace, as: Workspace["admin"], id: string) {
+  const response = await send(
+    w.app,
+    "GET",
+    "/api/v1/tasks?holder=me&waiting=true",
+    { as },
+  );
+  expect(response.status).toBe(200);
+  return TaskListPage.parse(response.body).data.find((task) => task.id === id)
+    ?.waitingSince;
+}
+
 test("changes include an earlier write committed after the snapshot and fall back to dates after pruning", async () => {
   const { w, create } = await team();
   const task = await create();
@@ -778,18 +791,29 @@ test("the report and changes count the wait from restoration after a completed s
     isWaiting: true,
     waitingSince: row.updatedAt,
   });
+  expect(row.waitingSince).toBe(
+    await listedWait(w, reader.credentials, task.id),
+  );
   const period = await report(w, reader.credentials, "", row.holderSince);
   expect(period.rows[0]?.waitMs).toBe(
     Date.parse(period.asOf) - Date.parse(row.updatedAt),
   );
 });
 
-test("a task starts waiting when its last blocker finishes", async () => {
+test("a wait starts when its last blocker finishes even if the reader cannot see it", async () => {
   const { w, create, done, write } = await team();
   const reader = await addUser(w, "reader");
   await setMember(w, "ENG", reader.id);
   const first = await create();
-  const last = await create();
+  const hidden = await createProject(w, w.admin, "HID");
+  expect(
+    (await changeVisibility(w, w.admin, hidden.key, "private")).status,
+  ).toBe(200);
+  const last = await create({
+    projectId: hidden.id,
+    statusId: await statusIdOf(w, hidden.key, "unstarted"),
+    title: "Private review",
+  });
   const item = await create({
     assigneeId: reader.id,
     blockedBy: [first.id, last.id],
@@ -801,7 +825,7 @@ test("a task starts waiting when its last blocker finishes", async () => {
     first.id,
     at(10),
   ]);
-  const canceled = await statusIdOf(w, "ENG", "canceled");
+  const canceled = await statusIdOf(w, hidden.key, "canceled");
   const closed = await write(last.id, { statusId: canceled });
   const openedAt = closed.canceledAt;
   expect(openedAt).toEqual(expect.any(String));
@@ -813,12 +837,13 @@ test("a task starts waiting when its last blocker finishes", async () => {
     isWaiting: true,
     waitingSince: openedAt,
   });
+  expect(await listedWait(w, reader.credentials, item.id)).toBe(openedAt);
   await write(item.id, { title: "Ready to check" });
-  expect(
-    (await changes(w, reader.credentials)).rows.find(
-      ({ task }) => task.id === item.id,
-    ),
-  ).toMatchObject({ waitingSince: openedAt });
+  const { rows } = await changes(w, reader.credentials, "&joined=false");
+  expect(rows.find(({ task }) => task.id === item.id)).toMatchObject({
+    waitingSince: openedAt,
+  });
+  expect(rows.map(({ task }) => task.id)).not.toContain(last.id);
   const spans = await send(
     w.app,
     "GET",
@@ -927,6 +952,42 @@ test("changes put the oldest awake request first and keep the latest archive and
       closer: { id: await adminId(w) },
     },
   ]);
+});
+
+test("changes order more than fifty waits by current start and break ties by task ID", async () => {
+  const { w, projectId, todo } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const { rows: tasks } = await w.pool.query<{ id: string; number: number }>(
+    `with ids as (
+       insert into task_alias (project_id,number,task_id)
+       select $1,n,uuidv7() from generate_series(1,52)n returning *
+     )
+     insert into task (id,project_id,number,creator_id,assignee_id,title,status_id,
+       awaits_holder,holder_since,status_since)
+     select task_id,project_id,number,$2,$3,'Draft',$4,true,$5,
+       case when number > 50 then $6::timestamptz else $7::timestamptz end
+     from ids returning id,number`,
+    [projectId, await adminId(w), reader.id, todo, at(-60), at(10), at(20)],
+  );
+  await w.pool.query(
+    `insert into task_change(task_id,actor_id,changes,created_at)
+     select id,creator_id,'{"priority":{"from":1,"to":2}}',$1 from task`,
+    [at(30)],
+  );
+  const expected = [
+    ...tasks
+      .filter(({ number }) => number > 50)
+      .map(({ id }) => id)
+      .sort(),
+    ...tasks
+      .filter(({ number }) => number <= 50)
+      .map(({ id }) => id)
+      .sort(),
+  ];
+  expect(
+    (await changes(w, reader.credentials)).rows.map(({ task }) => task.id),
+  ).toEqual(expected);
 });
 
 test("a change counts earlier unread comments but only quotes discussion from the interval", async () => {

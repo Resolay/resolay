@@ -90,6 +90,8 @@ To check your commits with `main` merged into them, run `git fetch origin main` 
 
 In CI, `pnpm test` runs in two halves on two runners, and the second one also runs the other steps of the job. The check `check` passes only when both pass.
 
+[Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 18:00 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
+
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. CI still runs every check on every pull request, except the Authentik checklist tests, which run [before a release](TESTING.md#the-tests-of-the-script).
 
 The docs check writes the same git-ignored build output as running that command by hand.
