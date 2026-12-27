@@ -8,6 +8,7 @@ import { useActorLookup } from "./actor-name.tsx";
 import { Button } from "./button.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import { useOnline } from "./use-online.ts";
 import { ShortWhen } from "./when.tsx";
 
 export function useAgentMentions(enabled = true) {
@@ -19,7 +20,7 @@ export function useAgentMentions(enabled = true) {
       return holderMention ? [{ ...holderMention, task, markRead }] : [];
     })
     .sort((a, b) => a.at.localeCompare(b.at));
-  const failed = enabled && list.isError;
+  const failed = useOnline() && enabled && list.isError;
   return {
     byTask: new Map(mentions.map((mention) => [mention.task.id, mention])),
     problem: (
