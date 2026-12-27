@@ -230,6 +230,10 @@ export const inventory = {
     ],
     invariants: ["unseenChangeStays"],
   },
+  "picker-writes": {
+    actions: ["choose", "beginWrite", "finishWrite", "beginRead", "finishRead"],
+    invariants: ["picksUseLatestSave"],
+  },
   "comment-edits": {
     actions: [
       "passMillisecond",
@@ -806,6 +810,11 @@ export const checks = {
   "formal/repeated-writes.tla.ts": {
     inventory: inventory["repeated-writes"],
     minimumStates: 2000,
+    singleWorker: true,
+  },
+  "formal/picker-writes.tla.ts": {
+    inventory: inventory["picker-writes"],
+    minimumStates: 20,
     singleWorker: true,
   },
   "formal/comment-edits.tla.ts": {
@@ -1528,6 +1537,12 @@ export const checks = {
     "unseenChangeStays",
     "send readLatest repeat",
     valueIs("unseenChangeLost", true),
+  ),
+  "formal/mutants/picker-writes-read-before-turn.tla.ts": mutant(
+    "picker-writes",
+    "picksUseLatestSave",
+    "finishWrite beginWrite finishWrite",
+    valueIs("usedStaleVersion", true),
   ),
   "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
     "task-moves",

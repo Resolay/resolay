@@ -553,14 +553,17 @@ test("a property change waits for the server: two quick changes both save, a cha
       .click();
   }
 
+  const resume = Promise.withResolvers<void>();
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
-    if (route.request().method() === "PATCH") {
-      await new Promise((resolve) => setTimeout(resolve, 800));
-    }
+    if (route.request().method() === "PATCH") await resume.promise;
     await route.fallback();
   });
-  await choose("Status", "Backlog", "Todo");
-  await choose("Priority", "No priority", "High");
+  try {
+    await choose("Status", "Backlog", "Todo");
+    await choose("Priority", "No priority", "High");
+  } finally {
+    resume.resolve();
+  }
   await expect(
     properties(page).getByRole("button", { name: "Status: Todo" }),
   ).toBeVisible();
@@ -703,6 +706,9 @@ test("of two quick changes, the first is kept and the second is refused when som
     .getByRole("button", { name: "Priority: No priority" })
     .click();
   await page.getByRole("menuitem", { name: "Low", exact: true }).click();
+  await expect(
+    properties(page).getByRole("button", { name: "Priority: No priority" }),
+  ).toHaveAttribute("aria-busy", "true");
   release();
 
   await expect(page.getByRole("alert")).toContainText(
