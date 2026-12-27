@@ -1699,11 +1699,12 @@ describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)
     await setResolved(workspace, ada.credentials, question, false);
     await setResolved(workspace, bot.credentials, question, true);
     await deliver();
-    expect(await unread()).toEqual(["@ada @bot which venue?"]);
-    expect((await rowsOf(workspace, bob.id)).at(-1)).toMatchObject({
-      type: "comment.mentioned",
-      read_at: null,
-    });
+    expect(await unread()).toEqual([
+      "@ada @bot which venue?",
+      "@bob is there parking?",
+    ]);
+    const forBob = await rowsOf(workspace, bob.id);
+    expect(forBob.map(({ read_at }) => read_at)).toEqual([null]);
   });
 
   test("the inbox names the oldest unread mention whose comment still exists", async () => {
