@@ -242,7 +242,7 @@ export function TaskComposeDialog({
     )
       ? chosenAssigneeId
       : null;
-  draft.labelIds = chosenLabels.map((label) => label.id);
+  if (teamLabels?.data) draft.labelIds = chosenLabels.map((label) => label.id);
   const agents = assigneeGroups.members.filter(
     (a) => a.kind === "agent" && a.id !== assigneeId,
   );

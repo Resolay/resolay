@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
+  createLabelRoute,
   createProjectRoute,
   createTaskRoute,
   createTemplateRoute,
@@ -16,17 +17,6 @@ import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block", colorScheme: "light" });
-
-async function capture(page: Page, name: string) {
-  if (!process.env.CAPTURE_DIR) return;
-  for (const width of [390, 1280]) {
-    await page.setViewportSize({ width, height: 844 });
-    await page.screenshot({
-      path: `${process.env.CAPTURE_DIR}/${name}-${width}.png`,
-      animations: "disabled",
-    });
-  }
-}
 
 async function setup(page: Page) {
   const { api } = await workspace();
@@ -63,6 +53,39 @@ async function setup(page: Page) {
   };
 }
 
+test("Create sends the draft label when the team labels cannot load", async ({
+  page,
+}) => {
+  const { api, team, compose, dialog } = await setup(page);
+  const label = await api.request(createLabelRoute, {
+    body: { projectId: team.id, name: "Proofs", color: "#e5484d" },
+  });
+  await compose();
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Review the cover");
+  const labels = dialog.getByRole("button", { name: /^Labels/ });
+  await labels.click();
+  await page.getByRole("menuitemcheckbox", { name: label.name }).click();
+  await page.keyboard.press("Escape");
+  await expect(labels).toContainText(label.name);
+  await page.route(
+    (url) =>
+      url.pathname === "/api/v1/labels" &&
+      url.searchParams.get("project") === team.key,
+    (route) => route.fulfill({ status: 503 }),
+  );
+  await compose();
+  await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
+  const request = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" && new URL(r.url()).pathname === "/api/v1/tasks",
+  );
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  expect((await request).postDataJSON().labelIds).toEqual([label.id]);
+});
+
 test("delegation keeps the writer and agent through reload and Create more", async ({
   page,
 }) => {
@@ -94,7 +117,6 @@ test("delegation keeps the writer and agent through reload and Create more", asy
   await expect(
     dialog.getByRole("textbox", { name: "Description" }),
   ).toContainText("Review the print proof.");
-  await capture(page, "delegate");
   await dialog.getByRole("button", { name: "Create more" }).click();
   await expect(title).toHaveValue("");
   await expect(delegate).toHaveValue(agent.id);
@@ -115,7 +137,6 @@ test("a single agent holder starts a delegated task and warns about excluded tas
   await expect(owner).toContainText(reader.user.displayName);
   await expect(delegate).toHaveValue(agent.id);
   await expect(dialog.getByText(/will not appear/)).toBeVisible();
-  await capture(page, "filters");
   await chooseFromChip(owner, "No assignee");
   await expect(owner).toContainText("No assignee");
   await expect(dialog.getByText(/will not appear/)).toHaveCount(0);
@@ -209,7 +230,6 @@ test("mention suggestions put word prefixes first", async ({ page }) => {
   await page.keyboard.type("@ter");
   const menu = page.getByRole("listbox", { name: "Mentions" });
   await expect(menu.getByRole("option").first()).toContainText("North Terrace");
-  await capture(page, "mentions");
 });
 
 for (const mine of [false, true])
@@ -245,7 +265,6 @@ for (const mine of [false, true])
     };
     await order("Recently finished");
     await expect(rows).toHaveText(["Done sample", "Backlog sample"]);
-    await capture(page, mine ? "my-tasks" : "team");
     if (mine) {
       await page.getByRole("button", { name: "Display options" }).click();
       const completed = page.getByRole("group", { name: "Completed tasks" });
@@ -294,7 +313,6 @@ test("agent links open a persistent view of one agent", async ({ page }) => {
     .getByRole("main")
     .getByRole("link", { name: agent.displayName });
   await expect(link).toBeVisible();
-  await capture(page, "agents");
   await link.click();
   await expect(page).toHaveURL(/agents\?agent=/);
   await page.reload();
@@ -305,7 +323,6 @@ test("agent links open a persistent view of one agent", async ({ page }) => {
     "Review type sizes",
   ]);
   await expect(otherLink).toHaveCount(0);
-  await capture(page, "agent");
   await page.getByRole("link", { name: "All agents" }).click();
   await expect(page).toHaveURL(/\/agents$/);
 });
