@@ -60,8 +60,14 @@ import {
   withGraphTeamIds,
   withTeamId,
 } from "@resolay/schema";
+import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
+import {
+  scopesOfTaskUpdates,
+  TaskUpdates,
+  updateTasks,
+} from "./update-tasks.ts";
 
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -70,10 +76,15 @@ const { version } = JSON.parse(
 type Answer = Record<string, unknown> | undefined;
 
 function resultOf(body: Answer): CallToolResult {
+  const count = body?.unreadableCount;
+  const text = `Could not read ${count} ${count === 1 ? "item" : "items"}.`;
   return body === undefined
     ? { content: [] }
     : {
-        content: [{ type: "text", text: JSON.stringify(body) }],
+        content: [
+          { type: "text", text: JSON.stringify(body) },
+          ...(count ? [{ type: "text" as const, text }] : []),
+        ],
         structuredContent: body,
       };
 }
@@ -171,6 +182,15 @@ function withReadWarning(
 
 const McpBoolean = z.union([z.boolean(), BooleanQuery]);
 
+const handOverExample = JSON.stringify({
+  id: "ENG-41",
+  ifMatch: 7,
+  statusId: "<ID of In Review>",
+  delegateId: "<ID of the reviewer>",
+  handoffNote: "Round 1. The export is built at a12. Check empty files.",
+  idempotencyKey: "<new key>",
+});
+
 const noMatchingStatus: CallToolResult = {
   content: [{ type: "text", text: "No status of the project matches." }],
   isError: true,
@@ -194,6 +214,7 @@ const toolScopes = {
   get_task: "read",
   list_tasks: "read",
   save_task: "tasks:write",
+  update_tasks: "tasks:write",
   list_comments: "read",
   save_comment: "comments:write",
   delete_comment: "comments:write",
@@ -223,9 +244,15 @@ const toolScopes = {
 
 type ToolName = keyof typeof toolScopes;
 
-export const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
+const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
   Object.entries(toolScopes).filter(([, scope]) => scope !== "read"),
 );
+
+export function writeScopesOf(tool: string, input: unknown): Scope[] {
+  if (tool === "update_tasks") return scopesOfTaskUpdates(input);
+  const scope = writeToolScopes.get(tool);
+  return scope ? [scope] : [];
+}
 
 type ToolDefinition<Input extends z.ZodObject | undefined> = {
   description: string;
@@ -234,9 +261,19 @@ type ToolDefinition<Input extends z.ZodObject | undefined> = {
 
 export function createMcpServer(
   client: Client,
-  { readOnly = false }: { readOnly?: boolean } = {},
+  {
+    readOnly = false,
+    signal = AbortSignal.any([]),
+  }: { readOnly?: boolean; signal?: AbortSignal } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
+
+  async function list<R extends ContractRoute>(r: R, opts: RequestOptions<R>) {
+    let count = 0;
+    const onUnreadable = () => count++;
+    const page = await client.request(r, { ...opts, onUnreadable });
+    return count ? Object.assign({}, page, { unreadableCount: count }) : page;
+  }
 
   function register<Input extends z.ZodObject | undefined = undefined>(
     name: ToolName,
@@ -335,7 +372,7 @@ export function createMcpServer(
       ...query
     }) =>
       answer(async () => {
-        const page = await client.request(listTasksRoute, {
+        const page = await list(listTasksRoute, {
           query: {
             ...query,
             open: flag(open),
@@ -384,7 +421,9 @@ export function createMcpServer(
     "save_task",
     {
       description:
-        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels. When you stop to ask, have failed, or want your work checked, hand the task to a person: set `delegateId` to null if they are the assignee, otherwise to them, and start `handoffNote` with the reason and what you need.",
+        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels. When you stop to ask, have failed, or want your work checked, hand the task to a person: set `delegateId` to null if they are the assignee, otherwise to them, and start `handoffNote` with the reason and what you need. To pass work on, for example to a reviewer, set the status and the next holder in one call: `" +
+        handOverExample +
+        "`.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
@@ -431,6 +470,19 @@ export function createMcpServer(
   );
 
   register(
+    "update_tasks",
+    {
+      description:
+        'Set the status of up to 50 tasks, post a short comment on them, or both, also across teams: `{"idempotencyKey":"<new key>","items":[{"identifier":"ENG-41","statusId":"<ID of Done>","ifMatch":7,"comment":"Export checked in web 42."}]}`. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each `status` and `comment`, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. Send only the steps that are skipped or unknown again, with the same `idempotencyKey` and `identifier`: nothing is written twice within 24 hours. A comment may go alone once its status is done or unchanged. For a refused status, read the task, decide again, and send it with the new version as `ifMatch`. `ifMatch` is optional.',
+      inputSchema: TaskUpdates,
+    },
+    (updates, call) =>
+      answer(() =>
+        updateTasks(client, updates, AbortSignal.any([signal, call.signal])),
+      ),
+  );
+
+  register(
     "list_comments",
     {
       description:
@@ -441,9 +493,7 @@ export function createMcpServer(
       }),
     },
     ({ taskId, ...query }) =>
-      answer(() =>
-        client.request(listCommentsRoute, { params: { ref: taskId }, query }),
-      ),
+      answer(() => list(listCommentsRoute, { params: { ref: taskId }, query })),
   );
 
   register(
@@ -526,7 +576,7 @@ export function createMcpServer(
         "Teams (named projects in API version 1). List the teams you can see.",
       inputSchema: listProjectsRoute.request.query,
     },
-    (query) => answer(() => client.request(listProjectsRoute, { query })),
+    (query) => answer(() => list(listProjectsRoute, { query })),
   );
 
   register(
@@ -548,7 +598,7 @@ export function createMcpServer(
       description: "List the teams you can see.",
       inputSchema: listTeamsRoute.request.query,
     },
-    (query) => answer(() => client.request(listTeamsRoute, { query })),
+    (query) => answer(() => list(listTeamsRoute, { query })),
   );
 
   register(
@@ -573,7 +623,7 @@ export function createMcpServer(
     },
     ({ archived, ...query }) =>
       answer(() =>
-        client.request(listOutcomesRoute, {
+        list(listOutcomesRoute, {
           query: { ...query, archived: flag(archived) },
         }),
       ),
@@ -648,7 +698,7 @@ export function createMcpServer(
         "List a team's task templates by team key. Copy the title and description into save_task and fill in any missing title.",
       inputSchema: listTemplatesRoute.request.query.strict(),
     },
-    (query) => answer(() => client.request(listTemplatesRoute, { query })),
+    (query) => answer(() => list(listTemplatesRoute, { query })),
   );
 
   register(
@@ -658,7 +708,7 @@ export function createMcpServer(
         "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
       inputSchema: listViewsRoute.request.query.strict(),
     },
-    (query) => answer(() => client.request(listViewsRoute, { query })),
+    (query) => answer(() => list(listViewsRoute, { query })),
   );
 
   const teamKey = listStatusesRoute.request.params.shape.key;
@@ -682,7 +732,7 @@ export function createMcpServer(
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
       return answer(async () => {
-        const page = await client.request(listStatusesRoute, {
+        const page = await list(listStatusesRoute, {
           params: { key: key.data.project },
         });
         return { ...page, data: page.data.map(withTeamId) };
@@ -727,7 +777,7 @@ export function createMcpServer(
     },
     (query) =>
       answer(async () => {
-        const page = await client.request(listLabelsRoute, { query });
+        const page = await list(listLabelsRoute, { query });
         return { ...page, data: page.data.map(withTeamId) };
       }),
   );
@@ -773,7 +823,7 @@ export function createMcpServer(
         includeDeactivated: true,
       }),
     },
-    (query) => answer(() => client.request(listActorsRoute, { query })),
+    (query) => answer(() => list(listActorsRoute, { query })),
   );
 
   register(
@@ -810,7 +860,7 @@ export function createMcpServer(
     },
     ({ unreadOnly, ...query }) =>
       answer(async () => {
-        const page = await client.request(listNotificationsRoute, {
+        const page = await list(listNotificationsRoute, {
           query: { ...query, unreadOnly: flag(unreadOnly) },
         });
         return {

@@ -295,6 +295,8 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
 const agentWorkRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/agents",
+  validateSearch: (s): { agent?: string } =>
+    typeof s.agent === "string" ? { agent: s.agent } : {},
   component: AgentWorkScreen,
 });
 

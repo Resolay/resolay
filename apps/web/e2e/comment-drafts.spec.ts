@@ -213,25 +213,34 @@ test("a hand-off note closed with Escape or a click outside is there again for t
   };
   await signIn(page, reader.credentials);
   await open(task.identifier);
-  await note.click();
-  await page.keyboard.type("The key is under the pot.");
-  await page.keyboard.press("Escape");
+  await note.focus();
+  await dialog.getByRole("button", { name: "Cancel" }).evaluate((cancel) => {
+    const editor = cancel.closest("form")?.querySelector('[role="textbox"]');
+    const data = new DataTransfer();
+    data.setData("text/plain", "The key is under the pot");
+    editor?.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+    );
+    (cancel as HTMLButtonElement).click();
+  });
   await expect(dialog).toHaveCount(0);
   await page.getByRole("button", { name: "Delegate to…" }).click();
-  await expect(note).toHaveText("The key is under the pot.");
+  await expect(note).toHaveText("The key is under the pot");
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await page.mouse.click(5, 5);
   await expect(dialog).toHaveCount(0);
 
   await open(other.identifier);
   await expect(note).toHaveText("");
   await open(task.identifier);
-  await expect(note).toHaveText("The key is under the pot.");
+  await expect(note).toHaveText("The key is under the pot");
 
   const held = Promise.withResolvers<void>();
-  const arrived = Promise.withResolvers<void>();
+  const arrived = Promise.withResolvers<string>();
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
     if (route.request().method() === "PATCH") {
-      arrived.resolve();
+      arrived.resolve(route.request().postDataJSON().handoffNote);
       await held.promise;
     }
     await route.fallback();
@@ -242,8 +251,39 @@ test("a hand-off note closed with Escape or a click outside is there again for t
     await route.fallback();
   });
   await dialog.getByLabel("Delegate").selectOption(teammate.user.id);
+  await note.press("End");
+  await note.evaluate((editor) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key === "resolay-comment-drafts")
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+    document.addEventListener(
+      "restore-draft-writes",
+      () => {
+        Storage.prototype.setItem = write;
+      },
+      { once: true },
+    );
+    const data = new DataTransfer();
+    data.setData("text/plain", ".");
+    editor.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+    );
+  });
+  await expect(dialog.getByRole("alert")).toContainText(
+    "This text is not saved",
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("restore-draft-writes")),
+  );
+  await note.press("Backspace");
+  await page.keyboard.type(".");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
-  await arrived.promise;
+  expect(await arrived.promise).toBe("The key is under the pot.");
+  await expect(note).toHaveAttribute("contenteditable", "false");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   held.resolve();

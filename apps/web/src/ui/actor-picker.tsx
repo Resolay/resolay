@@ -1,5 +1,6 @@
 import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { hits } from "../people-search.ts";
 import { composing } from "../shell-keys.ts";
 import { duplicateNames } from "../team-actors.ts";
 import { focusMenuStart, MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
@@ -36,10 +37,10 @@ export function ActorChoices({
     [searchable],
   );
   const q = query.trim().toLowerCase();
-  const hit = (a: Listed) =>
-    !q || `${a.displayName} ${a.handle}`.toLowerCase().includes(q);
-  const shown = actors.filter(hit).slice(0, limit);
-  const extra = others.filter(hit).slice(0, limit - shown.length);
+  const shown = (
+    q ? hits(all, q, (a) => `${a.displayName} ${a.handle}`) : actors
+  ).slice(0, limit);
+  const extra = q ? [] : others.slice(0, limit - shown.length);
   const firstId = q ? (shown[0]?.id ?? extra[0]?.id) : undefined;
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
@@ -59,6 +60,9 @@ export function ActorChoices({
         <span className="truncate" title={displayName}>
           {displayName}
         </span>
+        {q && others.some((a) => a.id === id) && (
+          <span aria-hidden>Not in this team</span>
+        )}
         {(showHandles || duplicates.has(displayName)) && (
           <span
             className="ml-auto max-w-1/2 truncate text-ink-muted text-xs"

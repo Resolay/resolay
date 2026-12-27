@@ -331,7 +331,7 @@ test("undo of an archive sends the version after it, and counts a changed task a
 
 test("a restore without an answer is sent once more with the same key, and so is the next try", async () => {
   const { undo, restored } = await archivedSteps([1], 1);
-  expect(undo.done).toBe("Archived ENG-1");
+  expect(undo.done).toBe("Task archived · ENG-1");
   const sent: (string | null)[] = [];
   archiveState = (taskId, { headers }) => {
     sent.push(headers.get("idempotency-key"));

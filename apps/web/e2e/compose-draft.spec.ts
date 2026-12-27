@@ -430,6 +430,10 @@ test("when sessionStorage cannot store, the draft still works in memory", async 
   await page.keyboard.press("c");
   const dialog = composer(page);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Memory fallback");
+  const warning = dialog
+    .getByRole("alert")
+    .filter({ hasText: "This text is not saved" });
+  await expect(warning).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
@@ -437,6 +441,7 @@ test("when sessionStorage cannot store, the draft still works in memory", async 
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Memory fallback",
   );
+  await expect(warning).toHaveCount(1);
   await dialog
     .getByRole("button", { name: "Create task", exact: true })
     .click();

@@ -38,6 +38,7 @@ const draft: ComposeDraft & { projectId: ProjectId } = {
   statusId: todo,
   priority: 2,
   assigneeId: ada,
+  delegateId: null,
   labelIds: [],
   dueOn: "2026-12-31",
 };
@@ -282,5 +283,21 @@ describe("the kept draft", () => {
     expect(keptComposeDraft(ada)).toEqual(draft);
     expect(keptComposeDraft(grace)).toBe(emptyDraft);
     expect(keptComposeDraft(ada)).toBe(emptyDraft);
+  });
+
+  test("keeps the text in storage when only the request copy exceeds quota", () => {
+    const data = installMemoryStorage();
+    const set = sessionStorage.setItem;
+    sessionStorage.setItem = (key, value) => {
+      if (JSON.parse(value).drafts.retry)
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      set(key, value);
+    };
+    expect(
+      keepComposeDraft(ada, { ...draft, retry: { body: "Proof", key: "key" } }),
+    ).toBe(true);
+    expect(
+      JSON.parse(data.get("resolay-compose-draft") ?? "null").drafts,
+    ).toEqual(draft);
   });
 });

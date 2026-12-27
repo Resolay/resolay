@@ -1,5 +1,6 @@
 import {
   type contractRoutes,
+  EventsPage,
   listTasksRoute,
   oauthTokenRoute,
   Problem,
@@ -11,6 +12,7 @@ import {
   type ClientCredentials,
   clientCredentialsAuthorization,
 } from "./client-credentials.ts";
+import { receivedEvent } from "./events.ts";
 import { ProblemError } from "./problem-error.ts";
 
 export type ContractRoute = (typeof contractRoutes)[number];
@@ -38,7 +40,8 @@ type BodyOption<R> =
 export type RequestOptions<R extends ContractRoute> = PartOption<R, "params"> &
   PartOption<R, "query"> &
   PartOption<R, "headers"> &
-  BodyOption<R> & { signal?: AbortSignal };
+  BodyOption<R> &
+  Pick<Options, "signal" | "onUnreadable">;
 
 type OptionsArgument<R extends ContractRoute> =
   object extends RequestOptions<R>
@@ -69,6 +72,7 @@ type PersonalToken = {
 };
 
 export type ClientOptions = {
+  onMismatch?: (response: Response) => void;
   baseUrl?: string;
   fetch?: typeof fetch;
   headers?: Record<string, string>;
@@ -106,6 +110,7 @@ type Route = {
 };
 
 type Options = {
+  onUnreadable?: (index: number, item: unknown) => void;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   headers?: Record<string, string | undefined>;
@@ -160,15 +165,14 @@ function refuseOtherView(answer: unknown, asked: string) {
 
 async function problemOf(response: Response): Promise<ProblemError> {
   const contentType = response.headers.get("content-type") ?? "";
+  const retryAfter = Number(response.headers.get("retry-after")) || null;
   if (contentType.startsWith(problemMediaType)) {
     const parsed = Problem.safeParse(await response.json().catch(() => null));
-    if (parsed.success) return new ProblemError(parsed.data);
+    if (parsed.success) return new ProblemError(parsed.data, retryAfter);
   }
-  return new ProblemError({
-    type: "about:blank",
-    title: response.statusText || `HTTP ${response.status}`,
-    status: response.status,
-  });
+  const { status, statusText } = response;
+  const title = statusText || `HTTP ${status}`;
+  return new ProblemError({ type: "about:blank", title, status }, retryAfter);
 }
 
 function underExtraHeaders(
@@ -185,7 +189,7 @@ function underExtraHeaders(
 }
 
 export function createClient(options: ClientOptions = {}): Client {
-  const { token } = options;
+  const { token, onMismatch } = options;
   const send = underExtraHeaders(
     options.fetch ?? globalThis.fetch,
     new Headers(options.headers),
@@ -201,7 +205,7 @@ export function createClient(options: ClientOptions = {}): Client {
           options,
         );
 
-  async function call(route: Route, options: Options = {}): Promise<unknown> {
+  async function call(route: Route, options: Options = {}, pos = { row: 0 }) {
     const { params, query, body, signal } = options;
     const headers = new Headers();
     if (body !== undefined) headers.set("content-type", "application/json");
@@ -231,18 +235,44 @@ export function createClient(options: ClientOptions = {}): Client {
     const schema =
       route.responses[response.status]?.content?.["application/json"]?.schema;
     const empty = view !== undefined && !(await response.clone().text());
-    const answer =
-      schema && !empty ? schema.parse(await response.json()) : undefined;
+    const raw = schema && !empty ? await response.json() : undefined;
+    const result = schema && !empty ? schema.safeParse(raw) : undefined;
+    let answer = result?.data;
+    const { onUnreadable } = options;
+    const rows = (raw as Partial<Page> | null)?.data;
+    const skipped = new Set<number>();
+    if (schema && result?.error) {
+      if (!onUnreadable) onMismatch?.(response);
+      if (!onUnreadable || !Array.isArray(rows)) throw result.error;
+      const isText = (v: unknown) => typeof v === "string";
+      for (const e of result.error.issues) {
+        const [field, index] = e.path;
+        if (field !== "data" || typeof index !== "number") throw result.error;
+        const tag = e.code === "invalid_union" && e.discriminator;
+        const value = e.code === "invalid_value" && e.values.every(isText);
+        if (!tag && !value) throw result.error;
+        let actual = raw;
+        for (const key of e.path) actual = Reflect.get(Object(actual), key);
+        if (!isText(actual)) throw result.error;
+        if (schema === EventsPage) receivedEvent(rows[index]);
+        skipped.add(index);
+      }
+      const data = rows.filter((_, i) => !skipped.has(i));
+      answer = schema.parse({ ...(raw as object), data });
+    }
     if (view !== undefined) refuseOtherView(answer, String(view));
+    for (const i of skipped) onUnreadable?.(pos.row + i, rows?.[i]);
+    pos.row += rows?.length ?? 0;
     return answer;
   }
 
   async function callAll(route: Route, options: Options = {}) {
     const items: unknown[] = [];
+    const pos = { row: 0 };
     let cursor: string | null = null;
     do {
       const query = { ...options.query, cursor: cursor ?? undefined };
-      const page = (await call(route, { ...options, query })) as Page;
+      const page = (await call(route, { ...options, query }, pos)) as Page;
       items.push(...page.data);
       cursor = page.nextCursor;
     } while (cursor !== null);
