@@ -385,10 +385,10 @@ const withoutArchived = (rows: ListedTask[]) =>
   rows.filter((task) => task.archivedAt === null);
 
 const handed = { holder: "me", waiting: "true", handoffLine: "true" } as const;
-const handedToMe = (signal: AbortSignal) =>
+const handedToMe = (signal: AbortSignal, q?: string) =>
   api
     .request(listTasksRoute, {
-      query: { ...handed, sort: "holderSince", limit: 200, rowContext },
+      query: { ...handed, sort: "holderSince", limit: 200, rowContext, q },
       signal,
     })
     .then(({ data }) =>
@@ -399,14 +399,14 @@ const handedToMe = (signal: AbortSignal) =>
     )
     .catch(() => []);
 
-export function myTasksQuery(view: MyTasksView, display: Display) {
-  const requests = myTasksRequests(view, display);
+export function myTasksQuery(view: MyTasksView, display: Display, q?: string) {
+  const requests = myTasksRequests(view, display, q);
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
     queryKey: [...myTasksQueryKey, requests],
     queryFn: keepingNewerShownTasks(async ({ signal }) => {
       const lists = await Promise.all([
-        ...(requests.length > 1 ? [handedToMe(signal)] : []),
+        ...(requests.length > 1 ? [handedToMe(signal, q)] : []),
         ...requests.map((query) =>
           api.requestAll(listTasksRoute, {
             query: { ...query, limit: 200, rowContext },

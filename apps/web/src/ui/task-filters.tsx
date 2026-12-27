@@ -1,5 +1,9 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useQueries,
+  useSuspenseQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { everyActorQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
@@ -56,9 +60,9 @@ const fields: readonly [FilterKey, string][] = [
   ["pullRequest", "Pull request"],
 ];
 type Props = {
-  projectKey: ProjectKey;
+  projectKey?: ProjectKey;
   filters: TaskFilters;
-  statuses: readonly Status[];
+  statuses?: readonly Status[];
   onChange: (next: TaskFilters) => void;
   saved?: boolean;
   start?: string;
@@ -80,15 +84,24 @@ const actorLabel = (a: EligibleActor | undefined, dupes: Set<string>) =>
       ? `${shownName(a)} @${a.handle}`
       : shownName(a);
 
-const useLabels = (k: ProjectKey) =>
-  useQuery({ ...labelsQuery(k), refetchOnReconnect: true }).data;
+const useLabels = (k?: ProjectKey) =>
+  useQueries({
+    queries: k ? Array.of({ ...labelsQuery(k), refetchOnReconnect: true }) : [],
+  })[0]?.data;
 
-export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
-  const { projectKey, filters, statuses, onChange, tasks } = p;
+const useActors = (k?: ProjectKey) =>
+  useSuspenseQueries({ queries: k ? Array.of(everyActorQuery) : [] })[0]
+    ?.data ?? [];
+
+export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
+  const { projectKey, filters, statuses = [], onChange, tasks = [] } = p;
   const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: members } = useSuspenseQuery(membersQuery(projectKey));
-  const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const members =
+    useSuspenseQueries({
+      queries: projectKey ? Array.of(membersQuery(projectKey)) : [],
+    })[0]?.data ?? [];
+  const actors = useActors(projectKey);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
   const [editing, edit] = useState(false);
@@ -165,7 +178,9 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
               defaultValue={filters.q}
               onInput={({ currentTarget: input }) => {
                 const long = input.value.trim().length > 200;
-                input.setCustomValidity(long ? "Use up to 200 characters." : "");
+                input.setCustomValidity(
+                  long ? "Use up to 200 characters." : "",
+                );
               }}
             />
             <Button type="submit">Apply</Button>
@@ -205,7 +220,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
           scrollTo(0, back.y);
         }}
       >
-        {fields.map(([k, label]) => (
+        {(projectKey ? fields : []).map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
               {filters.not.includes(k) ? `${label} is not` : label}
@@ -247,9 +262,12 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   );
 }
 
-export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
+export function useFilterWords(
+  key?: ProjectKey,
+  statuses: readonly Status[] = [],
+) {
   const labels = useLabels(key);
-  const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const actors = useActors(key);
   const dupes = duplicateNames(actors);
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
     status: (v) => statuses.find((s) => s.id === v)?.name,
@@ -349,7 +367,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
-        hidden={!hasFilters(filters)}
+        hidden={!projectKey || !hasFilters(filters)}
         onClick={() => update(filtersFromSearch({}))}
       >
         Clear filters

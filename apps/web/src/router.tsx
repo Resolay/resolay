@@ -113,7 +113,12 @@ import {
   WorkspaceSettingsScreen,
 } from "./screens/workspace-settings.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
-import { type TeamSearch, teamSearchOf } from "./task-filters.ts";
+import {
+  type TeamSearch,
+  type TextSearch,
+  teamSearchOf,
+  textOf,
+} from "./task-filters.ts";
 import { LoadingRows } from "./ui/loading-rows.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
 
@@ -260,6 +265,7 @@ const homeRoute = createRoute({
 const myTasksRoute = createRoute({
   getParentRoute: () => appRoute,
   id: "my-tasks",
+  validateSearch: (search): TextSearch => ({ q: textOf(search.q) }),
   component: MyTasksLayout,
 });
 
@@ -268,9 +274,9 @@ const myTasksAssignedRoute = createRoute({
   path: "/my-tasks/assigned",
   validateSearch: (search: Record<string, unknown>): AssignedSearch =>
     search.holder === "me" ? { holder: "me" } : {},
-  loaderDeps: ({ search }) => ({ view: assignedView(search) }),
+  loaderDeps: ({ search }) => ({ view: assignedView(search), q: search.q }),
   loader: ({ context: { queryClient }, deps }) =>
-    loadMyTasks(queryClient, deps.view),
+    loadMyTasks(queryClient, deps.view, deps.q),
   pendingComponent: LoadingRows,
   errorComponent: MyTasksError,
   component: function MyTasksAssignedRoute() {
@@ -285,7 +291,9 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
   return createRoute({
     getParentRoute: () => myTasksRoute,
     path,
-    loader: ({ context: { queryClient } }) => loadMyTasks(queryClient, view),
+    loaderDeps: ({ search }) => ({ q: search.q }),
+    loader: ({ context: { queryClient }, deps }) =>
+      loadMyTasks(queryClient, view, deps.q),
     pendingComponent: LoadingRows,
     errorComponent: MyTasksError,
     component: function MyTasksListRoute() {

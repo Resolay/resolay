@@ -1,6 +1,7 @@
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  useQuery,
   useQueryErrorResetBoundary,
   useSuspenseQueries,
   useSuspenseQuery,
@@ -30,6 +31,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
+import { connectivity } from "../connectivity.ts";
 import {
   type Display,
   resolveDisplay,
@@ -43,6 +45,7 @@ import {
   projectKeysOf,
 } from "../my-tasks.ts";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
+import { filtersFromSearch, type TaskFilters } from "../task-filters.ts";
 import {
   groupRows,
   inDisplayOrder,
@@ -58,6 +61,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SwitchTrack } from "../ui/switch-track.tsx";
+import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
@@ -67,9 +71,11 @@ import { NotFound } from "./not-found.tsx";
 export async function loadMyTasks(
   queryClient: QueryClient,
   view: MyTasksView,
+  q?: string,
 ): Promise<void> {
+  if (q && connectivity.current() === "offline") return;
   const { viewType } = myTasksViews[view];
-  const [tasks, projects] = await Promise.all([
+  const loaded = Promise.all([
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType }))
       .then((records) =>
@@ -77,11 +83,14 @@ export async function loadMyTasks(
           myTasksQuery(
             view,
             resolveDisplay(viewType, storedDisplay(records), untouched),
+            q,
           ),
         ),
       ),
     queryClient.ensureQueryData(projectsQuery),
   ]);
+  if (q) return void loaded.catch(() => {});
+  const [tasks, projects] = await loaded;
   await Promise.all(
     projectKeysOf(tasks, projects).map((key) =>
       queryClient.ensureQueryData(statusesQuery(key)),
@@ -110,7 +119,8 @@ function MyTasksDisplay({
 }
 
 export function MyTasksLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const filters = useTextFilter();
   const normalized = pathname.replace(/\/+$/, "");
   const current = myTasksTabs.find((tab) => tab.path === normalized);
   const [controls, setControls] = useState<HTMLElement | null>(null);
@@ -130,11 +140,16 @@ export function MyTasksLayout() {
             {current?.label}
           </>
         }
-        controls={<div ref={setControls} className="contents" />}
+        controls={
+          <div ref={setControls} className="contents">
+            <TaskFilterMenu {...filters} />
+          </div>
+        }
         links={myTasksTabs.map(({ tab, label, path }) => (
           <Link
             key={tab}
             to={path}
+            search={{ q: search.q }}
             activeOptions={{ includeSearch: false }}
             className={headerLink}
           >
@@ -159,7 +174,8 @@ export function MyTasksLayout() {
 
 function OnlyWhatIHold({ on }: { on: boolean }) {
   const navigate = useNavigate();
-  const search = on ? {} : { holder: "me" as const };
+  const { q } = useLocation().search;
+  const search = { q, ...(on ? {} : { holder: "me" as const }) };
   return (
     <button
       type="button"
@@ -172,6 +188,14 @@ function OnlyWhatIHold({ on }: { on: boolean }) {
       <SwitchTrack on={on} />
     </button>
   );
+}
+
+function useTextFilter() {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  const onChange = ({ q }: TaskFilters) =>
+    void navigate({ to: ".", search: { ...search, q }, resetScroll: false });
+  return { filters: filtersFromSearch({ q: search.q }), onChange };
 }
 
 export function MyTasksError({ error, reset }: ErrorComponentProps) {
@@ -223,7 +247,15 @@ function MyTasksResults({
   const { data: me } = useSuspenseQuery(meQuery);
   const queries = display.taskGrouping === "holder" ? [everyActorQuery] : [];
   const [actors] = useSuspenseQueries({ queries });
-  const { data: tasks } = useSuspenseQuery(myTasksQuery(view, display));
+  const filters = useTextFilter();
+  const q = filters.filters.q;
+  const offline = !useOnline() && !!q;
+  const result = useQuery({
+    ...myTasksQuery(view, display, q),
+    enabled: !offline,
+    throwOnError: (_, query) => !offline && !query.state.data,
+  });
+  const tasks = offline ? [] : (result.data ?? []);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useSuspenseQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
@@ -278,13 +310,19 @@ function MyTasksResults({
   const { empty } = myTasksViews[view];
   const noTeam = projects.every(({ myRole }) => myRole === null);
   const browse = <Link to="/teams">Browse teams</Link>;
+  const count = !offline && result.data ? rows.length : undefined;
   return (
     <>
+      <TaskFilterChips {...filters} count={count} />
       {problem}
       {!named && more && (
         <p className="px-2 text-sm">Mentions from agents:{more}</p>
       )}
-      {groups.length === 0 ? (
+      {offline ? (
+        <EmptyState title="Connect to search" />
+      ) : result.isPending ? (
+        <LoadingRows />
+      ) : groups.length === 0 ? (
         <EmptyState title={noTeam ? "You belong to no teams yet" : empty.title}>
           {noTeam ? <u>{browse}</u> : empty.body}
         </EmptyState>
