@@ -11,6 +11,7 @@ import {
   displayViews,
   type LocalDisplay,
   layoutChange,
+  layoutFor,
   personalSave,
   resolveDisplay,
   savable,
@@ -377,3 +378,17 @@ test("Recently finished counts only in the record the ordering is taken from and
     viewOrdering: "dateUpdated",
   });
 });
+
+test.each([
+  [true, false, undefined, "list"],
+  [true, false, "board", "board"],
+  [true, false, "timeline", "timeline"],
+  [true, true, "list", undefined],
+  [false, false, "timeline", undefined],
+  [false, true, "board", undefined],
+] as const)(
+  "layout at narrow=%s, linked=%s with choice %s",
+  (narrow, linked, choice, expected) => {
+    expect(layoutFor(narrow, linked, choice)).toBe(expected);
+  },
+);
