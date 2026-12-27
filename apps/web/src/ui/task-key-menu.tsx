@@ -1,7 +1,7 @@
 import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   actorsQuery,
   labelsQuery,
@@ -102,6 +102,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     setOpened((now) =>
       now && now === opened ? { ...now, closed: true, draft: undefined } : now,
     );
+  const trigger = open && opened?.from === opened?.anchor ? opened?.from : null;
+  useLayoutEffect(() => {
+    trigger?.setAttribute("aria-expanded", "true");
+    return () => trigger?.setAttribute("aria-expanded", "false");
+  }, [trigger]);
+  useLayoutEffect(() => {
+    if (trigger?.isConnected === false) close();
+  });
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {
@@ -241,8 +249,16 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const task = rows[0]?.task;
   const same = (field: "statusId" | "priority" | "assigneeId" | "dueOn") =>
     rows.every((row) => row.task[field] === task?.[field]);
+  write.pick = (k, row, el) => setOpened({ key: k, row, anchor: el, from: el });
   const choose = async (body: TaskChange) => {
     if (typeof body !== "function") close();
+    if (
+      one &&
+      typeof body === "object" &&
+      (("statusId" in body && body.statusId === task?.statusId) ||
+        ("priority" in body && body.priority === task?.priority))
+    )
+      return true;
     const refused =
       one && task
         ? (await write.change([task], body)).size === 0
@@ -273,7 +289,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const returnFocus = (event: Event) => {
     if (event.defaultPrevented) return;
     event.preventDefault();
-    if (opened?.from instanceof HTMLElement) opened.from.focus();
+    if (opened?.from instanceof HTMLElement && opened.from.isConnected)
+      opened.from.focus({ preventScroll: true });
     if (task) write.followFocus(task);
   };
   return (
@@ -325,9 +342,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       </div>
       <MenuTrigger
         hidden={!open}
-        aria-label={key}
+        aria-label={opened?.from?.getAttribute("aria-label") ?? key}
         className="fixed"
-        style={{ left: place?.left, top: place?.top, height: place?.height }}
+        style={{
+          left: place?.left,
+          top: place?.top,
+          height: place?.height,
+          width: place?.width,
+        }}
       />
       <MenuContent align="start" onCloseAutoFocus={returnFocus}>
         {key === "status" ? (

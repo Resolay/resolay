@@ -4,7 +4,7 @@ import type {
   StatusType,
   TimelineItem,
 } from "@resolay/schema";
-import { useState, useSyncExternalStore } from "react";
+import { useContext, useState, useSyncExternalStore } from "react";
 import type { Names } from "../changes.ts";
 import {
   duration,
@@ -15,7 +15,7 @@ import {
   statusTotals,
 } from "../elapsed.ts";
 import type { TaskRowData } from "../task-list.ts";
-import { useActorLookup } from "./actor-name.tsx";
+import { RowActorLookup, useActorLookup } from "./actor-name.tsx";
 import { DetailDisclosure } from "./detail-properties.tsx";
 import { WaitingIcon } from "./icons.tsx";
 import { everyTenSeconds } from "./when.tsx";
@@ -72,31 +72,44 @@ export function heldSince({ task, status }: Row): string | null {
     : (task.holderSince ?? null);
 }
 
-export function useHolderWords() {
-  const lookup = useActorLookup();
-  return (holderId: ActorId | null, isWaiting = false) => {
+const holderWordsOf =
+  (lookup: ReturnType<typeof useActorLookup>) =>
+  (holderId: ActorId | null, isWaiting = false) => {
     const { actor, name } = lookup(holderId, "a former member");
     const waits = isWaiting && actor?.kind === "human" && `Waits for ${name}`;
     return { kind: actor?.kind, who: `With ${name}`, waits: waits || "" };
   };
-}
 
-export function HolderTime({
-  row,
-  onlyWaiting = false,
-  ...place
-}: Place & { row: Row; onlyWaiting?: boolean }) {
-  const { task } = row;
-  const { who, waits } = useHolderWords()(task.holderId, task.isWaiting);
+export const useHolderWords = () => holderWordsOf(useActorLookup());
+
+function showHolderTime(
+  words: ReturnType<typeof holderWordsOf>,
+  {
+    row,
+    onlyWaiting = false,
+    ...place
+  }: Place & { row: Row; onlyWaiting?: boolean },
+) {
+  const { who, waits } = words(row.task.holderId, row.task.isWaiting);
   const at = heldSince(row);
   if (at === null || (onlyWaiting && !waits)) return null;
-  const spoken = onlyWaiting ? who : "Held";
-  return <Since {...place} {...{ at, who, spoken, waits }} />;
+  return (
+    <Since
+      {...place}
+      {...{ at, who, spoken: onlyWaiting ? who : "Held", waits }}
+    />
+  );
 }
+
+export const HolderTime = (props: Parameters<typeof showHolderTime>[1]) =>
+  showHolderTime(useHolderWords(), props);
+
+export const ShownHolderTime = (props: Parameters<typeof showHolderTime>[1]) =>
+  showHolderTime(holderWordsOf(useContext(RowActorLookup)), props);
 
 export function LastUpdate({ row, id, className = "" }: Place & { row: Row }) {
   const { holderId, holderActedAt } = row.task;
-  const { name } = useActorLookup()(holderId, "a former member");
+  const { name } = useContext(RowActorLookup)(holderId, "a former member");
   const at = holderActedAt ?? heldSince(row);
   const words = useSyncExternalStore(everyTenSeconds, () =>
     at ? lastUpdate(at, holderActedAt ? null : name) : "",

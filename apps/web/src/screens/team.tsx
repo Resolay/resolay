@@ -13,6 +13,7 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
   everyActorQuery,
+  labelsQuery,
   managesProject,
   membersQuery,
   meQuery,
@@ -100,15 +101,12 @@ export async function loadProject(
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType, project: project.key }))
       .then((records) => {
-        const { viewOrdering, fieldLastHandoff } = resolveDisplay(
-          viewType,
-          storedDisplay(records),
-          untouched,
-        );
-        if (fieldLastHandoff) return;
-        return queryClient
-          .ensureQueryData(projectTasksQuery(project.key, sortOf[viewOrdering]))
-          .catch(() => {});
+        const d = resolveDisplay(viewType, storedDisplay(records), untouched);
+        const tasks = projectTasksQuery(project.key, sortOf[d.viewOrdering]);
+        const labels = labelsQuery(project.key);
+        if (d.fieldLabels) void queryClient.prefetchQuery(labels);
+        if (d.fieldLastHandoff) return;
+        return queryClient.ensureQueryData(tasks).catch(() => {});
       }),
     loadTeam(queryClient, project),
   ]);

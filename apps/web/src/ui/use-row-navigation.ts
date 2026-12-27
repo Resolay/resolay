@@ -17,7 +17,7 @@ export type RowScope = "list" | "column";
 export function rowsAround(region: HTMLElement | null): HTMLElement[] {
   return [
     ...(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []),
-  ].filter((row) => row.getClientRects().length > 0);
+  ].filter((row) => (row.closest("li") ?? row).getClientRects().length > 0);
 }
 
 export function rowLinkAt<Row extends HTMLElement>(target: EventTarget | null) {
