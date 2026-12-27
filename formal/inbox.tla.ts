@@ -7,6 +7,7 @@ type Change = InboxChange | "visit";
 type Arrival = { seq: number; task: Task };
 type Row = Arrival & {
   id: NotificationId;
+  mention: boolean;
   read: boolean;
   deadline: number | null;
 };
@@ -32,6 +33,7 @@ const mutation = {};
 const inboxOptions = {
   boundReadAll: true,
   boundVisit: true,
+  keepSnoozedMention: true,
   lookupLatest: false,
   ignoreRead: false,
   boundSnooze: true,
@@ -85,6 +87,7 @@ export const commitNotificationFanOut = () => {
     rows.push({
       ...event,
       id: String(event.seq) as NotificationId,
+      mention: event.seq === 1,
       read: false,
       deadline: null,
     });
@@ -262,7 +265,12 @@ export const applyInboxChange = () => {
     if (bulk) {
       if (awakeTasks.has(row.task) || inboxOptions.readHidden) row.read = true;
     } else if (visit) {
-      if (row.task === named.task && awakeTasks.has(row.task)) row.read = true;
+      if (
+        row.task === named.task &&
+        awakeTasks.has(row.task) &&
+        (!row.mention || awake(row) || !inboxOptions.keepSnoozedMention)
+      )
+        row.read = true;
     } else if (row.task === named.task) {
       if (isSnooze) row.deadline = change === "snooze" ? snoozeDeadline : null;
       else if (!inboxOptions.ignoreRead || change !== "read")
@@ -280,7 +288,9 @@ export const applyInboxChange = () => {
       (bulk
         ? shownAtUpdate
         : visit
-          ? before.task === task && shownAtUpdate
+          ? before.task === task &&
+            shownAtUpdate &&
+            (!before.mention || expectedAwake(before, now))
           : before.task === task);
     const expectedRead =
       inScope && !isSnooze ? change !== "unread" : before.read;

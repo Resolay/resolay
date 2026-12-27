@@ -6,6 +6,7 @@ import {
   listStatusesRoute,
   type Project,
   type StatusType,
+  updateProjectRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
@@ -135,7 +136,7 @@ test("a team owner chooses the status for each stage of a pull request with the 
   expect(await shown()).toEqual([
     "No change",
     "In Progress",
-    "No change",
+    "Use Opened status (In Progress)",
     "Done",
   ]);
 
@@ -159,7 +160,20 @@ test("a team owner chooses the status for each stage of a pull request with the 
   expect(await shown()).toEqual([
     "Todo",
     "In Progress",
+    "Use Opened status (In Progress)",
     "No change",
+  ]);
+
+  await api.request(updateProjectRoute, {
+    params: { key: project.key },
+    body: { pullRequestStatuses: { opened: null } },
+  });
+  await page.reload();
+  await expect(section).toBeVisible();
+  expect(await shown()).toEqual([
+    "Todo",
+    "Use Draft status (Todo)",
+    "Use Draft status (Todo)",
     "No change",
   ]);
 });

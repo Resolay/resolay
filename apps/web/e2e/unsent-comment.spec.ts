@@ -88,6 +88,7 @@ test("a comment whose answer was lost is posted once, and the same text written 
   const text = "Saved before the answer was lost.";
   const opened = await commentOnAPrivateTask(page, text);
   const keys: (string | undefined)[] = [];
+  const retry = Promise.withResolvers<void>();
   await page.route(
     `**/api/v1/tasks/${opened.task.identifier}/comments`,
     async (route) => {
@@ -95,10 +96,17 @@ test("a comment whose answer was lost is posted once, and the same text written 
       const answer = await fetchFromItsOwnAddress(route, context);
       expect(answer.status()).toBe(201);
       if (keys.length === 1) await route.abort();
-      else await route.fulfill({ response: answer });
+      else {
+        await retry.promise;
+        await route.fulfill({ response: answer });
+      }
     },
   );
   await sendButton(page).click();
+  await expect(waiting(page)).toContainText(
+    "It’s unclear whether this comment arrived. We’ll check when you’re back online.",
+  );
+  retry.resolve();
   await expect.poll(() => keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
   await expect(waiting(page)).toHaveCount(0);
