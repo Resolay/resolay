@@ -637,10 +637,12 @@ export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
   changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
+  keyOf?: (seen: TaskDetail) => string,
 ) {
   const params = { ref: seen.identifier };
-  const send = ({ version }: TaskDetail, body: UpdateTask) => {
-    const headers = { "if-match": `"${version}"` };
+  const send = (from: TaskDetail, body: UpdateTask) => {
+    const key = keyOf && { "idempotency-key": keyOf(from) };
+    const headers = { "if-match": `"${from.version}"`, ...key };
     return api.request(updateTaskRoute, { params, headers, body });
   };
   try {
@@ -657,7 +659,7 @@ export async function saveChange(
   }
 }
 
-const unconfirmed = (error: unknown) =>
+export const unconfirmed = (error: unknown) =>
   !isProblem(error) ||
   error.status >= 500 ||
   isProblem(error, "idempotency-key-in-use");
