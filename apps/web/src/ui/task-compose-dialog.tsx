@@ -617,6 +617,7 @@ export function TaskComposeDialog({
             >
               <textarea
                 id={`${projectFieldId}-title`}
+                dir="auto"
                 ref={titleInput}
                 rows={1}
                 value={draft.title}
@@ -1103,7 +1104,7 @@ export function PropertyChip({
           className="flex h-9 max-w-full items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm hover:bg-hover disabled:opacity-50 aria-invalid:border-danger"
         >
           {icon}
-          <span className="truncate">{value}</span>
+          <bdi className="truncate">{value}</bdi>
         </MenuTrigger>
         <MenuContent
           align="start"

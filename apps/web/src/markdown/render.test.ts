@@ -40,6 +40,7 @@ const hostile = [
 
 const allowedTags = new Set([
   "a",
+  "bdi",
   "blockquote",
   "br",
   "code",
@@ -91,13 +92,13 @@ describe("rendering", () => {
 
   test("an image renders as a link that shows its alt text", () => {
     expect(html("![A diagram](https://example.test/d.png)")).toBe(
-      '<div><p><a href="https://example.test/d.png" target="_blank" rel="noopener noreferrer">A diagram</a></p></div>',
+      '<div><p dir="auto"><a href="https://example.test/d.png" target="_blank" rel="noopener noreferrer">A diagram</a></p></div>',
     );
   });
 
   test("a link opens in a new tab without an opener or a referrer", () => {
     expect(html("[docs](https://example.test/docs)")).toBe(
-      '<div><p><a href="https://example.test/docs" target="_blank" rel="noopener noreferrer">docs</a></p></div>',
+      '<div><p dir="auto"><a href="https://example.test/docs" target="_blank" rel="noopener noreferrer">docs</a></p></div>',
     );
   });
 
@@ -109,22 +110,24 @@ describe("rendering", () => {
 
   test("a script link renders as its text", () => {
     expect(html("[x](javascript:alert(1))")).toBe(
-      "<div><p>[x](javascript:alert(1))</p></div>",
+      '<div><p dir="auto">[x](javascript:alert(1))</p></div>',
     );
   });
 
   test("a mention of a known handle renders as the person's name", () => {
     expect(html("ask @ada")).toBe(
-      '<div><p>ask <span class="md-mention" title="@ada">Ada Admin</span></p></div>',
+      '<div><p dir="auto">ask <bdi class="md-mention" title="@ada">Ada Admin</bdi></p></div>',
     );
   });
 
   test("a mention of an unknown handle renders as written", () => {
-    expect(html("ask @nobody")).toBe("<div><p>ask @nobody</p></div>");
+    expect(html("ask @nobody")).toBe(
+      '<div><p dir="auto">ask <bdi dir="ltr">@nobody</bdi></p></div>',
+    );
   });
 
   test.each([
-    ["inline code", "`@ada`", "<p><code>@ada</code></p>"],
+    ["inline code", "`@ada`", '<p dir="auto"><code>@ada</code></p>'],
     ["a fenced block", "```\n@ada\n```", "<pre><code>@ada</code></pre>"],
     ["an indented block", "    @ada", "<pre><code>@ada</code></pre>"],
   ])("a handle in %s renders as written", (_name, markdown, rendered) => {
@@ -133,7 +136,7 @@ describe("rendering", () => {
 
   test("a link to a task URL of this instance renders as the task", () => {
     expect(html(`[see](${origin}/tasks/ENG-7) and [rel](/tasks/ENG-8)`)).toBe(
-      '<div><p><span><a href="/tasks/ENG-7">ENG-7 Title</a></span> and <span><a href="/tasks/ENG-8">ENG-8 Title</a></span></p></div>',
+      '<div><p dir="auto"><bdi><a href="/tasks/ENG-7">ENG-7 Title</a></bdi> and <bdi><a href="/tasks/ENG-8">ENG-8 Title</a></bdi></p></div>',
     );
   });
 
@@ -145,13 +148,13 @@ describe("rendering", () => {
 
   test("raw HTML renders as text", () => {
     expect(html("<b>bold</b>")).toBe(
-      "<div><p>&lt;b&gt;bold&lt;/b&gt;</p></div>",
+      '<div><p dir="auto">&lt;b&gt;bold&lt;/b&gt;</p></div>',
     );
   });
 
   test("a checklist renders disabled checkboxes", () => {
     expect(html("- [x] done\n- [ ] open")).toBe(
-      '<div><ul><li data-checked="true"><label><input type="checkbox" disabled="" checked=""/></label><div><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" disabled=""/></label><div><p>open</p></div></li></ul></div>',
+      '<div><ul><li data-checked="true"><label><input type="checkbox" disabled="" checked=""/></label><div><p dir="auto">done</p></div></li><li data-checked="false"><label><input type="checkbox" disabled=""/></label><div><p dir="auto">open</p></div></li></ul></div>',
     );
   });
 

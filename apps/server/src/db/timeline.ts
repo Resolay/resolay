@@ -5,16 +5,18 @@ import {
   HandoffComment,
   latestCommentsShown,
   TaskChange,
+  type TaskDetail,
   type TaskId,
   type TimelineItem,
 } from "@resolay/schema";
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import type { Reader } from "../auth/scopes.ts";
 import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
-import { actor, comment, task, taskChange } from "./schema.ts";
-import { visibleTo } from "./tasks.ts";
+import { actor, comment, status, task, taskChange } from "./schema.ts";
+import { isWaitingColumn, visibleTo } from "./tasks.ts";
 
 export async function changeItemsOf(
   db: Queryable,
@@ -111,6 +113,47 @@ export async function latestDiscussion(
       .map((row) => DiscussionComment.parse(shownRow(row))),
     hasOlderComments: comments.length > latestCommentsShown,
   };
+}
+
+export async function currentHandoffOf(
+  db: Queryable,
+  taskId: TaskId,
+  reader: Reader,
+): Promise<Pick<TaskDetail, "currentHandoff">> {
+  const me = reader.actor.id;
+  const rows = await db
+    .select({ change: taskChange, body: comment.body })
+    .from(task)
+    .innerJoin(status, eq(status.id, task.statusId))
+    .innerJoin(
+      taskChange,
+      and(
+        eq(taskChange.taskId, task.id),
+        taskChange.relay,
+        eq(taskChange.createdAt, task.holderSince),
+      ),
+    )
+    .leftJoin(
+      comment,
+      and(eq(comment.changeId, taskChange.id), isNull(comment.deletedAt)),
+    )
+    .where(
+      and(
+        eq(task.id, taskId),
+        eq(task.holderId, me),
+        isWaitingColumn,
+        visibleTo(reader),
+      ),
+    );
+  const [handoff, ...others] = rows.filter(({ change: { changes } }) => {
+    const { assigneeId, delegateId } = changes;
+    const before = delegateId?.from ?? assigneeId?.from;
+    return before !== me && (delegateId || assigneeId?.to === me);
+  });
+  if (!handoff?.body || others.length > 0) return {};
+  const { actorId, createdAt } = handoff.change;
+  const at = createdAt.toISOString();
+  return { currentHandoff: { actorId, at, body: handoff.body } };
 }
 
 function timeOf(item: TimelineItem): string {

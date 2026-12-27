@@ -1561,7 +1561,8 @@ test("a project whose tasks span two pages lists each task once in priority orde
   await expect(rows(main(page))).toHaveCount(210);
   expect(await identifiersOf(main(page))).toEqual(byPriority);
 
-  await page.route("**/api/v1/tasks?*sort=-updatedAt*", async (route) => {
+  const recentlyUpdated = "**/api/v1/tasks?*sort=-updatedAt*";
+  await page.context().route(recentlyUpdated, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.fallback().catch(() => {});
   });
@@ -1572,7 +1573,7 @@ test("a project whose tasks span two pages lists each task once in priority orde
   await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
   await page.waitForTimeout(2_000);
   expect(await identifiersOf(main(page))).toEqual(newest);
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.context().unroute(recentlyUpdated);
 
   const opened = rows(main(page)).nth(150);
   await opened.scrollIntoViewIfNeeded();
@@ -1728,7 +1729,7 @@ test("a changed status moves its task and the focus before the list is read agai
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === listTasksRoute.path,
     async (route) => {
       await released;
@@ -1919,16 +1920,19 @@ test("an empty project opens New task with the project selected, an empty board 
   ).toBe(true);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  await page.route(`**/api/v1/tasks?*project=${project.key}*`, (route) =>
-    route.abort(),
-  );
+  const lists = `**/api/v1/tasks?*project=${project.key}*`;
+  await page
+    .context()
+    .route(lists, (route) =>
+      route.fulfill({ status: 500, body: "Unavailable" }),
+    );
   await page.goto(`/projects/${project.key}`);
   await expect(page.getByText("Something went wrong")).toBeVisible({
     timeout: 15_000,
   });
   await expect(page.getByText("No tasks yet")).toHaveCount(0);
   await expect(create).toHaveCount(0);
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.context().unroute(lists);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("link", { name: jar.identifier })).toBeVisible();
 });

@@ -533,7 +533,7 @@ function InboxRow({
         state={{ opened }}
         data-row
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
+        className="@container flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
       >
         <span className="mt-1.5 size-2 shrink-0">
           {unread ? (
@@ -548,16 +548,16 @@ function InboxRow({
         </span>
         <NotificationIcon type={item.type} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
-          <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
+          <bdi className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
             {item.task.title}
-          </span>
+          </bdi>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
             <span>{inboxSentence(item)}</span>
             {unread && item.unreadMention && item.category !== "mentions" ? (
               <span className="font-medium text-ink">Mentioned you</span>
             ) : null}
             {commentText ? (
-              <span className="min-w-0 grow basis-32 truncate">
+              <span dir="auto" className="min-w-0 grow basis-32 truncate">
                 {commentText}
               </span>
             ) : null}
@@ -567,7 +567,7 @@ function InboxRow({
               </span>
             )}
           </span>
-          <span className="flex shrink-0 items-baseline gap-3 md:col-start-2 md:row-start-1">
+          <span className="flex shrink-0 items-baseline gap-3 @max-[17rem]:flex-wrap md:col-start-2 md:row-start-1">
             <span className="font-mono text-xs text-ink-muted">
               {item.task.identifier}
             </span>

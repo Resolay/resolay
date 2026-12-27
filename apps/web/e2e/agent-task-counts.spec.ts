@@ -1,0 +1,190 @@
+import {
+  createAgentRoute,
+  createProjectRoute,
+  createTaskRoute,
+  problemType,
+  setProjectMemberRoute,
+} from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
+
+test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+
+test("Assigned reads agent counts independently, only while visible and online", async ({
+  page,
+  context,
+}) => {
+  const { api } = await workspace();
+  const project = await api.request(createProjectRoute, {
+    body: { key: "SURVEY", name: "Coastal survey" },
+  });
+  const reader = await newReader(api, project);
+  const agent = await api.request(createAgentRoute, {
+    body: { handle: "survey-agent", displayName: "Survey agent" },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const give = (title: string, fields: object = {}) =>
+    api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title,
+        assigneeId: reader.user.id,
+        ...fields,
+      },
+    });
+  const { task: first } = await give("Check the tide table");
+  await give("Plot the survey route", {
+    delegateId: agent.id,
+    blockedBy: [first.id],
+  });
+  await give("Label the sample bags", { delegateId: agent.id });
+  await stopFollowingChanges(page);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const fetch = window.fetch;
+    let reads = 0;
+    let projects = 0;
+    window.fetch = (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : input,
+        location.href,
+      );
+      if (url.pathname === "/api/v1/agent-task-counts")
+        document.documentElement.dataset.agentTaskReads = String(++reads);
+      if (url.pathname === "/api/v1/projects")
+        document.documentElement.dataset.agentTaskProjectReads = String(
+          ++projects,
+        );
+      return fetch(input, init);
+    };
+  });
+  const endpoint = "**/api/v1/agent-task-counts";
+  const release = Promise.withResolvers<void>();
+  let firstRead = true;
+  let answer:
+    | { status?: number; contentType?: string; json?: object }
+    | undefined;
+  await page.route(endpoint, async (route) => {
+    if (firstRead) {
+      firstRead = false;
+      await release.promise;
+    }
+    if (answer) await route.fulfill(answer);
+    else await route.fallback();
+  });
+  const reads = () =>
+    page.evaluate(() =>
+      Number(document.documentElement.dataset.agentTaskReads ?? 0),
+    );
+  const projectReads = () =>
+    page.evaluate(() =>
+      Number(document.documentElement.dataset.agentTaskProjectReads ?? 0),
+    );
+  const counts = page.getByRole("link", { name: /^All agents, / });
+  const firstRow = page
+    .getByRole("main")
+    .getByText(first.title, { exact: true });
+  const fullLabel = "All agents, 2 open tasks, 1 blocked task";
+  const readAgain = async (advance: () => Promise<unknown>) => {
+    const response = page.waitForResponse((sent) =>
+      sent.url().endsWith("/agent-task-counts"),
+    );
+    await advance();
+    await response;
+  };
+  const visibility = (state: "hidden" | "visible") =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value,
+      });
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    }, state);
+
+  await signIn(page, reader.credentials);
+  let rowBefore: number | undefined;
+  try {
+    await expect.poll(reads).toBe(1);
+    await expect(firstRow).toBeInViewport();
+    rowBefore = (await firstRow.boundingBox())?.y;
+    await expect(counts).toHaveCount(0);
+    await visibility("hidden");
+    await visibility("visible");
+    expect(await reads()).toBe(1);
+  } finally {
+    release.resolve();
+  }
+  await expect(counts).toHaveAccessibleName(fullLabel);
+  await expect(counts).toHaveText("All agents · 2 open · 1 blocked");
+  await expect(firstRow).toBeInViewport();
+  expect((await firstRow.boundingBox())?.y).toBe(rowBefore);
+  expect((await counts.boundingBox())?.height).toBeGreaterThan(16);
+  await expectNoHorizontalScroll(page);
+
+  const holder = page.getByRole("switch", { name: "Only what I hold" });
+  await holder.click();
+  await expect(page.getByText("Label the sample bags")).toHaveCount(0);
+  await expect(counts).toHaveAccessibleName(fullLabel);
+
+  const beforeHidden = await reads();
+  await visibility("hidden");
+  await page.clock.fastForward(31_000);
+  expect(await reads()).toBe(beforeHidden);
+  await readAgain(() => visibility("visible"));
+  expect(await reads()).toBe(beforeHidden + 1);
+
+  const beforeOffline = await reads();
+  await context.setOffline(true);
+  await expect(counts).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  expect(await reads()).toBe(beforeOffline);
+  await readAgain(() => context.setOffline(false));
+  await expect(counts).toHaveAccessibleName(fullLabel);
+  expect(await reads()).toBe(beforeOffline + 1);
+
+  answer = {
+    status: 404,
+    contentType: "application/problem+json",
+    json: { type: problemType("not-found"), title: "Not found", status: 404 },
+  };
+  await page.clock.fastForward(28_000);
+  expect(await reads()).toBe(beforeOffline + 1);
+  const beforeNotFound = await projectReads();
+  await readAgain(() => page.clock.fastForward(2_000));
+  await expect(counts).toHaveCount(0);
+  await expect(firstRow).toBeVisible();
+  expect(await projectReads()).toBe(beforeNotFound);
+  answer = { json: { open: 1, blocked: 0 } };
+  await readAgain(() => page.clock.fastForward(30_000));
+  await expect(counts).toHaveAccessibleName("All agents, 1 open task");
+  await expect(counts).toHaveText("All agents · 1 open");
+  answer = { status: 500 };
+  await readAgain(() => page.clock.fastForward(30_000));
+  await expect(counts).toHaveCount(0);
+  answer = { json: { open: 1, blocked: 0 } };
+  await readAgain(() => page.clock.fastForward(30_000));
+  await expect(counts).toHaveAccessibleName("All agents, 1 open task");
+  answer = { json: { open: 0, blocked: 0 } };
+  await readAgain(() => page.clock.fastForward(30_000));
+  await expect(counts).toHaveCount(0);
+
+  answer = undefined;
+  await readAgain(() => page.clock.fastForward(30_000));
+  await expect(counts).toHaveAccessibleName(fullLabel);
+  await holder.focus();
+  await page.keyboard.press("Tab");
+  await expect(counts).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(
+    page.getByRole("heading", { name: "Survey agent, 2 visible open tasks" }),
+  ).toBeVisible();
+  await expect(page.getByText("Plot the survey route")).toBeVisible();
+  await expect(page.getByText("Label the sample bags")).toBeVisible();
+});
