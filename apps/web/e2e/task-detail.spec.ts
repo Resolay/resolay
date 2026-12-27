@@ -15,6 +15,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi, stopFollowingChanges } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import {
   boxesOf,
@@ -24,7 +25,7 @@ import {
 } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 const offlineMessage = "You're offline. This change was not saved.";
@@ -150,11 +151,11 @@ test("a direct link and a previous identifier open the task under its project, i
 });
 
 test("Task actions offers no move to a member with no other project to move the task to", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
-  const { api } = await workspace();
+  const { api } = await workspace(url);
   const project = await newProject(api, "Greenhouse");
-  const reader = await newReader(api, project);
+  const reader = await newReader(api, project, undefined, url);
   const task = await newTask(api, project, `Water the seedlings ${suffix()}`);
 
   await signIn(page, reader.credentials);

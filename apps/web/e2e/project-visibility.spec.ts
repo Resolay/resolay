@@ -10,10 +10,11 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { answered, stopFollowingChanges } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn, signInWithoutChanges } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect } from "./test.ts";
 
 function returnToWindow(page: Page) {
   return page.evaluate(() =>
@@ -86,13 +87,13 @@ test("a member sees only the participating team and tasks available to them", as
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
 });
 
-async function sharedProject() {
-  const { api, project: lead } = await workspace();
+async function sharedProject(base?: URL) {
+  const { api, project: lead } = await workspace(base);
   const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { key: `T${suffix}`, name: `Contributors ${suffix}` },
   });
-  const reader = await newReader(api, team);
+  const reader = await newReader(api, team, undefined, base);
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Shared ${suffix}`, leadTeamId: lead.id, teamIds: [team.id] },
   });
@@ -100,9 +101,9 @@ async function sharedProject() {
 }
 
 test("removing the last visible team clears the project before the list refreshes, even while detail reads fail", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
-  const { api, reader, outcome, team } = await sharedProject();
+  const { api, reader, outcome, team } = await sharedProject(url);
   await signIn(page, reader.credentials);
   await page.goto("/projects");
   const link = page.getByRole("link", { name: outcome.name });
