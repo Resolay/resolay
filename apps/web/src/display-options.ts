@@ -36,9 +36,11 @@ export type DisplayChoices = {
 const optionalDefaults = {
   fieldParent: true,
   fieldSubTasks: true,
+  fieldLastHandoff: false,
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
+  orderByRecentlyFinished: false,
   showTimeline: false,
 } as const;
 
@@ -82,6 +84,9 @@ type LayoutKeys = Pick<Display, "layout" | "showTimeline">;
 
 export const shownLayout = (display: LayoutKeys): ShownLayout =>
   display.showTimeline ? "timeline" : display.layout;
+
+export const showsHandoffLine = (display: Display) =>
+  display.fieldLastHandoff && shownLayout(display) === "list";
 
 export const layoutChange = (
   chosen: ShownLayout,
@@ -212,14 +217,23 @@ export type LocalDisplay = {
 
 export const untouched: LocalDisplay = { base: "personal", changes: {} };
 
+function withOrdering(options: Partial<Display>) {
+  if (options.orderByRecentlyFinished)
+    return { ...options, orderByTimeInStatus: false };
+  if (options.orderByTimeInStatus)
+    return { ...options, orderByRecentlyFinished: false };
+  return options.viewOrdering
+    ? { ...options, orderByTimeInStatus: false, orderByRecentlyFinished: false }
+    : options;
+}
+
 function optionsOf(record: ViewPreferences | null): Partial<Display> {
   if (record === null) return {};
   const { viewOrderingDirection: _, ...options } = record.preferences;
-  return {
-    ...(options.viewOrdering && { orderByTimeInStatus: false }),
+  return withOrdering({
     ...(options.layout && { showTimeline: false }),
     ...options,
-  } as Partial<Display>;
+  } as Partial<Display>);
 }
 
 export function resolveDisplay(
@@ -231,7 +245,7 @@ export function resolveDisplay(
     ...displayViews[viewType].builtIn,
     ...optionsOf(stored.shared),
     ...(local.base === "personal" ? optionsOf(stored.personal) : {}),
-    ...local.changes,
+    ...withOrdering(local.changes),
   };
 }
 
@@ -261,7 +275,7 @@ export function personalSave(
 ): Partial<Display> {
   return savable(viewType, {
     ...(local.base === "personal" ? optionsOf(stored.personal) : {}),
-    ...local.changes,
+    ...withOrdering(local.changes),
   });
 }
 

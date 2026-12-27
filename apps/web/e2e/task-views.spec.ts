@@ -788,6 +788,7 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
     taskGrouping: "none",
     viewOrdering: "dateCreated",
     orderByTimeInStatus: false,
+    orderByRecentlyFinished: false,
     fieldPriority: false,
     fieldAssignee: false,
   };
@@ -860,6 +861,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
     menu.getByRole("menuitem", { name: "Set as default" }),
   ).toBeFocused();
   for (const name of [
+    "Last hand-off",
     "Sub-tasks",
     "Parent",
     "Time with holder",
@@ -1011,11 +1013,13 @@ test("Set as default gives another member without options of their own the same 
       fieldLabels: true,
       fieldParent: true,
       fieldSubTasks: true,
+      fieldLastHandoff: false,
       showEmptyGroupsList: false,
       showEmptyGroupsBoard: true,
       fieldTimeInStatus: true,
       fieldTimeWithHolder: true,
       orderByTimeInStatus: false,
+      orderByRecentlyFinished: false,
       showTimeline: false,
     });
 

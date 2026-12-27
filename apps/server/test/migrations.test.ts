@@ -84,7 +84,13 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(githubRepositoryTable);
   await previous.pool.query(pullRequestDetailColumns);
   await previous.pool.query(
+    "ALTER TABLE pull_request ADD COLUMN merged_into_default boolean",
+  );
+  await previous.pool.query(
     "ALTER TABLE task ADD COLUMN outcome_id uuid, ADD COLUMN pull_request_stage text, ADD COLUMN status_since timestamptz NOT NULL DEFAULT now(), ADD COLUMN holder_since timestamptz, ADD COLUMN awaits_holder boolean NOT NULL DEFAULT false",
+  );
+  await previous.pool.query(
+    "ALTER TABLE comment ADD COLUMN resolved_by_id uuid, ADD COLUMN resolved_at timestamptz",
   );
   await previous.pool.query(
     "CREATE TABLE team_pull_request_status (project_id uuid, stage text, status_id uuid)",
@@ -99,7 +105,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
     "ALTER TABLE web_session ADD COLUMN opened_with text, ADD COLUMN ends_at timestamptz NOT NULL DEFAULT now() + interval '30 days'",
   );
   await previous.pool.query(
-    "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private'",
+    "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private', ADD COLUMN merged_default_only boolean NOT NULL DEFAULT false",
   );
   await previous.pool.query(
     "ALTER TABLE event ADD COLUMN team_public boolean NOT NULL DEFAULT false",
@@ -121,6 +127,9 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query(
     "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage, DROP COLUMN status_since, DROP COLUMN holder_since, DROP COLUMN awaits_holder",
   );
+  await pool.query(
+    "ALTER TABLE comment DROP COLUMN resolved_by_id, DROP COLUMN resolved_at",
+  );
   await pool.query("DROP TABLE team_pull_request_status, outcome_team");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
@@ -128,7 +137,9 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query(
     "ALTER TABLE web_session DROP COLUMN opened_with, DROP COLUMN ends_at",
   );
-  await pool.query("ALTER TABLE project DROP COLUMN visibility");
+  await pool.query(
+    "ALTER TABLE project DROP COLUMN visibility, DROP COLUMN merged_default_only",
+  );
   await pool.query("ALTER TABLE event DROP COLUMN team_public");
   await pool.query(
     "ALTER TABLE webhook_subscription DROP COLUMN resource, DROP COLUMN team_id",
@@ -1440,7 +1451,8 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'status_since', t.created_at, 'holder_since', (SELECT created_at FROM task_change WHERE task_id = t.id AND changes ? 'assigneeId'), 'awaits_holder', t.holder_id IS NOT NULL, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
     web_session:
       "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
-    project: `'{"visibility":"private"}'::jsonb`,
+    project: `'{"visibility":"private","merged_default_only":false}'::jsonb`,
+    comment: `'{"resolved_by_id":null,"resolved_at":null}'::jsonb`,
     event: `'{"team_public":false}'::jsonb`,
     webhook_subscription:
       "jsonb_build_object('event_filter', t.filter, 'resource', 'legacy', 'team_id', null, 'custom_headers', '[]'::jsonb) #- '{filter}'",
@@ -2739,4 +2751,169 @@ test("migration 0063 adds the favorites, whose rows go with their person and the
   expect(await left()).toBe(1);
   await pool.query("DELETE FROM app_user");
   expect(await left()).toBe(0);
+});
+
+test("migration 0065 adds nullable resolution columns without an index, preserves existing comments and stored events, and enforces root comment resolution", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0064_task_template"),
+  });
+  const {
+    rows: [ada],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role, owner) VALUES ($1, 'ada@example.test', 'admin', true)",
+    [ada?.id],
+  );
+  const {
+    rows: [team],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 2)",
+    [team?.id],
+  );
+  await pool.query(
+    "INSERT INTO project_member (project_id, actor_id, role) VALUES ($1, $2, 'admin')",
+    [team?.id, ada?.id],
+  );
+  const {
+    rows: [status],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Todo', 'unstarted', '#82868e', 0) RETURNING id",
+    [team?.id],
+  );
+  const {
+    rows: [place],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO task_alias (project_id, number, task_id) VALUES ($1, 1, uuidv7()) RETURNING task_id AS id",
+    [team?.id],
+  );
+  await pool.query(
+    "INSERT INTO task (id, project_id, number, title, status_id, creator_id) VALUES ($1, $2, 1, 'Discuss', $3, $4)",
+    [place?.id, team?.id, status?.id, ada?.id],
+  );
+  const createdAt = "2026-12-01T10:00:00.000Z";
+  const {
+    rows: [root],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO comment (task_id, author_id, author_kind, type, body, created_at) VALUES ($1, $2, 'human', 'comment', 'Ship today?', $3) RETURNING id",
+    [place?.id, ada?.id, createdAt],
+  );
+  await pool.query("INSERT INTO event_log_head (last_seq) VALUES (1)");
+  await pool.query(
+    `INSERT INTO event (seq, type, actor_id, actor_kind, subject_type, subject_id, task_id, project_id, data)
+     VALUES (1, 'comment.created', $1, 'human', 'comment', $2, $3, $4, $5)`,
+    [
+      ada?.id,
+      root?.id,
+      place?.id,
+      team?.id,
+      JSON.stringify({
+        object: {
+          id: root?.id,
+          taskId: place?.id,
+          authorId: ada?.id,
+          parentId: null,
+          body: "Ship today?",
+          createdAt,
+          editedAt: null,
+          deletedAt: null,
+          type: "comment",
+          changeId: null,
+        },
+        mentions: [],
+      }),
+    ],
+  );
+  const indexesBefore = await pool.query(
+    "SELECT indexname FROM pg_indexes WHERE tablename = 'comment' ORDER BY indexname",
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const indexesAfter = await pool.query(
+    "SELECT indexname FROM pg_indexes WHERE tablename = 'comment' ORDER BY indexname",
+  );
+  expect(indexesAfter.rows).toEqual(indexesBefore.rows);
+  const app = appFor({ pool });
+  const secret = `rsp_${"resolve65".padEnd(base62Length, "0")}`;
+  await pool.query(
+    `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes)
+     VALUES ($1, 'human', 'cli', 'rsp_resolve6', $2, $3)`,
+    [ada?.id, sha256(secret), ["read", "comments:write", "admin"]],
+  );
+  const token = { kind: "token", secret } as const;
+  const events = await send(app, "GET", "/api/v1/events", { as: token });
+  expect(events.status, events.text).toBe(200);
+  expect(EventsPage.parse(events.body).data[0]).toMatchObject({
+    type: "comment.created",
+    data: { object: { id: root?.id, resolvedById: null, resolvedAt: null } },
+  });
+  const resolved = await send(
+    app,
+    "POST",
+    `/api/v1/comments/${root?.id}/resolve`,
+    { as: token },
+  );
+  expect(resolved.status, resolved.text).toBe(200);
+  expect(resolved.body).toMatchObject({ id: root?.id, resolvedById: ada?.id });
+  await expect(
+    pool.query("UPDATE comment SET resolved_at = NULL WHERE id = $1", [
+      root?.id,
+    ]),
+  ).rejects.toThrow(/comment_resolved_root_only/);
+  await expect(
+    pool.query(
+      "INSERT INTO comment (task_id, author_id, author_kind, type, parent_id, body, resolved_by_id, resolved_at) VALUES ($1, $2, 'human', 'comment', $3, 'Reply', $2, now())",
+      [place?.id, ada?.id, root?.id],
+    ),
+  ).rejects.toThrow(/comment_resolved_root_only/);
+});
+
+test("migration 0066 keeps linked tasks, leaves past targets unknown and allows older writes", {
+  timeout: 60_000,
+}, async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0058_pull_request_statuses"),
+  });
+  await pool.query(`
+    INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'author', 'Author');
+    INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7());
+    INSERT INTO project (id, key, name, next_number) SELECT project_id, key, 'Engineering', 20001 FROM project_key;
+    INSERT INTO status (project_id, name, type, color, position) SELECT id, 'Todo', 'unstarted', '#82868e', 0 FROM project;
+    INSERT INTO task_alias (project_id, number, task_id) SELECT id, n, uuidv7() FROM project, generate_series(1, 20000) n;
+    INSERT INTO task (id, project_id, number, title, status_id, creator_id, pull_request_stage)
+      SELECT task_id, a.project_id, number, 'Work', s.id, u.id, 'merged' FROM task_alias a JOIN status s USING (project_id), actor u WHERE u.handle = 'author';
+    INSERT INTO pull_request (owner, name, number, state) SELECT 'org', 'web', number, 'merged' FROM task;
+    INSERT INTO task_pull_request (task_id, pull_request_id, created_by, created_at)
+      SELECT t.id, p.id, creator_id, now() FROM task t JOIN pull_request p USING (number);
+    CREATE TABLE original_links AS SELECT * FROM task_pull_request;
+  `);
+  await migrate(db, { migrationsFolder });
+  const { rows } = await pool.query(`
+    SELECT merged_default_only, merged_into_default, pull_request_stage, count(*)::int AS links
+    FROM task_pull_request l JOIN original_links o USING (task_id, pull_request_id, created_by, created_at)
+    JOIN task t ON t.id = l.task_id JOIN project team ON team.id = t.project_id
+    JOIN pull_request p ON p.id = l.pull_request_id
+    WHERE t.number = p.number AND p.state = 'merged' GROUP BY 1, 2, 3
+  `);
+  expect(rows).toEqual([
+    {
+      merged_default_only: false,
+      merged_into_default: null,
+      pull_request_stage: "merged",
+      links: 20000,
+    },
+  ]);
+  const added = await pool.query(
+    "INSERT INTO pull_request (owner, name, number) VALUES ('org','web',20001) RETURNING merged_into_default",
+  );
+  expect(added.rows).toEqual([{ merged_into_default: null }]);
 });

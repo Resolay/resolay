@@ -1,4 +1,5 @@
 import {
+  ActorId,
   OutcomeId,
   problemCatalog,
   problemMediaType,
@@ -11,6 +12,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   apiFetch,
+  holderMentionsQuery,
   inboxQuery,
   offlineMessage,
   outcomeQuery,
@@ -99,6 +101,23 @@ describe("apiFetch", () => {
     await expect(apiFetch(tasksUrl, comment)).rejects.toThrow(offlineMessage);
     expect(send).not.toHaveBeenCalled();
   });
+
+  test.each(["<html>Sign in</html>", '{"data":['])(
+    "a saved view response that is not JSON does not ask for a reload: %s",
+    async (body) => {
+      inABrowser();
+      const show = vi.fn();
+      vi.stubGlobal("document", {
+        getElementById: () => ({ removeAttribute: show }),
+      });
+      theNetwork(async () => new Response(body));
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      await expect(client.fetchQuery(viewsQuery())).rejects.toThrow();
+      expect(show).not.toHaveBeenCalled();
+    },
+  );
 
   test("saved views are not asked for while navigator.onLine is false, and are asked for again after that", async () => {
     const client = new QueryClient({
@@ -382,7 +401,7 @@ describe("apiFetch", () => {
   });
 });
 
-test("the unread badge asks for one page of 100 and shows 99+ without following the next page", async () => {
+function stubTwoPages(): string[] {
   const requested: string[] = [];
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
@@ -396,6 +415,11 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
       nextCursor: search.includes("cursor=") ? null : "next",
     });
   });
+  return requested;
+}
+
+test("the unread badge asks for one page of 100 and shows 99+ without following the next page", async () => {
+  const requested = stubTwoPages();
 
   const badge = await new QueryClient().fetchQuery(unreadInboxBadgeQuery);
 
@@ -405,7 +429,17 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
   ]);
 });
 
-test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes", async () => {
+test("the mentions ask only for the groups that have one, on every page", async () => {
+  const requested = stubTwoPages();
+
+  await new QueryClient().fetchQuery(holderMentionsQuery);
+
+  const path =
+    "/api/v1/notifications?unreadOnly=true&holderMentionOnly=true&limit=200";
+  expect(requested).toEqual([path, `${path}&cursor=next`]);
+});
+
+test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes, and never the mentions", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
     origin: "https://resolay.example.test",
@@ -452,6 +486,13 @@ test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread
   unread = [notice, { ...notice, id: "01960000-0000-7000-8000-000000000005" }];
   await client.fetchQuery(unreadInboxBadgeQuery);
   expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
+
+  await client.fetchQuery(holderMentionsQuery);
+  unread = [];
+  await client.fetchQuery(unreadInboxBadgeQuery);
+  expect(client.getQueryState(holderMentionsQuery.queryKey)).toMatchObject({
+    isInvalidated: false,
+  });
 });
 
 describe("saveChange", () => {
@@ -661,5 +702,72 @@ describe("saveChange", () => {
     const requests = serverWith({ priority: 1 }, { changesAgain: true });
     await expect(change({ statusId: id(9) })).rejects.toMatchObject(refused);
     expect(requests).toEqual(repeated);
+  });
+
+  test("a delegation whose answer is lost repeats with the same idempotency key, also on a later try after both fail", async () => {
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("location", { href: "https://resolay.example.test/" });
+    const keys: (string | null)[] = [];
+    const versions: (string | null)[] = [];
+    const replayed = new Map<string, object>();
+    let current = { ...seen };
+    let fails = 2;
+    vi.stubGlobal("fetch", async (request: Request) => {
+      if (new URL(request.url).pathname.endsWith("/me"))
+        return Response.json({});
+      if (request.method === "GET") return Response.json(current);
+      const key = request.headers.get("idempotency-key");
+      const match = request.headers.get("if-match");
+      keys.push(key);
+      versions.push(match);
+      const saved = (key && replayed.get(key)) ?? null;
+      if (!saved) {
+        if (match !== `"${current.version}"`)
+          return Response.json(refused, {
+            status: 412,
+            headers: { "content-type": problemMediaType },
+          });
+        const body = UpdateTask.parse(await request.json());
+        current = {
+          ...current,
+          delegateId: body.delegateId ?? null,
+          version: current.version + 1,
+        };
+        if (key) replayed.set(key, { task: current, change: null });
+      }
+      if (fails > 0) {
+        fails -= 1;
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json(saved ?? { task: current, change: null });
+    });
+    const body = { delegateId: id(9), handoffNote: "Check logs" };
+    await expect(change(body)).rejects.toThrow(
+      "The change could not be confirmed.",
+    );
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(versions).toEqual(['"7"', '"7"']);
+
+    await apiFetch("/api/v1/me");
+    await expect(change(body)).resolves.toMatchObject({
+      repeated: false,
+      task: { version: 8 },
+    });
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).toBe(keys[0]);
+    expect(versions[2]).toBe('"7"');
+
+    const delegateId = ActorId.parse(id(8));
+    await expect(
+      saveChange(current, { delegateId, handoffNote: "Next step" }),
+    ).resolves.toMatchObject({
+      repeated: false,
+      task: { version: 9, delegateId },
+    });
+    expect(keys).toHaveLength(4);
+    expect(keys[3]).not.toBe(keys[0]);
+    expect(versions[3]).toBe('"8"');
   });
 });

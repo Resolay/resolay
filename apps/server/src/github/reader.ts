@@ -41,7 +41,13 @@ const Pull = z
     draft: z.boolean(),
     closed_at: z.iso.datetime().nullable(),
     head: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }),
-    base: z.object({ repo: z.object({ id: z.number().int() }) }),
+    base: z.object({
+      ref: z.string().catch(""),
+      repo: z.object({
+        id: z.number().int(),
+        default_branch: z.string().catch(""),
+      }),
+    }),
     requested_reviewers: z.array(z.unknown()),
     requested_teams: z.array(z.unknown()),
   })
@@ -50,6 +56,10 @@ const Pull = z
     title: pull.title.slice(0, titleMaxLength),
     headSha: pull.head.sha,
     state: pull.merged ? ("merged" as const) : pull.state,
+    mergedIntoDefault:
+      pull.merged && pull.base.ref && pull.base.repo.default_branch
+        ? pull.base.ref === pull.base.repo.default_branch
+        : null,
     draft: pull.draft,
     reviewRequested:
       pull.requested_reviewers.length + pull.requested_teams.length > 0,
@@ -225,6 +235,9 @@ export async function readDuePullRequest(
   const pulls = `/pulls/${row.number}`;
   const here = Pull.refine((at) => at.githubRepositoryId === repositoryId);
   const pull = await ask(pulls, here);
+  if (pull?.state === "merged" && row.state === "merged") {
+    pull.mergedIntoDefault = row.mergedIntoDefault;
+  }
   const [first] = refused;
   const code = first?.kind === "answered" ? first.status : 0;
   const missing = code === 403 || code === 404;

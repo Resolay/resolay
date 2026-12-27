@@ -23,6 +23,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   captureSession,
@@ -32,6 +33,8 @@ import {
 } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
+import { elapsed, millisecondsSince } from "../elapsed.ts";
+import { serverName } from "../inbox.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
@@ -48,6 +51,7 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
+import { MentionLine } from "./agent-mention.tsx";
 import {
   HolderTime,
   heldSince,
@@ -57,7 +61,13 @@ import {
   Total,
 } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
-import { BlockedIcon, DueIcon, MenuIcon, PullRequestIcon } from "./icons.tsx";
+import {
+  BlockedIcon,
+  DueIcon,
+  HandoffIcon,
+  MenuIcon,
+  PullRequestIcon,
+} from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { AxisMarks, RowSpans } from "./row-spans.tsx";
@@ -69,9 +79,13 @@ import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
+import { everyTenSeconds, ShortWhen } from "./when.tsx";
 
 export type TaskPresentation = {
-  fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
+  fields: Pick<
+    Display,
+    Extract<keyof Display, `field${string}`> | "orderByRecentlyFinished"
+  >;
   statusInHeading: boolean;
   holder: "name" | "role" | "group";
   timeZone?: string | undefined;
@@ -230,14 +244,27 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       if (!own) written.current.delete(task.id);
       const seen = { ...task, ...own, version: task.version };
       const now = typeof body === "function" ? body(seen) : body;
-      if (now === null) return void changed.add(task.id);
+      const held =
+        typeof now === "object" && now && "delegateId" in now && now.delegateId;
+      if (
+        now === null ||
+        (held && (seen.assigneeId === held || seen.delegateId === held))
+      )
+        return void changed.add(task.id);
       const fields = (now === "archive" ? {} : now) as Partial<Task>;
       const at = now === "archive" && own ? { ...seen, ...own } : seen;
       const answer = await send(at, now, body);
       const { before, task: saved } = answer;
-      const cleared = fields.assigneeId === seen.delegateId;
-      const kept = { ...own, ...(cleared && { delegateId: null }), ...fields };
-      written.current.set(task.id, { ...kept, version: saved.version });
+      const { assigneeId, delegateId, version } = saved;
+      written.current.set(task.id, {
+        ...own,
+        ...fields,
+        ...(("assigneeId" in fields || "delegateId" in fields) && {
+          assigneeId,
+          delegateId,
+        }),
+        version,
+      });
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
       if (answer.changed) done.push({ before, saved });
@@ -262,6 +289,10 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (!session?.isCurrent()) return changed;
     const refused = notChanged(tasks, changed, reasons);
     if (refused) setProblem(refused);
+    else if (!done.length && typeof body === "object" && body.delegateId) {
+      setProblem("The selected tasks already have this recipient.");
+      return new Set<string>();
+    }
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     if (!order || !session.isCurrent()) return changed;
     restoreFocus(order, heading);
@@ -364,12 +395,14 @@ function useRowIds() {
     status: `${base}status`,
     summary: `${base}summary`,
     context: `${base}context`,
+    handoff: `${base}handoff`,
     holder: `${base}holder`,
     held: `${base}held`,
     since: `${base}since`,
     labels: `${base}labels`,
     spans: `${base}spans`,
     selected: `${base}selected`,
+    mention: `${base}mention`,
   };
 }
 
@@ -382,7 +415,7 @@ function holderInSpans({ id }: ListedTask, axis: Axis | undefined) {
 
 function describedBy(
   ids: RowIds,
-  { task }: TaskRowData,
+  { task, mention }: TaskRowData,
   { fields, holder, axis }: TaskPresentation,
 ): string {
   const holderShown =
@@ -391,6 +424,7 @@ function describedBy(
     !holderInSpans(task, axis);
   return [
     ids.selected,
+    mention ? ids.mention : null,
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
@@ -535,6 +569,8 @@ const heldInRow =
   "max-md:-ml-2 max-md:h-4 max-md:min-w-0 max-md:shrink-[9999] max-md:flex-wrap max-md:overflow-hidden max-md:before:w-1 max-md:before:content-[''] md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
 const sinceInRow =
   "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
+const finishedInRow =
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:w-18";
 
 function rowContext(
   id: string,
@@ -664,24 +700,107 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   );
 }
 
+function RowTime({
+  id,
+  row,
+  presentation: { fields },
+  inRow = false,
+}: {
+  id: string;
+  row: TaskRowData;
+  presentation: TaskPresentation;
+  inRow?: boolean;
+}) {
+  const at = row.task.completedAt ?? row.task.canceledAt;
+  const className = inRow
+    ? fields.orderByRecentlyFinished
+      ? finishedInRow
+      : sinceInRow
+    : "max-md:ml-auto";
+  if (fields.orderByRecentlyFinished && at)
+    return (
+      <span
+        id={id}
+        className={`relative z-10 flex shrink-0 pointer-coarse:pointer-events-none items-center whitespace-nowrap ${className}`}
+      >
+        <span className="sr-only">Finished </span>
+        <ShortWhen at={at} />
+      </span>
+    );
+  return fields.fieldTimeInStatus ? (
+    <StatusTime id={id} row={row} className={className} />
+  ) : inRow && fields.orderByRecentlyFinished ? (
+    <span aria-hidden className={`shrink-0 ${className}`} />
+  ) : null;
+}
+
 const axisRow =
   "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
 const rowPadding =
   "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
+function HandoffLine({
+  id,
+  handoff,
+  holderId,
+}: {
+  id: string;
+  handoff: NonNullable<ListedTask["lastHandoff"]>;
+  holderId: ActorId | null | undefined;
+}) {
+  const names = useActorNames();
+  const name = names(handoff.actorId, serverName);
+  const age = useSyncExternalStore(everyTenSeconds, () =>
+    elapsed(millisecondsSince(handoff.at)),
+  );
+  const when = age === "now" ? "just now" : `${age} ago`;
+  const note = handoff.text ?? "No note";
+  const description = `Last hand-off by ${name}, ${when}. ${note}`;
+  return (
+    <span
+      id={id}
+      title={description}
+      className="relative z-1 col-span-full row-start-3 min-w-0 text-xs text-ink-muted md:row-start-2"
+    >
+      <span className="sr-only">
+        {holderId !== undefined &&
+          `Holder: ${holderId ? names(holderId) : "Unassigned"}. `}
+        {description}
+      </span>
+      <span aria-hidden className="line-clamp-2 wrap-anywhere md:line-clamp-1">
+        <HandoffIcon />
+        {name} ·{" "}
+        <time dateTime={handoff.at} className="whitespace-nowrap">
+          {when}
+        </time>{" "}
+        · {note}
+      </span>
+    </span>
+  );
+}
+
 function TaskRow(item: ItemProps) {
-  const { row, presentation, write, selection } = item;
+  const { row, presentation, write, selection, onOpen } = item;
   const { axis } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
   const context = rowContext(ids.context, item, true);
+  const handoff =
+    !axis && presentation.fields.fieldLastHandoff && task.lastHandoff;
+  const description = describedBy(ids, row, presentation);
   const titleWidth =
     presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
+  const handoffColumns = presentation.fields.fieldPriority
+    ? "grid-cols-[auto_auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_auto_[title]_minmax(0,1fr)_[properties]_minmax(0,auto)]"
+    : "grid-cols-[auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_[title]_minmax(0,1fr)_[properties]_minmax(0,auto)]";
+  const titleContext = context
+    ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2"
+    : "";
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : row.mention ? "md:h-16 md:pb-6" : "md:h-10"}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -718,18 +837,35 @@ function TaskRow(item: ItemProps) {
         data-row={task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
-        aria-describedby={describedBy(ids, row, presentation)}
+        aria-describedby={
+          handoff ? `${description} ${ids.handoff}` : description
+        }
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
+        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
-          id={ids.title}
-          className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+          className={
+            handoff ? `flex min-w-0 items-center ${titleContext}` : "contents"
+          }
         >
-          {task.title}
+          <span
+            id={ids.title}
+            className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+          >
+            {task.title}
+          </span>
+          {context}
         </span>
-        {context}
+        {handoff && (
+          <HandoffLine
+            id={ids.handoff}
+            handoff={handoff}
+            holderId={
+              presentation.fields.fieldAssignee ? undefined : task.holderId
+            }
+          />
+        )}
       </Link>
       <PeekButton
         task={task}
@@ -737,7 +873,7 @@ function TaskRow(item: ItemProps) {
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
       <div
-        className={`flex w-full min-w-0 items-center gap-2 md:contents ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
+        className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
         <span
           className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : ""}`}
@@ -751,10 +887,17 @@ function TaskRow(item: ItemProps) {
           row={row}
           presentation={presentation}
         />
-        {presentation.fields.fieldTimeInStatus && (
-          <StatusTime id={ids.since} row={row} className={sinceInRow} />
-        )}
+        <RowTime id={ids.since} row={row} presentation={presentation} inRow />
       </div>
+      {row.mention && (
+        <MentionLine
+          id={ids.mention}
+          mention={row.mention}
+          onOpen={onOpen}
+          onKeyDown={item.peek.onRowKey(task.id)}
+          className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
+        />
+      )}
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}
@@ -844,9 +987,7 @@ function TaskCard(
           presentation={presentation}
         />
         <PeekButton task={task} peek={peek} className="relative ml-auto" />
-        {presentation.fields.fieldTimeInStatus && (
-          <StatusTime id={ids.since} row={row} className="max-md:ml-auto" />
-        )}
+        <RowTime id={ids.since} row={row} presentation={presentation} />
       </div>
     </li>
   );

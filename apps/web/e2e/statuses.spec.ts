@@ -11,7 +11,7 @@ import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 async function newProject(api: Client): Promise<Project> {
   const key = `S${randomBytes(3).toString("hex").toUpperCase()}`;
@@ -162,4 +162,68 @@ test("a team owner chooses the status for each stage of a pull request with the 
     "No change",
     "No change",
   ]);
+});
+
+test.describe("default branch setting", () => {
+  test.use({ serviceWorkers: "block", colorScheme: "light" });
+
+  test("wraps at 390 px, saves with Space and restores the saved value on error", async ({
+    page,
+  }) => {
+    const api = await signedInApi(admin);
+    const { key } = await newProject(api);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, admin);
+    await page.goto(`/teams/${key}/settings#pull-requests`);
+    const section = page.getByRole("region", { name: "Pull requests" });
+    const rule = section.getByRole("checkbox", {
+      name: "Only merges into the default branch",
+    });
+    await expect(rule).not.toBeChecked();
+    await expect(rule).toHaveAccessibleDescription(/closing pull request/);
+    await section.getByRole("combobox", { name: "Merged" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(rule).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(rule).toBeChecked();
+    await page.reload();
+    await expect(rule).toBeChecked();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await section.scrollIntoViewIfNeeded();
+      expect(
+        await section.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true);
+      await expect(rule).toBeInViewport();
+    }
+    await page.route(`**/api/v1/projects/${key}`, (route) =>
+      route.fulfill({ status: 403 }),
+    );
+    await rule.press("Space");
+    await expect(section.getByRole("alert")).toBeVisible();
+    await expect(rule).toBeChecked();
+  });
+
+  test("hides the checkbox when the server omits the option", async ({
+    page,
+  }) => {
+    const api = await signedInApi(admin);
+    const { key } = await newProject(api);
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      async (route) => {
+        const response = await fetchFromItsOwnAddress(route, page.context());
+        const json = await response.json();
+        for (const team of json.data) delete team.mergedDefaultOnly;
+        await route.fulfill({ response, json });
+      },
+    );
+    await signIn(page, admin);
+    await page.goto(`/teams/${key}/settings#pull-requests`);
+    const section = page.getByRole("region", { name: "Pull requests" });
+    await expect(
+      section.getByRole("combobox", { name: "Merged" }),
+    ).toBeVisible();
+    await expect(section.getByRole("checkbox")).toHaveCount(0);
+  });
 });

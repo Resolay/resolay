@@ -12,13 +12,13 @@ import {
   type Project,
   type ProjectId,
   type ProjectRole,
-  type PullRequestStatuses,
   removeProjectMemberRoute,
   type Status,
   StatusType,
   setProjectMemberRoute,
   type TaskTemplate,
   TemplateFields,
+  type UpdateProject,
   updateLabelRoute,
   updateProjectRoute,
   updateStatusRoute,
@@ -652,15 +652,14 @@ const stages = [
 ] as const;
 
 function PullRequestStatusFields({ project }: { project: Project }) {
+  const help = useId();
   const { data: unsorted } = useSuspenseQuery(statusesQuery(project.key));
   const statuses = [...unsorted].sort((a, b) => a.position - b.position);
-  const save = useSettingsWrite(
-    project,
-    (pullRequestStatuses: Partial<PullRequestStatuses>) =>
-      api.request(updateProjectRoute, {
-        params: { key: project.key },
-        body: { pullRequestStatuses },
-      }),
+  const save = useSettingsWrite(project, (body: UpdateProject) =>
+    api.request(updateProjectRoute, {
+      params: { key: project.key },
+      body,
+    }),
   );
   return (
     <Section title="Pull requests">
@@ -676,7 +675,9 @@ function PullRequestStatusFields({ project }: { project: Project }) {
             value={project.pullRequestStatuses?.[stage] ?? ""}
             onChange={({ target }) => {
               const chosen = statuses.find(({ id }) => id === target.value);
-              save.mutate({ [stage]: chosen?.id ?? null });
+              save.mutate({
+                pullRequestStatuses: { [stage]: chosen?.id ?? null },
+              });
             }}
           >
             <option value="">No change</option>
@@ -687,6 +688,26 @@ function PullRequestStatusFields({ project }: { project: Project }) {
             ))}
           </SelectField>
         ))}
+        {project.mergedDefaultOnly !== undefined && (
+          <div className="text-[13px] md:col-start-2">
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1 shrink-0"
+                aria-describedby={help}
+                checked={project.mergedDefaultOnly}
+                onChange={({ target }) =>
+                  save.mutate({ mergedDefaultOnly: target.checked })
+                }
+              />
+              Only merges into the default branch
+            </label>
+            <p id={help} className="mt-1 pl-5 text-ink-muted">
+              Keep the current status if any closing pull request merged into
+              another branch or its target is unknown.
+            </p>
+          </div>
+        )}
       </div>
       <ErrorAlert error={save.error} />
     </Section>
@@ -942,6 +963,7 @@ function Templates({ project }: { project: Project }) {
   const [editing, setEditing] = useState<TaskTemplate | null>();
   const opener = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [invalidName, setInvalidName] = useState(false);
   const save = useSettingsWrite(project, async (form: FormData | null) => {
     const body = form && TemplateFields.parse(Object.fromEntries(form));
@@ -975,6 +997,17 @@ function Templates({ project }: { project: Project }) {
     setEditing(undefined);
     save.reset();
   };
+  const dismiss = () => {
+    if (save.isPending) return;
+    const fields =
+      formRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input, textarea",
+      ) ?? [];
+    const changed = Array.from(fields).some(
+      ({ value, defaultValue }) => value !== defaultValue,
+    );
+    if (!changed || window.confirm("Discard template changes?")) close();
+  };
   const submit = (form: FormData | null) =>
     save.mutate(form, { onSuccess: close });
   function open(button: HTMLButtonElement, item: TaskTemplate | null) {
@@ -983,6 +1016,7 @@ function Templates({ project }: { project: Project }) {
   }
   const field = (name: keyof typeof TemplateFields.shape) => ({
     name,
+    readOnly: save.isPending,
     defaultValue: editing?.[name],
     maxLength: TemplateFields.shape[name].maxLength ?? undefined,
   });
@@ -1013,7 +1047,7 @@ function Templates({ project }: { project: Project }) {
             "This team has reached the limit of 50 templates."}
         </li>
       </ul>
-      <Dialog open={editing !== undefined} onOpenChange={close}>
+      <Dialog open={editing !== undefined} onOpenChange={dismiss}>
         <DialogContent
           title={editing ? "Edit template" : "New template"}
           onCloseAutoFocus={(event) => {
@@ -1024,6 +1058,7 @@ function Templates({ project }: { project: Project }) {
           }}
         >
           <form
+            ref={formRef}
             className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
@@ -1064,7 +1099,9 @@ function Templates({ project }: { project: Project }) {
                   description="Tasks created from this template will stay as they are."
                 />
               )}
-              <Button onClick={close}>Cancel</Button>
+              <Button onClick={dismiss} disabled={disabled}>
+                Cancel
+              </Button>
               <Button type="submit" disabled={disabled} variant="primary">
                 Save
               </Button>

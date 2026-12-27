@@ -12,6 +12,7 @@ import {
   api,
   apiFetch,
   meQuery,
+  onMismatch,
   projectsQuery,
   statusesQuery,
 } from "../api.ts";
@@ -31,6 +32,7 @@ import { StatusDot } from "./status-dot.tsx";
 export const taskSearchLimit = 10;
 
 const liveTasks = createClient({
+  onMismatch,
   fetch: apiFetch,
   headers: { [liveOnlyHeader]: "true" },
 });

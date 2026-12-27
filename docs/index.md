@@ -21,6 +21,7 @@ Resolay is a self-hosted, open-source task tracker for teams of people and AI ag
 - [Teams](guide/teams.md)
 - [Projects guide](guide/projects.md)
 - [Tasks](guide/tasks.md)
+- [Coordinating agents](guide/coordinating.md)
 
 ## Agents and integrations
 

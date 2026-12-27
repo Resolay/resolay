@@ -50,6 +50,12 @@ describe("offlineRuleFor", () => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
 
+  test("task pages with hand-off lines stay out of the offline cache", () => {
+    const list = "/api/v1/tasks?assignee=me&handoffLine=";
+    expect(offlineRuleFor(get(`${list}true`))).toBeNull();
+    expect(offlineRuleFor(get(`${list}false`))).toEqual({ kind: "personal" });
+  });
+
   test.each([
     ["/api/v1/tasks/ENG-7?include=relay,graph,pullRequests", "ENG-7"],
     ["/api/v1/tasks/ENG-7", "ENG-7"],
@@ -74,6 +80,12 @@ describe("offlineRuleFor", () => {
     "/api/v1/agents/0195f3a4-0000-7000-8000-000000000002/webhook",
   ])("the webhook route %s is never saved", (path) => {
     expect(offlineRuleFor(get(path))).toBeNull();
+  });
+
+  test("the comments alone, which a preview reads, do not count as an opened task", () => {
+    expect(
+      offlineRuleFor(get("/api/v1/tasks/ENG-7?include=comments")),
+    ).toBeNull();
   });
 
   test("a request with an authorization header is never saved, because it acts for a token, not the signed-in person", () => {

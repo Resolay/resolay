@@ -504,6 +504,7 @@ test("a new view starts personal, with every display option and no condition, an
   expect(changed.display).toEqual({ ...made.display, ...board });
   const timed = {
     orderByTimeInStatus: true,
+    orderByRecentlyFinished: true,
     fieldTimeInStatus: false,
     showTimeline: true,
   };

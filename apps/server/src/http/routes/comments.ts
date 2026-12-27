@@ -4,10 +4,13 @@ import {
   createCommentRoute,
   deleteCommentRoute,
   listCommentsRoute,
+  reopenCommentRoute,
+  resolveCommentRoute,
   updateCommentRoute,
 } from "@resolay/schema";
 import {
   addComment,
+  changeCommentResolution,
   commentsAfter,
   retractComment,
   reviseComment,
@@ -104,4 +107,23 @@ export function registerCommentRoutes(
     if ("refusal" in done) return problem(c, done.refusal.problem);
     return c.body(null, 204);
   });
+
+  for (const [route, resolved] of [
+    [resolveCommentRoute, true],
+    [reopenCommentRoute, false],
+  ] as const)
+    app.openapi(route, async (c) => {
+      const auth = authorizeWrite(c, "comments:write");
+      if ("denied" in auth) return auth.denied;
+      const { id } = c.req.valid("param");
+      const done = await transactRefusable(db, (tx) =>
+        changeCommentResolution(tx, auth.caller, id, resolved),
+      );
+      if ("refusal" in done) return problem(c, done.refusal.problem);
+      const { resolvedById, resolvedAt } = done.result.comment;
+      return c.json(
+        { id: done.result.comment.id, resolvedById, resolvedAt },
+        200,
+      );
+    });
 }

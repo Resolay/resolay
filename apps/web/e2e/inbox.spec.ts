@@ -11,6 +11,7 @@ import {
   type NotificationType,
   page as pageOf,
   setProjectMemberRoute,
+  updateCommentRoute,
   updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -1893,6 +1894,10 @@ for (const { on, use } of [
       const progress = await scout.request(createCommentRoute, {
         params: { ref: venue.identifier },
         body: { body: `${at} two halls are free`, type: "agent_progress" },
+      });
+      await scout.request(updateCommentRoute, {
+        params: { id: progress.id },
+        body: { body: "Two halls are free" },
       });
       await follow(venue.identifier);
       const lamps = await assign("Order lamps");

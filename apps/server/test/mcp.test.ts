@@ -73,11 +73,13 @@ const toolFields = {
     ...fieldsOf(UpdateTask),
     "teamId",
   ],
+  update_tasks: ["idempotencyKey", "items"],
   list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
   save_comment: [
     "id",
     "ifMatch",
     "taskId",
+    "resolved",
     "idempotencyKey",
     ...fieldsOf(CreateComment),
     ...fieldsOf(UpdateComment),
@@ -108,7 +110,10 @@ const toolFields = {
   whoami: [],
   get_workspace: [],
   get_notifications: fieldsOf(
-    listNotificationsRoute.request.query.omit({ includeSnoozed: true }),
+    listNotificationsRoute.request.query.omit({
+      includeSnoozed: true,
+      holderMentionOnly: true,
+    }),
   ),
   mark_notification: ["id", ...fieldsOf(UpdateNotification)],
 };
@@ -179,6 +184,7 @@ describe("the MCP server", () => {
         "get_task",
         "list_tasks",
         "save_task",
+        "update_tasks",
         "list_comments",
         "save_comment",
         "delete_comment",

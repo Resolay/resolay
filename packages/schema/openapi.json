@@ -151,6 +151,12 @@
           },
           "changeId": {
             "$ref": "#/components/schemas/TaskChangeId"
+          },
+          "resolvedById": {
+            "type": "null"
+          },
+          "resolvedAt": {
+            "type": "null"
           }
         },
         "required": [
@@ -498,10 +504,49 @@
                 "values"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "pullRequest"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "draft",
+                      "merged",
+                      "closed",
+                      "none"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
             }
           ]
         },
-        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out."
+        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values."
       },
       "StatusId": {
         "type": "string",
@@ -3155,6 +3200,10 @@
       "Project": {
         "type": "object",
         "properties": {
+          "mergedDefaultOnly": {
+            "type": "boolean",
+            "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
+          },
           "id": {
             "$ref": "#/components/schemas/ProjectId"
           },
@@ -3369,6 +3418,10 @@
                 ]
               }
             }
+          },
+          "mergedDefaultOnly": {
+            "type": "boolean",
+            "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
           },
           "visibility": {
             "allOf": [
@@ -4370,10 +4423,12 @@
           "statusSince",
           "-statusSince",
           "holderSince",
-          "-holderSince"
+          "-holderSince",
+          "finishedAt",
+          "-finishedAt"
         ],
         "default": "-updatedAt",
-        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction."
+        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction."
       },
       "TaskSpan": {
         "type": "object",
@@ -4508,6 +4563,12 @@
                   },
                   "changeId": {
                     "$ref": "#/components/schemas/TaskChangeId"
+                  },
+                  "resolvedById": {
+                    "type": "null"
+                  },
+                  "resolvedAt": {
+                    "type": "null"
                   }
                 },
                 "required": [
@@ -5272,6 +5333,12 @@
               },
               "changeId": {
                 "$ref": "#/components/schemas/TaskChangeId"
+              },
+              "resolvedById": {
+                "type": "null"
+              },
+              "resolvedAt": {
+                "type": "null"
               }
             },
             "required": [
@@ -5533,6 +5600,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -5598,6 +5684,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -6112,6 +6217,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -6180,6 +6304,25 @@
               },
               "changeId": {
                 "type": "null"
+              },
+              "resolvedById": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "resolvedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
               }
             },
             "required": [
@@ -6256,6 +6399,36 @@
         "additionalProperties": false,
         "description": "A comment keeps its type and its change."
       },
+      "CommentResolution": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CommentId"
+          },
+          "resolvedById": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "resolvedById",
+          "resolvedAt"
+        ]
+      },
       "Notification": {
         "type": "object",
         "properties": {
@@ -6294,6 +6467,32 @@
             ],
             "format": "uuid",
             "description": "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one."
+          },
+          "holderMention": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "commentId": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "commentId",
+              "at",
+              "text"
+            ],
+            "description": "The group's oldest unread mention in a comment by the agent that holds the task now, with the time of the mention and the comment's text on one line. `null` when there is none, when a person or nobody holds the task, and once the comment is deleted."
           },
           "snoozedUntilAt": {
             "type": [
@@ -6934,6 +7133,9 @@
           "fieldLabels": {
             "type": "boolean"
           },
+          "fieldLastHandoff": {
+            "type": "boolean"
+          },
           "showEmptyGroupsList": {
             "type": "boolean"
           },
@@ -6953,6 +7155,10 @@
           "orderByTimeInStatus": {
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+          },
+          "orderByRecentlyFinished": {
+            "type": "boolean",
+            "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
           },
           "fieldParent": {
             "type": "boolean"
@@ -7021,6 +7227,9 @@
                   "fieldLabels": {
                     "type": "boolean"
                   },
+                  "fieldLastHandoff": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -7040,6 +7249,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7125,6 +7338,9 @@
                   "fieldLabels": {
                     "type": "boolean"
                   },
+                  "fieldLastHandoff": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -7144,6 +7360,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7229,6 +7449,9 @@
                   "fieldLabels": {
                     "type": "boolean"
                   },
+                  "fieldLastHandoff": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -7248,6 +7471,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7342,6 +7569,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7424,6 +7655,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7505,6 +7740,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7590,6 +7829,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7667,6 +7910,9 @@
               "fieldLabels": {
                 "type": "boolean"
               },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
               "showEmptyGroupsList": {
                 "type": "boolean"
               },
@@ -7686,6 +7932,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -7909,6 +8159,10 @@
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
           },
+          "orderByRecentlyFinished": {
+            "type": "boolean",
+            "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+          },
           "showTimeline": {
             "type": "boolean",
             "description": "`true` shows the timeline instead of `layout`."
@@ -7917,6 +8171,9 @@
             "type": "boolean"
           },
           "fieldSubTasks": {
+            "type": "boolean"
+          },
+          "fieldLastHandoff": {
             "type": "boolean"
           }
         },
@@ -8005,6 +8262,10 @@
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
               },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
               "showTimeline": {
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
@@ -8013,6 +8274,9 @@
                 "type": "boolean"
               },
               "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
                 "type": "boolean"
               }
             },
@@ -8128,6 +8392,10 @@
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
               },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
               "showTimeline": {
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
@@ -8136,6 +8404,9 @@
                 "type": "boolean"
               },
               "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
                 "type": "boolean"
               }
             },
@@ -8390,6 +8661,9 @@
           },
           {
             "$ref": "#/components/schemas/CommentDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CommentResolutionChangedEvent"
           }
         ],
         "discriminator": {
@@ -8427,7 +8701,8 @@
             "task.delegated": "#/components/schemas/TaskDelegatedEvent",
             "comment.created": "#/components/schemas/CommentCreatedEvent",
             "comment.updated": "#/components/schemas/CommentUpdatedEvent",
-            "comment.deleted": "#/components/schemas/CommentDeletedEvent"
+            "comment.deleted": "#/components/schemas/CommentDeletedEvent",
+            "comment.resolution_changed": "#/components/schemas/CommentResolutionChangedEvent"
           }
         }
       },
@@ -9397,6 +9672,10 @@
       "ProjectSnapshot": {
         "type": "object",
         "properties": {
+          "mergedDefaultOnly": {
+            "type": "boolean",
+            "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
+          },
           "id": {
             "$ref": "#/components/schemas/ProjectId"
           },
@@ -9527,6 +9806,10 @@
               "previous": {
                 "type": "object",
                 "properties": {
+                  "mergedDefaultOnly": {
+                    "type": "boolean",
+                    "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
+                  },
                   "id": {
                     "$ref": "#/components/schemas/ProjectId"
                   },
@@ -13218,6 +13501,158 @@
             },
             "required": [
               "object",
+              "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "CommentResolutionChangedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "comment.resolution_changed"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Comment"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "resolvedById": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "resolvedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "resolvedById",
+                  "resolvedAt"
+                ]
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                "description": "Actors the body mentions as `@handle`."
+              }
+            },
+            "required": [
+              "object",
+              "previous",
               "mentions"
             ]
           },
@@ -24409,10 +24844,24 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, include lastHandoff, statusName, and statusType."
+            },
+            "required": false,
+            "description": "With true, include lastHandoff, statusName, and statusType.",
+            "name": "handoffLine",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },
@@ -24444,6 +24893,38 @@
                           {
                             "type": "object",
                             "properties": {
+                              "lastHandoff": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "actorId": {
+                                    "$ref": "#/components/schemas/ActorId"
+                                  },
+                                  "text": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "at",
+                                  "actorId",
+                                  "text"
+                                ]
+                              },
+                              "statusName": {
+                                "type": "string"
+                              },
+                              "statusType": {
+                                "$ref": "#/components/schemas/StatusType"
+                              },
                               "parentIdentifier": {
                                 "anyOf": [
                                   {
@@ -25079,7 +25560,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },
@@ -26894,6 +27375,202 @@
         }
       }
     },
+    "/api/v1/comments/{id}/resolve": {
+      "post": {
+        "operationId": "resolveComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment's ID with `resolvedById` and `resolvedAt` set. Idempotent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResolution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`comment-not-thread`: a reply or a hand-off note.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/comments/{id}/reopen": {
+      "post": {
+        "operationId": "reopenComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment's ID with `resolvedById` and `resolvedAt` cleared. Idempotent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResolution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`comment-not-thread`: a reply or a hand-off note.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{ref}/subscribers": {
       "get": {
         "operationId": "listTaskSubscribers",
@@ -27282,6 +27959,20 @@
             "required": false,
             "description": "`true` also lists snoozed groups.",
             "name": "includeSnoozed",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` keeps groups with a `holderMention` only."
+            },
+            "required": false,
+            "description": "`true` keeps groups with a `holderMention` only.",
+            "name": "holderMentionOnly",
             "in": "query"
           }
         ],
@@ -35051,7 +35742,7 @@
             }
           },
           "403": {
-            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`. When the OAuth client's maximum access is read, the header adds `error_description=\"The maximum access of this OAuth client is read only.\"`.",
+            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, `save_outcome`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, and for `update_tasks` when it holds none of the scopes that its items need, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`. When the OAuth client's maximum access is read, the header adds `error_description=\"The maximum access of this OAuth client is read only.\"`.",
             "content": {
               "application/problem+json": {
                 "schema": {

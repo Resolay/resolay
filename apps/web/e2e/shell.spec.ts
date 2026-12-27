@@ -412,8 +412,10 @@ test("a description typed on a page that shows one person after another person s
   const { first, second, title, savedDescription, path } =
     await twoPeopleAndATaskOfTheSecond();
   await signIn(page, first.credentials);
+  const visited = page.waitForResponse(/\/notifications\/read$/);
   await page.goto(path);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await visited;
   await signInElsewhere(page, second.credentials);
 
   const asked = questionsBeforeLeaving(page);

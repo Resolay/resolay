@@ -60,6 +60,7 @@ import {
   type DependencyRefusal,
   edgeEdits,
 } from "../domain/dependencies.ts";
+import { lineExcerpt, parsedLength } from "../domain/excerpt.ts";
 import {
   blockedState,
   type Dependent,
@@ -112,7 +113,7 @@ import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
-  pullRequestStatusesOf,
+  pullRequestRulesOf,
   readsTeam,
   statusesOf,
   type TeamReader,
@@ -1509,19 +1510,23 @@ export async function followStages(
   const events: NewEvent[] = [];
   for (const { id, last } of locked) {
     const link = await stageOf(tx, id);
-    const stage = link === "waits" ? last : (link?.stage ?? null);
-    if (stage === last) continue;
-    await saveStage(tx, id, stage);
-    if (!link || link === "waits") continue;
+    if (!link) {
+      if (last) await saveStage(tx, id, null);
+      continue;
+    }
+    if (link === "waits" || link.stage === last) continue;
+    const { url, stage, allIntoDefault } = link;
     const before = await loadTask(tx, id);
     const { projectId } = before.task;
-    const chosen = await pullRequestStatusesOf(tx, projectId);
+    const { pullRequestStatuses: chosen, mergedDefaultOnly } =
+      await pullRequestRulesOf(tx, projectId);
+    if (stage === "merged" && mergedDefaultOnly && !allIntoDefault) continue;
+    await saveStage(tx, id, stage);
     const statuses = await statusesOf(tx, projectId);
     const statusId = statusForStage(before.task, last, stage, chosen, statuses);
     if (!statusId) continue;
     const by = await systemWriter(tx);
-    const { url, stage: at } = link;
-    const extra = { movedBy: { from: url, to: url, stage: at } };
+    const extra = { movedBy: { from: url, to: url, stage } };
     events.push(
       ...(await writeTaskOrThrow(
         tx,
@@ -1733,10 +1738,14 @@ function myActivity(db: Queryable, viewer: ActorId) {
 
 type MyActivity = ReturnType<typeof myActivity>;
 
+type HandoffLine = { at: string; actorId: ActorId; body: string | null };
+
 type ListedRow = TaskRow & {
   myActivityAt: Date | null;
   parentIdentifier?: string | null;
   holderActivity?: { at: string | null } | null;
+  lastHandoff?: HandoffLine | null;
+  statusName?: string;
 };
 
 type SortKey = {
@@ -1759,6 +1768,7 @@ type SortName = Exclude<TaskSort, `-${string}`>;
 
 function sortKeyOf(
   name: SortName,
+  descending: boolean,
   activity: MyActivity | null,
   held: boolean,
 ): SortKey | null {
@@ -1787,13 +1797,21 @@ function sortKeyOf(
       return held
         ? instantKey(sql`coalesce(${task.holderSince}, ${task.statusSince})`)
         : null;
+    case "finishedAt": {
+      const none = descending ? "-infinity" : "infinity";
+      const expression = sql`coalesce(${task.completedAt}, ${task.canceledAt}, ${sql.raw(`'${none}'::timestamptz`)})`;
+      return {
+        ...instantKey(expression),
+        cursorKey: z.union([z.iso.datetime(), z.literal(none)]),
+      };
+    }
   }
 }
 
 function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
   const descending = sort.startsWith("-");
   const name = (descending ? sort.slice(1) : sort) as SortName;
-  const key = sortKeyOf(name, activity, held);
+  const key = sortKeyOf(name, descending, activity, held);
   return key && { descending, key };
 }
 
@@ -1844,6 +1862,7 @@ function decodeTaskCursor(
 }
 
 function toListedTask(row: ListedRow): ListedTask {
+  const { lastHandoff, statusName, statusType } = row;
   return {
     ...withTimes(toTask(row), standingOf(row)),
     ...(row.myActivityAt !== null && {
@@ -1857,6 +1876,19 @@ function toListedTask(row: ListedRow): ListedTask {
     ...(row.holderActivity && {
       holderActedAt:
         row.holderActivity.at && new Date(row.holderActivity.at).toISOString(),
+    }),
+    ...(lastHandoff !== undefined && {
+      statusName,
+      statusType,
+      lastHandoff: lastHandoff && {
+        at: new Date(lastHandoff.at).toISOString(),
+        actorId: lastHandoff.actorId,
+        text:
+          lastHandoff.body === null
+            ? null
+            : lineExcerpt(lastHandoff.body, { length: 120, firstLine: true }) ||
+              null,
+      },
     }),
   };
 }
@@ -1976,6 +2008,11 @@ function meets(
         condition.values,
       );
     }
+    case "pullRequest":
+      return inArray(
+        sql`coalesce(${pullRequestStateColumn(db)}, case when ${taskColumns.pullRequestCount} = 0 then 'none' else 'unknown' end)`,
+        condition.values,
+      );
   }
 }
 
@@ -2223,7 +2260,18 @@ export async function taskPage(
     .orderBy(direction(key.expression), direction(task.id))
     .limit(query.limit + 1)
     .as("page");
-  const rows = await tasksQuery(
+  const relay = db
+    .select({
+      id: taskChange.id,
+      at: taskChange.createdAt,
+      actorId: taskChange.actorId,
+    })
+    .from(taskChange)
+    .where(and(eq(taskChange.taskId, page.id), sql`${taskChange.relay}`))
+    .orderBy(desc(taskChange.createdAt), desc(taskChange.id))
+    .limit(1)
+    .as("last_relay");
+  const listed = tasksQuery(
     db,
     {
       ...(query.rowContext && {
@@ -2234,9 +2282,13 @@ export async function taskPage(
       ...(query.holderActivity && {
         holderActivity: holderActivityColumn,
       }),
+      ...(query.handoffLine && {
+        statusName: sql<string>`${status.name}`,
+        lastHandoff: sql<HandoffLine | null>`case when ${relay.id} is not null then json_build_object('at', ${relay.at}, 'actorId', ${relay.actorId}, 'body', left(${comment.body}, ${parsedLength})) end`,
+      }),
       pullRequestState,
       cursorValue: key.instant
-        ? sql<string>`to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+        ? sql<string>`coalesce(to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${page.sortKey}::text)`
         : sql<string | number>`${page.sortKey}`,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
         task.updatedAt,
@@ -2246,6 +2298,14 @@ export async function taskPage(
   )
     .innerJoin(page, eq(page.id, task.id))
     .orderBy(direction(page.sortKey), direction(page.id));
+  const rows = await (query.handoffLine
+    ? listed
+        .leftJoinLateral(relay, sql`true`)
+        .leftJoin(
+          comment,
+          and(eq(comment.changeId, relay.id), isNull(comment.deletedAt)),
+        )
+    : listed);
   const items = rows.slice(0, query.limit);
   const last = items.at(-1);
   return {

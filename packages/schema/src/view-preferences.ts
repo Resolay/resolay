@@ -43,6 +43,10 @@ const times = {
     description:
       "`true` orders by time in status, longest first, instead of `viewOrdering`.",
   }),
+  orderByRecentlyFinished: z.boolean().openapi({
+    description:
+      "`true` orders by finish time, newest first, instead of `viewOrdering`.",
+  }),
 };
 
 const rowFields = { fieldParent: z.boolean(), fieldSubTasks: z.boolean() };
@@ -69,6 +73,7 @@ const preferenceValues = {
   fieldPriority: z.boolean(),
   fieldAssignee: z.boolean(),
   fieldLabels: z.boolean(),
+  fieldLastHandoff: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
   showTimeline: z.boolean().openapi({
@@ -87,6 +92,7 @@ const {
   fieldPriority,
   fieldAssignee,
   fieldLabels,
+  fieldLastHandoff,
   showEmptyGroupsList,
   showEmptyGroupsBoard,
   showTimeline,
@@ -132,6 +138,7 @@ const teamView = z
     fieldPriority,
     fieldAssignee,
     fieldLabels,
+    fieldLastHandoff,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
     showTimeline,

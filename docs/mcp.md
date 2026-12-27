@@ -4,41 +4,44 @@ The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable 
 
 ## Tools
 
-Each valid tool call makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
+Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-one-call). Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
 
-| Tool                 | API call                                                                                                                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                                       |
-| `list_tasks`         | `GET /api/v1/tasks`, with the same filters. Use `team` or `project` for a Team key.                                                                                              |
-| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`. Use `teamId` or `projectId` to set the Team.                                                           |
-| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                                   |
-| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id`, `body`, and an optional `ifMatch`.     |
-| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                                  |
-| `list_teams`         | `GET /api/v1/teams`.                                                                                                                                                             |
-| `get_team`           | `GET /api/v1/teams/{key}`, with the Team key in `query`.                                                                                                                         |
-| `list_outcomes`      | `GET /api/v1/outcomes`, with `team`, `state`, `archived`, `cursor`, and `limit` filters.                                                                                         |
-| `get_outcome`        | `GET /api/v1/outcomes/{id}`, with the Project ID in `id`.                                                                                                                        |
-| `save_outcome`       | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                           |
-| `list_templates`     | Pass the Team key as `team` to find [task templates](api.md#task-templates). Copy the text you want into `save_task`.                                                            |
-| `list_views`         | `GET /api/v1/views`, with `team`, `cursor`, and `limit`.                                                                                                                         |
-| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                          |
-| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                           |
-| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`.                                                                                                 |
-| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches. |
-| `list_task_labels`   | `GET /api/v1/labels`. Use `team` or `project` to include one Team's labels.                                                                                                      |
-| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`. On create, use `teamId` or `projectId` for a Team label.                                              |
-| `list_users`         | `GET /api/v1/actors`.                                                                                                                                                            |
-| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                               |
-| `whoami`             | `GET /api/v1/me`.                                                                                                                                                                |
-| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                                         |
-| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                                |
-| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                                   |
+| Tool                 | API call                                                                                                                                                                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                                                                                                               |
+| `list_tasks`         | `GET /api/v1/tasks`, with the same filters. Use `team` or `project` for a Team key.                                                                                                                                                                      |
+| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`. Use `teamId` or `projectId` to set the Team.                                                                                                                                   |
+| `update_tasks`       | Up to 50 tasks: `PATCH /api/v1/tasks/{ref}` for each status, then `POST /api/v1/tasks/{ref}/comments` for each comment. See [Many tasks in one call](#many-tasks-in-one-call).                                                                           |
+| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                                                                                                           |
+| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id`, `body`, and an optional `ifMatch`. `POST /api/v1/comments/{id}/resolve` or `/reopen` with `id` and `resolved`. |
+| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                                                                                                          |
+| `list_teams`         | `GET /api/v1/teams`.                                                                                                                                                                                                                                     |
+| `get_team`           | `GET /api/v1/teams/{key}`, with the Team key in `query`.                                                                                                                                                                                                 |
+| `list_outcomes`      | `GET /api/v1/outcomes`, with `team`, `state`, `archived`, `cursor`, and `limit` filters.                                                                                                                                                                 |
+| `get_outcome`        | `GET /api/v1/outcomes/{id}`, with the Project ID in `id`.                                                                                                                                                                                                |
+| `save_outcome`       | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                                                                                                   |
+| `list_templates`     | Pass the Team key as `team` to find [task templates](api.md#task-templates). Copy the text you want into `save_task`.                                                                                                                                    |
+| `list_views`         | `GET /api/v1/views`, with `team`, `cursor`, and `limit`.                                                                                                                                                                                                 |
+| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                                                                                                  |
+| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                                                                                                   |
+| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`.                                                                                                                                                                         |
+| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches.                                                                         |
+| `list_task_labels`   | `GET /api/v1/labels`. Use `team` or `project` to include one Team's labels.                                                                                                                                                                              |
+| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`. On create, use `teamId` or `projectId` for a Team label.                                                                                                                      |
+| `list_users`         | `GET /api/v1/actors`.                                                                                                                                                                                                                                    |
+| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                                                                                                       |
+| `whoami`             | `GET /api/v1/me`.                                                                                                                                                                                                                                        |
+| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                                                                                                                 |
+| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                                                                                                        |
+| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                                                                                                           |
 
 `list_projects` and `get_project` return the same Teams as `list_teams` and `get_team`. Use one name per input pair. Sending both names returns a tool error.
 
 To work through a saved view, find its ID with `list_views` and pass it to `list_tasks` as `view`. `me` in the view's filter is the caller. Check that `view` in the answer names the view you asked for. An older MCP server drops `view` with a warning in a text block and returns an ordinary page of tasks, so update the MCP server first and look for `view` in the input of `list_tasks`. See [Tasks of a view](api.md#tasks-of-a-view).
 
 Pass `"rowContext": true` in `list_tasks` to add `parentIdentifier` to full and compact rows. Pass `"holderActivity": true`, with a `limit` of at most 50, to add [`holderActedAt`](api.md#task-list-relationships), when the agent that holds an open task last wrote on it. In full rows and in `get_task`, `childCounts` counts the direct sub-tasks that the caller can read by status type, including archived ones.
+
+To catch up on work assigned to you, call `list_tasks` with `{"handoffLine":true,"compact":true,"assignee":"me","open":true}`. Substitute `holder` for `assignee` to find work currently with you. With `handoffLine`, compact rows also carry `id`, `version`, `holderId` and `assigneeId`, and both formats include `statusName`, `statusType` and [`lastHandoff`](api.md#task-list-relationships). Follow `nextCursor` to see all matches.
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
@@ -53,6 +56,45 @@ To update a task without overwriting a concurrent change, read its `version` wit
 To edit a comment without overwriting a newer text, pass its `editedAt` as `ifMatch` to `save_comment` along with `id`, or its `createdAt` when `editedAt` is `null`. If the comment was edited since, `save_comment` returns a `412` tool error carrying the current `comment`.
 
 To repeat a write after a lost answer without creating a duplicate, pass the same `idempotencyKey` on retries of `save_task` or a new `save_comment`. For an identical retry (same tool, target, body, and `ifMatch`) within 24 hours, the server replays the stored result; a different request with the same key is refused with `422`. A repeat while the first call is still running gets `409` and can be sent again a little later. A repeat after losing access to the task or Team gets the same `404` as any other call. A refused write is not stored.
+
+### Many tasks in one call
+
+`update_tasks` sets the status of 1 to 50 tasks, posts a short comment on them, or both. The tasks can be in several teams.
+
+```json
+{
+  "idempotencyKey": "web-42-shipped",
+  "items": [
+    {
+      "identifier": "ENG-42",
+      "ifMatch": 4,
+      "statusId": "<status ID>",
+      "comment": "Export checked in web 42."
+    },
+    { "identifier": "OPS-7", "comment": "Import checked in web 42." }
+  ]
+}
+```
+
+`identifier` takes upper and lower case, and no UUID. Name each task once: the tool refuses a repeated `identifier`, but does not notice a task named by both its present and an earlier one. `statusId` is a status of the task's own team, from `list_task_statuses`. Pass the task's `version` as `ifMatch` when somebody else may have changed the task: the status is then refused if they did. `ifMatch` needs a `statusId`. A `comment` has up to 500 characters. Input that breaks these rules is refused as a whole, before any write.
+
+The tool works on three tasks at a time. For each task it saves the status first and then posts the comment. Each of these steps is an API call with the caller's own access and counts toward the rate limits. The answer lists the items in the order of the call, each with `status` and `comment` for the steps you asked for:
+
+| `result`    | Meaning                                                                                                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `done`      | Saved, with the task's `version` or the `commentId`.                                                                         |
+| `unchanged` | The task already had this status.                                                                                            |
+| `refused`   | Nothing was saved. `code` and `reason` say why, and an old `ifMatch` also gets the current `version`. The other items go on. |
+| `skipped`   | Not saved, because the status of the item was not saved for certain, the rate limit was reached or the call was canceled.    |
+| `unknown`   | No clear answer came back, so the step may have been saved.                                                                  |
+
+Send only the steps that are `skipped` or `unknown` again, with the same `idempotencyKey`, values and `identifier`, also when the task has a new identifier since. A comment may go alone once its status is `done` or `unchanged`. After losing the whole answer, send all items again, in any order or in smaller groups. A step that was saved answers its first result and is not written again. The key follows the rules of [`save_task`](#safe-task-updates-and-retries): any 1 to 255 characters, remembered for 24 hours. After that, read the tasks and their comments before you repeat anything.
+
+For a `refused` status, read the task and decide again. If the change still fits, send the status and its comment with the new `version` as `ifMatch`.
+
+At the rate limit the tool starts nothing more. The `skipped` steps name the wait as `retryAfterSeconds` when the server gave one. After that time one request fits, so leave out what is already saved.
+
+When the caller cancels the call, or closes the request over HTTP, a step that is running finishes and no other step starts.
 
 Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 
@@ -260,7 +302,7 @@ WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-
 
 On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer realm="resolay"`, with the same `error`.
 
-The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs gets `403` before the tool runs, with this header:
+The tools that write are `save_task`, `save_outcome`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. `update_tasks` needs `tasks:write` for a status and `comments:write` for a comment. With only one of two needed scopes it runs, and the other steps are `refused`. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs, or of `update_tasks` with none of them, gets `403` before the tool runs, with this header:
 
 ```
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
