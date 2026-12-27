@@ -29,7 +29,6 @@ function keep(id: TaskId, draft: Draft | null) {
 
 export function TaskTitle({ task }: { task: TaskDetail }) {
   const { id, title, identifier } = task;
-  const { star, alert } = useFavorite("task", id);
   const queryClient = useQueryClient();
   const field = useRef<HTMLTextAreaElement>(null);
   const slot = `${id}/title`;
@@ -44,6 +43,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   usePageCommands(identifier, () => [
     { id: "rename", label: "Rename task", run: () => field.current?.focus() },
   ]);
+  const { star, alert } = useFavorite("task", id);
   const save = (over: string[]) => {
     const text = shown.trim();
     keep(id, null);

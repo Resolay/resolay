@@ -561,11 +561,11 @@ function Holder({
 }
 
 const heldInRow =
-  "max-md:-ml-2 max-md:h-4 max-md:min-w-0 max-md:shrink-[9999] max-md:flex-wrap max-md:overflow-hidden max-md:before:w-1 max-md:before:content-[''] md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
+  "max-md:min-h-6 max-md:min-w-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
 const sinceInRow =
-  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 max-md:min-w-6 max-md:@max-[20rem]/rows:static max-md:@max-[20rem]/rows:ml-auto md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
 const finishedInRow =
-  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:w-18";
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 max-md:min-w-6 max-md:@max-[20rem]/rows:static max-md:@max-[20rem]/rows:ml-auto md:order-1 md:w-18";
 
 function rowContext(
   id: string,
@@ -729,7 +729,7 @@ function RowTime({
 const axisRow =
   "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
 const rowPadding =
-  "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
+  "pr-2 pl-6 md:pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
 function HandoffLine({
   id,
@@ -805,7 +805,7 @@ function TaskRow(item: ItemProps) {
             selection.extend(click.currentTarget);
           }}
           aria-label={`Select ${task.identifier}`}
-          className="absolute top-1 left-0 z-10 grid h-6 w-5 place-items-center md:top-0 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
+          className="absolute top-1 left-0 z-10 grid h-6 w-6 place-items-center md:top-0 md:w-5 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
         >
           <span className="grid size-3.5 place-items-center rounded border border-field-boundary bg-surface text-xs leading-none">
             <Checkbox.Indicator>✓</Checkbox.Indicator>
@@ -836,7 +836,7 @@ function TaskRow(item: ItemProps) {
         }
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
+        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
           className={
@@ -846,7 +846,7 @@ function TaskRow(item: ItemProps) {
           <span
             dir="auto"
             id={ids.title}
-            className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+            className={`min-w-0 max-w-full truncate max-md:@max-[20rem]/rows:whitespace-normal max-md:@max-[20rem]/rows:wrap-anywhere ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
           >
             {task.title}
           </span>
@@ -871,7 +871,7 @@ function TaskRow(item: ItemProps) {
         className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 overflow-hidden md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
         <span
-          className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : ""}`}
+          className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : task.delegateId === null && presentation.holder === "name" ? "max-md:flex max-md:min-w-0 max-md:flex-wrap max-md:items-center max-md:gap-x-2" : ""}`}
         >
           <Holder id={ids.holder} row={row} presentation={presentation} inRow />
           <HeldTime id={ids.held} row={row} presentation={presentation} inRow />

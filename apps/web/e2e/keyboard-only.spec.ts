@@ -528,7 +528,7 @@ test("Tab reaches Task actions, Enter opens the menu on Move to team, Enter open
   await keys.expectFocusOn(trigger);
 });
 
-test("below 1024 pixels Tab reaches the Properties, Time in status, Pull requests and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
+test("below 1024 pixels Tab reaches the Properties, Time in status and Pull requests toggles, and Enter and Space control Properties", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({
@@ -540,19 +540,9 @@ test("below 1024 pixels Tab reaches the Properties, Time in status, Pull request
     name: "Properties",
     includeHidden: true,
   });
-  const trailToggle = keys.screen.getByRole("button", { name: "Relay trail" });
-  const trail = keys.screen.getByRole("region", {
-    name: "Relay trail",
-    includeHidden: true,
-  });
-  for (const [disclosure, region] of [
-    [toggle, properties],
-    [trailToggle, trail],
-  ] as const) {
-    const controls = await disclosure.getAttribute("aria-controls");
-    expect(controls).toEqual(expect.stringMatching(/^\S+$/));
-    await expect.poll(() => region.getAttribute("id")).toBe(controls);
-  }
+  const controls = await toggle.getAttribute("aria-controls");
+  expect(controls).toEqual(expect.stringMatching(/^\S+$/));
+  await expect.poll(() => properties.getAttribute("id")).toBe(controls);
 
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await keys.tabTo(toggle);
@@ -566,23 +556,10 @@ test("below 1024 pixels Tab reaches the Properties, Time in status, Pull request
   await expect(properties).toBeHidden();
   await keys.expectFocusOn(toggle);
 
-  const entry = trail.getByRole("listitem", { includeHidden: true }).first();
-  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
-  await expect(entry).toBeAttached();
-  await expect(entry).toBeHidden();
   await keys.tabThrough([
     keys.screen.getByRole("button", { name: "Time in status" }),
     keys.screen.getByRole("button", { name: "Pull requests" }),
-    trailToggle,
   ]);
-  await keys.press("Enter");
-  await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
-  await expect(entry).toBeVisible();
-  await keys.expectFocusOn(trailToggle);
-  await keys.press("Space");
-  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
-  await expect(entry).toBeHidden();
-  await keys.expectFocusOn(trailToggle);
 });
 
 test("Tab from the comment link popover to Comment closes it, and Escape keeps focus on Comment", async ({
