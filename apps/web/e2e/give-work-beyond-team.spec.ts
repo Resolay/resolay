@@ -6,9 +6,7 @@ import {
   listNotificationsRoute,
   removeProjectMemberRoute,
   setProjectMemberRoute,
-  type TeamKey,
   type TeamVisibility,
-  updateTeamRoute,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -16,21 +14,12 @@ import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
+import { teamCleanup } from "./team-cleanup.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
-const teamKeys: TeamKey[] = [];
-
-test.afterEach(async () => {
-  const { api } = await workspace();
-  for (const key of teamKeys.splice(0)) {
-    await api.request(updateTeamRoute, {
-      params: { key },
-      body: { visibility: "private" },
-    });
-  }
-});
+const makePrivateAfterTest = teamCleanup();
 
 async function setupTeam(visibility: TeamVisibility) {
   const { api, project } = await workspace();
@@ -41,7 +30,7 @@ async function setupTeam(visibility: TeamVisibility) {
   const team = await owner.api.request(createTeamRoute, {
     body: { key: `B${suffix}`, name: `Beyond ${suffix}`, visibility },
   });
-  teamKeys.push(team.key);
+  makePrivateAfterTest(api, team.key);
   const { task } = await owner.api.request(createTaskRoute, {
     body: { projectId: team.id, title: `Public work ${suffix}` },
   });

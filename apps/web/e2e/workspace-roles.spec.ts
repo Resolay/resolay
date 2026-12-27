@@ -12,11 +12,12 @@ import {
   type WorkspaceRoleWithOwner,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
+import { test } from "./empty-workspace.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import { expect, type Locator, type Page } from "./test.ts";
 
 function suffix() {
   return uniqueSuffix(8).toUpperCase();
@@ -25,9 +26,10 @@ function suffix() {
 async function personWithRole(
   api: Client,
   workspaceRole: WorkspaceRoleWithOwner,
+  base?: URL,
 ): Promise<Reader> {
-  const { project } = await workspace();
-  const person = await newReader(api, project);
+  const { project } = await workspace(base);
+  const person = await newReader(api, project, undefined, base);
   await api.request(updateUserRoute, {
     params: { id: person.user.id },
     body: { workspaceRole },
@@ -145,11 +147,11 @@ test("an admin who is not an owner manages members and agents, sees no owner-onl
 });
 
 test("an owner makes a member an owner, and the dialog that makes an owner an admin lists what they set up in private teams they have not joined", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
-  const { api } = await workspace();
-  const olga = await personWithRole(api, "owner");
-  const mia = await personWithRole(api, "member");
+  const { api } = await workspace(url);
+  const olga = await personWithRole(api, "owner", url);
+  const mia = await personWithRole(api, "member", url);
   const team = await privateTeamOf(mia);
   await olga.api.request(createWebhookRoute, {
     body: {

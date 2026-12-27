@@ -8,10 +8,11 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block" });
@@ -112,9 +113,9 @@ test("people can inspect an agent's visible work and retry its list", async ({
 });
 
 test("changes refresh agents with work and bring in new agents", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
-  const { api, project } = await workspace();
+  const { api, project } = await workspace(url);
   const tag = uniqueSuffix();
   const active = await api.request(createAgentRoute, {
     body: { displayName: `Pine ${tag}`, handle: `pine-${tag}` },
@@ -145,7 +146,8 @@ test("changes refresh agents with work and bring in new agents", async ({
     });
   }
   await page.clock.install();
-  await signIn(page, (await newReader(api, project)).credentials);
+  const reader = await newReader(api, project, undefined, url);
+  await signIn(page, reader.credentials);
   let idleReads = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());

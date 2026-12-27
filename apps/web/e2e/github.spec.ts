@@ -6,21 +6,11 @@ import {
   startServerWithGitHub,
 } from "../../server/test/fake-github-app.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
-import {
-  admin,
-  databaseUrlVariable,
-  secretKeyVariable,
-  serverUrl,
-} from "./instance.ts";
+import { test as base } from "./empty-workspace.ts";
+import { admin } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { signIn } from "./sign-in.ts";
-import {
-  test as base,
-  expect,
-  type Locator,
-  type Page,
-  type Route,
-} from "./test.ts";
+import { expect, type Locator, type Page, type Route } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 const pagePath = "/settings/admin/github";
@@ -42,17 +32,14 @@ type GitHub = ServerWithGitHub & {
   holdReads: () => () => void;
 };
 
-function env(name: string): string {
-  const value = process.env[name];
-  if (value === undefined) throw new Error(`${name} is unset`);
-  return value;
-}
-
 const test = base.extend<{ github: GitHub }>({
-  github: async ({ context }, use) => {
+  baseURL: async ({ emptyInstance }, use) =>
+    use(emptyInstance.listenUrl.origin),
+  github: async ({ context, emptyInstance }, use) => {
+    const { databaseUrl, secretKey, listenUrl: serverUrl } = emptyInstance;
     const server = await startServerWithGitHub({
-      databaseUrl: env(databaseUrlVariable),
-      secretKey: env(secretKeyVariable),
+      databaseUrl,
+      secretKey,
       publicUrl: serverUrl,
     });
     const github: GitHub = Object.assign(server, {
@@ -195,6 +182,7 @@ for (const look of looks) {
     test("an owner connects GitHub with the keyboard alone, installs the app, reads its repositories, replaces the key and disconnects", async ({
       page,
       context,
+      emptyInstance: { listenUrl: serverUrl },
       github,
     }) => {
       test.setTimeout(90_000);

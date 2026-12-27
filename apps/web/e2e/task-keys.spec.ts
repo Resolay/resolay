@@ -7,9 +7,7 @@ import {
   createTaskRoute,
   createViewPreferencesRoute,
   getTaskRoute,
-  type Project,
   type Task,
-  updateProjectRoute,
   updateTaskRoute,
   updateUserRoute,
 } from "@resolay/schema";
@@ -17,21 +15,13 @@ import { admin, uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { teamCleanup } from "./team-cleanup.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
-const publicTeams: Project["key"][] = [];
-
-test.afterEach(async () => {
-  const { api } = await workspace();
-  for (const key of publicTeams.splice(0))
-    await api.request(updateProjectRoute, {
-      params: { key },
-      body: { visibility: "private" },
-    });
-});
+const makePrivateAfterTest = teamCleanup();
 
 async function team(visibility: "private" | "public" = "private") {
   const { api } = await workspace();
@@ -39,7 +29,7 @@ async function team(visibility: "private" | "public" = "private") {
   const project = await api.request(createProjectRoute, {
     body: { key: `Q${suffix}`, name: `Quay ${suffix}`, visibility },
   });
-  if (visibility === "public") publicTeams.push(project.key);
+  if (visibility === "public") makePrivateAfterTest(api, project.key);
   const me = await newReader(api, project, `Zora ${suffix}`);
   const other = await newReader(api, project, `Milo ${suffix}`);
   const newTask = async (title: string) =>

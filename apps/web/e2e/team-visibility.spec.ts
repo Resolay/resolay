@@ -15,7 +15,6 @@ import {
   problemMediaType,
   problemType,
   setProjectMemberRoute,
-  type TeamKey,
   type TeamVisibility,
   updateTeamRoute,
 } from "@resolay/schema";
@@ -30,6 +29,7 @@ import {
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { teamCleanup } from "./team-cleanup.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -40,17 +40,7 @@ const privateHint =
 const publicHint =
   "Everyone in the workspace can open this team and work in it.";
 
-const teamKeys: TeamKey[] = [];
-
-test.afterEach(async () => {
-  const { api } = await workspace();
-  for (const key of teamKeys.splice(0)) {
-    await api.request(updateTeamRoute, {
-      params: { key },
-      body: { visibility: "private" },
-    });
-  }
-});
+const makePrivateAfterTest = teamCleanup();
 
 async function newTeam(visibility: TeamVisibility) {
   const { api, project } = await workspace();
@@ -59,7 +49,7 @@ async function newTeam(visibility: TeamVisibility) {
   const team = await owner.api.request(createTeamRoute, {
     body: { key: `V${suffix}`, name: `Orchard ${suffix}`, visibility },
   });
-  teamKeys.push(team.key);
+  makePrivateAfterTest(api, team.key);
   return { api, project, owner, team, suffix };
 }
 
@@ -113,7 +103,7 @@ test("Create team offers Public, already chosen, and Private, and creates the te
     await expect(page).toHaveURL(`/teams/${key}`);
     const created = await reader.api.request(getTeamRoute, { params: { key } });
     expect(created.visibility).toBe(visibility);
-    teamKeys.push(created.key);
+    makePrivateAfterTest(api, created.key);
   }
 });
 

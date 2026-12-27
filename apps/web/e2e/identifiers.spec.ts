@@ -1,13 +1,14 @@
 import { createProjectRoute, createTaskRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect } from "./test.ts";
 
 test("a project admin changes the key, and the old task and project URLs open under the new key", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
-  const api = await signedInApi(admin);
+  const api = await signedInApi(admin, undefined, url);
   const project = await api.request(createProjectRoute, {
     body: { key: "BEFORE", name: "Billing" },
   });
@@ -63,9 +64,9 @@ test("a project admin changes the key, and the old task and project URLs open un
 });
 
 test("a task moved to another project takes that project's next number, and its old URL opens it", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
-  const api = await signedInApi(admin);
+  const api = await signedInApi(admin, undefined, url);
   const source = await api.request(createProjectRoute, {
     body: { key: "FROM", name: "Support" },
   });

@@ -59,9 +59,10 @@ export async function signedInApi(
 export async function agentApi(
   { clientId, clientSecret }: { clientId: string; clientSecret: string },
   scope = "read tasks:write comments:write",
+  base = serverUrl,
 ): Promise<Client> {
   const fromOneAddress = { [forwardedFor]: ownAddress() };
-  const response = await fetch(new URL("/oauth/token", serverUrl), {
+  const response = await fetch(new URL("/oauth/token", base), {
     method: "POST",
     headers: {
       ...fromOneAddress,
@@ -75,7 +76,7 @@ export async function agentApi(
   }
   const { access_token } = OAuthTokenResponse.parse(await response.json());
   return createClient({
-    baseUrl: serverUrl.origin,
+    baseUrl: base.origin,
     token: access_token,
     headers: fromOneAddress,
   });

@@ -6,6 +6,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -23,12 +24,13 @@ test("Assigned reads agent counts independently, only while visible and online",
   context,
 }) => {
   const { api } = await workspace();
+  const tag = uniqueSuffix();
   const project = await api.request(createProjectRoute, {
-    body: { key: "SURVEY", name: "Coastal survey" },
+    body: { key: `S${tag.toUpperCase()}`, name: "Coastal survey" },
   });
   const reader = await newReader(api, project);
   const agent = await api.request(createAgentRoute, {
-    body: { handle: "survey-agent", displayName: "Survey agent" },
+    body: { handle: `survey-${tag}`, displayName: "Survey agent" },
   });
   await api.request(setProjectMemberRoute, {
     params: { key: project.key, actorId: agent.id },

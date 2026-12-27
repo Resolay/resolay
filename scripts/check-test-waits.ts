@@ -37,6 +37,22 @@ export function checkTestWaits(source: string) {
   function inspect(node: ts.Node, repeated = false, named = false) {
     if (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node))
       named = /^(suffix|tag|key|handle|name|title)$/.test(node.name.getText());
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText() === "key" &&
+      ts.isStringLiteral(node.initializer) &&
+      ts.isPropertyAssignment(node.parent.parent) &&
+      node.parent.parent.name.getText() === "body" &&
+      !ts.findAncestor(
+        node,
+        (parent) =>
+          ts.isArrowFunction(parent) &&
+          parent.parameters.some((arg) =>
+            arg.name.getText().includes("emptyWorkspace"),
+          ),
+      )
+    )
+      report(node, "Use uniqueSuffix or emptyWorkspace for team keys.");
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       if (ts.isPropertyAccessExpression(callee)) {

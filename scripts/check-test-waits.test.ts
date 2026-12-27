@@ -38,3 +38,15 @@ test("browser tests wait for state, act once and compare positions in the same l
   `),
   ).toEqual([]);
 });
+
+test("a fixed team key needs a separate workspace", () => {
+  const create = 'api.request(createTeamRoute, { body: { key: "TEAM" } })';
+  expect(
+    checkTestWaits(`test("a", async ({page}) => { await ${create}; });`),
+  ).toHaveLength(1);
+  expect(
+    checkTestWaits(
+      `test("a", async ({emptyWorkspace: {page, url}}) => { await ${create}; });`,
+    ),
+  ).toEqual([]);
+});
