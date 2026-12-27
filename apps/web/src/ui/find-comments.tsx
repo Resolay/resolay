@@ -1,9 +1,10 @@
 import type { TimelineItem } from "@resolay/schema";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Names } from "../changes.ts";
 import { Button } from "./button.tsx";
 import { TextField } from "./text-field.tsx";
 import { When } from "./when.tsx";
+
 export function FindComments({
   items,
   names,
@@ -14,49 +15,65 @@ export function FindComments({
   jump: (target: { id: string }) => void;
 }) {
   const [query, setQuery] = useState<string | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const open = query !== null;
   useEffect(() => {
+    if (!open) return;
     function close(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (!opener.current?.form?.querySelector("input")) return;
       const selector = '[data-find-comments] *, [id^="comment-"]';
       if (!(event.target instanceof Element && event.target.matches(selector)))
         return;
       event.preventDefault();
       setQuery(null);
-      opener.current?.focus();
+      const opener = form.current?.querySelector<HTMLButtonElement>(
+        "button[aria-expanded]",
+      );
+      (
+        opener ?? form.current?.closest("section")?.querySelector("h2")
+      )?.focus();
     }
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
-  }, []);
-  const pattern = query && new RegExp(RegExp.escape(query), "iu");
-  const results = pattern
-    ? items
-        .flatMap((item) => {
-          const comment = item.kind === "comment" ? item.comment : item.handoff;
-          if (comment?.deletedAt !== null) return [];
-          const match = pattern.exec(comment.body);
-          if (!match) return [];
-          const start = Math.max(0, match.index - 40);
-          const end = match.index + match[0].length + 60;
+  }, [open]);
+  const comments = useMemo(
+    () =>
+      items.flatMap((item) => {
+        const comment = item.kind === "comment" ? item.comment : item.handoff;
+        return comment?.deletedAt === null ? [comment] : [];
+      }),
+    [items],
+  );
+  const needle = query?.toLowerCase();
+  const results = needle
+    ? comments
+        .flatMap((comment) => {
+          const match = comment.body.toLowerCase().indexOf(needle);
+          if (match < 0) return [];
+          const start = Math.max(0, match - 40);
+          const end = match + needle.length + 60;
           return [{ ...comment, excerpt: comment.body.slice(start, end) }];
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     : [];
+  if (!open && !comments.length) return null;
   return (
     <form
-      className="mt-2 grid gap-2 [&>button:first-child]:w-fit"
+      ref={form}
+      className="mt-2 grid gap-2"
       data-find-comments=""
       onSubmit={(event) => event.preventDefault()}
     >
-      <Button
-        ref={opener}
-        aria-expanded={query !== null}
-        onClick={() => setQuery(query ?? "")}
-      >
-        Find in comments
-      </Button>
-      {query !== null && (
+      {comments.length > 0 && (
+        <Button
+          className="justify-self-start"
+          aria-expanded={open}
+          onClick={() => setQuery(query ?? "")}
+        >
+          Find in comments
+        </Button>
+      )}
+      {open && (
         <>
           <TextField
             autoFocus

@@ -185,16 +185,20 @@ test("open results follow additions, edits, and deletions without typing again",
   const { reader, writer, params, say } = await discussion(
     "Review dock lighting",
   );
-  const comment = await say("Order an amber lens.");
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${params.ref}`);
+  const heading = activity(page).getByRole("heading", { name: "Activity" });
+  await expect(heading).toBeVisible();
+  await expect(opener(page)).toHaveCount(0);
+  const comment = await say("Order an amber lens.");
+  await refresh(page);
   await opener(page).click();
   const search = field(page);
   await search.fill("amber");
   const result = (text: RegExp) =>
     activity(page).getByRole("button", { name: text });
   await expect(result(/Order an amber lens/)).toBeVisible();
-  await say("Confirm amber is visible from the ramp.");
+  const added = await say("Confirm amber is visible from the ramp.");
   await refresh(page);
   await expect(result(/Confirm amber/)).toBeVisible();
   await writer.api.request(updateCommentRoute, {
@@ -215,6 +219,17 @@ test("open results follow additions, edits, and deletions without typing again",
   await expect(search).toHaveValue("amber");
   await search.fill("");
   await expect(result(/Confirm amber/)).toHaveCount(0);
+  await search.fill("amber");
+  await writer.api.request(deleteCommentRoute, { params: { id: added.id } });
+  await refresh(page);
+  await expect(
+    activity(page).getByText("0 found", { exact: true }),
+  ).toBeVisible();
+  await expect(opener(page)).toHaveCount(0);
+  await expect(search).toHaveValue("amber");
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect(heading).toBeFocused();
 });
 
 test("each keystroke scans 300 bodies once", async ({ page }) => {
@@ -232,10 +247,10 @@ test("each keystroke scans 300 bodies once", async ({ page }) => {
   await opener(page).click();
   await page.evaluate(() => {
     let scans = 0;
-    const exec = RegExp.prototype.exec;
-    RegExp.prototype.exec = function (text: string) {
-      if (this.flags === "iu" && text.startsWith("Inventory line ")) scans += 1;
-      return exec.call(this, text);
+    const indexOf = String.prototype.indexOf;
+    String.prototype.indexOf = function (text: string, position?: number) {
+      if (this.startsWith("inventory line ")) scans += 1;
+      return indexOf.call(this, text, position);
     };
     Object.defineProperty(window, "commentScans", { get: () => scans });
   });

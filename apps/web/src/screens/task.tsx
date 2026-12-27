@@ -1915,7 +1915,9 @@ function Subscription({ identifier }: { identifier: string }) {
   return (
     <>
       <div className="flex items-center gap-3">
-        <h2 className="text-[13px] font-medium text-ink-muted">Activity</h2>
+        <h2 tabIndex={-1} className="text-[13px] font-medium text-ink-muted">
+          Activity
+        </h2>
         <ul aria-label="Subscribers" className="ml-auto flex -space-x-1">
           {subscribers.map((person) => (
             <li key={person.id}>
