@@ -115,7 +115,7 @@ import {
   TimeInStatus,
 } from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
-import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import {
   AfterMarkdown,
@@ -1364,6 +1364,7 @@ export function HandoffForm(
   const all = [...people, ...others, ...agents];
   const empty = candidates !== null && all.length === 0;
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
+  const [draftSaved, setDraftSaved] = useState(true);
   const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(
     slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),
@@ -1375,7 +1376,7 @@ export function HandoffForm(
   useEffect(() => {
     if (!slot) return;
     const text = over ? "" : keptCommentDraft(me.id, slot);
-    keepCommentDraft(me.id, slot, [text, selectedId]);
+    setDraftSaved(keepCommentDraft(me.id, slot, [text, selectedId]));
   }, [me.id, slot, selectedId, over]);
   const option = (actor: (typeof all)[number]) => {
     const name = actorText(actor.id);
@@ -1433,7 +1434,7 @@ export function HandoffForm(
             if (!saved) return;
             const sameRecipient = slot && keptDetail(me.id, slot) === chosenId;
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
-              keepCommentDraft(me.id, slot, "");
+              setDraftSaved(keepCommentDraft(me.id, slot, ""));
             if (formRef.current) props.onDone();
           };
           const change = note === "" ? {} : { handoffNote: note };
@@ -1475,11 +1476,13 @@ export function HandoffForm(
           defaultValue={note ?? ""}
           onChange={(note) => {
             setBlank(note.trim() === "");
-            if (slot) keepCommentDraft(me.id, slot, [note, chosenId]);
+            if (slot)
+              setDraftSaved(keepCommentDraft(me.id, slot, [note, chosenId]));
           }}
           placeholder={`What they need to know.${needsNote ? "" : " Optional."}`}
           mentions={props.mentions}
         />
+        <DraftWarning saved={draftSaved} />
         <ErrorAlert error={commentProblem(write.error, "note")} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={props.onDone}>
@@ -1912,9 +1915,14 @@ function OwnComment({
   const card = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const editor = useRef<MarkdownEditorHandle>(null);
+  const [draftSaved, setDraftSaved] = useState(true);
   const hold = (next: CommentEdit) => {
     setEdit(next);
-    keepCommentDraft(authorId, slot, [next.text ?? "", next.base]);
+    const saved = keepCommentDraft(authorId, slot, [
+      next.text ?? "",
+      next.base,
+    ]);
+    setDraftSaved(saved);
   };
   const close = () => {
     setOpen(null);
@@ -1967,6 +1975,7 @@ function OwnComment({
     card.current = trigger.closest("article");
     write.reset();
     setEdit({ base: newest, text: null });
+    setDraftSaved(true);
     setOpen(action);
   };
   const blocked = write.isPending || conflict || edit.text?.trim() === "";
@@ -2007,6 +2016,7 @@ function OwnComment({
             onSubmit={() => form.current?.requestSubmit()}
             mentions={mentions}
           />
+          <DraftWarning saved={draftSaved} />
           {conflict ? (
             <NewerVersion
               key={newest}
@@ -2185,10 +2195,11 @@ export function CommentForm({
   const [initial] = useState(() => keptCommentDraft(me.id, slot));
   const typed = useRef(initial);
   const [body, setBody] = useState(initial);
+  const [draftSaved, setDraftSaved] = useState(true);
   const edit = (markdown: string) => {
     typed.current = markdown;
     setBody(markdown);
-    keepCommentDraft(me.id, slot, markdown);
+    setDraftSaved(keepCommentDraft(me.id, slot, markdown));
   };
   const comment = useMutation({
     mutationFn: (text: string) => {
@@ -2204,7 +2215,8 @@ export function CommentForm({
       keepCommentDraft(me.id, slot, "");
     },
     onError: (_, sent) => {
-      restoreCommentDraft(me.id, slot, sent);
+      const saved = restoreCommentDraft(me.id, slot, sent);
+      if (typed.current === sent) setDraftSaved(saved);
     },
     onSuccess: async (_, sent) => {
       sendKeys.delete(`${slot} ${sent}`);
@@ -2214,6 +2226,7 @@ export function CommentForm({
         editor.current?.setMarkdown("");
         typed.current = "";
         setBody("");
+        setDraftSaved(true);
       }
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
@@ -2313,6 +2326,7 @@ export function CommentForm({
           </div>
         }
       />
+      <DraftWarning saved={draftSaved} />
       <ErrorAlert error={commentProblem(comment.error)} />
     </form>
   );
