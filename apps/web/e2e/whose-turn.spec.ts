@@ -282,6 +282,8 @@ test("the delegate dialog can reopen or keep a closed task, while delegation by 
     await page.keyboard.press("d");
     await dialog.getByLabel("Delegate").selectOption(agent.id);
     await expect(choice).toHaveValue(status("started"));
+    const reopen = dialog.getByRole("button", { name: "Reopen and delegate" });
+    await expect(reopen).toBeEnabled();
     if (task === done) {
       await dialog
         .getByLabel("Hand-off note")
@@ -294,9 +296,13 @@ test("the delegate dialog can reopen or keep a closed task, while delegation by 
       }
     } else {
       await choice.selectOption({ label: "Keep current status" });
+      await expect(reopen).toHaveCount(0);
     }
     await dialog
-      .getByRole("button", { name: /^(Reopen and delegate|Delegate)$/ })
+      .getByRole("button", {
+        name: task === done ? "Reopen and delegate" : "Delegate",
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     expect(await stored(task)).toMatchObject({

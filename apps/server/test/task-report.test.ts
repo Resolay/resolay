@@ -772,6 +772,59 @@ test("the report and changes count the wait from restoration after a completed s
   );
 });
 
+test("a task starts waiting when its last blocker finishes", async () => {
+  const { w, create, done, write } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const first = await create();
+  const last = await create();
+  const item = await create({
+    assigneeId: reader.id,
+    blockedBy: [first.id, last.id],
+  });
+  await ageTasks(w);
+  await w.pool.query("update dependency set created_at=$1", [at(-60)]);
+  await write(first.id, { statusId: done });
+  await w.pool.query("update task set completed_at=$2 where id=$1", [
+    first.id,
+    at(10),
+  ]);
+  const canceled = await statusIdOf(w, "ENG", "canceled");
+  const closed = await write(last.id, { statusId: canceled });
+  const openedAt = closed.canceledAt;
+  expect(openedAt).toEqual(expect.any(String));
+
+  const detail = await send(w.app, "GET", `/api/v1/tasks/${item.id}`, {
+    as: reader.credentials,
+  });
+  expect(detail.body).toMatchObject({
+    isWaiting: true,
+    waitingSince: openedAt,
+  });
+  await write(item.id, { title: "Ready to check" });
+  expect(
+    (await changes(w, reader.credentials)).rows.find(
+      ({ task }) => task.id === item.id,
+    ),
+  ).toMatchObject({ waitingSince: openedAt });
+  const spans = await send(
+    w.app,
+    "GET",
+    `/api/v1/task-spans?since=${since}&ids=${item.id}`,
+    {
+      as: reader.credentials,
+    },
+  );
+  expect(TaskSpansPage.parse(spans.body).data[0]?.spans).toMatchObject([
+    { from: since, to: openedAt, waiting: false },
+    { from: openedAt, to: null, waiting: true },
+  ]);
+  const period = await report(w, reader.credentials);
+  expect(period.rows.find(({ task }) => task.id === item.id)?.waitMs).toBe(
+    Date.parse(period.asOf) - Date.parse(openedAt ?? ""),
+  );
+});
+
 test("changes put the oldest awake request first and keep the latest archive and closure", async () => {
   const { w, create, done, write } = await team();
   const reader = await addUser(w, "reader");

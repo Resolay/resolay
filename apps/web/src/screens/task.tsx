@@ -1209,7 +1209,7 @@ function TaskActions({
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
-  const { label, run } = findComments;
+  const find = () => findComments.run(relations.trigger.current);
   const defer = (run: () => void) => () => {
     afterMenu.current = run;
   };
@@ -1242,7 +1242,7 @@ function TaskActions({
           {targets.length > 0 && (
             <MenuItem onSelect={defer(move.run)}>{move.label}</MenuItem>
           )}
-          <MenuItem onSelect={defer(run)}>{label}</MenuItem>
+          <MenuItem onSelect={defer(find)}>{findComments.label}</MenuItem>
           {handoffs.map(({ label, run }) => (
             <MenuItem
               key={label}
@@ -1515,6 +1515,7 @@ export function HandoffForm(
   const candidates = "candidates" in props ? props.candidates : null;
   const closed = task?.completedAt ?? task?.canceledAt;
   const reopen = closed && !task?.archivedAt && props.reopenTo;
+  const [willReopen, setWillReopen] = useState(!draft || !!draft.statusId);
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
   const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
@@ -1638,7 +1639,8 @@ export function HandoffForm(
             label="Status"
             name="reopenTo"
             disabled={readOnly}
-            defaultValue={draft && !draft.statusId ? "" : reopen.id}
+            value={willReopen ? reopen.id : ""}
+            onChange={(event) => setWillReopen(event.target.value !== "")}
           >
             <option value={reopen.id}>Reopen as {reopen.name}</option>
             <option value="">Keep current status</option>
@@ -1676,7 +1678,13 @@ export function HandoffForm(
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={blocked}>
-            {candidates ? "Delegate" : returned ? "Give back" : props.title}
+            {candidates
+              ? reopen && willReopen
+                ? "Reopen and delegate"
+                : "Delegate"
+              : returned
+                ? "Give back"
+                : props.title}
           </Button>
         </div>
       </form>

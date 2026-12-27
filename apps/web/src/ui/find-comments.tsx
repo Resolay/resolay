@@ -18,8 +18,18 @@ export function FindComments({
   const [query, setQuery] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const open = query !== null;
+  const dismiss = useRef<() => void>(null);
   useEffect(() => {
-    const find = () => {
+    const find = (event: Event) => {
+      const top = window.scrollY;
+      const opener = (event as CustomEvent<HTMLElement | null>).detail;
+      dismiss.current ??= () => {
+        dismiss.current = null;
+        setQuery(null);
+        const heading = form.current?.closest("section")?.querySelector("h2");
+        (opener?.isConnected ? opener : heading)?.focus();
+        requestAnimationFrame(() => window.scrollTo(0, top));
+      };
       setQuery((query) => query ?? "");
       form.current?.querySelector("input")?.focus();
     };
@@ -34,13 +44,7 @@ export function FindComments({
       if (!(event.target instanceof Element && event.target.matches(selector)))
         return;
       event.preventDefault();
-      setQuery(null);
-      const opener = form.current?.querySelector<HTMLButtonElement>(
-        "button[aria-expanded]",
-      );
-      (
-        opener ?? form.current?.closest("section")?.querySelector("h2")
-      )?.focus();
+      dismiss.current?.();
     }
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
@@ -77,7 +81,9 @@ export function FindComments({
         <Button
           className="justify-self-start"
           aria-expanded={open}
-          onClick={() => setQuery(open ? null : "")}
+          onClick={({ currentTarget }) =>
+            open ? dismiss.current?.() : findComments.run(currentTarget)
+          }
         >
           {findComments.label}
         </Button>
