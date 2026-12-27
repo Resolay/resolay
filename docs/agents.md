@@ -64,6 +64,62 @@ A comment changes neither the task's `version` nor its `updatedAt`, and agents h
 
    A person's comment whose `parentId` is the `id` of your question is the reply. Another comment on the task can answer it too, so read those and decide. No reply is not a yes. Keep the last `cursor` you sent, start from it next time, and skip the comments you have read. `get_task` with `include` set to `comments` has only the latest 20 comments.
 
+## Coordinate work with MCP
+
+Use the Team that shares the work. Call `list_teams` with `{}` and take its `id` and `key`.
+Follow `nextCursor` on lists and use [safe writes](mcp.md#safe-task-updates-and-retries).
+In the examples, replace IDs, versions and write keys with values for the task at hand.
+
+### Keep a release queue
+
+When merged work still needs release checks, ask a Team manager for a **Ready to release** status of type `started` and an ungrouped Team label such as `site-17`. Where merges are tracked, set **Merged** to **No change** so the check governs closure.
+
+1. Call `list_task_statuses` and `list_task_labels` with `{"team":"ENG"}`. Check the Team, status types and label name. Keep the IDs for **Ready to release**, the build and review statuses, the completed status and the release label.
+2. Create one check task for that release in the Team. Call `save_task` with `{"teamId":"<Team ID>","title":"Release site 17","assigneeId":"<checker ID>","description":"Revision abc1234. Verify the export and receipt in staging.","idempotencyKey":"<new key>"}`. Check the returned `task.holderId` and description.
+3. When work is ready for the checks, read it with `get_task` and `{"id":"<task>"}`, then call `save_task`.
+
+   ```json
+   {"id":"<task>","ifMatch":7,"statusId":"<ready status ID>","labelIds":["<existing label ID>","<release label ID>"],"delegateId":"<checker ID>","handoffNote":"Ready for staging checks.","idempotencyKey":"<new key>"}
+   ```
+
+   Keep all existing labels. Use `delegateId: null` to return work to its assignee and send a hand-off note when changing the holder. Check `task.statusId`, `task.holderId` and `task.labelIds`.
+4. List the pending checks with `list_tasks` and `{"team":"ENG","status":"<ready status ID>","label":"<release label ID>","open":true}`. Check that the rows match the release. For live work, call `list_tasks` with `{"team":"ENG","status":"<build or review status ID>","open":true}` for each build or review status. Use `{"team":"ENG","label":"<release label ID>"}` for the whole release, including work already closed.
+5. After checking what is running, close only the tasks that passed. Read their current versions with `get_task`, then call `update_tasks` in groups of at most 50.
+
+   ```json
+   {"idempotencyKey":"<new key>","items":[{"identifier":"<task identifier>","ifMatch":8,"statusId":"<completed status ID>","comment":"Verified in staging for site 17."}]}
+   ```
+
+   Check each status and comment result. Keep failed items open. After the checks are settled, read the check task and close it last with `save_task` using `id`, `ifMatch`, the completed `statusId` and a fresh `idempotencyKey`. Check `task.completedAt`.
+
+### Link a pull request by address
+
+When a public pull request must keep the task identifier private, keep the identifier out of its title, body and branch. Call `get_team` with `{"query":"ENG"}` and check `pullRequestStatuses` first, since a manually linked pull request can move the task. See [Pull request status changes](integrations/github.md#status-changes).
+
+1. Read it with `get_task` and `{"id":"<task>"}`. Use its version in `save_task` with `{"id":"<task>","ifMatch":7,"pullRequests":[{"url":"https://github.com/example/service/pull/17"}],"idempotencyKey":"<new key>"}`. Check that the returned task is the one you meant to edit.
+2. Call `get_task` with `{"id":"<task>","include":"pullRequests"}` and check the URL in `pullRequests`. To look up the task from the pull request, call `list_tasks` with `{"pullRequest":"https://github.com/example/service/pull/17"}` and check for that task.
+
+### Plan steps and find work that can start
+
+Use child tasks when several steps share a goal. Use a dependency when starting a step before another finishes would waste work or give a wrong result.
+
+1. Create the parent with `save_task` and `{"teamId":"<Team ID>","title":"Prepare a rollout","idempotencyKey":"<new key>"}`. Use its `task.identifier` as `parentId` on each child. Take an `unstarted` status ID from `list_task_statuses` with `{"team":"ENG"}`.
+2. For a child with a prerequisite, call `save_task` with `{"teamId":"<Team ID>","parentId":"<parent>","title":"Run checks","statusId":"<unstarted status ID>","blockedBy":["<prerequisite>"],"idempotencyKey":"<new key>"}`. Check the returned `task.parentId`. For independent children, leave out `blockedBy` and put the preferred order in the parent's `description` with `save_task`, its `id`, current `ifMatch` and fresh `idempotencyKey`. Read back the description.
+3. Run `list_tasks` with `{"ancestor":"<parent>","open":true,"blocked":false,"statusType":"unstarted"}` to find candidates for the next assignment. Before handing out a task with prerequisites, call `get_task` with `{"id":"<task>","include":"graph"}` and check what the prerequisites actually delivered. Cancellation also clears a blocker.
+
+### Look for a duplicate before filing
+
+When a finding may already have a task, call `list_tasks` with `{"team":"ENG","q":"export OR receipt OR sample"}`. Read the titles and descriptions of matching unarchived tasks in `data` and compare the actual request. For a new request, call `save_task` with `{"teamId":"<Team ID>","title":"Add a CSV export","idempotencyKey":"<new key>"}` and keep the returned `task.identifier`.
+
+### Work through small review findings
+
+When a review turns up several small findings, keep them on one review task for the Team and release.
+
+1. Create the task with `save_task` and `{"teamId":"<Team ID>","title":"Site 17 review","assigneeId":"<reviewer ID>","idempotencyKey":"<new key>"}`. Check the holder and keep `task.identifier`.
+2. For each finding, call `save_comment` with `{"taskId":"<review task>","type":"comment","body":"Export review: empty names are hard to read.","idempotencyKey":"<new key>"}`. Each answer has its own `id` and a null `parentId`.
+3. Call `list_comments` with `{"taskId":"<review task>","type":"comment"}`. Find roots with `parentId` and `resolvedAt` both null. For each, record the decision in a reply with `save_comment`, the same task and type, a `body`, the root ID as `parentId`, and a new `idempotencyKey`. If the finding needs its own task, create it with `save_task` and put its returned identifier in the reply. Check the reply's `parentId`.
+4. Call `save_comment` with `{"id":"<root comment ID>","resolved":true}`. Check that the answer names that root and sets `resolvedAt`. Then take the next unresolved root.
+
 ## App connections
 
 A workspace owner, or a workspace admin who has joined every private Team of the agent, can connect an MCP client as an agent through the browser, without giving the client the agent's secret:
