@@ -1040,6 +1040,8 @@ function GroupTitle({
           heading.status.name
         ) : "actorId" in heading && heading.actorId ? (
           <ActorName id={heading.actorId} />
+        ) : heading.kind === "agent" ? (
+          heading.link
         ) : (
           heading.label
         )}
