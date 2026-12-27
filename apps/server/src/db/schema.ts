@@ -1493,6 +1493,10 @@ export const comment = pgTable(
     createdAt: instant().notNull().defaultNow(),
     editedAt: instant(),
     deletedAt: instant(),
+    resolvedById: uuid()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    resolvedAt: instant(),
   },
   (table) => [
     unique("comment_id_task").on(table.id, table.taskId),
@@ -1520,6 +1524,10 @@ export const comment = pgTable(
       sql`${table.type} <> 'agent_progress' OR ${table.authorKind} = 'agent'`,
     ),
     check("comment_body_not_empty", sql`length(${table.body}) > 0`),
+    check(
+      "comment_resolved_root_only",
+      sql`(${table.resolvedAt} IS NULL) = (${table.resolvedById} IS NULL) AND (${table.resolvedAt} IS NULL OR (${table.type} <> 'handoff' AND ${table.parentId} IS NULL AND ${table.deletedAt} IS NULL))`,
+    ),
     index("comment_task").on(table.taskId, table.id),
     index("comment_activity_order").on(table.createdAt, table.id),
     index("comment_author").on(table.authorId, table.createdAt),
