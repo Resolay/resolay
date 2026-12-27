@@ -15,7 +15,7 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -889,6 +889,44 @@ test("Shift+Arrow and Ctrl+A select across an archived row without selecting it"
   await page.keyboard.press("Control+a");
   await expectSelected(page, [first, last]);
   expect(await page.evaluate<string>("String(getSelection())")).toBe("");
+});
+
+test("a task that a project lists twice is selected once", async ({ page }) => {
+  const { api, project, me, newTasks } = await team();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Harbor ${project.key}`,
+      leadTeamId: project.id,
+      teamIds: [project.id],
+    },
+  });
+  await newTasks(2, { outcomeId: outcome.id, priority: 2 });
+  let again: object = {};
+  await page.route(
+    (url) =>
+      url.pathname === "/api/v1/tasks" &&
+      url.searchParams.get("outcome") === outcome.id &&
+      url.searchParams.get("archived") === "false",
+    async (route) => {
+      if (route.request().url().includes("cursor=second"))
+        return route.fulfill({ json: { data: [again], nextCursor: null } });
+      const answer = await fetchFromItsOwnAddress(route, page.context());
+      const { data } = await answer.json();
+      again = { ...data[1], priority: 3 };
+      await route.fulfill({ json: { data, nextCursor: "second" } });
+    },
+  );
+  await signIn(page, me.credentials);
+  await openTeam(page, `/project/${outcome.id}?tasksTeam=${project.key}`, 3);
+  const selected = page.locator("main li[data-selected]");
+  const count = bar(page).locator("[aria-live=polite]");
+  await links(page).last().focus();
+  await page.keyboard.press("x");
+  await expect(count).toHaveText("1 selected");
+  await expect(selected).toHaveCount(2);
+  await page.keyboard.press("Control+a");
+  await expect(count).toHaveText("2 selected");
+  await expect(selected).toHaveCount(3);
 });
 
 test("a quick correction in a label group wins over the choice that still waits, and a label that someone else sets meanwhile stays, also in the same group", async ({

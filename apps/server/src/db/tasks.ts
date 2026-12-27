@@ -326,17 +326,26 @@ export async function taskById(
   return toTask(one(await tasksQuery(db, extra).where(eq(task.id, id))));
 }
 
+export async function readTasks(
+  db: Queryable,
+  caller: Caller,
+  condition: SQL | undefined,
+): Promise<Task[]> {
+  const rows = await tasksQuery(
+    db,
+    { pullRequestState: pullRequestStateColumn(db) },
+    caller,
+  ).where(and(condition, visibleTo(caller)));
+  return rows.map((row) => withTimes(toTask(row), standingOf(row)));
+}
+
 export async function findTask(
   db: Queryable,
   caller: Caller,
   ref: TaskRef,
 ): Promise<Task | null> {
-  const [row] = await tasksQuery(
-    db,
-    { pullRequestState: pullRequestStateColumn(db) },
-    caller,
-  ).where(and(refCondition(ref), visibleTo(caller)));
-  return row ? withTimes(toTask(row), standingOf(row)) : null;
+  const [found] = await readTasks(db, caller, refCondition(ref));
+  return found ?? null;
 }
 
 export async function locateTask(

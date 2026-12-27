@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { shortTime } from "../activity.ts";
+import { calendarDay } from "../due.ts";
 
 const timeFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -31,6 +32,11 @@ export function everyTenSeconds(renew: () => void) {
   renewals.add(renew);
   return () => void renewals.delete(renew);
 }
+
+export const useToday = (timeZone?: string) =>
+  useSyncExternalStore(everyTenSeconds, () =>
+    calendarDay(new Date(), timeZone),
+  );
 
 export function ShortWhen({ at }: { at: string }) {
   const time = () => shortTime(at, new Date());
