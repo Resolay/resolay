@@ -2138,11 +2138,7 @@ for (const width of [1280, 390]) {
       if (!id) throw new Error("The hand-off carries its note");
       await update();
       const note = await opensAt(page, reader, id, "knows the halls");
-      if (width < 1024) {
-        await page.getByRole("button", { name: /^Properties/ }).click();
-        await page.getByRole("button", { name: /^Relay trail/ }).click();
-      }
-      await expect(page.getByText("knows the halls")).toHaveCount(2);
+      await expect(page.getByText("knows the halls")).toHaveCount(1);
       await expect(note).toHaveCount(1);
     });
   });

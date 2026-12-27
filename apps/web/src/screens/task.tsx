@@ -209,11 +209,11 @@ export function TaskScreen({ identifier }: { identifier: string }) {
     const { signal } = listeners;
     const screen = line.parentElement;
     const check = () => {
-      const heading = screen?.querySelector("h1");
-      const edge = line.getBoundingClientRect().top;
+      const anchor = screen?.querySelector("[data-task-actions-anchor]");
+      const top = anchor?.getBoundingClientRect().top ?? Infinity;
       line.classList.toggle(
         "invisible",
-        !heading || heading.getBoundingClientRect().bottom > edge,
+        top > line.getBoundingClientRect().top,
       );
     };
     check();
@@ -239,7 +239,7 @@ export function TaskScreen({ identifier }: { identifier: string }) {
         ref={context}
         data-task-context
         aria-hidden
-        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 sidebar:top-0"
+        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface pr-16 pl-6 text-[13px] leading-8 sidebar:top-0"
       >
         <bdi dir="ltr">{task.identifier}</bdi> · <bdi>{task.title}</bdi>
       </div>
@@ -478,13 +478,15 @@ function TaskDetailView({
   );
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const archive = useArchive(task);
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
       <TaskHeader
         task={task}
         project={project}
-        branchCopy={branchCopy}
-        relations={relations}
+        archive={archive}
+        actionsRef={setActions}
         notificationActions={notification.actions}
       />
       {narrow && (
@@ -509,10 +511,18 @@ function TaskDetailView({
           project={project}
           mentions={mentions}
           underTitle={underTitle}
+          actions={(handoffs) =>
+            actions &&
+            createPortal(
+              <TaskActions
+                {...{ task, project, branchCopy, archive, relations, handoffs }}
+              />,
+              actions,
+            )
+          }
         />
         <TimeInStatus key={task.id} timeline={timeline.data} names={names} />
         <PullRequests task={task} />
-        <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
         <AgentMentionBox key={`mention-${task.id}`} taskId={task.id} />
@@ -538,21 +548,24 @@ function TaskDetailView({
 function TaskHeader({
   task,
   project,
-  branchCopy,
-  relations,
+  archive,
+  actionsRef,
   notificationActions,
 }: {
   task: TaskDetail;
   project: Project;
-  branchCopy: BranchCopy;
-  relations: ReturnType<typeof useRelations>;
+  archive: ReturnType<typeof useArchive>;
+  actionsRef: (element: HTMLDivElement | null) => void;
   notificationActions: ReactNode;
 }) {
-  const archive = useArchive(task);
+  usePageCommands(task.identifier, () => [archive]);
   return (
-    <header className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
+    <header className="@container grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+        <nav
+          aria-label="Breadcrumb"
+          className="min-w-0 flex-1 @max-[16rem]:basis-full"
+        >
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
             <li className="flex min-w-0 items-center gap-2">
               <Link
@@ -576,17 +589,14 @@ function TaskHeader({
           onClick={() =>
             document.querySelector<HTMLElement>("[data-new-comment]")?.focus()
           }
-          className="inline-flex h-8 items-center text-[13px] text-ink-muted underline any-pointer-coarse:h-11 lg:hidden"
+          className="inline-flex h-8 items-center text-[13px] text-ink-muted underline @max-[16rem]:grow any-pointer-coarse:h-11 lg:hidden"
         >
           Write a comment
         </button>
-        <TaskActions
-          key={task.id}
-          task={task}
-          project={project}
-          branchCopy={branchCopy}
-          archive={archive}
-          relations={relations}
+        <div
+          ref={actionsRef}
+          data-task-actions-anchor
+          className="flex min-h-8 min-w-8 items-center"
         />
       </div>
       <ParentLink task={task} />
@@ -611,20 +621,24 @@ function TaskHeader({
 }
 
 type Picker = Exclude<TaskKey, "take"> | "due" | "hand-back";
+type HandoffAction = { label: string; run: () => void };
 
 function Properties({
   task,
   project,
   mentions,
   underTitle,
+  actions,
 }: {
   task: TaskDetail;
   project: Project;
   mentions: MentionSource;
   underTitle: HTMLElement | null;
+  actions: (handoffs: HandoffAction[]) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const fromActions = useRef(false);
   if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project);
@@ -646,7 +660,10 @@ function Properties({
     open: picker === name,
     onOpenChange: (open: boolean) => {
       if (open && pending.includes(name)) return;
-      if (open) (document.activeElement as HTMLElement).blur();
+      if (open) {
+        fromActions.current = false;
+        (document.activeElement as HTMLElement).blur();
+      }
       setPicker(open ? name : null);
     },
   });
@@ -669,9 +686,20 @@ function Properties({
   if (task.assigneeId === me.id) backLabel = "Take back";
   else if (task.delegateId === me.id && task.assigneeId)
     backLabel = "Hand back";
+  const returnToActions = (event: Event) => {
+    event.preventDefault();
+    document
+      .querySelector<HTMLElement>("[data-task-actions-trigger]")
+      ?.focus({ preventScroll: true });
+  };
   const take = () => set("assignee", { assigneeId: me.id });
-  const openPicker = (name: Picker) => {
+  const openPicker = (name: Picker, scroll = true) => {
     if (pending.includes(name)) return;
+    fromActions.current = !scroll;
+    if (!scroll) {
+      setPicker(name);
+      return;
+    }
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
     const property = name === "hand-back" ? "delegate" : name;
@@ -732,6 +760,13 @@ function Properties({
       onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
       error={write.error}
     >
+      {actions(
+        choices.flatMap(([name, label]) =>
+          name === "delegate" || (name === "hand-back" && task.delegateId)
+            ? [{ label, run: () => openPicker(name, false) }]
+            : [],
+        ),
+      )}
       <Property
         label="Status"
         underTitle={underTitle}
@@ -853,6 +888,9 @@ function Properties({
               description={`Assignee: ${assignee}`}
               delegateId={null}
               dialog={pickerState("hand-back")}
+              onCloseAutoFocus={
+                fromActions.current ? returnToActions : undefined
+              }
             />
           )}
         </div>
@@ -878,6 +916,7 @@ function Properties({
             others: assigneeGroups.others.filter(canDelegate),
           }}
           dialog={pickerState("delegate")}
+          onCloseAutoFocus={fromActions.current ? returnToActions : undefined}
           teamWithoutAgents={hasAgent ? undefined : project}
           isPublic={project.visibility === "public"}
         />
@@ -1133,7 +1172,6 @@ function useArchive(task: TaskDetail) {
     if (!archivedAt) void notice?.record("archivedAt", sent);
   };
   const command = { id: "archive", label, run };
-  usePageCommands(identifier, () => [command]);
   const stale = isProblem(error, "precondition-failed");
   return { ...command, error: stale ? changedSince(task) : error };
 }
@@ -1144,13 +1182,21 @@ function TaskActions({
   branchCopy,
   archive,
   relations,
+  handoffs,
 }: {
   task: TaskDetail;
   project: Project;
   branchCopy: BranchCopy;
   archive: ReturnType<typeof useArchive>;
   relations: ReturnType<typeof useRelations>;
+  handoffs: HandoffAction[];
 }) {
+  const online = useOnline();
+  const reason = !online
+    ? "You're offline"
+    : task.archivedAt
+      ? "This task is archived"
+      : undefined;
   const moveSelected = useRef(false);
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -1168,6 +1214,7 @@ function TaskActions({
         <MenuTrigger
           ref={relations.trigger}
           aria-label="Task actions"
+          data-task-actions-trigger
           className="grid size-8 place-items-center rounded-md text-base text-ink-muted hover:bg-hover hover:text-ink"
         >
           <span aria-hidden>⋯</span>
@@ -1190,6 +1237,17 @@ function TaskActions({
               Move to team…
             </MenuItem>
           )}
+          {handoffs.map(({ label, run }) => (
+            <MenuItem
+              key={label}
+              disabled={Boolean(reason)}
+              title={reason}
+              aria-description={reason}
+              onSelect={run}
+            >
+              {label}
+            </MenuItem>
+          ))}
           {items.map(({ id, label, run }) => (
             <MenuItem key={id} onSelect={run}>
               {label}
@@ -1360,7 +1418,7 @@ type HandoffProps = {
   teamWithoutAgents?: Project | undefined;
   owned?: (to: string) => number;
   total?: number;
-  onCloseAutoFocus?: (event: Event) => void;
+  onCloseAutoFocus?: ((event: Event) => void) | undefined;
   onSent?: () => void;
 } & (
   | {
@@ -1614,36 +1672,6 @@ function HandoffNote({ item, id }: NoteProps) {
     </div>
   ) : (
     <p className="mt-1.5 text-xs text-ink-muted">The note was deleted.</p>
-  );
-}
-
-function RelayTrail({
-  relay,
-  names,
-}: {
-  relay: ChangeTimelineItem[];
-  names: Names;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <DetailDisclosure
-      label="Relay trail"
-      expanded={expanded}
-      onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
-    >
-      {relay.length === 0 ? (
-        <p className="text-[13px] text-ink-muted">No hand-offs yet.</p>
-      ) : (
-        <ol className="grid gap-3 border-line border-l pl-3">
-          {relay.map((item) => (
-            <li key={item.change.id} className="text-[13px]">
-              <ChangeLine item={item} names={names} />
-              <HandoffNote item={item} />
-            </li>
-          ))}
-        </ol>
-      )}
-    </DetailDisclosure>
   );
 }
 

@@ -11,6 +11,10 @@ html:has([data-task-context]) {
   @apply scroll-pt-20 sidebar:scroll-pt-8;
 }
 
+html:has([data-task-context]:not(.invisible)) [data-task-actions-trigger] {
+  @apply fixed top-12 right-6 z-20 sidebar:top-0;
+}
+
 @custom-variant dark {
   @media (prefers-color-scheme: dark) {
     &:not(:where([data-appearance="light"], [data-appearance="light"] *)) {
