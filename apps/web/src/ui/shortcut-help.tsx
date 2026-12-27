@@ -36,7 +36,7 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["Mod+Shift+Enter", "Create more", "New task dialog"],
       ["Mod+Enter", "Send comment or reply", "Comment or reply editor"],
       ["Mod+Enter", "Save edited comment", "Comment editor"],
-      ["Mod+Enter", "Send hand-off note", "Delegate or hand-back dialog"],
+      ["Mod+Enter", "Send note", "Delegate, Take back or Hand back dialog"],
       ["Enter", "Create task or sub-task", "New task or sub-task title field"],
     ],
   ],

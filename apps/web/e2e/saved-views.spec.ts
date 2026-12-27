@@ -388,14 +388,14 @@ test("a new task starts with the conditions of the open view, a column wins, and
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Title")).toHaveValue("Grease the old winch");
   await isFor(ada.user.displayName);
-  await chooseFromChip(chip("Assignee"), "No assignee");
+  await chooseFromChip(chip("Assignee"), "Unassigned");
   await close();
   await plus(ada.user.displayName).click();
-  await isFor("No assignee");
+  await isFor("Unassigned");
   await dialog.getByLabel("Title").fill("Grease the winch");
   await close();
   await page.keyboard.press("c");
-  await isFor("No assignee");
+  await isFor("Unassigned");
   await chooseFromChip(chip("Priority"), "Urgent");
   await chooseFromChip(chip("Assignee"), ben.user.displayName);
   await dialog.getByRole("button", { name: "Create task" }).click();

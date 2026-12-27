@@ -73,9 +73,12 @@ test("a new task without a holder reads as created only", () => {
 });
 
 test("a hand-back names the assignee as the one who gets the task", () => {
-  expect(describe({ delegateId: { from: bob, to: null } })).toEqual([
-    "handed the task back to the assignee",
-  ]);
+  expect(
+    describeChange(
+      { delegateId: { from: bob, to: null } },
+      { ...names, actorId: bob },
+    ),
+  ).toEqual(["handed the task back to the assignee"]);
 });
 
 test("a status move names both statuses", () => {

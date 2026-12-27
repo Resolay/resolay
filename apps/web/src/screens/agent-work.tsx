@@ -195,7 +195,6 @@ function AgentGroups({ only }: { only: string | undefined }) {
       ) : (
         <Link
           to="/my-tasks/assigned"
-          search={{ holder: "me" }}
           hash="waiting"
           className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
         >
