@@ -2303,7 +2303,7 @@ test("command menu shows a plain marked excerpt once for a description match, wi
   const taskRequests: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.startsWith("/api/v1/tasks")) {
+    if (url.pathname === "/api/v1/tasks" && url.searchParams.has("q")) {
       taskRequests.push(`${url.pathname}${url.search}`);
     }
   });
