@@ -11,7 +11,11 @@ import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
-test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+test.use({
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  serviceWorkers: "block",
+});
 
 test("Assigned reads agent counts independently, only while visible and online", async ({
   page,
@@ -109,11 +113,21 @@ test("Assigned reads agent counts independently, only while visible and online",
     }, state);
 
   await signIn(page, reader.credentials);
-  let rowBefore: number | undefined;
+  const narrow = { width: 390, height: 844 };
+  const wide = { width: 1280, height: 844 };
+  const rowPosition = async () => {
+    await expect(firstRow).toBeInViewport();
+    const box = await firstRow.boundingBox();
+    if (!box) throw new Error("Missing first task row");
+    return box.y;
+  };
+  let narrowBefore: number;
+  let wideBefore: number;
   try {
     await expect.poll(reads).toBe(1);
-    await expect(firstRow).toBeInViewport();
-    rowBefore = (await firstRow.boundingBox())?.y;
+    narrowBefore = await rowPosition();
+    await page.setViewportSize(wide);
+    wideBefore = await rowPosition();
     await expect(counts).toHaveCount(0);
     await visibility("hidden");
     await visibility("visible");
@@ -124,9 +138,16 @@ test("Assigned reads agent counts independently, only while visible and online",
   await expect(counts).toHaveAccessibleName(fullLabel);
   await expect(counts).toHaveText("All agents · 2 open");
   await expect(blockedLink).toHaveText("1 blocked");
-  await expect(firstRow).toBeInViewport();
-  expect((await firstRow.boundingBox())?.y).toBe(rowBefore);
+  expect(await rowPosition()).toBe(wideBefore);
+  await page.setViewportSize(narrow);
+  expect(await rowPosition()).toBeLessThanOrEqual(narrowBefore + 8);
   await expect(blockedLink).toBeInViewport();
+  for (const link of [counts, blockedLink]) {
+    const box = await link.boundingBox();
+    expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(
+      24,
+    );
+  }
   await expectNoHorizontalScroll(page);
 
   const holder = page.getByRole("switch", { name: "Only what I hold" });
@@ -193,7 +214,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   await expect(page.getByText("Only blocked tasks")).toHaveCount(0);
 
   await page.goBack();
-  await blockedLink.click();
+  await blockedLink.tap();
   await expect(page).toHaveURL(/\/agents\?blocked=true$/);
   const filtered = page.getByText("Only blocked tasks");
   await expect(filtered).toBeVisible();

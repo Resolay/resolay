@@ -78,7 +78,7 @@ function agentTasks(
       return heldTasks(holder, cached?.pages ?? 1, visit, blocked, signal);
     },
     enabled: ({ state: { data } }) =>
-      !former || data?.visit !== visit || data.tasks.length > 0,
+      blocked || !former || data?.visit !== visit || data.tasks.length > 0,
     refetchOnMount: former ? "always" : true,
   });
 }
