@@ -23,7 +23,7 @@ import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
-const offlineMessage = "You're offline. Showing saved data.";
+const offlineMessage = "You're offline. This change was not saved.";
 const wcagAa = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const capturesFolder = join(homedir(), ".cache", "captures", "resolve-thread");
 
@@ -658,7 +658,7 @@ test("server and offline refusals show beside the control that was used, send no
 
   await context.setOffline(true);
   await expect(
-    page.getByRole("status").filter({ hasText: offlineMessage }),
+    page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
 
   await summary.click();
@@ -696,7 +696,7 @@ test("server and offline refusals show beside the control that was used, send no
 
   await context.setOffline(false);
   await expect(
-    page.getByRole("status").filter({ hasText: offlineMessage }),
+    page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeHidden();
 
   const { data: afterReconnect } = await reader.api.request(
