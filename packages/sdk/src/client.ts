@@ -160,15 +160,14 @@ function refuseOtherView(answer: unknown, asked: string) {
 
 async function problemOf(response: Response): Promise<ProblemError> {
   const contentType = response.headers.get("content-type") ?? "";
+  const retryAfter = Number(response.headers.get("retry-after")) || null;
   if (contentType.startsWith(problemMediaType)) {
     const parsed = Problem.safeParse(await response.json().catch(() => null));
-    if (parsed.success) return new ProblemError(parsed.data);
+    if (parsed.success) return new ProblemError(parsed.data, retryAfter);
   }
-  return new ProblemError({
-    type: "about:blank",
-    title: response.statusText || `HTTP ${response.status}`,
-    status: response.status,
-  });
+  const { status, statusText } = response;
+  const title = statusText || `HTTP ${status}`;
+  return new ProblemError({ type: "about:blank", title, status }, retryAfter);
 }
 
 function underExtraHeaders(
