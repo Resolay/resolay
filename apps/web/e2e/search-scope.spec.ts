@@ -98,6 +98,18 @@ test("task searches explain their scope and point to comment search", async ({
   await expect(searchComments(page)).toBeFocused();
   await searchComments(page).fill("heliotrope");
   await expect(activity(page).getByText("1 found")).toBeVisible();
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: find }).click();
+  await expect(searchComments(page)).toBeFocused();
+  await expect(searchComments(page)).toHaveValue("heliotrope");
+  await openCommand(page, find);
+  await command(page).getByRole("option", { name: find }).click();
+  await expect(searchComments(page)).toBeFocused();
+  await expect(searchComments(page)).toHaveValue("heliotrope");
+  const toggle = activity(page).getByRole("button", { name: find });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(searchComments(page)).toHaveCount(0);
 });
 
 test("the text filter shows the command excerpt only for a description match", async ({
@@ -125,6 +137,61 @@ test("the text filter shows the command excerpt only for a description match", a
       .filter({ hasText: task.identifier })
       .getByText(first),
   ).toBeVisible();
+});
+
+test("description matches fit above the stay sequence as focus moves through the timeline", async ({
+  page,
+}) => {
+  const { team, add } = await prepare(page);
+  await add("Check the label", "Mark the shelf in vermilion.");
+  await page.goto(`/teams/${team.key}?q=vermilion`);
+  const rows = page.locator("main a[data-row]");
+  const excerpts = rows.locator("small");
+  await expect(excerpts).toHaveCount(2);
+  const fits = () =>
+    excerpts.evaluateAll((texts) =>
+      texts.every((text) => {
+        const row = text.closest("li");
+        const bounds = row?.getBoundingClientRect();
+        const box = text.getBoundingClientRect();
+        const bar = row
+          ?.querySelector("a[aria-hidden]")
+          ?.getBoundingClientRect();
+        const words = row
+          ?.querySelector("[id$=spans]")
+          ?.getBoundingClientRect();
+        return (
+          bounds &&
+          box.width > 0 &&
+          box.height > 0 &&
+          box.top >= bounds.top &&
+          box.bottom <= bounds.bottom &&
+          (!bar?.width || box.right <= bar.left || box.bottom <= bar.top) &&
+          (!words?.height || box.bottom <= words.top)
+        );
+      }),
+    );
+  expect(await fits()).toBe(true);
+  const timeline = page.getByRole("button", { name: "Timeline", exact: true });
+  await timeline.click();
+  const words = page.locator("main [id$=spans]");
+  await expect(words).toHaveCount(2);
+  for (const width of [1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width === 390) {
+      await expect(timeline).toHaveAttribute("aria-pressed", "false");
+      await timeline.click();
+    }
+    await expect(words).toHaveCount(2);
+    await expect(excerpts).toHaveCount(2);
+    await timeline.focus();
+    for (const index of [0, 1]) {
+      await page.keyboard.press("j");
+      await expect(rows.nth(index)).toBeFocused();
+      await expect(words.nth(index)).toBeVisible();
+      expect(await fits(), `${width} px`).toBe(true);
+    }
+  }
 });
 
 for (const state of ["waiting", "failed"] as const) {
