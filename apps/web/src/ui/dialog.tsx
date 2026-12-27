@@ -1,5 +1,10 @@
 import { Dialog as RadixDialog } from "radix-ui";
-import type { ComponentProps, MouseEvent, ReactNode } from "react";
+import {
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+  useSyncExternalStore,
+} from "react";
 
 export const Dialog = RadixDialog.Root;
 export const DialogTrigger = RadixDialog.Trigger;
@@ -17,10 +22,20 @@ type ContentEvents = Pick<
 const placements = {
   form: "top-[15vh] grid max-h-[80vh] w-[min(32rem,calc(100vw-2rem))] gap-4 overflow-y-auto p-5",
   compose:
-    "top-[10vh] flex max-h-[85vh] w-[min(42rem,calc(100vw-2rem))] flex-col gap-3 overflow-hidden p-4",
+    "top-[10vh] flex max-h-[85vh] w-[min(42rem,calc(100vw-2rem))] flex-col gap-3 overflow-hidden p-4 data-low:scroll-py-2 data-low:overflow-y-auto data-low:*:shrink-0",
   command:
     "top-[12vh] flex max-h-[70vh] w-[min(40rem,calc(100vw-2rem))] flex-col overflow-hidden",
 };
+
+const ratios = { form: [15, 80], compose: [10, 85], command: [12, 70] };
+
+function onViewport(fn: () => void) {
+  const c = new AbortController();
+  for (const t of [window, window.visualViewport])
+    t?.addEventListener("resize", fn, { signal: c.signal });
+  window.visualViewport?.addEventListener("scroll", fn, { signal: c.signal });
+  return () => c.abort();
+}
 
 export function DialogContent({
   title,
@@ -38,6 +53,24 @@ export function DialogContent({
   titleHidden?: boolean;
   titleStart?: ReactNode;
 }) {
+  useSyncExternalStore(onViewport, () => {
+    const v = window.visualViewport;
+    return `${v?.scale}:${v?.offsetTop}:${v?.height}:${innerHeight}:${innerWidth}`;
+  });
+  const v = window.visualViewport;
+  const s =
+    !!v && v.scale <= 1.01 && (v.offsetTop !== 0 || v.height < innerHeight - 1);
+  const [t, h] = s ? [v.offsetTop, v.height] : [0, innerHeight];
+  const [topPct = 15, maxPct = 80] = ratios[placement];
+  const low = h < 360 && placement === "compose";
+  const tight =
+    placement !== "command" &&
+    (h < 360 || (h < 480 && (innerWidth < 480 || s)));
+  const style = tight
+    ? { top: t + 8, maxHeight: Math.max(0, h - 16) }
+    : s
+      ? { top: t + (h * topPct) / 100, maxHeight: (h * maxPct) / 100 }
+      : undefined;
   const heading = (
     <RadixDialog.Title
       className={
@@ -51,6 +84,8 @@ export function DialogContent({
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
       <RadixDialog.Content
+        data-low={low || undefined}
+        style={style}
         className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-xl border border-line bg-surface shadow-xl ${placements[placement]}`}
         {...(description === undefined
           ? { "aria-describedby": undefined }
@@ -60,7 +95,7 @@ export function DialogContent({
         {titleStart === undefined ? (
           heading
         ) : (
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {titleStart}
             {heading}
           </div>

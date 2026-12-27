@@ -257,7 +257,9 @@ function ShellActions() {
   );
 }
 
-const wideEnoughForTheSidebar = window.matchMedia("(min-width: 48rem)");
+const wideEnoughForTheSidebar = window.matchMedia(
+  "(min-width: 48rem) and (min-height: 30rem)",
+);
 
 function onSidebarWidthChange(notify: () => void): () => void {
   wideEnoughForTheSidebar.addEventListener("change", notify);
