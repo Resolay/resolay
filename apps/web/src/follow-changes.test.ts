@@ -3,6 +3,7 @@ import {
   focusManager,
   onlineManager,
   QueryClient,
+  type QueryFunctionContext,
   QueryObserver,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -82,7 +83,7 @@ async function followAndSettle() {
 
 function shown(
   subject: string,
-  read = vi.fn(async () => "read"),
+  read = vi.fn(async (_context: QueryFunctionContext) => "read"),
   queryKey: readonly unknown[] = [subject],
 ) {
   const leave = new QueryObserver(client, {
@@ -111,7 +112,7 @@ test("a page without a position asks from beyond the end, reads its lists once m
   expect(tasks).toHaveBeenCalledTimes(2);
 });
 
-test("a change makes the page read its tasks, teams, favorites, teams to join and notifications again, once more at the next question, and nothing else", async () => {
+test("an answer without team hints refreshes all followed queries once", async () => {
   await followAndSettle();
   const reads = [
     shown("tasks"),
@@ -129,42 +130,94 @@ test("a change makes the page read its tasks, teams, favorites, teams to join an
   await pass(5);
   expect(counts()).toEqual([2, 2, 2, 2, 2, 1, 1]);
   expect(client.getQueryState(["tasks", "left"])?.isInvalidated).toBe(true);
-  await pass(5);
-  expect(counts()).toEqual([3, 3, 3, 3, 3, 1, 1]);
   await pass(20);
-  expect(counts()).toEqual([3, 3, 3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([2, 2, 2, 2, 2, 1, 1]);
   expect(asked.slice(0, 3)).toEqual(["7", "9", "9"]);
 });
 
-test("the position moves without waiting for a read, and the repetition replaces a read that hangs or failed", async () => {
+function slowList() {
+  const pages: { signal: AbortSignal; reply: (text: string) => void }[] = [];
+  const starts = shown(
+    "tasks",
+    vi.fn(async ({ signal }: QueryFunctionContext) => {
+      const rows = [];
+      for (let index = 0; index < 3; index++) {
+        const { promise, resolve } = Promise.withResolvers<string>();
+        pages.push({ signal, reply: resolve });
+        rows.push(await promise);
+      }
+      return rows.join(" ");
+    }),
+  );
+  const reply = async (offset: number, word: string) => {
+    for (let index = offset; index < offset + 3; index++) {
+      expect(pages[index]?.signal.aborted).toBe(false);
+      pages[index]?.reply(word);
+      await pass(0);
+    }
+  };
+  return { starts, pages, reply };
+}
+
+async function learn(seq: number) {
+  log.lastSeq = seq;
+  await client.fetchQuery({ ...changesQuery, staleTime: 0 });
+}
+
+test("a list started after a known change finishes all pages once", async () => {
   await followAndSettle();
-  const hanging = shown("tasks");
-  const failing = shown("projects");
-  await pass(0);
-  hanging.mockImplementationOnce(() => new Promise(() => {}));
-  failing.mockRejectedValueOnce(new Error("No"));
-  log.lastSeq = 9;
-  await pass(5);
-  hanging.mockResolvedValueOnce("new");
-  failing.mockResolvedValueOnce("new");
-  await pass(5);
+  client.setQueryData(["tasks"], "old");
+  const { starts, pages, reply } = slowList();
+  await learn(9);
+  await learn(9);
   expect(asked).toEqual(["7", "9"]);
-  expect(client.getQueryData(["tasks"])).toBe("new");
-  expect(client.getQueryData(["projects"])).toBe("new");
+  expect(starts).toHaveBeenCalledTimes(1);
+  await reply(0, "new");
+  await learn(9);
+  expect(pages).toHaveLength(3);
+  expect(client.getQueryData(["tasks"])).toBe("new new new");
 });
 
-test("a read that takes longer than the time between two changes still finishes", async () => {
+test("a list started before a known change reads again when it finishes", async () => {
   await followAndSettle();
-  const tasks = shown("tasks");
-  await pass(0);
-  tasks.mockImplementation(
-    () => new Promise((done) => setTimeout(() => done("new"), 8_000)),
-  );
-  for (const seq of [9, 10, 11]) {
-    log.lastSeq = seq;
-    await pass(5);
-  }
-  expect(client.getQueryData(["tasks"])).toBe("new");
+  const { starts, reply } = slowList();
+  await learn(9);
+  expect(starts).toHaveBeenCalledTimes(1);
+  await reply(0, "old");
+  expect(client.getQueryData(["tasks"])).toBe("old old old");
+  expect(starts).toHaveBeenCalledTimes(2);
+  await reply(3, "new");
+  expect(client.getQueryData(["tasks"])).toBe("new new new");
+});
+
+test("several changes during a slow list finish with one more read", async () => {
+  await followAndSettle();
+  client.setQueryData(["tasks"], "old");
+  const { starts, pages, reply } = slowList();
+  await learn(9);
+  for (const seq of [10, 11, 12]) await learn(seq);
+  expect(starts).toHaveBeenCalledTimes(1);
+  await reply(0, "middle");
+  expect(client.getQueryData(["tasks"])).toBe("middle middle middle");
+  await reply(3, "new");
+  await learn(12);
+  expect(pages).toHaveLength(6);
+  expect(client.getQueryData(["tasks"])).toBe("new new new");
+});
+
+test("a replacement read from a local update covers a queued change", async () => {
+  await followAndSettle();
+  client.setQueryData(["tasks"], "old");
+  const { starts, pages, reply } = slowList();
+  const first = client.refetchQueries({ queryKey: ["tasks"] });
+  await learn(9);
+  const replacement = client.refetchQueries({ queryKey: ["tasks"] });
+  expect(pages[0]?.signal.aborted).toBe(true);
+  await learn(9);
+  await reply(1, "new");
+  await Promise.all([first, replacement]);
+  expect(starts).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(["tasks"])).toBe("new new new");
 });
 
 test("a question without an answer ends after ten seconds, and a later one is answered", async () => {
@@ -186,7 +239,7 @@ test("a question without an answer ends after ten seconds, and a later one is an
   await pass(0.1);
   expect(client.isFetching()).toBe(0);
   answer = null;
-  await pass(60);
+  await pass(5);
   expect(asked).toEqual(["7", "7"]);
   expect(client.getQueryState(changesQuery.queryKey)?.status).toBe("success");
 });

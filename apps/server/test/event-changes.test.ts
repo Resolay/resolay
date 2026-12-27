@@ -105,6 +105,55 @@ test("changesOnly tells no more than the list of events about a task that moves 
   ).toBe(true);
 });
 
+test("changesOnly names readable teams including both sides of a move", async () => {
+  const { workspace, alice, bob, eng, ops } = await setUp();
+  const publicTeam = await createProject(workspace, alice.credentials, "OPEN");
+  await changeVisibility(workspace, alice.credentials, "OPEN", "public");
+  const look = (after: number) =>
+    changesAfter(workspace, bob.credentials, after);
+  const { lastSeq: start } = await look(end);
+  const privateTask = await newTask(workspace, alice.credentials, {
+    projectId: ops.id,
+    title: "Private",
+  });
+  const hidden = await look(start);
+  expect(hidden).toEqual(await look(hidden.lastSeq));
+  const moving = await newTask(workspace, alice.credentials, {
+    projectId: publicTeam.id,
+    title: "Public",
+  });
+  const visible = await look(start);
+  expect(visible).toEqual(await look(hidden.lastSeq));
+  expect(visible).toMatchObject({
+    changed: true,
+    changedTeamIds: [publicTeam.id],
+  });
+  await newTask(workspace, alice.credentials, {
+    projectId: ops.id,
+    title: "Private child",
+    parentId: moving.id,
+  });
+  written(
+    await patchTask(workspace, alice.credentials, moving.id, {
+      projectId: eng.id,
+    }),
+  );
+  const moved = await look(visible.lastSeq);
+  expect(moved).toMatchObject({
+    changed: true,
+    changedTeamIds: [eng.id, publicTeam.id].sort(),
+  });
+  written(
+    await patchTask(workspace, alice.credentials, privateTask.id, {
+      projectId: publicTeam.id,
+    }),
+  );
+  expect(await look(moved.lastSeq)).toMatchObject({
+    changed: true,
+    changedTeamIds: [publicTeam.id],
+  });
+});
+
 test("changesOnly reports pruned events as a change without a search for one", async () => {
   const { workspace, bob } = await setUp();
   const { lastSeq } = await changesAfter(workspace, bob.credentials, end);
@@ -114,7 +163,7 @@ test("changesOnly reports pruned events as a change without a search for one", a
     query.mockClear();
     const page = await changesAfter(workspace, bob.credentials, after);
     const sent = query.mock.calls.map(([first]) => JSON.stringify(first));
-    const found = sent.filter((sql) => /from \\"event\\".* order by/.test(sql));
+    const found = sent.filter((sql) => /from \\"event\\".* where/.test(sql));
     return { ...page, searches: found.length };
   };
   const answer = { data: [], lastSeq };

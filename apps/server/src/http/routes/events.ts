@@ -3,6 +3,7 @@ import {
   ConnectionEvent,
   listConnectionEventsRoute,
   listEventsRoute,
+  type ProjectId,
   type TaskId,
 } from "@resolay/schema";
 import {
@@ -25,6 +26,7 @@ import { outcomeVisibility } from "../../db/outcome-visibility.ts";
 import { reachesEveryTeam, visitsPublicTeams } from "../../db/projects.ts";
 import {
   connectionEvent,
+  dependency,
   event,
   eventLogHead,
   oauthGrant,
@@ -76,10 +78,48 @@ export function registerEventRoutes(
         const oldestSeq = oldest?.seq ?? null;
         if (changesOnly === "true") {
           const pruned = prunedPast(after, oldestSeq, headSeq);
-          const next = tx.select({ seq: event.seq }).from(event).where(asked);
-          const changed =
-            pruned || (await next.orderBy(asc(event.seq)).limit(1)).length > 0;
-          return { data: [], lastSeq: headSeq, changed };
+          const end = { data: [], lastSeq: headSeq };
+          if (pruned) return { ...end, changed: true };
+          const previous = sql`${event.data}->'previous'`;
+          const parent = sql`${event.data}->'object'->>'parentId'`;
+          const movedFrom = sql<
+            string | null
+          >`case when ${event.type} = 'task.updated' then ${previous}->>'projectId' end`;
+          const { isOwner, projectIds, publicProjectIds } = viewer;
+          const relatedTeam = isOwner
+            ? sql`true`
+            : sql`${task.projectId} = any(${sql.param([...projectIds, ...publicProjectIds])}::uuid[])`;
+          const blocksReadableTask = sql`exists (
+            select 1 from ${dependency} join ${task} on ${task.id} = ${dependency.blockedId}
+            where ${dependency.blockerId} = ${event.taskId} and ${relatedTeam})`;
+          const rows = await tx
+            .selectDistinct({
+              teamId: event.projectId,
+              movedFrom,
+              broad: sql<boolean>`case
+              when ${event.type} in ('project.updated', 'project.member_added', 'project.member_removed',
+                'status.updated', 'status.deleted', 'dependency.created', 'dependency.deleted') then true
+              when ${event.type} = 'task.created' then ${parent} is not null
+              when ${event.type} = 'task.updated' then
+                ${previous} ? 'parentId' or
+                (${previous} ? 'statusId' and (${parent} is not null or ${blocksReadableTask})) or
+                (${movedFrom} is not null and exists (
+                  select 1 from ${task} where ${task.parentId} = ${event.taskId} and ${relatedTeam}))
+              else false end`,
+            })
+            .from(event)
+            .where(asked);
+          const reads = (id: string | null): id is ProjectId =>
+            !!id && (isOwner || projectIds.has(id) || publicProjectIds.has(id));
+          const teams = new Set<ProjectId>();
+          for (const { broad, teamId, movedFrom } of rows) {
+            if (broad || !reads(teamId)) return { ...end, changed: true };
+            teams.add(teamId);
+            if (reads(movedFrom)) teams.add(movedFrom);
+          }
+          return teams.size
+            ? { ...end, changed: true, changedTeamIds: [...teams].sort() }
+            : { ...end, changed: false };
         }
         const rows = await tx
           .select()
@@ -111,7 +151,7 @@ export function registerEventRoutes(
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
-    if (page.changed !== undefined) return c.json(page, 200);
+    if ("changed" in page) return c.json(page, 200);
     if (prunedPast(after, page.oldestSeq, page.headSeq)) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }

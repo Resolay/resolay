@@ -130,6 +130,10 @@ export const inventory = {
     actions: ["beginPass", "claimDue", "finishSend"],
     invariants: ["placesStayBounded", "laterBatchWaitsForEarlier"],
   },
+  "list-refresh": {
+    actions: ["openList", "learnChange", "finishRead"],
+    invariants: ["knownChangeHasARead"],
+  },
   "chat-claims": {
     actions: [
       "fanOutNotice",
@@ -714,6 +718,11 @@ export const checks = {
     minimumStates: 170,
     singleWorker: true,
   },
+  "formal/list-refresh.tla.ts": {
+    inventory: inventory["list-refresh"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
   "formal/chat-claims.tla.ts": {
     inventory: inventory["chat-claims"],
     minimumStates: 150,
@@ -1294,6 +1303,12 @@ export const checks = {
     "handStatusStays",
     'beginRead("first") beginRead("second") storeRead("first") storeRead("second") setStatusByHand loseSecondRepository',
     valueIs("handStatusUndone", true),
+  ),
+  "formal/mutants/list-refresh-drop-follow-up.tla.ts": mutant(
+    "list-refresh",
+    "knownChangeHasARead",
+    "openList learnChange finishRead",
+    valueIs("reading", -1),
   ),
   "formal/mutants/in-flight-claim-busy-receiver.tla.ts": mutant(
     "in-flight",

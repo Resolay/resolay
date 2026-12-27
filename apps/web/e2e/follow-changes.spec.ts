@@ -223,6 +223,119 @@ test("My tasks and the Inbox show an assignment by another person", async ({
   ).toBeVisible();
 });
 
+test("a dropped change check recovers on the next look while a server error waits", async ({
+  page,
+}) => {
+  const { create } = await setUp(page);
+  const task = await create("Check the invoices");
+  const changes = (url: URL) => url.searchParams.get("changesOnly") === "true";
+  const first = page.waitForResponse((response) =>
+    changes(new URL(response.url())),
+  );
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(
+    page.getByRole("heading", { name: "Check the invoices" }),
+  ).toBeVisible();
+  await first;
+  const settled = page.waitForResponse((response) =>
+    changes(new URL(response.url())),
+  );
+  await nextQuestion(page);
+  await settled;
+  const offline = page
+    .getByRole("status")
+    .filter({ hasText: "You're offline" });
+  await page.route(changes, (route) => route.abort("internetdisconnected"), {
+    times: 1,
+  });
+  const dropped = page.waitForEvent("requestfailed", (request) =>
+    changes(new URL(request.url())),
+  );
+  await nextQuestion(page);
+  await dropped;
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(resolve)),
+  );
+  const recovered = page.waitForResponse(
+    (response) => changes(new URL(response.url())) && response.ok(),
+  );
+  await nextQuestion(page);
+  await recovered;
+  await expect(offline).toBeHidden();
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/comments") &&
+      response.request().method() === "POST" &&
+      response.ok(),
+  );
+  await page.getByRole("textbox", { name: "Comment", exact: true }).click();
+  await page.keyboard.type("Ready to send");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await saved;
+  await expect(page.getByText("Ready to send", { exact: true })).toBeVisible();
+
+  const asked = questionsOf(page);
+  await page.route(changes, (route) =>
+    route.fulfill({ status: 503, json: {} }),
+  );
+  const serverError = page.waitForResponse(
+    (response) => changes(new URL(response.url())) && response.status() === 503,
+  );
+  await nextQuestion(page);
+  await (await serverError).finished();
+  await nextQuestion(page);
+  expect(asked).toHaveLength(1);
+});
+
+test("a change in another team leaves this team's task list alone", async ({
+  page,
+}) => {
+  const { api, key, reader, create, change } = await setUp(page);
+  const other = await api.request(createProjectRoute, {
+    body: {
+      key: `F${randomBytes(3).toString("hex").toUpperCase()}`,
+      name: "Other team",
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: other.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: other.id, title: "Food order" },
+  });
+  await create("Supply order");
+  const firstQuestion = page.waitForResponse((response) =>
+    response.url().includes("changesOnly=true"),
+  );
+  await page.goto(`/teams/${key}?view=list`);
+  const rows = page.getByRole("main");
+  await expect(rows.getByRole("link", { name: "Supply order" })).toBeVisible();
+  await firstQuestion;
+
+  const list = (url: string) => {
+    const request = new URL(url);
+    return (
+      request.pathname === "/api/v1/tasks" &&
+      request.searchParams.get("project") === key
+    );
+  };
+  const untilSettled = page.waitForResponse((response) => list(response.url()));
+  await nextQuestion(page);
+  await untilSettled;
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (list(request.url())) requests.push(request.url());
+  });
+  await change(task.identifier, { assigneeId: reader.user.id });
+  await nextQuestion(page);
+  await expect(
+    page.getByRole("link", { name: "Inbox 1 unread" }),
+  ).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
 test("an open menu stays open while its task moves, and the list shows the move after it closes", async ({
   page,
 }) => {
