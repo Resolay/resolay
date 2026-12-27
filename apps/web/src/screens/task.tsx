@@ -232,9 +232,9 @@ export function TaskScreen({ identifier }: { identifier: string }) {
         ref={context}
         data-task-context
         aria-hidden
-        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 sidebar:top-0"
+        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface pr-16 pl-6 text-[13px] leading-8 sidebar:top-0"
       >
-        {task.identifier}
+        {task.identifier} · {task.title}
       </div>
       <TaskDetailView key={task.id} task={task} project={project} />
     </>
@@ -680,7 +680,6 @@ function Properties({
   if (task.assigneeId === me.id) backLabel = "Take back";
   else if (task.delegateId === me.id && task.assigneeId)
     backLabel = "Hand back";
-  const queryClient = useQueryClient();
   const returnToActions = (event: Event) => {
     event.preventDefault();
     document
@@ -688,20 +687,11 @@ function Properties({
       ?.focus({ preventScroll: true });
   };
   const take = () => set("assignee", { assigneeId: me.id });
-  const openPicker = async (name: Picker, scroll = true) => {
+  const openPicker = (name: Picker, scroll = true) => {
     if (pending.includes(name)) return;
     fromActions.current = !scroll;
     if (!scroll) {
-      const session = captureSession(queryClient);
-      const latest = await queryClient
-        .fetchQuery({ ...taskQuery(task.identifier), staleTime: 0 })
-        .catch(() => null);
-      if (
-        session?.isCurrent() &&
-        latest?.archivedAt === null &&
-        latest.delegateId === task.delegateId
-      )
-        setPicker(name);
+      setPicker(name);
       return;
     }
     const moved = ["status", "priority", "assignee"].includes(name);
@@ -767,7 +757,7 @@ function Properties({
       {actions(
         choices.flatMap(([name, label]) =>
           name === "delegate" || (name === "hand-back" && task.delegateId)
-            ? [{ label, run: () => void openPicker(name, false) }]
+            ? [{ label, run: () => openPicker(name, false) }]
             : [],
         ),
       )}

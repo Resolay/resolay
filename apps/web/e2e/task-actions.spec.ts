@@ -125,7 +125,7 @@ for (const width of [390, 1280]) {
     const comment = page.getByRole("textbox", { name: "Comment", exact: true });
     await expect(comment).toBeVisible();
     const at = await scrollToEnd(page);
-    await expect(line(page)).toHaveText(task.identifier);
+    await expect(line(page)).toHaveText(`${task.identifier} · ${title}`);
     expect((await box(actions(page))).y).toBe((await box(line(page))).y);
     expect((await box(comment)).y).toBeGreaterThan(
       (await box(line(page))).y + (await box(line(page))).height,
@@ -251,25 +251,39 @@ test("the keyboard and Properties share the hand-back note and Activity keeps bo
   ).toHaveAccessibleDescription("This task is archived");
 });
 
-test("losing access while Task actions is open prevents starting a hand-off", async ({
+test("the hand-off dialog reports a refusal after access is lost while Task actions is open", async ({
   page,
 }) => {
-  const { api, team, reader, task, stored } = await fixture(false, true);
+  const { api, team, reader, agent, task, stored } = await fixture(false, true);
   await signIn(page, reader.credentials);
   await open(page, task.identifier);
   await actions(page).click();
-  await expect(
-    page.getByRole("menuitem", { name: "Delegate to…" }),
-  ).toBeEnabled();
-  await api.request(removeProjectMemberRoute, {
-    params: { key: team.key, actorId: reader.user.id },
+  const entry = page.getByRole("menuitem", { name: "Delegate to…" });
+  await expect(entry).toBeEnabled();
+  const refresh = Promise.withResolvers<void>();
+  await page.route("**/api/v1/projects?*", async (route) => {
+    await refresh.promise;
+    await route.fallback();
   });
-  await page.getByRole("menuitem", { name: "Delegate to…" }).click();
+  try {
+    await api.request(removeProjectMemberRoute, {
+      params: { key: team.key, actorId: reader.user.id },
+    });
+    await entry.click();
+    const dialog = page.getByRole("dialog", { name: "Delegate to…" });
+    await dialog.getByLabel("Delegate", { exact: true }).selectOption(agent.id);
+    await dialog
+      .getByRole("textbox", { name: "Hand-off note" })
+      .fill(instruction);
+    await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "you no longer have access",
+    );
+    expect((await stored()).delegateId).toBeNull();
+  } finally {
+    refresh.resolve();
+  }
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "Delegate to…" })).toHaveCount(
-    0,
-  );
-  expect((await stored()).delegateId).toBeNull();
 });
 
 test("phone row targets are separate and larger text moves titles and timestamps onto available lines", async ({
