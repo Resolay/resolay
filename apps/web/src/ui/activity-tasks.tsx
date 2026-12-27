@@ -194,14 +194,29 @@ function useActivityRows(items: Pick<TaskReport["rows"][number], "task">[]) {
   useLayoutEffect(() => {
     if (back && index < 0) document.getElementById("activity")?.focus();
   }, [index, back]);
-  return { ref, remember, index };
+  const [limit, show] = useState(
+    Math.max(50, Math.ceil((index + 1) / 50) * 50),
+  );
+  const more = () => {
+    show(limit + 50);
+    requestAnimationFrame(() =>
+      ref.current?.querySelectorAll<HTMLElement>("[data-row]")[limit]?.focus(),
+    );
+  };
+  return { ref, remember, limit, more };
 }
 
 function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
-  const { ref, remember } = useActivityRows(
-    shown.groups.flatMap((g) => g.items),
-  );
-  const count = shown.groups.reduce((n, g) => n + g.items.length, 0);
+  const tasks = shown.groups.flatMap((g) => g.items);
+  const { ref, remember, limit, more } = useActivityRows(tasks);
+  const count = tasks.length;
+  let left = limit;
+  const groups = shown.groups.flatMap((group) => {
+    if (!left && limit < count) return [];
+    const items = group.items.slice(0, left);
+    left -= items.length;
+    return [{ ...group, items }];
+  });
   const [clipboard, setClipboard] = useState<string | null>();
   const copy = async () => {
     const text = reportMarkdown(shown, range, location.origin);
@@ -240,7 +255,7 @@ function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
-      {shown.groups.map(({ heading, note, items }) => (
+      {groups.map(({ heading, note, items }) => (
         <section key={heading}>
           <h2 className="mb-1 font-semibold">{heading}</h2>
           {note && <p className="mb-1 text-ink-muted">{note}</p>}
@@ -263,16 +278,14 @@ function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
           )}
         </section>
       ))}
+      {limit < count && <Button onClick={more}>Show more</Button>}
     </div>
   );
 }
 
 function List(data: Exclude<Snapshot, TaskReport>) {
   const { asOf, me, since, storage, period } = data;
-  const { ref, remember, index } = useActivityRows(data.rows);
-  const [limit, show] = useState(
-    Math.max(50, Math.ceil((index + 1) / 50) * 50),
-  );
+  const { ref, remember, limit, more } = useActivityRows(data.rows);
   const [done, set] = useState<Awaited<ReturnType<typeof review>>>();
   const groups = Map.groupBy(data.rows.slice(0, limit), (r) =>
     r.isWaiting && r.holder?.id === me && !r.snoozed
@@ -289,12 +302,6 @@ function List(data: Exclude<Snapshot, TaskReport>) {
   };
   const n = data.rows.length;
   const age = (at: string) => duration(Date.parse(asOf) - Date.parse(at));
-  const more = () => {
-    show(limit + 50);
-    requestAnimationFrame(() =>
-      ref.current?.querySelectorAll<HTMLElement>("[data-row]")[limit]?.focus(),
-    );
-  };
   const save = async () =>
     set(await review(storage, mark.parse(data), data.refused));
   return (

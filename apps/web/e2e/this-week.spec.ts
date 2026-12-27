@@ -319,3 +319,48 @@ test("Agents links and saved filter links open the named report scope", async ({
   await expect(page.getByText("Changed, not saved")).toBeVisible();
   await expect(page.getByRole("link", { name: "This week" })).toHaveCount(0);
 });
+
+test("the report counts and copies every row before Show more moves focus", async ({
+  page,
+}) => {
+  const { reader, team } = await prepare();
+  await reader.api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Print labels" },
+  });
+  const since = new Date(Date.now() - 86400000).toISOString();
+  const report = TaskReport.parse(
+    await reader.api.request(listActivityTasksRoute, {
+      query: { mode: "report", since },
+    }),
+  );
+  const sample = report.rows[0];
+  if (!sample) throw new Error("Expected an open task");
+  const rows = Array.from({ length: 51 }, (_, i) => ({
+    ...sample,
+    task: {
+      ...sample.task,
+      id: crypto.randomUUID(),
+      identifier: `PRINT-${i + 1}`,
+    },
+  }));
+  await page.route(route, (r) => r.fulfill({ json: { ...report, rows } }));
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined }),
+  );
+  await signIn(page, reader.credentials);
+  await page.goto("/activity?group=task&period=week");
+  const links = page.locator("main [data-row]");
+  await expect(links).toHaveCount(50);
+  await expect(
+    page.getByRole("heading", { name: "Still open 51" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Copy 51 tasks as Markdown" }).click();
+  const manual = page.getByRole("textbox", { name: "Report Markdown" });
+  await expect(manual).toHaveValue(/PRINT-51/);
+  expect((await manual.inputValue()).match(/^- \[/gm)).toHaveLength(51);
+  const more = page.getByRole("button", { name: "Show more" });
+  await more.click();
+  await expect(links).toHaveCount(51);
+  await expect(links.last()).toBeFocused();
+  await expect(more).toHaveCount(0);
+});
