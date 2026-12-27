@@ -233,28 +233,97 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   }
 });
 
-test("at 390 px words for the two newest spans take the place of the bars, and screen readers still hear all of them", async ({
+test("all 20 timeline stays unfold in place with keyboard focus and are always shown at phone widths", async ({
   page,
 }) => {
-  const seeded = await seed();
-  const { key, mira, task } = seeded;
-  const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
-  await answerSpans(page, [{ task: row, holdings: longRow(seeded) }]);
-  await page.setViewportSize({ width: 390, height: 844 });
+  const { key, team, mira, agent, task } = await seed();
+  const row = await task("Prune the pear trees", { priority: 1 });
+  const next = await task("Paint the gate", { priority: 2 });
+  const holdings: Holding[] = [[10 * 24, null]];
+  for (let stay = 1; stay < 20; stay++) {
+    holdings.push(
+      stay % 2
+        ? [2 - stay / 120, agent.id]
+        : [2 - stay / 120, mira.user.id, { waiting: true }],
+    );
+  }
+  await answerSpans(page, [{ task: row, holdings }]);
+  await page.emulateMedia({ colorScheme: "light" });
   await signIn(page, mira.credentials);
-  await showTimeline(page, key);
-  const words = "losed 22 h, then waits for Mira Vane 2 h";
-  await expect(
-    item(page, row).getByText(`C${words}`, { exact: true }),
-  ).toBeVisible();
-  await expect(bars(page, row)).toHaveCount(6);
-  await expect(bars(page, row).filter({ visible: true })).toHaveCount(0);
-  await expect(main(page).getByText("With an agent")).toBeHidden();
-  await expect(link(page, row)).toHaveAccessibleDescription(
-    new RegExp(
-      `Unassigned for more than 2 days, then with Pruner .*, then c${words}`,
+  const words = [
+    "Unassigned for more than 6 days",
+    ...Array.from({ length: 18 }, (_, stay) =>
+      stay % 2 ? "waits for Mira Vane under 1 min" : "with Pruner under 1 min",
     ),
-  );
+    "with Pruner 1 h",
+  ].join(", then ");
+  const sequence = item(page, row).getByText(words, { exact: true });
+  const bounds = (part: ReturnType<typeof item>) =>
+    part.evaluate((element) => {
+      const { top, bottom, height } = element.getBoundingClientRect();
+      return { top, bottom, height };
+    });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/teams/${key}`);
+  await expect(layout(page, "List")).toHaveAttribute("aria-pressed", "true");
+  await layout(page, "Timeline").click();
+  await expect(sequence).toBeVisible();
+  expect((await bounds(sequence)).height).toBeGreaterThan(40);
+  await expect(bars(page, row)).toHaveCount(20);
+  await expect(bars(page, row).filter({ visible: true })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width === 1280) await layout(page, "Timeline").click();
+    await layout(page, "Timeline").focus();
+    await expect(sequence).toBeHidden();
+    const folded = await bounds(item(page, row));
+    const title = await bounds(link(page, row));
+    const bar = await bounds(bars(page, row).last());
+    await page.keyboard.press("j");
+    await expect(link(page, row)).toBeFocused();
+    await expect(sequence).toBeVisible();
+    await expect(link(page, row)).toHaveAccessibleDescription(
+      new RegExp(`${words}$`),
+    );
+    expect(await bounds(link(page, row))).toEqual(title);
+    expect(await bounds(bars(page, row).last())).toEqual(bar);
+    expect((await bounds(sequence)).top).toBeGreaterThanOrEqual(bar.bottom);
+    expect((await bounds(item(page, row))).top).toBe(folded.top);
+    expect((await bounds(item(page, row))).height).toBeGreaterThan(
+      folded.height,
+    );
+    await expectNoHorizontalScroll(page);
+    await page.keyboard.press("j");
+    await expect(link(page, next)).toBeFocused();
+    await expect(sequence).toBeHidden();
+    await page.keyboard.press("k");
+    await expect(link(page, row)).toBeFocused();
+    await expect(sequence).toBeVisible();
+  }
+  for (const width of [640, 195]) {
+    await page.setViewportSize({ width, height: 800 });
+    await layout(page, "Timeline").focus();
+    await expect(sequence).toBeVisible();
+    expect((await bounds(sequence)).height).toBeGreaterThan(40);
+    await expectNoHorizontalScroll(page);
+  }
+
+  const saved = await mira.api.request(createViewRoute, {
+    body: {
+      teamId: team.id,
+      name: "Orchard work",
+      shared: true,
+      display: { showTimeline: true, taskGrouping: "none" },
+    },
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/teams/${key}/views/${saved.id}`);
+  await expect(bars(page, row)).toHaveCount(20);
+  await expect(sequence).toBeHidden();
+  await link(page, row).focus();
+  await expect(sequence).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
 
@@ -284,11 +353,13 @@ test("a row with one span says its holder and time once at 390 px and to screen 
     [free, `Unassigned ${lasting}`, []],
     [closed, `Closed ${lasting}`, ["Mira Vane"]],
   ] as const) {
-    await expect(item(page, row).getByText(words).last()).toBeVisible();
+    await expect(
+      item(page, row).getByText(words, { exact: true }),
+    ).toBeVisible();
     const visible = item(page, row).getByText(/Mira Vane|Unassigned|days/);
     await expect(
       visible.filter({ visible: true }).filter({ hasNotText: row.title }),
-    ).toHaveText([...others, words, words].slice(-others.length - 2));
+    ).toHaveText([...others, words]);
     await expect(link(page, row)).toHaveAccessibleDescription(
       new RegExp(`${[words, ...others].join(" ")}$`),
     );

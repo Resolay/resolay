@@ -727,7 +727,7 @@ function RowTime({
 }
 
 const axisRow =
-  "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
+  "col-span-full md:@max-[60rem]/rows:block md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:grid-rows-[calc(2.5rem-1px)_auto]";
 const rowPadding =
   "pr-2 pl-6 md:pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
@@ -789,13 +789,8 @@ function TaskRow(item: ItemProps) {
   const titleContext = context
     ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2"
     : "";
-  return (
-    <li
-      aria-posinset={item.set?.[0]}
-      aria-setsize={item.set?.[1]}
-      data-selected={selected || undefined}
-      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
-    >
+  const contents = (
+    <>
       {task.archivedAt === null && (
         <Checkbox.Root
           checked={selected}
@@ -892,6 +887,22 @@ function TaskRow(item: ItemProps) {
           onKeyDown={item.peek.onRowKey(task.id)}
           className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
         />
+      )}
+    </>
+  );
+  return (
+    <li
+      aria-posinset={item.set?.[0]}
+      aria-setsize={item.set?.[1]}
+      data-selected={selected || undefined}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+    >
+      {axis ? (
+        <div className="contents md:@max-[60rem]/rows:flex md:@max-[60rem]/rows:h-14 md:@max-[60rem]/rows:items-center md:@max-[60rem]/rows:gap-2 md:@max-[60rem]/rows:pb-5">
+          {contents}
+        </div>
+      ) : (
+        contents
       )}
       {axis && (
         <RowSpans
