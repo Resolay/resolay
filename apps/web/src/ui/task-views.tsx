@@ -894,7 +894,7 @@ function TaskRow(item: ItemProps) {
         className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
         <span
-          className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : ""}`}
+          className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : task.delegateId === null && presentation.holder === "name" ? "max-md:flex max-md:min-w-0 max-md:flex-wrap max-md:items-center max-md:gap-x-2" : ""}`}
         >
           <Holder id={ids.holder} row={row} presentation={presentation} inRow />
           <HeldTime id={ids.held} row={row} presentation={presentation} inRow />
