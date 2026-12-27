@@ -714,10 +714,6 @@ const step = fc.oneof(
   },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant("leave" as const) }) },
   {
-    weight: 2,
-    arbitrary: fc.record({ kind: fc.constant("handBack" as const) }),
-  },
-  {
     weight: 3,
     arbitrary: fc.record({ kind: fc.constant("pullRequest" as const) }),
   },
@@ -827,20 +823,6 @@ test("over generated histories the stored times are those that the history repla
               mapped.add(change.change.createdAt);
             const read = await readTask(workspace, workspace.admin, task.id);
             expect(read.isWaiting).toBe(answered.isWaiting);
-          } else if (next.kind === "handBack") {
-            const backlog = (await statusesOf()).find(
-              ({ type }) => type === "backlog",
-            );
-            await patchTask(workspace, as(0), task.id, {
-              statusId: backlog?.id,
-              assigneeId: ada.id,
-              delegateId: coder.id,
-            });
-            const { task: answered } = written(
-              await patchTask(workspace, as(2), task.id, { delegateId: null }),
-            );
-            const read = await readTask(workspace, workspace.admin, task.id);
-            expect([answered.isWaiting, read.isWaiting]).toEqual([true, true]);
           } else if (next.kind === "deleteStatus") {
             const target = (await at(next.to)) as string;
             const { id } = await addStatus(workspace, key, "Gone", next.type);
@@ -891,7 +873,19 @@ test("over generated histories the stored times are those that the history repla
           }
           count(next.kind);
         }
-        await statusesOf();
+        const backlog = (await statusesOf()).find(
+          ({ type }) => type === "backlog",
+        );
+        await patchTask(workspace, as(0), task.id, {
+          statusId: backlog?.id,
+          assigneeId: ada.id,
+          delegateId: coder.id,
+        });
+        const { task: returned } = written(
+          await patchTask(workspace, as(2), task.id, { delegateId: null }),
+        );
+        const read = await readTask(workspace, workspace.admin, task.id);
+        expect([returned.isWaiting, read.isWaiting]).toEqual([true, true]);
         const history = await historyOf(task.id);
         for (const { actorId, changes } of history) {
           const { from, to } = changes.statusId ?? {};
@@ -917,7 +911,6 @@ test("over generated histories the stored times are those that the history repla
     "by the server",
     "reopened",
     "awaits its holder",
-    "handBack",
   ])
     expect([what, (seen.get(what) ?? 0) > 2]).toEqual([what, true]);
 
