@@ -1,6 +1,7 @@
 import type { TimelineItem } from "@resolay/schema";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Names } from "../changes.ts";
+import { findComments } from "../commands.ts";
 import { Button } from "./button.tsx";
 import { TextField } from "./text-field.tsx";
 import { When } from "./when.tsx";
@@ -17,6 +18,14 @@ export function FindComments({
   const [query, setQuery] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const open = query !== null;
+  useEffect(() => {
+    const find = () => {
+      setQuery((query) => query ?? "");
+      form.current?.querySelector("input")?.focus();
+    };
+    document.addEventListener(findComments.id, find);
+    return () => document.removeEventListener(findComments.id, find);
+  }, []);
   useEffect(() => {
     if (!open) return;
     function close(event: KeyboardEvent) {
@@ -70,7 +79,7 @@ export function FindComments({
           aria-expanded={open}
           onClick={() => setQuery(open ? null : "")}
         >
-          Find in comments
+          {findComments.label}
         </Button>
       )}
       {open && (

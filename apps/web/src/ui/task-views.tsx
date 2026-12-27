@@ -22,6 +22,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -33,6 +34,7 @@ import {
   saveChange,
   showSavedTask,
 } from "../api.ts";
+import { taskExcerpt } from "../commands.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { elapsed, millisecondsSince } from "../elapsed.ts";
@@ -102,6 +104,7 @@ export type TaskPresentation = {
   holder: "name" | "role" | "group";
   timeZone?: string | undefined;
   axis?: Axis;
+  q?: string | undefined;
 };
 
 export type TaskChange =
@@ -781,10 +784,11 @@ function HandoffLine({
 
 function TaskRow(item: ItemProps) {
   const { row, presentation, write, selection, onOpen } = item;
-  const { axis } = presentation;
+  const { axis, q } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
+  const excerpt = useMemo(() => taskExcerpt(task, q), [task, q]);
   const context = rowContext(ids.context, item, true);
   const handoff =
     !axis && presentation.fields.fieldLastHandoff && task.lastHandoff;
@@ -852,6 +856,9 @@ function TaskRow(item: ItemProps) {
             className={`min-w-0 max-w-full truncate max-md:@max-[20rem]/rows:whitespace-normal max-md:@max-[20rem]/rows:wrap-anywhere ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
           >
             {task.title}
+            {excerpt && (
+              <small className="block truncate text-ink-muted">{excerpt}</small>
+            )}
           </span>
           {context}
         </span>

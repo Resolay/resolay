@@ -312,6 +312,7 @@ export function TeamTasks({
           {...results}
           tasks={filtered}
           groupStatuses={shown.statuses}
+          q={shownFilters.q}
           newTask={newTask}
         />
       ) : tasks.isError ? (
@@ -443,12 +444,14 @@ function ProjectTaskResults({
   display,
   newTask,
   onClearFilters,
+  q,
   noMatch,
   timeZone,
   onLayout,
 }: TeamView &
   Results & {
     tasks: readonly ListedTask[];
+    q?: string | undefined;
     groupStatuses: readonly Status[];
     newTask: ComposeContext;
   }) {
@@ -504,6 +507,7 @@ function ProjectTaskResults({
     statusInHeading: grouping === "status",
     holder: "name" as const,
     timeZone,
+    q,
   };
   if (onBoard) {
     return (

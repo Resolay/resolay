@@ -409,6 +409,7 @@ function MyTasksResults({
             fields: { ...display, fieldLastHandoff: true },
             statusInHeading: false,
             holder: "role",
+            q,
           }}
         />
       )}
