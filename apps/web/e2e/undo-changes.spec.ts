@@ -360,14 +360,15 @@ test("the selection date field shows Mixed or starts with the shared date", asyn
   const third = await newTask("Third dock");
   await signIn(page, me.credentials);
   await page.goto(`/teams/${project.key}`);
-  const openDate = () =>
-    page.getByRole("button", { name: "Due date", exact: true }).click();
+  const button = page.getByRole("button", { name: "Due date", exact: true });
+  const openDate = () => button.click();
   const field = page.getByLabel("Due date", { exact: true });
   await linkOf(page, first).press("x");
   await linkOf(page, second).press("x");
   await openDate();
   await expect(field).toHaveValue(dueOn);
   await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
   await linkOf(page, third).press("x");
   await openDate();
   await expect(field).toHaveValue("");
@@ -479,7 +480,7 @@ for (const second of ["on that page", "back in the Inbox"] as const)
     await linkOf(page, archived).focus();
     await page.keyboard.press("Backspace");
     await expect(message(page)).toContainText(
-      `Archived ${archived.identifier}`,
+      `Task archived · ${archived.identifier}`,
     );
     await expect.poll(inbox).toBe(1);
     await linkOf(page, kept).click();

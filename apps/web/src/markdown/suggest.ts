@@ -7,6 +7,7 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { hits } from "../people-search.ts";
 import {
   insertDivider,
   insertTable,
@@ -107,10 +108,9 @@ export function mentionMatches(
   tasks: readonly TaskOption[],
   limit = 8,
 ): MentionOption[] {
+  const found = hits(people, query, (p) => `${p.name} ${p.handle}`);
   return [
-    ...people
-      .filter((person) => matches(query, person.handle, person.name))
-      .map((person) => ({ kind: "person" as const, ...person })),
+    ...found.map((p) => ({ kind: "person" as const, ...p })),
     ...tasks
       .filter((task) => matches(query, task.identifier, task.title))
       .map((task) => ({ kind: "task" as const, ...task })),

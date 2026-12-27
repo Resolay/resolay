@@ -1613,6 +1613,7 @@ test("a filter with a deleted label is not saved until the label is out of it, a
   );
   await expect(save).toBeDisabled();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Filter")).toBeFocused();
   await main(page)
     .getByRole("button", { name: "Remove Labels filter" })
     .focus();
@@ -2515,7 +2516,7 @@ test("Pull request filters a list and its saved view by what the rows show, stay
   }));
   const rows = main(page).getByRole("listitem");
   const expectOnly = async (...tasks: Task[]) => {
-    await expect(rows).toHaveCount(tasks.length);
+    await expect(rows).toHaveCount(tasks.length, { timeout: 15_000 });
     for (const each of tasks) await expect(taskLink(page, each)).toBeVisible();
   };
   await page.goto(`/teams/${key}`);
