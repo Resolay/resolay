@@ -1,6 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
@@ -35,12 +35,15 @@ function freePort(): Promise<number> {
 export default async function startPostgres(project: TestProject) {
   const port = await freePort();
   const maxConnections = clusterMaxConnections(project.config.maxWorkers);
+  const disposable = process.env.RUNNER_ENVIRONMENT === "github-hosted";
   const cluster = new EmbeddedPostgres({
-    databaseDir: mkdtempSync(join(tmpdir(), "resolay-test-")),
+    databaseDir: mkdtempSync(
+      join(disposable ? homedir() : tmpdir(), "resolay-test-"),
+    ),
     user: "resolay",
     password: "resolay",
     port,
-    persistent: false,
+    persistent: disposable,
     initdbFlags: [
       "--encoding=UTF8",
       "--locale=C",

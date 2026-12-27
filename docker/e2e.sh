@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 export GIO_USE_NETWORK_MONITOR=base
+export PATH="$HOME/.local/bin:$PATH"
 
 kept=/home/pwuser/results
 output=${CI:+test-results}
