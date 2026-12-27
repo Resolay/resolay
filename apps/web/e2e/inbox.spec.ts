@@ -157,7 +157,7 @@ test.describe("while an older read of the list is under way", () => {
     const write = Promise.withResolvers<void>();
     let reads = 0;
     await page.route(/notifications\?includeSnoozed=true/, async (route) => {
-      reads += 1;
+      if (page.url().endsWith("/inbox")) reads += 1;
       if (reads !== 2) return route.fallback();
       const response = await route.fetch();
       older.resolve(route.request());
@@ -1650,6 +1650,7 @@ test.describe("while the test can answer the page's requests", () => {
     let listReads = 0;
     page.on("request", (request) => {
       if (
+        page.url().endsWith("/inbox") &&
         request.method() === "GET" &&
         request.url().includes("/api/v1/notifications?includeSnoozed=true")
       ) {
