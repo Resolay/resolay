@@ -111,8 +111,9 @@ for (const field of ["Comment", "Reply to Ada Admin"]) {
         params: { ref: task.identifier },
         body: { body },
       });
-    const lines = (text: string) => Array(6).fill(text).join("\n\n");
-    if (field !== "Comment") await post(lines("Which green?"));
+    const lines = (text: string, count = 6) =>
+      Array(count).fill(text).join("\n\n");
+    if (field !== "Comment") await post(lines("Which green?", 5));
     await page.goto(`/tasks/${task.identifier}`);
     const typing = page.getByRole("textbox", { name: field, exact: true });
     if (field !== "Comment")
