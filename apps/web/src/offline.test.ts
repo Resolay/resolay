@@ -36,11 +36,6 @@ describe("offlineRuleFor", () => {
   test.each([
     "/api/v1/projects?limit=200",
     "/api/v1/favorites",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
-    "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
-    "/api/v1/notifications?includeSnoozed=true&limit=200",
-    "/api/v1/notifications?unreadOnly=true&limit=200",
     "/api/v1/actors?limit=200&includeDeactivated=true",
     "/api/v1/projects/ENG/members?limit=200",
     "/api/v1/projects/ENG/statuses",
@@ -50,10 +45,22 @@ describe("offlineRuleFor", () => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
 
+  test.each([
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
+    "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
+    "/api/v1/notifications?includeSnoozed=true&limit=200",
+    "/api/v1/notifications?unreadOnly=true&limit=200",
+  ])("GET %s is saved as rows from all teams of the person", (path) => {
+    expect(offlineRuleFor(get(path))).toEqual({ kind: "acrossTeams" });
+  });
+
   test("task pages with hand-off lines stay out of the offline cache", () => {
     const list = "/api/v1/tasks?assignee=me&handoffLine=";
     expect(offlineRuleFor(get(`${list}true`))).toBeNull();
-    expect(offlineRuleFor(get(`${list}false`))).toEqual({ kind: "personal" });
+    expect(offlineRuleFor(get(`${list}false`))).toEqual({
+      kind: "acrossTeams",
+    });
   });
 
   test.each([

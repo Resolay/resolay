@@ -42,6 +42,7 @@ const openedLimits = { task: offlineTaskLimit, team: 5 };
 const ownerKey = "/api/v1/me";
 const teamsPath = "/api/v1/projects";
 const teamsUrl = `${teamsPath}?limit=200`;
+const openedTeams = "/offline/opened-teams";
 const latestAnswers = new Map<string, Response>();
 const latestChecks = new Map<string, number>();
 const refsToForget = new Set<string>();
@@ -405,10 +406,13 @@ async function saveTeam(
     if (startedIn !== session || personUnknown || owner !== person) return;
     const checks = [teamsPath, `${team}-`].map((key) => latestChecks.get(key));
     if (checks.some((checked = 0) => began <= checked)) return;
-    await recordOpened(cache, { kind: "team", ref: team });
+    const teams: TeamPage | undefined = await readSaved(cache, teamsUrl);
+    const listed = teams?.nextCursor || teams?.data.some((t) => t.key === team);
+    if (teams && !listed) return;
     for (const [url, data] of shown) await put(cache, url, data);
     for (const [url, data] of needed)
       if (data && !(await cache.match(url))) await put(cache, url, data);
+    await recordOpened(cache, { kind: "team", ref: team });
   });
 }
 
@@ -429,9 +433,15 @@ function forgetTeam(ref: string): Promise<Cache> {
 
 async function leaveTeam(ref: string): Promise<void> {
   const cache = await forgetTeam(ref);
+  if (!ref.endsWith("-")) return;
+  const forgotten = forgetWhere(cache, (rule) => rule?.kind === "acrossTeams");
+  await forgotten.catch(() => forgetThePerson());
   const teams: TeamPage | undefined = await readSaved(cache, teamsUrl);
   const data = teams?.data.filter(({ key }) => `${key}-` !== ref);
   if (data) await cache.put(teamsUrl, Response.json({ ...teams, data }));
+  const opened: string[] = (await readSaved(cache, openedTeams)) ?? [];
+  const others = opened.filter((key) => `${key}-` !== ref);
+  if (opened.length) await cache.put(openedTeams, Response.json(others));
 }
 
 async function lostTeams(
@@ -446,9 +456,12 @@ async function lostTeams(
     teamPageOf(response.clone()),
   ]);
   if (before.nextCursor && !now.nextCursor) return null;
-  const roles = new Map(now.data.map(({ id, myRole }) => [id, myRole]));
-  if (before.data.some(({ id }) => !roles.has(id))) return null;
-  return before.data.filter((team) => team.myRole && !roles.get(team.id));
+  const teams = new Map(now.data.map((team) => [team.id, team]));
+  if (before.data.some(({ id }) => !teams.has(id))) return null;
+  return before.data.filter(({ id, key, myRole }) => {
+    const team = teams.get(id);
+    return team?.key !== key || (myRole && !team.myRole);
+  });
 }
 
 type TeamPage = { data: Project[]; nextCursor: string | null };

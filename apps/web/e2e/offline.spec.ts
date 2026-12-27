@@ -843,13 +843,31 @@ test("a list that was first read for the suggestions of an editor is stored when
   expect(lists).toBe(1);
 });
 
+async function holdsATaskOf({ key }: Project, { user, api: own }: Reader) {
+  const { api } = await workspace();
+  await api.request(updateTaskRoute, {
+    params: { ref: `${key}-1` },
+    body: { assigneeId: user.id },
+  });
+  const query = { limit: 200 };
+  await expect
+    .poll(
+      async () =>
+        (await own.requestAll(listNotificationsRoute, { query })).map(
+          ({ task }) => task.identifier,
+        ),
+      { timeout: 15_000 },
+    )
+    .toContain(`${key}-1`);
+}
+
 async function leave(page: Page, { name }: Project) {
   await page.getByRole("button", { name: `${name} actions` }).click();
   await page.getByRole("menuitem", { name: "Leave team…" }).click();
   await page.getByRole("button", { name: "Leave team" }).click();
 }
 
-test("leaving a public team takes its stored list away at once, and the other pages still open offline", async ({
+test("leaving a public team takes its stored list away at once, and My tasks opens offline after its next visit", async ({
   page,
   context,
   browserName,
@@ -869,6 +887,10 @@ test("leaving a public team takes its stored list away at once, and the other pa
   await expect
     .poll(() => storedLists(page))
     .toEqual([[kept.key, hullTasks.length]]);
+  const unsaved = savingOf(page);
+  await page.goto("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await untilTheWorkerHasSaved(page, unsaved, ["/api/v1/tasks"]);
   await context.setOffline(true);
   await page.goto(`/teams/${kept.key}`);
   await expect(hullRows(page, kept)).toHaveCount(hullTasks.length);
@@ -887,7 +909,22 @@ test("when the connection is lost right after the person left a private team, no
   const left = await hullTeam();
   const kept = await hullTeam();
   const { reader } = await readerOf([left, kept]);
+  await holdsATaskOf(left, reader);
   await signInWithTheWorker(page, reader.credentials);
+  const personalPages = ["/my-tasks/assigned", "/inbox"];
+  for (const path of personalPages) {
+    await page.goto(path);
+    await expect(hullRows(page, left).first()).toBeVisible();
+  }
+  await expect
+    .poll(async () =>
+      (await savedApiAnswersInFull(page))
+        .filter(({ body }) => body.includes(`${left.key}-1`))
+        .map(({ key }) => key.split("?")[0]),
+    )
+    .toEqual(
+      expect.arrayContaining(["/api/v1/notifications", "/api/v1/tasks"]),
+    );
   await openTheHull(page, kept, hullTasks.length);
   await page.goto(`/tasks/${left.key}-1`);
   await openTheHull(page, left, hullTasks.length);
@@ -907,7 +944,8 @@ test("when the connection is lost right after the person left a private team, no
         .filter((saved) => JSON.stringify(saved).includes(left.key)),
     )
     .toEqual([]);
-  for (const path of [`/teams/${left.key}`, `/tasks/${left.key}-1`]) {
+  const teamPages = [`/teams/${left.key}`, `/tasks/${left.key}-1`];
+  for (const path of [...teamPages, ...personalPages]) {
     await page.goto(path);
     await expect(offlineBanner(page)).toBeVisible();
     await expect(page.getByText(/the hull/)).toHaveCount(0);

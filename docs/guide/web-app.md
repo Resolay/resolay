@@ -88,7 +88,7 @@ Without a connection, the app opens with the data that this browser stored last,
 
 Saved views, the timeline, and lists that show **Last hand-off** need a connection. A page that is not stored says **Not available offline**.
 
-Signing out deletes the stored data, and so does another person signing in. When you leave a team, the browser deletes its list and tasks at once. When someone else removes you from a team that you can then no longer read, the browser deletes the stored data of your teams and tasks the next time the app is open with a connection.
+Signing out deletes the stored data, and so does another person signing in. When you leave a team, the browser deletes its list and tasks at once, and also My tasks and the Inbox, which it stores again when you open them with a connection. When someone else removes you from a team that you can then no longer read, the browser deletes the stored data of your teams and tasks the next time the app is open with a connection.
 
 ## Activity
 

@@ -31,6 +31,7 @@ export type OfflineRule =
   | { kind: "owner" }
   | { kind: "public" }
   | { kind: "personal" }
+  | { kind: "acrossTeams" }
   | { kind: "task"; ref: string }
   | { kind: "team"; ref: string };
 
@@ -45,6 +46,7 @@ type SavedRoute = {
 };
 
 const personal: OfflineRule = { kind: "personal" };
+const acrossTeams: OfflineRule = { kind: "acrossTeams" };
 
 const ofTeam = (ref: string | null): OfflineRule | null =>
   ref === null ? null : { kind: "team", ref };
@@ -53,9 +55,10 @@ const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
   { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
   {
-    path: /^\/api\/v1\/(?:projects|favorites|notifications|actors|labels)$/,
+    path: /^\/api\/v1\/(?:projects|favorites|actors|labels)$/,
     ruleOf: () => personal,
   },
+  { path: /^\/api\/v1\/notifications$/, ruleOf: () => acrossTeams },
   {
     path: /^\/api\/v1\/projects\/[^/]+\/(?:members|statuses)$/,
     ruleOf: () => personal,
@@ -66,7 +69,7 @@ const savedRoutes: readonly SavedRoute[] = [
       query.has("view") || query.get("handoffLine") === "true"
         ? null
         : [query.get("assignee"), query.get("delegate")].includes("me")
-          ? personal
+          ? acrossTeams
           : ofTeam(query.get("project")),
   },
   {
