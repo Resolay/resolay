@@ -331,6 +331,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   });
   const groups =
     display.layout === "board" ? allGroups : withoutEmptyGroups(allGroups);
+  const TaskView = display.layout === "board" ? TaskBoard : TaskList;
   const options = {
     view: { viewType: "myTasks" as const },
     display,
@@ -448,29 +449,15 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               }}
             />
           ) : tasks.data && (!taskTeam || archivedTasks.data) ? (
-            groups.length ? (
-              display.layout === "board" ? (
-                <TaskBoard
-                  groups={groups}
-                  presentation={{
-                    fields: display,
-                    statusInHeading: grouping === "status",
-                    holder: "name",
-                  }}
-                />
-              ) : (
-                <TaskList
-                  groups={groups}
-                  presentation={{
-                    fields: display,
-                    statusInHeading: grouping === "status",
-                    holder: "name",
-                  }}
-                />
-              )
-            ) : (
-              <p className="mt-2 text-ink-muted">No tasks yet</p>
-            )
+            <TaskView
+              groups={groups}
+              presentation={{
+                fields: display,
+                statusInHeading: grouping === "status",
+                holder: "name",
+              }}
+              empty={<p className="mt-2 text-ink-muted">No tasks yet</p>}
+            />
           ) : (
             <LoadingRows />
           )}

@@ -398,10 +398,9 @@ function MyTasksResults({
         <EmptyState title="Connect to search" />
       ) : result.isPending ? (
         <LoadingRows />
-      ) : groups.length === 0 ? (
-        <EmptyState title={empty.title}>{empty.body}</EmptyState>
       ) : (
         <TaskList
+          empty={<EmptyState title={empty.title}>{empty.body}</EmptyState>}
           groups={groups.map((group) =>
             group.key === "mentions" ? { ...group, footer: more } : group,
           )}

@@ -465,9 +465,9 @@ function ProjectTaskResults({
   const onBoard = layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[layout]];
   const { label, types } = teamViews[viewType];
-  if (noMatch && tasks.length === 0) return noMatch;
-  if (onClearFilters && tasks.length === 0)
-    return (
+  const noTasks =
+    noMatch ||
+    (onClearFilters && (
       <div className="mx-auto max-w-248">
         <EmptyState
           title="No tasks match these filters"
@@ -476,8 +476,8 @@ function ProjectTaskResults({
           Change or clear the filters to see tasks in {project.name}.
         </EmptyState>
       </div>
-    );
-  const empty = (
+    ));
+  const empty = noTasks || (
     <EmptyState
       title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
       action={<NewTask context={newTask} label="Create task" />}
@@ -496,7 +496,7 @@ function ProjectTaskResults({
     assignee: { me: me.id, actors, members, visibility: project.visibility },
   });
   const groups =
-    showEmptyGroups && (onBoard || tasks.length > 0)
+    showEmptyGroups && (tasks.length > 0 || (onBoard && !noTasks))
       ? allGroups
       : withoutEmptyGroups(allGroups);
   const presentation = {
@@ -521,10 +521,11 @@ function ProjectTaskResults({
   }
   return (
     <div className="mx-auto max-w-248">
-      {layout === "timeline" && tasks.length > 0 ? (
+      {layout === "timeline" ? (
         <TaskAxis
           groups={groups}
           presentation={presentation}
+          empty={empty}
           onList={() => onLayout(layoutChange("list", display))}
         />
       ) : (

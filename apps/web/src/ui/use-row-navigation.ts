@@ -43,22 +43,29 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 
 type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
 
-export function useRowOrder<G extends Group>(groups: G[], display?: object) {
+export function useRowOrder<G extends Group>(
+  groups: G[],
+  display?: object,
+  keepPicture = false,
+) {
   const key = JSON.stringify([location.href, display]);
   const saving = useIsMutating();
-  const held = useRef<{ key: string; groups: G[]; changed: boolean }>(null);
+  const held = useRef<{ key: string; groups: G[]; picture?: G[] }>(null);
   const [, redraw] = useState(0);
   if (saving || held.current?.key !== key) held.current = null;
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   function release() {
-    if (held.current?.changed) redraw((n) => n + 1);
+    if (held.current) redraw((n) => n + 1);
     held.current = null;
   }
   function hold(e: React.SyntheticEvent) {
     clearTimeout(timer.current);
-    if (saving || !rowLinkAt(e.target)) return release();
-    held.current ??= { key, groups, changed: false };
+    const departed =
+      e.target instanceof Element && e.target.closest("[data-departed]");
+    if (saving || !(rowLinkAt(e.target) || departed)) return release();
+    held.current ??= { key, groups };
+    if (keepPicture && "pointerType" in e) held.current.picture ??= shown;
     if (!("pointerType" in e && e.pointerType === "touch"))
       timer.current = window.setTimeout(release, 3000);
   }
@@ -74,26 +81,23 @@ export function useRowOrder<G extends Group>(groups: G[], display?: object) {
     },
   };
   const snapshot = held.current;
-  if (!snapshot) return [events, groups, release] as const;
+  const [active, departed] = snapshot
+    ? rowsInPicture(snapshot.picture ?? snapshot.groups, groups)
+    : [groups];
+  const picture = snapshot?.picture;
+  const shown = picture ?? active;
+  return [events, shown, release, active, picture && departed] as const;
+}
+
+export function rowsInPicture<G extends Group>(picture: G[], groups: G[]) {
   const rows = groups.flatMap((g) => g.rows);
   const latest = new Map(rows.map((r) => [r.task.id, r]));
-  const ordered = snapshot.groups.map((g) => {
+  const ordered = picture.map((g) => {
     const current = groups.find((each) => each.key === g.key);
-    const count = current?.count ?? current?.rows.length ?? 0;
     const rows = g.rows.flatMap((r) => latest.get(r.task.id) ?? []);
-    return { ...g, ...current, count, rows };
+    return { ...g, ...current, rows };
   });
-  snapshot.changed =
-    ordered.length !== groups.length ||
-    ordered.some((g, i) => {
-      const now = groups[i];
-      return (
-        g.key !== now?.key ||
-        g.rows.length !== now.rows.length ||
-        g.rows.some((r, j) => r !== now.rows[j])
-      );
-    });
-  return [events, ordered, release] as const;
+  return [ordered, (id: string) => !latest.has(id)] as const;
 }
 
 export function useRowNavigation<List extends HTMLElement>(

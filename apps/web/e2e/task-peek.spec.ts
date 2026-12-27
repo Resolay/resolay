@@ -50,6 +50,8 @@ const headingOf = (page: Page, task: Task) =>
   peekAt(page, task).getByRole("heading", {
     name: `Peek at ${task.identifier}`,
   });
+const taskCount = (page: Page) =>
+  page.getByRole("heading", { level: 1 }).locator("..");
 
 for (const layout of ["list", "board"] as const)
   test(`Space on a task of a ${layout} shows it with one read, and Space or Esc goes back to the same place`, async ({
@@ -265,6 +267,105 @@ async function holdRefresh(page: Page, path: string) {
   };
 }
 
+test("a click opens the same row after a teammate archives the row above it", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const first = await newTask("Sort the tiles", { priority: 1 });
+  const second = await newTask("Polish the tiles", { priority: 2 });
+  const third = await newTask("Pack the tiles", { priority: 3 });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?view=list`);
+  await expect(page.locator("main a[data-row]")).toHaveText([
+    first.title,
+    second.title,
+    third.title,
+  ]);
+  const refresh = await holdRefresh(page, "/api/v1/tasks");
+  await other.api.request(archiveTaskRoute, {
+    params: { ref: first.identifier },
+  });
+  const release = await refresh();
+  const target = linkOf(page, second);
+  await target.hover();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The second task is off screen");
+  release();
+  await expect(taskCount(page)).toContainText(/2$/);
+  await expect.soft(linkOf(page, first)).toHaveCount(0, { timeout: 1000 });
+  await expect
+    .soft(page.getByText("No longer in view"))
+    .toBeVisible({ timeout: 1000 });
+  await page.mouse.click(box.x + box.width / 2 + 1, box.y + box.height / 2);
+  await expect(page).toHaveURL(new RegExp(`/tasks/${second.identifier}$`));
+});
+
+test("a held board counts the cards in each column until the pointer leaves", async ({
+  page,
+}) => {
+  const { api, project, me, other, newTask } = await team();
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const status = (name: string) => statuses.find((s) => s.name === name)?.id;
+  const moved = await newTask("Sort the tiles", { statusId: status("Todo") });
+  const gone = await newTask("Pack the tiles", { statusId: status("Todo") });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?view=board`);
+  const todo = page.getByRole("region", { name: "Todo", exact: true });
+  const started = page.getByRole("region", {
+    name: "In Progress",
+    exact: true,
+  });
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*2$/);
+  const refresh = await holdRefresh(page, "/api/v1/tasks");
+  await other.api.request(updateTaskRoute, {
+    params: { ref: moved.identifier },
+    body: { statusId: status("In Progress") },
+  });
+  await other.api.request(archiveTaskRoute, {
+    params: { ref: gone.identifier },
+  });
+  const release = await refresh();
+  await linkOf(page, moved).hover();
+  release();
+  await expect(taskCount(page)).toContainText(/1$/);
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*2$/);
+  await expect(
+    todo.getByRole("link", { name: moved.identifier }),
+  ).toBeVisible();
+  await expect(
+    todo.getByRole("listitem").filter({ hasText: "No longer in view" }),
+  ).toBeVisible();
+  await expect(started.getByRole("heading")).toHaveText(/^In Progress\s*0$/);
+  await page.mouse.move(0, 0);
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*0$/);
+  await expect(started.getByRole("heading")).toHaveText(/^In Progress\s*1$/);
+  await expect(
+    started.getByRole("link", { name: moved.identifier }),
+  ).toBeVisible();
+
+  const saving = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${moved.identifier}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    saving.resolve();
+    await finish.promise;
+    await route.continue();
+  });
+  await started.getByRole("listitem").dragTo(todo);
+  await saving.promise;
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*1$/);
+  await expect(started.getByRole("heading")).toHaveText(/^In Progress\s*0$/);
+  await expect(
+    todo.getByRole("link", { name: moved.identifier }),
+  ).toBeVisible();
+  finish.resolve();
+  await expect(todo.getByRole("listitem")).toHaveAttribute("draggable", "true");
+});
+
 for (const [layout, input] of [
   ["list", "pointer"],
   ["board", "pointer"],
@@ -287,6 +388,7 @@ for (const [layout, input] of [
       params: { ref: first.identifier },
       body: { title: "Sort by size", priority: 4 },
     });
+    const arrived = await newTask("Label the boxes");
     const release = await refresh();
     const target = linkOf(page, second);
     if (input === "touch")
@@ -297,7 +399,11 @@ for (const [layout, input] of [
       await expect(target).toBeFocused();
     } else await target.hover();
     release();
-    await expect(linkOf(page, first)).toContainText("Sort by size");
+    await expect(taskCount(page)).toContainText(/3$/);
+    await expect(linkOf(page, arrived)).toHaveCount(0);
+    if (input === "keyboard")
+      await expect(linkOf(page, first)).toContainText("Sort by size");
+    else await expect(linkOf(page, first)).toContainText(first.title);
     await expect(links.nth(1)).toContainText(second.title, { timeout: 1000 });
     if (input === "touch")
       await target.dispatchEvent("pointerup", { pointerType: "touch" });
@@ -311,6 +417,7 @@ for (const [layout, input] of [
       await page.mouse.move(0, 0);
     }
     await expect(links.first()).toContainText(second.title);
+    await expect(linkOf(page, first)).toContainText("Sort by size");
   });
 
 for (const input of ["pointer", "keyboard"] as const)
@@ -332,6 +439,7 @@ for (const input of ["pointer", "keyboard"] as const)
       params: { ref: first.identifier },
       body: { title: "Sort by size", priority: 4 },
     });
+    const arrived = await newTask("Label the boxes");
     const release = await refresh();
     await page.keyboard.press("j");
     await expect(linkOf(page, first)).toBeFocused();
@@ -339,7 +447,10 @@ for (const input of ["pointer", "keyboard"] as const)
     const target = linkOf(page, second);
     if (input === "pointer") await target.hover();
     release();
-    await expect(linkOf(page, first)).toContainText("Sort by size");
+    await expect(taskCount(page)).toContainText(/3$/);
+    await expect(linkOf(page, arrived)).toHaveCount(0);
+    if (input === "keyboard")
+      await expect(linkOf(page, first)).toContainText("Sort by size");
     await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
     if (input === "pointer") {
       expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
