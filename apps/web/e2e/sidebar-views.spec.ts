@@ -64,9 +64,9 @@ test("a person without any team sees no Views links in the sidebar or drawer, op
   await expect(page).toHaveURL("/my-tasks/assigned");
 
   await page.goto("/settings");
-  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(page).toHaveURL("/settings/account/preferences");
   await expect(
-    page.getByRole("heading", { name: "Notifications", level: 1, exact: true }),
+    page.getByRole("heading", { name: "Preferences", level: 1, exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Back to app" }).click();
   await expect(page).toHaveURL("/my-tasks/assigned");

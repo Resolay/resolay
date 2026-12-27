@@ -28,15 +28,14 @@ export type ComposeDraft = {
   labelIds: LabelId[];
   dueOn: string | null;
   start?: ComposeStart | undefined;
-  filter?: ComposeStart | undefined;
+  chosen?: readonly string[] | undefined;
   retry?: ComposeRetry | undefined;
 };
 
 export type ComposeStart = Partial<ComposeDraft>;
 export type ComposeContext = {
   projectId: ProjectId;
-  statusId?: StatusId;
-  assigneeId?: ActorId | null;
+  column?: ComposeStart;
   start?: ComposeStart | undefined;
 };
 
@@ -84,7 +83,7 @@ export function inProject(
   return {
     ...draft,
     start: undefined,
-    filter: undefined,
+    chosen: draft.chosen?.filter((field) => field === "assigneeId"),
     retry: undefined,
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,

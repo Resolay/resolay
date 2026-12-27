@@ -112,20 +112,8 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  if (isKept) return draft;
-  const filter = context?.start;
-  const column =
-    context?.projectId === project.id
-      ? {
-          ...(context.statusId === undefined
-            ? {}
-            : { statusId: context.statusId }),
-          ...(context.assigneeId === undefined
-            ? {}
-            : { assigneeId: context.assigneeId }),
-        }
-      : {};
-  return { ...draft, start: { ...filter, ...column }, filter };
+  const start = { ...context?.start, ...context?.column };
+  return isKept ? draft : { ...draft, start };
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
@@ -151,7 +139,11 @@ export function TaskComposeDialog({
   const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
-  const draft = { ...ownDraft, ...ownDraft.start };
+  if (context?.projectId !== ownDraft.projectId) context = null;
+  const [column, setColumn] = useState(context?.column);
+  const given = Object.entries({ ...ownDraft.start, ...column });
+  const unchosen = given.filter(([field]) => !ownDraft.chosen?.includes(field));
+  const draft = { ...ownDraft, ...Object.fromEntries(unchosen) };
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -309,9 +301,9 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    setDraft(({ start = {}, retry: _, ...current }) => {
-      const left = Object.entries(start).filter(([name]) => !(name in patch));
-      return { ...current, ...patch, start: Object.fromEntries(left) };
+    setDraft(({ chosen = [], retry: _, ...current }) => {
+      const fields = new Set([...chosen, ...Object.keys(patch)]);
+      return { ...current, ...patch, chosen: [...fields] };
     });
     clearProblems(Object.keys(patch));
   };
@@ -321,6 +313,7 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
+    setColumn(undefined);
     setCarriedAssignee(null);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
@@ -358,11 +351,10 @@ export function TaskComposeDialog({
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
       setEdited(false);
-      setDraft(({ filter }) => {
-        const { assigneeId: _, ...start } = filter ?? {};
-        const { projectId, assigneeId } = task;
-        return { ...emptyDraft, projectId, assigneeId, start, filter };
-      });
+      setColumn(undefined);
+      const { assigneeId: _, ...start } = context?.start ?? {};
+      const { projectId, assigneeId } = task;
+      setDraft({ ...emptyDraft, projectId, assigneeId, start });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
       focusField("title");

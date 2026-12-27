@@ -201,6 +201,15 @@ describe("a change of an open view", () => {
     expect(isChanged(saved, { ...draft, display: plain })).toBe(true);
   });
 
+  test("is none when the timeline is chosen again after another layout, and one with that layout", () => {
+    const own = { ...draft.display, showTimeline: true };
+    const again = { ...own, layout: "list" } as typeof own;
+    const timeline = { ...saved, display: own } as typeof saved;
+    expect(isChanged(timeline, { ...draft, display: again })).toBe(false);
+    const other = { ...again, showTimeline: false };
+    expect(isChanged(timeline, { ...draft, display: other })).toBe(true);
+  });
+
   test("is none when Time in status is chosen again after another ordering", () => {
     const own = { ...draft.display, orderByTimeInStatus: true };
     const again = { ...own, viewOrdering: "dateUpdated" } as typeof own;

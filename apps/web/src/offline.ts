@@ -1,6 +1,21 @@
+import type { ProblemType } from "@resolay/schema";
+
 export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
+
+export function readJson(response: Response) {
+  const copy = response.clone();
+  return copy.json().catch(() => null);
+}
+
+export const unauthenticated: ProblemType<"unauthenticated"> =
+  "urn:resolay:problem:unauthenticated";
+
+export const sessionRefused = (request: Request, type: unknown) =>
+  type === unauthenticated &&
+  request.credentials !== "omit" &&
+  !request.headers.has("authorization");
 
 export const liveOnlyHeader = "resolay-live-only";
 
