@@ -860,6 +860,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
     menu.getByRole("menuitem", { name: "Set as default" }),
   ).toBeFocused();
   for (const name of [
+    "Last hand-off",
     "Sub-tasks",
     "Parent",
     "Time with holder",
