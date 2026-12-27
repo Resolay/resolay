@@ -296,6 +296,7 @@ function TaskLink({
       </span>{" "}
       <span className="shrink-0 font-mono text-xs">{identifier}</span>{" "}
       <span
+        dir="auto"
         className={`wrap-anywhere ${finished ? "line-through" : "font-medium text-ink"}`}
       >
         {title}
@@ -457,6 +458,7 @@ function AddSubtask({ task, project }: Shown) {
         <input
           ref={field}
           aria-label="Sub-task title"
+          dir="auto"
           placeholder="Sub-task title"
           maxLength={500}
           className="h-9 min-w-0 rounded-md border border-field-boundary bg-surface px-2.5 text-sm placeholder:text-ink-muted"

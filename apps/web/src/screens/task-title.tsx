@@ -99,6 +99,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         className="grid text-xl font-semibold tracking-tight wrap-anywhere *:[grid-area:1/1] after:invisible after:whitespace-pre-wrap after:content-[attr(data-title)] after:[grid-area:1/1]"
       >
         <textarea
+          dir="auto"
           ref={field}
           rows={1}
           maxLength={500}
