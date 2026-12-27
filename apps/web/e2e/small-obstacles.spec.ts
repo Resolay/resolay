@@ -80,6 +80,48 @@ test("a task shows the name of someone who joined while it was open", async ({
   await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
 });
 
+test("after two failed reads of the people a task shows its assignee when the person tries again", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const task = await newTask("Check the press", { assigneeId: other.user.id });
+  await signInWithoutChanges(page, me.credentials);
+  const first = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/api/v1/actors?*", async (route) => {
+    const read = ++reads;
+    if (read > 2) return route.fallback();
+    if (read === 1) await first.promise;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: `Could not read the people on attempt ${read}.`,
+      },
+    });
+  });
+  const row = itemOf(page, task);
+  try {
+    await page.goto(`/teams/${project.key}`);
+    await expect(row.getByText("…", { exact: true })).toBeVisible();
+  } finally {
+    first.resolve();
+  }
+  for (const read of [1, 2]) {
+    await expect(page.getByRole("alert")).toContainText(
+      `Could not read the people on attempt ${read}.`,
+    );
+    await expect(
+      page.getByText("A former member", { exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Try again" }).click();
+  }
+  await expect(row).toContainText(other.user.displayName);
+});
+
 test("fifty rows share one refresh for a former member", async ({ page }) => {
   const { project, me, other, newTasks } = await team();
   await newTasks(50, { assigneeId: other.user.id });

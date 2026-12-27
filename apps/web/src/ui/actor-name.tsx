@@ -7,16 +7,18 @@ import { shownName } from "../names.ts";
 const checked = new WeakMap<object, Map<ActorId, Promise<unknown> | null>>();
 export function useActorLookup() {
   const {
-    data: actors = [],
-    isPending,
+    data: actors,
     isFetching,
     refetch,
-  } = useQuery(everyActorQuery);
-  const byId = useMemo(() => new Map(actors.map((a) => [a.id, a])), [actors]);
+  } = useQuery({
+    ...everyActorQuery,
+    throwOnError: (_, query) => query.state.data === undefined,
+  });
+  const byId = useMemo(() => new Map(actors?.map((a) => [a.id, a])), [actors]);
   const query = useQueryClient().getQueryCache().find(everyActorQuery);
   const missing = new Set<ActorId>();
   useEffect(() => {
-    if (isPending || !query || !missing.size) return;
+    if (!actors || !query || !missing.size) return;
     const seen = checked.get(query) ?? new Map();
     const ids = [...missing].filter((id) => !seen.has(id));
     if (!ids.length) return;
