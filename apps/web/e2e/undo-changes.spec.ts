@@ -479,7 +479,7 @@ for (const second of ["on that page", "back in the Inbox"] as const)
     await linkOf(page, archived).focus();
     await page.keyboard.press("Backspace");
     await expect(message(page)).toContainText(
-      `Archived ${archived.identifier}`,
+      `Task archived · ${archived.identifier}`,
     );
     await expect.poll(inbox).toBe(1);
     await linkOf(page, kept).click();

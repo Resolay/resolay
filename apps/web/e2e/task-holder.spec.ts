@@ -220,7 +220,9 @@ test("Ctrl+Z after Archive task on the task page restores the task, the step is 
   });
   await archiveOnPage(page);
   await expect(
-    page.getByRole("status").filter({ hasText: `Archived ${identifier}` }),
+    page
+      .getByRole("status")
+      .filter({ hasText: `Task archived · ${identifier}` }),
   ).toContainText("Undo");
   release.resolve();
   await expect(archived).toBeVisible();

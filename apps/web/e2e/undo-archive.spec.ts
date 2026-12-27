@@ -134,7 +134,9 @@ test("an archive whose answer is lost is sent again with the same key, and Undo 
   });
   await linkOf(page, tasks[0]).press("x");
   await archiveButton(page).click();
-  await expect(notice(page)).toContainText(`Archived ${tasks[0]?.identifier}`);
+  await expect(notice(page)).toContainText(
+    `Task archived · ${tasks[0]?.identifier}`,
+  );
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
   await undoButton(page).click();

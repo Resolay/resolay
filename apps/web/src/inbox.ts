@@ -90,7 +90,12 @@ export type KeyPress = Pick<
   "code" | "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "repeat" | "target"
 >;
 
-export function inboxCommandOf(event: KeyPress): InboxCommand | null {
+export function inboxCommandOf(event: KeyPress): InboxCommand | null;
+export function inboxCommandOf(
+  event: KeyPress,
+  task: true,
+): InboxCommand | "next" | "previous" | null;
+export function inboxCommandOf(event: KeyPress, task = false) {
   if (
     event.metaKey ||
     event.ctrlKey ||
@@ -101,7 +106,10 @@ export function inboxCommandOf(event: KeyPress): InboxCommand | null {
   }
   const alt = event.altKey ? "Alt+" : "";
   const shift = event.shiftKey ? "Shift+" : "";
-  return inboxKeys[`${alt}${shift}${event.code}`] ?? null;
+  const key = `${alt}${shift}${event.code}`;
+  if (task && key === "KeyJ") return "next";
+  if (task && key === "KeyK") return "previous";
+  return inboxKeys[key] ?? null;
 }
 
 type SnoozeChoice = { label: string; until: Date };

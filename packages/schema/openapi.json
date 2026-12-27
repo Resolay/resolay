@@ -6557,6 +6557,9 @@
               }
             ]
           },
+          "waitingForYou": {
+            "type": "boolean"
+          },
           "comment": {
             "type": [
               "object",
