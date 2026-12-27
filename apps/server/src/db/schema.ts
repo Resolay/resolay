@@ -73,7 +73,11 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-export type NotificationRecipient = { userId: ActorId; type: NotificationType };
+export type NotificationRecipient = {
+  userId: ActorId;
+  type: NotificationType;
+  commentId?: CommentId;
+};
 
 export type EventConnection = {
   grantId: string;
