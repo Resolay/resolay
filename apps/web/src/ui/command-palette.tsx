@@ -257,7 +257,6 @@ export function CommandPalette({
         }}
         onKeyDown={(event) => {
           if (composing(event.nativeEvent)) return;
-          if (event.ctrlKey || event.metaKey || event.altKey) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             move(event.key === "ArrowDown" ? 1 : -1);
@@ -265,11 +264,12 @@ export function CommandPalette({
             event.preventDefault();
             options[activeIndex]?.run();
           } else if (!event.shiftKey && /^Page(Up|Down)$/.test(event.key)) {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
             const list = document.getElementById(listId);
+            const next = pageOption(list, activeIndex, event.key);
+            if (next === undefined) return;
             event.preventDefault();
-            setChosen(
-              options[pageOption(list, activeIndex, event.key)]?.key ?? null,
-            );
+            setChosen(options[next]?.key ?? null);
           }
         }}
         className="h-12 shrink-0 rounded-t-xl border-line border-b bg-transparent px-4 text-sm text-ink placeholder:text-ink-muted focus-visible:-outline-offset-2"

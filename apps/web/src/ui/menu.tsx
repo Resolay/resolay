@@ -43,22 +43,24 @@ function entryNamed(text: string, items: HTMLElement[], at: number) {
 const menuEntries = '[role^="menuitem"]:not([data-disabled])';
 
 export function pageOption(list: Element | null, at: number, key: string) {
-  if (!list || list.scrollHeight <= list.clientHeight) return at;
+  if (!list || list.scrollHeight <= list.clientHeight) return;
   const items = [...list.querySelectorAll(`${menuEntries}, [role="option"]`)];
-  if (!items[at]) return at;
+  if (!items[at]) return;
   const top = (item: Element) => item.getBoundingClientRect().top;
-  const from = top(items[at]);
-  return key === "PageDown"
-    ? items.findLastIndex((item) => top(item) <= from + list.clientHeight)
-    : items.findIndex((item) => top(item) >= from - list.clientHeight);
+  const step = key === "PageDown" ? 1 : -1;
+  const limit = top(items[at]) + step * list.clientHeight;
+  const next =
+    step > 0
+      ? items.findLastIndex((item) => top(item) <= limit)
+      : items.findIndex((item) => top(item) >= limit);
+  return next === at && items[at + step] ? at + step : next;
 }
 
-export function moveMenuFocus(event: KeyboardEvent) {
+function moveAtOnce(event: KeyboardEvent) {
   const { key, timeStamp } = event;
   const from = event.target as HTMLElement;
-  const menu = event.currentTarget;
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (from.closest('[role="menu"]') !== menu) return;
+  const menu = from.closest('[role="menu"]');
+  if (!menu || event.ctrlKey || event.metaKey || event.altKey) return;
   const items = [...menu.querySelectorAll<HTMLElement>(menuEntries)];
   const at = items.indexOf(from);
   if (at < 0 && from !== menu) return;
@@ -72,7 +74,8 @@ export function moveMenuFocus(event: KeyboardEvent) {
     const [up, down] = [items[at - 1], items[at + 1]];
     const moves = { ArrowUp: up, ArrowDown: down, Home: items[0] };
     to = { ...moves, End: items.at(-1) }[key];
-    if (/^Page(Up|Down)$/.test(key)) to = items[pageOption(menu, at, key)];
+    if (/^Page(Up|Down)$/.test(key))
+      to = items[pageOption(menu, at, key) ?? -1];
   }
   if (!to) return;
   event.preventDefault();
@@ -89,7 +92,7 @@ export function MenuContent({
       <DropdownMenu.Content
         sideOffset={4}
         className={`${menuSurface} ${className}`}
-        onKeyDownCapture={moveMenuFocus}
+        onKeyDownCapture={moveAtOnce}
         onCloseAutoFocus={(event) => {
           const lost = () => document.activeElement === document.body;
           if (!lost()) event.preventDefault();

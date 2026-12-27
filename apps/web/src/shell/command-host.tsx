@@ -31,6 +31,7 @@ import {
   UndoNotice,
   useInboxUndo,
 } from "../screens/inbox.tsx";
+import { onSessionChange } from "../session-tabs.ts";
 import {
   setSingleKeyShortcuts,
   shellKeyOf,
@@ -78,9 +79,12 @@ type Host = {
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
   addComposeProject: (context: () => ComposeContext) => () => void;
+  reportRefusal: (text: string | null) => void;
 };
 
 const HostContext = createContext<Host | null>(null);
+const noticeStyle =
+  "fixed left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg";
 
 export function useCommandHost(): Host {
   const host = useContext(HostContext);
@@ -165,10 +169,16 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const href = useLocation({ select: (location) => location.href });
   const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
-  const refusal =
-    typeof message === "object" ? message?.step.refusal : undefined;
+  const [refusal, reportRefusal] = useState<string | null>(null);
+  const dismissRefusal = () => reportRefusal(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
+  useEffect(() => onSessionChange(() => reportRefusal(null)), []);
+  useEffect(() => {
+    if (!refusal) return;
+    const timer = setTimeout(reportRefusal, 8000, null);
+    return () => clearTimeout(timer);
+  }, [refusal]);
   useEffect(() => {
     if (!message) return;
     const timer = setInterval(() => {
@@ -264,6 +274,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
+    reportRefusal,
     openCommandMenu: () => show({ kind: "commandMenu" }),
     openShortcutHelp: (opener) => show({ kind: "shortcutHelp" }, opener),
     openOutcomeCreate: (teamId) =>
@@ -488,16 +499,11 @@ export function CommandHost({ children }: { children: ReactNode }) {
     <HostContext value={value}>
       <UndoNotice value={undo.context}>
         {children}
-        <div
-          ref={notice}
-          role={refusal ? "alert" : "status"}
-          className="fixed top-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg"
-        >
+        <div ref={notice} role="status" className={`${noticeStyle} top-4`}>
           {message &&
             (typeof message === "string"
               ? `${message} created`
-              : (refusal ??
-                `${message.step.done}${message.error ? `. ${message.error}` : ""}`))}
+              : `${message.step.done}${message.error ? `. ${message.error}` : ""}`)}
           {typeof message === "string" ? (
             <Link
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
@@ -513,7 +519,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             >
               Open
             </Link>
-          ) : message && !message.step.waiting && !message.step.problem ? (
+          ) : message && !message.step.problem ? (
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
@@ -523,11 +529,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
               Undo
             </Button>
           ) : null}
-          {refusal && (
-            <Button variant="ghost" onClick={() => setMessage(null)}>
-              Dismiss
-            </Button>
-          )}
+        </div>
+        <div role="alert" className={`${noticeStyle} bottom-4 empty:hidden`}>
+          {refusal}
+          {refusal && <Button onClick={dismissRefusal}>Dismiss</Button>}
         </div>
       </UndoNotice>
       <Dialog

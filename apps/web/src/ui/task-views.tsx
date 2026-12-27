@@ -36,7 +36,11 @@ import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
-import { focusPageHeading, pageHeading } from "../shell/command-host.tsx";
+import {
+  focusPageHeading,
+  pageHeading,
+  useCommandHost,
+} from "../shell/command-host.tsx";
 import type { Axis } from "../task-axis.ts";
 import type {
   CardDrop,
@@ -45,7 +49,7 @@ import type {
   TaskRowData,
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
-import type { Written } from "../task-undo.ts";
+import { type Written, taskChangeWords as words } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
 import { MentionLine } from "./agent-mention.tsx";
@@ -184,6 +188,7 @@ async function send(
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const available = useOnline();
   const notice = useContext(UndoNotice);
+  const { reportRefusal } = useCommandHost();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
   const written = useRef(
@@ -275,15 +280,17 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     );
     const undo = typeof body === "function" ? "labelIds" : body;
     const step = undo === "archive" ? "archivedAt" : undo;
-    const bulk = tasks.length > 1 && notice;
-    const refusal = () =>
-      session?.isCurrent() ? notChanged(tasks, changed, reasons) : null;
-    notice?.record(step, writing, tasks.length, bulk ? refusal : undefined);
+    notice?.record(step, writing, tasks.length);
     await writing;
     if (!session?.isCurrent()) return changed;
-    const refused = refusal();
+    const refused = notChanged(tasks, changed, reasons);
     if (refused) {
-      if (!bulk) setProblem(refused);
+      if (tasks.length > 1) {
+        const keys = typeof step === "string" ? [step] : Object.keys(step);
+        const name = Object.entries(words).find(([key]) => keys.includes(key));
+        const action = name?.[1] ?? "task";
+        reportRefusal(`${refused} Could not save the ${action} change.`);
+      } else setProblem(refused);
     } else if (!done.length && typeof body === "object" && body.delegateId) {
       setProblem("The selected tasks already have this recipient.");
       return new Set<string>();

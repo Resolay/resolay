@@ -27,7 +27,6 @@ import {
   MenuTrigger,
   menuItem,
   menuSurface,
-  moveMenuFocus,
 } from "./menu.tsx";
 import { priorities, priorityOf } from "./priority.tsx";
 
@@ -184,7 +183,6 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
                 aria-describedby={full(k) ? `limit-${k}` : undefined}
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
-                onKeyDownCapture={moveMenuFocus}
                 className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
               >
                 {k === "holder" && <MenuLabel>Who has the task now</MenuLabel>}

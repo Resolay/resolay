@@ -27,19 +27,24 @@ type Peek = ReturnType<typeof useTaskPeek>;
 
 export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
   const [id, setId] = useState<string | null>(null);
+  const openingOrder = useRef<string[]>([]);
   const opener = useRef<HTMLElement>(null);
-  const rows = id === null ? [] : groups.flatMap((group) => group.rows);
+  const listRows = () => groups.flatMap(({ rows }) => rows);
+  const rows = id === null ? [] : listRows();
   const row = rows.find(({ task }) => task.id === id);
   if (id !== null && !row) setId(null);
   const open = (taskId: string, event: SyntheticEvent<HTMLElement>) => {
     opener.current = event.currentTarget;
+    openingOrder.current = listRows().map(({ task }) => task.id);
     setId(taskId);
   };
   const move = (step: number) => {
-    const next = rows[rows.findIndex(({ task }) => task.id === id) + step];
+    const remaining = new Set<string>(rows.map(({ task }) => task.id));
+    const order = openingOrder.current.filter((id) => remaining.has(id));
+    const next = id && order[order.indexOf(id) + step];
     if (!next) return false;
     opener.current = null;
-    setId(next.task.id);
+    setId(next);
     return true;
   };
   const onRowKey =
@@ -157,11 +162,7 @@ export function TaskPeek({
           }
         }}
       >
-        <p
-          data-task-peek
-          aria-live="polite"
-          className="wrap-anywhere font-medium"
-        >
+        <p data-peek aria-live="polite" className="wrap-anywhere font-medium">
           {task.title}
         </p>
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">

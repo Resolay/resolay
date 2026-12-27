@@ -21,6 +21,7 @@ const words = {
 };
 const fields = Object.keys(words) as (keyof typeof words)[];
 const archive = "archivedAt";
+export const taskChangeWords = { ...words, [archive]: "archive" };
 export type Written = { before: ListedTask; saved: Task };
 export type UndoChange = UpdateTask | "labelIds" | "archivedAt";
 type Target = NonNullable<Undo["task"]>;
@@ -125,6 +126,5 @@ export function undoOf(
       undo.problem = problem;
     },
   };
-  const action = field === archive ? "archive tasks" : `change ${words[field]}`;
-  return Object.assign(undo, { action });
+  return undo;
 }

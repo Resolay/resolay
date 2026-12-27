@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
 import {
+  archiveTaskRoute,
   type CreateTask,
   createAgentRoute,
   createCommentRoute,
@@ -9,12 +9,13 @@ import {
   createTaskRoute,
   setProjectMemberRoute,
   type Task,
+  updateTaskRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
-test.use({ colorScheme: "light", serviceWorkers: "block" });
+test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
@@ -34,12 +35,6 @@ async function team() {
 
 const linkOf = (page: Page, task: Task) =>
   page.locator(`main a[data-row][href="/tasks/${task.identifier}"]`);
-
-async function capture(page: Page, name: string, width: number) {
-  const directory = process.env.RESOLAY_EVERYDAY_CAPTURES;
-  if (directory)
-    await page.screenshot({ path: join(directory, `${name}-${width}.png`) });
-}
 
 test("Peek shows a comment added while it stays open", async ({ page }) => {
   const { api, project, reader, task, path } = await team();
@@ -65,6 +60,150 @@ test("Peek shows a comment added while it stays open", async ({ page }) => {
   await expect(latest).toContainText("The boxes are ready too.", {
     timeout: 18_000,
   });
+});
+
+test("Peek keeps the opening order after a teammate reorders the list", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { api, project, reader, task, path } = await team();
+  const teammate = await newReader(api, project);
+  const first = await task("Pack the glass", { priority: 2 });
+  const next = await task("Pack the paper", { priority: 3 });
+  const last = await task("Pack the cloth", { priority: 4 });
+  await signIn(page, reader.credentials);
+  await page.goto(path);
+  const rows = page.locator("main a[data-row]");
+  await expect(rows.first()).toHaveAttribute(
+    "href",
+    `/tasks/${first.identifier}`,
+  );
+  const followed = page.waitForResponse(
+    (reply) => new URL(reply.url()).pathname === "/api/v1/events",
+  );
+  await linkOf(page, first).focus();
+  await followed;
+  await page.keyboard.press("Space");
+  const peek = page.getByRole("dialog");
+  await expect(peek).toContainText(first.title);
+  await teammate.api.request(updateTaskRoute, {
+    params: { ref: next.id },
+    body: { priority: 1 },
+  });
+  await expect(rows.first()).toHaveAttribute(
+    "href",
+    `/tasks/${next.identifier}`,
+    { timeout: 18_000 },
+  );
+  await page.keyboard.press("j");
+  await expect(peek).toContainText(next.title);
+  await page.keyboard.press("j");
+  await expect(peek).toContainText(last.title);
+  await page.keyboard.press("k");
+  await expect(peek).toContainText(next.title);
+  await teammate.api.request(archiveTaskRoute, { params: { ref: last.id } });
+  await expect(linkOf(page, last)).toHaveCount(0, { timeout: 18_000 });
+  await page.keyboard.press("j");
+  await expect(peek).toContainText(next.title);
+});
+
+test("a late bulk refusal stays beside another write's Undo", async ({
+  page,
+}) => {
+  const { reader, task, path } = await team();
+  const first = await task("Pack the glass");
+  const second = await task("Pack the paper");
+  const third = await task("Pack the cloth");
+  const fourth = await task("Pack the books");
+  await signIn(page, reader.credentials);
+  await page.goto(path);
+  const release = Promise.withResolvers<void>();
+  let received = 0;
+  await page.route("**/api/v1/tasks/*", async (route) => {
+    const ref = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (
+      route.request().method() !== "PATCH" ||
+      ![first, second].some(({ identifier }) => identifier === ref)
+    )
+      return route.fallback();
+    received++;
+    await release.promise;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: "This change was refused.",
+      },
+    });
+  });
+  const write = async (a: Task, b: Task) => {
+    await linkOf(page, a).press("x");
+    await linkOf(page, b).press("x");
+    await page.keyboard.press("p");
+    await page.getByRole("menuitem", { name: "High", exact: true }).click();
+  };
+  const status = page
+    .getByRole("status")
+    .filter({ hasText: "Changed priority" });
+  try {
+    await write(first, second);
+    await expect.poll(() => received).toBe(2);
+    await page.keyboard.press("Escape");
+    await write(third, fourth);
+    await expect(status).toContainText("2 tasks");
+  } finally {
+    release.resolve();
+  }
+  const refusal = page
+    .getByRole("alert")
+    .filter({ hasText: "This change was refused." });
+  await expect(refusal).toContainText("2 of 2 tasks not changed");
+  await expect(status.getByRole("button", { name: "Undo" })).toBeVisible();
+  await refusal.getByRole("button", { name: "Dismiss" }).click();
+  await expect(refusal).toHaveCount(0);
+  await expect(status.getByRole("button", { name: "Undo" })).toBeVisible();
+});
+
+test("a pull request state filter keeps matching rows through a connection loss", async ({
+  page,
+  context,
+}) => {
+  const { reader, task, path } = await team();
+  const open = await task("Pack the glass");
+  const closed = await task("Pack the paper");
+  await signIn(page, reader.credentials);
+  await page.route(
+    (url) =>
+      url.pathname === "/api/v1/tasks" && url.searchParams.has("project"),
+    async (route) => {
+      const response = await route.fetch();
+      const answer = await response.json();
+      for (const row of answer.data) {
+        if (row.id === open.id || row.id === closed.id) {
+          row.pullRequestCount = 1;
+          row.pullRequestState = row.id === open.id ? "open" : "closed";
+        }
+      }
+      await route.fulfill({ response, json: answer });
+    },
+  );
+  await page.goto(`${path}?pullRequest=open`);
+  await expect(linkOf(page, open)).toBeVisible();
+  await expect(linkOf(page, closed)).toHaveCount(0);
+  await context.setOffline(true);
+  await expect(
+    page.getByText("You're offline. Showing saved data."),
+  ).toBeVisible();
+  await expect(linkOf(page, open)).toBeVisible();
+  await context.setOffline(false);
+  await expect(
+    page.getByText("You're offline. Showing saved data."),
+  ).toHaveCount(0);
+  await expect(linkOf(page, open)).toBeVisible();
+  await expect(linkOf(page, closed)).toHaveCount(0);
 });
 
 for (const width of [1280, 390]) {
@@ -113,43 +252,12 @@ for (const width of [1280, 390]) {
       const notice = page
         .getByRole("alert")
         .filter({ hasText: "You do not have permission for this change." });
-      await expect(notice).toContainText(/priority.*2 of 2/i);
+      await expect(notice).toContainText(/2 of 2 tasks not changed.*priority/i);
       await expect(notice).toBeInViewport({ ratio: 1 });
-      await capture(page, "bulk-refusal", width);
       if (width === 1280)
         await page.getByRole("button", { name: "Dismiss" }).click();
       else await page.clock.fastForward(8_000);
       await expect(notice).toHaveCount(0);
-    });
-
-    test("an online-only filter explains why its results are unavailable offline", async ({
-      page,
-      context,
-    }) => {
-      const { reader, task, path } = await team();
-      const box = await task("Pack the glass", { priority: 2 });
-      await signIn(page, reader.credentials);
-      await page.goto(`${path}?pullRequest=open`);
-      await expect(
-        page.getByText("No tasks match these filters"),
-      ).toBeVisible();
-      await context.setOffline(true);
-      await expect(
-        page.getByText("These filters are unavailable offline"),
-      ).toBeVisible();
-      await capture(page, "offline-filter", width);
-      const filter = page.getByRole("button", { name: "Filter", exact: true });
-      await filter.click();
-      await page
-        .getByRole("menuitem", { name: "Priority", exact: true })
-        .press("ArrowRight");
-      await page
-        .getByRole("menuitemcheckbox", { name: "High", exact: true })
-        .click();
-      await page.keyboard.press("Escape");
-      await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: /remove.*pull request/i }).click();
-      await expect(linkOf(page, box)).toBeVisible();
     });
 
     test("a long agent name fits in task properties and has a tooltip", async ({
@@ -187,7 +295,6 @@ for (const width of [1280, 390]) {
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBe(width);
-      await capture(page, "agent-name", width);
     });
   });
 }
@@ -195,7 +302,8 @@ for (const width of [1280, 390]) {
 test("paging in a scrolling filter menu moves focus by a visible page", async ({
   page,
 }) => {
-  const { api, project, reader, path } = await team();
+  const { api, project, reader, path, task } = await team();
+  const box = await task("Pack the glass", { priority: 2 });
   for (let index = 0; index < 20; index++)
     await api.request(createLabelRoute, {
       body: { projectId: project.id, name: `Shelf ${index}`, color: "#334455" },
@@ -228,6 +336,29 @@ test("paging in a scrolling filter menu moves focus by a visible page", async ({
   await expect(choices.last()).toBeFocused();
   await page.keyboard.press("Home");
   await expect(choices.first()).toBeFocused();
+  await choices.evaluateAll((entries, end) => {
+    for (const entry of entries.slice(1, end + 1))
+      entry.setAttribute("data-disabled", "");
+  }, capacity);
+  await page.keyboard.press("PageDown");
+  await expect(choices.nth(capacity + 1)).toBeFocused();
+  await page.keyboard.press("PageUp");
+  await expect(choices.first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await linkOf(page, box).press("p");
+  await page.getByRole("menuitem", { name: "High", exact: true }).focus();
+  expect(
+    await page
+      .getByRole("menu")
+      .evaluate((menu) => menu.scrollHeight <= menu.clientHeight),
+  ).toBe(true);
+  await page.keyboard.press("PageDown");
+  await expect(
+    page.getByRole("menuitem", { name: "No priority" }),
+  ).toBeFocused();
+  await page.keyboard.press("PageUp");
+  await expect(page.getByRole("menuitem", { name: "Urgent" })).toBeFocused();
 });
 
 test("paging moves the command list and Home and End edit its search field", async ({
@@ -242,23 +373,19 @@ test("paging moves the command list and Home and End edit its search field", asy
   const list = page.getByRole("listbox");
   const options = list.getByRole("option");
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
-  const capacity = await options
-    .first()
-    .evaluate((option) =>
-      Math.floor(
-        (option.closest('[role="listbox"]')?.clientHeight ?? 0) /
-          option.clientHeight,
-      ),
+  const pageEnd = await options.evaluateAll((entries) => {
+    const list = entries[0]?.closest('[role="listbox"]');
+    const first = entries[0]?.getBoundingClientRect().top ?? 0;
+    const limit = first + (list?.clientHeight ?? 0);
+    return entries.findLastIndex(
+      (entry) => entry.getBoundingClientRect().top <= limit,
     );
-  expect(capacity).toBeGreaterThan(1);
-  expect(await options.count()).toBeGreaterThan(capacity);
+  });
+  expect(pageEnd).toBeGreaterThan(1);
+  expect(pageEnd).toBeLessThan((await options.count()) - 1);
   await field.press("PageDown");
-  const selected = list.getByRole("option", { selected: true });
-  await expect(selected).not.toHaveAttribute(
-    "id",
-    (await options.first().getAttribute("id")) ?? "",
-  );
-  await expect(selected).toBeInViewport();
+  await expect(options.nth(pageEnd)).toHaveAttribute("aria-selected", "true");
+  await expect(options.nth(pageEnd)).toBeInViewport();
   await field.press("PageUp");
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
   await field.fill("task");
@@ -270,4 +397,10 @@ test("paging moves the command list and Home and End edit its search field", asy
   expect(
     await field.evaluate((input: HTMLInputElement) => input.selectionStart),
   ).toBe(4);
+  await field.fill("inbox");
+  await expect(options.first()).toHaveText("Go to Inbox");
+  await field.press("Control+Enter");
+  await expect(
+    page.getByRole("heading", { name: "Inbox", exact: true }),
+  ).toBeVisible();
 });

@@ -71,7 +71,6 @@ export type Undo = {
   request: () => Promise<unknown>;
   sent?: boolean;
   problem?: string | null;
-  refusal?: string;
   waiting?: "pending" | "refused" | undefined;
 };
 
@@ -686,7 +685,7 @@ export function useInboxUndo(
       const active = document.activeElement ?? document.body;
       if (
         location.pathname !== "/inbox" &&
-        active.matches("body, [role=status] *, [role=alert] *")
+        active.matches("body, [role=status] *")
       ) {
         focusPageHeading();
         start.active = document.activeElement;
@@ -719,7 +718,6 @@ export function useInboxUndo(
   }, [online, setMessage]);
   function takeBack(step: Undo) {
     if (step.sent) return;
-    delete step.refusal;
     step.sent = true;
     undoing.mutate(step);
   }
@@ -765,7 +763,6 @@ export function useInboxUndo(
         change: UndoChange,
         sent: Promise<Written[]>,
         asked = 1,
-        refusal?: () => string | null,
       ) => {
         const step = undoOf(queryClient, change, sent, asked);
         const modal =
@@ -775,9 +772,7 @@ export function useInboxUndo(
         if (!step) return;
         steps.push(step);
         await step.settled;
-        const refused = refusal?.();
-        if (refused) step.refusal = `Could not ${step.action}. ${refused}`;
-        else if (!show || step.waiting || step.sent) return;
+        if (!show || step.waiting || step.sent) return;
         setMessage((value) => {
           const old = typeof value === "object" ? value?.step : undefined;
           if (old && steps.indexOf(old) > steps.indexOf(step)) return value;
