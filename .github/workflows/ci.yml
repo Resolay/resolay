@@ -20,10 +20,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     outputs:
       part-1: ${{ steps.passed.outputs.part-1 }}
       part-2: ${{ steps.passed.outputs.part-2 }}
+      part-3: ${{ steps.passed.outputs.part-3 }}
     steps:
       - name: Check out the full history with its release tags
         uses: actions/checkout@v7
@@ -38,7 +39,7 @@ jobs:
       - run: pnpm lint
         if: matrix.part == 2
       - run: pnpm typecheck
-      - run: pnpm test --maxWorkers=3 --shard=${{ matrix.part }}/2
+      - run: pnpm test --maxWorkers=3 --shard=${{ matrix.part }}/3
       - name: OpenAPI document matches the schema
         if: matrix.part == 2
         run: |
@@ -73,32 +74,40 @@ jobs:
       - env:
           RESULT: ${{ needs.check-parts.result }}
           PASSED: ${{ toJSON(needs.check-parts.outputs) }}
-        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"
+        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 3"
 
-  e2e-chromium:
-    name: e2e (chromium ${{ matrix.tests }} ${{ matrix.part }})
+  e2e-parts:
+    name: e2e (${{ matrix.tests }} ${{ matrix.part }})
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         tests: [workspace]
-        part: [1, 2, 3, 4]
-        parts: [4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        parts: [8]
         projects: ['--project="first run" --project=workspace']
         include:
           - tests: acceptance
             part: 1
             parts: 1
             projects: --project=acceptance
+          - { tests: firefox, part: 1, parts: 1, projects: --project=firefox }
+          - { tests: webkit, part: 1, parts: 1, projects: --project=webkit }
     outputs:
       workspace-1: ${{ steps.passed.outputs.workspace-1 }}
       workspace-2: ${{ steps.passed.outputs.workspace-2 }}
       workspace-3: ${{ steps.passed.outputs.workspace-3 }}
       workspace-4: ${{ steps.passed.outputs.workspace-4 }}
+      workspace-5: ${{ steps.passed.outputs.workspace-5 }}
+      workspace-6: ${{ steps.passed.outputs.workspace-6 }}
+      workspace-7: ${{ steps.passed.outputs.workspace-7 }}
+      workspace-8: ${{ steps.passed.outputs.workspace-8 }}
       acceptance-1: ${{ steps.passed.outputs.acceptance-1 }}
+      firefox-1: ${{ steps.passed.outputs.firefox-1 }}
+      webkit-1: ${{ steps.passed.outputs.webkit-1 }}
     steps:
       - uses: actions/checkout@v7
-      - name: Run the Chromium tests as two shards at the same time
+      - name: Run the browser tests as two shards at the same time
         id: e2e
         timeout-minutes: 40
         env:
@@ -108,7 +117,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:
-          name: e2e-failures-chromium-${{ matrix.tests }}-${{ matrix.part }}
+          name: e2e-failures-${{ matrix.tests }}-${{ matrix.part }}
           path: ${{ steps.e2e.outputs.results }}
           retention-days: 14
       - if: always() && steps.e2e.outputs.results != ''
@@ -122,38 +131,13 @@ jobs:
 
   e2e:
     if: always()
-    needs: e2e-chromium
+    needs: e2e-parts
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - env:
-          RESULT: ${{ needs.e2e-chromium.result }}
-          PASSED: ${{ toJSON(needs.e2e-chromium.outputs) }}
-        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 5"
-
-  e2e-browsers:
-    name: e2e (${{ matrix.browser }})
-    runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [firefox, webkit]
-    steps:
-      - uses: actions/checkout@v7
-      - run: exec scripts/e2e.sh --project=${{ matrix.browser }}
-        id: e2e
-        timeout-minutes: 40
-      - uses: actions/upload-artifact@v7
-        if: failure() && !cancelled() && steps.e2e.outputs.results != ''
-        with:
-          name: e2e-failures-${{ matrix.browser }}
-          path: ${{ steps.e2e.outputs.results }}
-          retention-days: 14
-      - if: always() && steps.e2e.outputs.results != ''
-        env:
-          RESULTS: ${{ steps.e2e.outputs.results }}
-        run: |
-          rm -r -- "$RESULTS"
-          rmdir test-results 2>/dev/null || true
+          RESULT: ${{ needs.e2e-parts.result }}
+          PASSED: ${{ toJSON(needs.e2e-parts.outputs) }}
+        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 11"
 
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
@@ -188,7 +172,7 @@ jobs:
           load: true
           push: false
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
       - name: Build the linux/arm64 image without emulation
         uses: docker/build-push-action@v7
         with:
@@ -275,7 +259,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, e2e, e2e-browsers, image]
+    needs: [check, e2e, image]
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     permissions:
       contents: read
