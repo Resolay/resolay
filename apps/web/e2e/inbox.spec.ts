@@ -23,7 +23,7 @@ import { expectFocusOn } from "./focus.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page, type Request, test } from "./test.ts";
 
 const NotificationPage = pageOf(Notification);
 
@@ -145,6 +145,53 @@ test("U marks the selected notification read, and U again marks it unread", asyn
   expect((await markedUnread).status()).toBe(200);
   await page.reload();
   await expect(item).toContainText("Unread");
+});
+
+test.describe("while an older read of the list is under way", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("U twice leaves a notification unread", async ({ page }) => {
+    const { reader, assign } = await setUp();
+    await assign("Oil the hinges");
+    await untilInbox(reader, [
+      { title: "Oil the hinges", type: "taskAssignedToYou" },
+    ]);
+    const older = Promise.withResolvers<Request>();
+    const answer = Promise.withResolvers<void>();
+    const write = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route(/notifications\?includeSnoozed=true/, async (route) => {
+      if (page.url().endsWith("/inbox")) reads += 1;
+      if (reads !== 2) return route.fallback();
+      const response = await route.fetch();
+      older.resolve(route.request());
+      await answer.promise;
+      await route.fulfill({ response });
+    });
+    await page.route(/notifications\/[^/?]+$/, async (route) => {
+      await write.promise;
+      await route.fallback();
+    });
+
+    const item = (await openInbox(page, reader))("Oil the hinges");
+    const request = await older.promise;
+    const over = Promise.withResolvers<void>();
+    const end = (each: Request) => each === request && over.resolve();
+    page.on("requestfailed", end);
+    page.on("requestfinished", end);
+    await item.focus();
+    await page.keyboard.press("u");
+    await expect(item).not.toContainText("Unread");
+    answer.resolve();
+    await over.promise;
+    await page.keyboard.press("u");
+    await expect(item).toContainText("Unread");
+    write.resolve();
+    await expect
+      .poll(async () => (await inboxOf(reader))[0]?.readAt)
+      .toBeNull();
+    await expect(item).toContainText("Unread");
+  });
 });
 
 async function toggleShowSnoozed(page: Page, on: boolean) {
@@ -1611,6 +1658,7 @@ test.describe("while the test can answer the page's requests", () => {
     let listReads = 0;
     page.on("request", (request) => {
       if (
+        page.url().endsWith("/inbox") &&
         request.method() === "GET" &&
         request.url().includes("/api/v1/notifications?includeSnoozed=true")
       ) {
@@ -1668,10 +1716,10 @@ test.describe("while the test can answer the page's requests", () => {
       return (await answer).json();
     };
     await followAgain();
-    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 3);
+    await readsAfterTheNextQuestions().toBe(readsAfterOpen + 2);
     expect(await nextAnswer()).toMatchObject({ changed: false });
     expect(await nextAnswer()).toMatchObject({ changed: false });
-    expect(listReads).toBe(readsAfterOpen + 3);
+    expect(listReads).toBe(readsAfterOpen + 2);
 
     await commentOnTaskOfReader("Sweep the stairs");
     await expect
