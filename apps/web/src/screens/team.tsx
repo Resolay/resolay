@@ -151,7 +151,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const options: DisplayOptions = {
     ...saved,
     change: (changes) => {
-      if (changes.layout && layout !== undefined) {
+      if (!saved.narrow && changes.layout && layout !== undefined) {
         void navigate({
           to: ".",
           search: searchWithFilters(filters),
@@ -198,7 +198,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           count={count}
           onChange={setFilters}
         >
-          <SaveView {...view} filters={filters} display={options.display} />
+          <SaveView {...view} filters={filters} display={saved.persisted} />
         </TaskFilterChips>
       )}
     />

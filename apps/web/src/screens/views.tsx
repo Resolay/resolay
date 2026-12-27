@@ -71,7 +71,10 @@ import {
   TaskFilterMenu,
   useFilterWords,
 } from "../ui/task-filters.tsx";
-import type { DisplayOptions } from "../ui/use-display-options.ts";
+import {
+  type DisplayOptions,
+  useListLayout,
+} from "../ui/use-display-options.ts";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useToday } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -419,6 +422,12 @@ function ViewTasks({ project, view, draft }: At) {
   };
   const shown = asks ? view : own;
   const display = displayOf(shown);
+  const layout = useListLayout(view.id);
+  const linked = change?.display;
+  const presented = layout.display(
+    display,
+    linked?.layout !== undefined || linked?.showTimeline !== undefined,
+  );
   const refiltered = !sameFilter(view, shown);
   const today = useToday(view.timeZone);
   const [day, setDay] = useState(today);
@@ -430,7 +439,7 @@ function ViewTasks({ project, view, draft }: At) {
   const list = projectTasksQuery(
     project.key,
     sortOf[display.viewOrdering],
-    showsHandoffLine(display),
+    showsHandoffLine(presented),
   );
   const ofTeam = useQuery({ ...list, enabled: refiltered });
   const [wanted, other] = refiltered
@@ -474,11 +483,13 @@ function ViewTasks({ project, view, draft }: At) {
   const onChange = (next: TaskFilters) => edit(next, display);
   const options: DisplayOptions = {
     view: { viewType: view.viewType, project: project.key },
-    display,
+    display: presented,
     saved: legacy || !personal.isError,
-    change: legacy
-      ? (changes) => edit(filters, { ...display, ...changes })
-      : remember,
+    change(changes) {
+      if (layout.choose(changes)) return;
+      if (legacy) edit(filters, { ...display, ...changes });
+      else remember(changes);
+    },
     ...(!legacy && {
       hasPersonal: !!Object.keys(preferences).length,
       resetToDefault: () => remember(),
@@ -552,7 +563,7 @@ function ViewTasks({ project, view, draft }: At) {
       filters={filters}
       shownFilters={(isHeld && filtersOfView(view.filter)) || filters}
       today={tasks === ofDay ? day : today}
-      display={display}
+      display={presented}
       timeZone={view.timeZone}
       onLayout={options.change}
       noMatch={<EmptyState title="No tasks in this view" />}
