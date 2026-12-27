@@ -475,6 +475,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: shortcutsOn
               ? "Turn off single-key shortcuts"
               : "Turn on single-key shortcuts",
+            note: "Applies to this browser only.",
             icon: <MenuIcon />,
             run: () => {
               setSingleKeyShortcuts(!shortcutsOn);
