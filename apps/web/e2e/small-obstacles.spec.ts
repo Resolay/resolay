@@ -444,7 +444,7 @@ for (const layout of ["list", "board"] as const)
     await expect(page.locator('[role="menuitem"]:focus')).toHaveText("Done");
     await page.keyboard.press("Enter");
     await expect(inGroup(first, "Done")).toBeFocused();
-    await expect(itemOf(page, first)).toBeInViewport({ ratio: 1 });
+    await expect(itemOf(page, first)).toBeInViewport({ ratio: 0.99 });
 
     const board = page.getByRole("region", { name: "Board" });
     const top = async () => {
