@@ -29,7 +29,7 @@ const optional = {
   orderByTimeInStatus: false,
   orderByRecentlyFinished: false,
 };
-const ofTeam = { ...optional, showTimeline: false };
+const ofTeam = { ...optional, showTimeline: false, fieldLastHandoff: false };
 
 function record(
   type: "user" | "workspace",
