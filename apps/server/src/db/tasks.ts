@@ -179,7 +179,7 @@ const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt
 
 const lastBlockerFinish = sql`(select max(coalesce(blocker.completed_at, blocker.canceled_at))
   from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id
-  where edge.blocked_id = ${task.id}
+  where edge.blocked_id = ${task}.id
     and coalesce(blocker.completed_at, blocker.canceled_at) >= edge.created_at)`;
 
 const waitingSinceColumn =
@@ -2100,9 +2100,7 @@ type ReportItem = Omit<
   TaskReport["rows"][number],
   "holder" | "closer" | "openMs" | "agentMs" | "waitMs" | "outcome"
 > &
-  Pick<Task, "holderId" | "createdAt" | "statusId"> & {
-    waitStart: string | null;
-  };
+  Pick<Task, "holderId" | "createdAt" | "statusId">;
 
 export async function inReport(
   tx: Transaction,
@@ -2129,7 +2127,7 @@ export async function inReport(
       ${iso(sql`task.updated_at`)} as "updatedAt", ${iso(sql`task.archived_at`)} as "archivedAt",
       ${iso(sql`task.created_at`)} as "createdAt",
       ${isBlockedColumn} as "isBlocked", ${isWaitingColumn} as "isWaiting",
-      ${iso(waitingSinceColumn)} as "waitStart", ${iso(finish)} as "finishedAt"
+      ${iso(finish)} as "finishedAt"
     ${scope} ${changed ? sql`` : sql`and not ${quiet} and (${openTasks} or (${finish} >= ${start} and ${finish} < ${end}))`}
     order by coalesce(${finish}, task.updated_at) desc, task.id desc limit ${taskReportLimit + 1}`);
   if (changed) return { rows, quietOpen: 0 };
@@ -2443,4 +2441,4 @@ export async function taskPage(
   };
 }
 
-export { isWaitingColumn, readView };
+export { isWaitingColumn, lastBlockerFinish, readView };

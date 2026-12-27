@@ -9,7 +9,14 @@ import { changesOf } from "./activity-changes.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
 import { callerInSnapshot } from "./outcomes.ts";
 import { actor, event, status, task, taskChange } from "./schema.ts";
-import { inReport, readTasks, readView, taskPage, visibleTo } from "./tasks.ts";
+import {
+  inReport,
+  lastBlockerFinish,
+  readTasks,
+  readView,
+  taskPage,
+  visibleTo,
+} from "./tasks.ts";
 
 const plain = (text: string | null) =>
   text && lineExcerpt(text, { length: 120, firstLine: true });
@@ -44,10 +51,10 @@ export async function listTaskSpans(
       : await taskPage(tx, current, query, now);
     if ("problem" in page) return page;
     const history = await spanReader(tx, current);
-    const { entriesOf, types } = await history(page.data.map((row) => row.id));
+    const historyOf = await history(page.data.map((row) => row.id));
     const data = page.data.map((shown) => ({
       taskId: shown.id,
-      spans: spansOf(shown, entriesOf.get(shown.id) ?? [], types, start).spans,
+      spans: spansOf(shown, historyOf(shown.id), start).spans,
     }));
     return { ...page, data };
   }, readSnapshot);
@@ -79,7 +86,17 @@ async function spanReader(tx: Transaction, current: Caller) {
       )
       .orderBy(taskId, id);
     const entriesOf = Map.groupBy(entries, (entry) => entry.taskId);
-    return { entriesOf, types };
+    const blockerFinish = lastBlockerFinish.mapWith(task.statusSince);
+    const blockers = await tx
+      .select({ id: task.id, finish: blockerFinish })
+      .from(task)
+      .where(inArray(task.id, ids));
+    const finishes = new Map(blockers.map(({ id, finish }) => [id, finish]));
+    return (id: schema.TaskId) => ({
+      entries: entriesOf.get(id) ?? [],
+      types,
+      blockerFinished: finishes.get(id),
+    });
   };
 }
 
@@ -148,23 +165,23 @@ export function listActivityTasks(
       const needed = batch.filter(
         (r) => !changes || r.finishedAt || (r.isWaiting && r.holderId === me),
       );
-      const { entriesOf, types } = await history(needed.map((r) => r.task.id));
+      const historyOf = await history(needed.map((r) => r.task.id));
       for (const row of batch) {
-        const { createdAt, statusId, holderId, waitStart, ...item } = row;
-        const input = { ...row, waitingSince: waitStart ?? undefined };
-        const entries = entriesOf.get(item.task.id) ?? [];
+        const { createdAt, statusId, holderId, ...item } = row;
+        const timeline = historyOf(item.task.id);
 
         const { type } = item.status;
         const outcome = isResolved(type) ? type : "open";
         const at = Date.parse(item.finishedAt ?? "");
-        const closes = entries.filter(
+        const closes = timeline.entries.filter(
           (e) => e.changes.statusId && Date.parse(e.at) === at,
         );
         const [close] = closes;
         const closer =
           close?.changes.statusId &&
           closes.length === 1 &&
-          (close.deleted || types.get(close.changes.statusId.to) === outcome)
+          (close.deleted ||
+            timeline.types.get(close.changes.statusId.to) === outcome)
             ? actors.get(close.by.id)
             : null;
         const common = {
@@ -177,7 +194,7 @@ export function listActivityTasks(
         if (!change) {
           result.rows.push({
             ...common,
-            ...elapsedTimes(spansOf(input, entries, types, start), actors, end),
+            ...elapsedTimes(spansOf(row, timeline, start), actors, end),
           });
           continue;
         }
@@ -192,7 +209,7 @@ export function listActivityTasks(
         let waitingSince: string | undefined;
         if (item.isWaiting && holderId === me && item.holderSince) {
           const since = new Date(Math.max(floor, Date.parse(item.holderSince)));
-          const { spans, consistent } = spansOf(input, entries, types, since);
+          const { spans, consistent } = spansOf(row, timeline, since);
           if (consistent && spans.every((s) => s.statusType)) {
             for (const span of spans.reverse()) {
               if (!span.waiting || span.holderId !== me) break;

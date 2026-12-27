@@ -100,6 +100,6 @@ Use **Actor**, **Kind** and **Teams** to filter the feed. **Teams: All** adds th
 
 In **Activity > By task**, select **Waiting for you** to open **My tasks > Assigned**, which also shows tasks waiting since before the selected period. If a task you hold is blocked, its hand-off note appears under **Other changes**.
 
-In **Activity > By task**, choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. The open count includes quiet tasks that the report leaves out. A saved Team view’s **This week** uses its saved filter.
+Choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. If the last blocker finishes during a wait, **Waited** counts from that finish. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. The open count includes quiet tasks that the report leaves out. A saved Team view’s **This week** uses its saved filter.
 
 **Copy … as Markdown** copies the report you have open. Choose **Refresh** to update the report before copying. Share the result with people who can read the linked tasks.

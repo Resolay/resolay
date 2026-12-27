@@ -10,15 +10,17 @@ type Kept = Pick<Task, "assigneeId" | "delegateId" | "archivedAt">;
 export function spansOf(
   task: Pick<
     Task,
-    | "statusId"
-    | "holderId"
-    | "createdAt"
-    | "isWaiting"
-    | "waitingSince"
-    | "archivedAt"
+    "statusId" | "holderId" | "createdAt" | "isWaiting" | "archivedAt"
   >,
-  entries: readonly { by: Writer; at: string; changes: TaskChanges }[],
-  types: ReadonlyMap<string, StatusType>,
+  {
+    entries,
+    types,
+    blockerFinished,
+  }: {
+    entries: readonly { by: Writer; at: string; changes: TaskChanges }[];
+    types: ReadonlyMap<string, StatusType>;
+    blockerFinished: Date | null | undefined;
+  },
   since: Date,
 ) {
   const starts: (Omit<TaskSpan, "from" | "to" | "statusType"> & {
@@ -60,11 +62,7 @@ export function spansOf(
     starts.push({ from: instant, ...place, waiting });
   }
   const { statusId, holderId, isWaiting: waiting = false } = task;
-  const previousSpan = starts.at(-1);
-  const latest = previousSpan?.from ?? Date.parse(task.createdAt);
-  const from = task.waitingSince ? Date.parse(task.waitingSince) : latest;
-  if (from <= latest) starts.pop();
-  else if (previousSpan) previousSpan.waiting = false;
+  const from = starts.pop()?.from ?? Date.parse(task.createdAt);
   const shown = [...starts, { from, statusId, holderId, waiting }].map(
     (span) => {
       const start = new Date(Math.max(span.from, since.getTime()));
@@ -72,9 +70,14 @@ export function spansOf(
       return { ...span, statusType, from: start.toISOString() };
     },
   );
+  const at = blockerFinished?.toISOString();
   const spans = shown.flatMap((span, n) => {
     const to = shown[n + 1]?.from ?? null;
-    return to === span.from ? [] : [{ ...span, to }];
+    if (to === span.from) return [];
+    if (!span.waiting || !at || at <= span.from || (to && at > to))
+      return [{ ...span, to }];
+    const blocked = { ...span, to: at, waiting: false };
+    return at === to ? [blocked] : [blocked, { ...span, from: at, to }];
   });
   consistent &&=
     last?.statusId === statusId &&
