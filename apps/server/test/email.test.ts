@@ -1,5 +1,4 @@
 import type { AddressInfo } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   type ActorId,
   Instance,
@@ -522,6 +521,13 @@ async function notificationOn(
   return found;
 }
 
+async function ageNotifications(workspace: Workspace, seconds: number) {
+  await workspace.pool.query(
+    "UPDATE notification SET created_at = created_at - make_interval(secs => $1)",
+    [seconds],
+  );
+}
+
 async function makeDigestsDue(workspace: Workspace): Promise<void> {
   await workspace.pool.query(
     "UPDATE notification_email SET next_attempt_at = now() WHERE state = 'pending'",
@@ -538,7 +544,7 @@ describe("email digests", () => {
   test("an unread notification sends one digest after the delay, grouped by task with task links, Settings and unsubscribe links, both parts, and both List-Unsubscribe headers, and nothing before the delay", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =
       await emailTeam();
-    const digestDelaySeconds = 2;
+    const digestDelaySeconds = 3600;
     const deps = dispatcher(digestDelaySeconds);
     const exported = await newTask(workspace, ada.credentials, {
       projectId: project.id,
@@ -554,7 +560,7 @@ describe("email digests", () => {
     await dispatchOnce(deps);
     expect(receiver.received).toEqual([]);
 
-    await sleep(digestDelaySeconds * 1000 + 200);
+    await ageNotifications(workspace, digestDelaySeconds);
     await dispatchOnce(deps);
     await dispatchOnce(deps);
 
@@ -615,7 +621,7 @@ describe("email digests", () => {
   test("a notification read before the delay sends no digest, and neither does one archived or snoozed", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =
       await emailTeam();
-    const digestDelaySeconds = 2;
+    const digestDelaySeconds = 3600;
     const deps = dispatcher(digestDelaySeconds);
     for (const title of ["Read", "Archived", "Snoozed"]) {
       await newTask(workspace, ada.credentials, {
@@ -655,7 +661,7 @@ describe("email digests", () => {
       },
     );
 
-    await sleep(digestDelaySeconds * 1000 + 200);
+    await ageNotifications(workspace, digestDelaySeconds);
     await dispatchOnce(deps);
 
     expect(receiver.received).toEqual([]);

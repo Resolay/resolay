@@ -6,10 +6,12 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { send } from "./client.ts";
 import { closePool } from "./database.ts";
+import { expireDuringWait, requestDuringChange } from "./during-lock.ts";
 import {
   addUser,
   invite,
@@ -222,38 +224,19 @@ describe("invites", () => {
   test("an invite that expires while its acceptance waits for the row lock is refused without hashing a password", async () => {
     const workspace = await setUpWorkspace();
     const token = await invite(workspace, "ada@example.com");
-    await workspace.pool.query(
-      "UPDATE invite SET expires_at = clock_timestamp() + interval '3 seconds'",
-    );
-    const lock = await workspace.pool.connect();
     using hashPassword = vi.spyOn(secrets, "hashPassword");
-    let pending: ReturnType<typeof send> | undefined;
-    try {
-      await lock.query("BEGIN");
-      await lock.query("SELECT id FROM invite FOR UPDATE");
-      pending = send(
-        workspace.app,
-        "POST",
-        `/api/v1/invite-tokens/${token}/accept`,
-        account("ada"),
-      );
-      await vi.waitFor(
-        async () => {
-          const { rows } = await workspace.pool.query(
-            "SELECT count(*)::integer AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-          );
-          expect(rows[0].count).toBeGreaterThan(0);
-        },
-        { timeout: 2000 },
-      );
-      await lock.query(
-        "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (SELECT expires_at FROM invite LIMIT 1) - clock_timestamp()) + 0.1))",
-      );
-    } finally {
-      await lock.query("ROLLBACK");
-      lock.release();
-    }
-    const sent = await pending;
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) => tx.execute(sql`SELECT id FROM invite FOR UPDATE`),
+      request: () =>
+        send(
+          workspace.app,
+          "POST",
+          `/api/v1/invite-tokens/${token}/accept`,
+          account("ada"),
+        ),
+      beforeCommit: (tx, pid) => tx.execute(expireDuringWait("invite", pid)),
+      timeout: 2000,
+    });
     expect(sent?.status).toBe(404);
     expect(sent?.sessionId).toBeNull();
     expect(hashPassword).not.toHaveBeenCalled();
