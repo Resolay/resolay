@@ -212,6 +212,8 @@ Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `c
 
 Use `GET /api/v1/activity/tasks?mode=changes&since={instant}` with `read` to see each changed task once, including archived tasks. The default covers teams you joined. Set `joined=false` for all readable teams. Above 5,000 tasks, choose a later start.
 
+Tasks waiting for you include the same `waitingSince` as the task list. Unsnoozed tasks waiting for you come first, ordered by `waitingSince` and then task ID, both ascending. Other rows sort by change time (`at`) and then task ID, both descending.
+
 After reviewing every row, send the previous `asOf` as `since` and `lastSeq` as `after`. Keep a separate pair per account and team selection. This includes writes that committed later with an earlier timestamp. If `pruned` is true, the server used dated records from `since`. The unread count covers your awake, unarchived notifications for distinct live comments. Reading changes leaves your Inbox untouched.
 
 ### Task report
