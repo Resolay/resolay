@@ -162,7 +162,7 @@ test("changes refresh agents with work and bring in new agents", async ({
     params: { key: project.key, actorId: newcomer.id },
     body: { role: "member" },
   });
-  await api.request(createTaskRoute, {
+  const { task: dependency } = await api.request(createTaskRoute, {
     body: {
       projectId: project.id,
       title: `Check parts ${tag}`,
@@ -183,6 +183,15 @@ test("changes refresh agents with work and bring in new agents", async ({
   await agents.click();
   await expect(heading).toBeVisible();
   await expect.poll(() => idleReads).toBe(2);
+
+  await page.goto("/agents?blocked=true");
+  await expect(page.getByText("No blocked tasks")).toBeVisible();
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { blockedBy: [dependency.id] },
+  });
+  await page.clock.fastForward(5_000);
+  await expect(heading).toBeVisible();
 });
 
 test("expanded agent work stays expanded after leaving and returning", async ({

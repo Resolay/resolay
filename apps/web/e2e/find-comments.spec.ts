@@ -177,6 +177,16 @@ test("search jumps locally to folded entries and keeps the reply draft in place"
   expect(await originalDraft.evaluate((node) => node.isConnected)).toBe(true);
   expect(page.url()).toBe(url);
   expect(requests).toEqual([]);
+
+  await expect(opener(page)).toHaveAttribute("aria-expanded", "false");
+  await opener(page).click();
+  await expect(opener(page)).toHaveAttribute("aria-expanded", "true");
+  await search.fill("channel");
+  await expect(matches.first()).toBeVisible();
+  await opener(page).click();
+  await expect(search).toHaveCount(0);
+  await expect(matches).toHaveCount(0);
+  await expect(opener(page)).toHaveAttribute("aria-expanded", "false");
 });
 
 test("open results follow additions, edits, and deletions without typing again", async ({

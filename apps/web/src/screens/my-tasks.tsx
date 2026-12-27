@@ -237,19 +237,26 @@ function AgentTaskCounts() {
   const openLabel = `${open} open ${open === 1 ? "task" : "tasks"}`;
   const blockedLabel = `${blocked} blocked ${blocked === 1 ? "task" : "tasks"}`;
   return (
-    <Link
-      to="/agents"
-      aria-label={`All agents, ${openLabel}${blocked ? `, ${blockedLabel}` : ""}`}
-      className="justify-self-start text-[13px] leading-4 text-ink-muted underline max-[420px]:max-w-36"
-    >
-      All agents <span className="whitespace-nowrap">· {open} open</span>
+    <p className="justify-self-start text-[13px] leading-4 text-ink-muted max-[420px]:flex max-[420px]:flex-wrap max-[420px]:items-center max-[420px]:gap-x-1 [&_a]:underline max-[420px]:[&_a]:grid max-[420px]:[&_a]:min-h-6 max-[420px]:[&_a]:content-center">
+      <Link to="/agents" aria-label={`All agents, ${openLabel}`}>
+        All agents <span className="whitespace-nowrap">· {open} open</span>
+      </Link>
       {blocked > 0 && (
         <>
           {" "}
-          <span className="whitespace-nowrap">· {blocked} blocked</span>
+          <span className="whitespace-nowrap max-[420px]:flex max-[420px]:items-center max-[420px]:gap-x-1">
+            ·{" "}
+            <Link
+              to="/agents"
+              search={{ blocked: true }}
+              aria-label={blockedLabel}
+            >
+              {blocked} blocked
+            </Link>
+          </span>
         </>
       )}
-    </Link>
+    </p>
   );
 }
 

@@ -83,11 +83,13 @@ test("closed in the last 24 hours stays closed until pressed, spans visible team
 
   await page.goto(`/agents?agent=${agent.id}`);
   await expect(
-    page.getByRole("link", { name: "Status changes across teams" }),
-  ).toBeVisible();
-  await expect(
     page.getByRole("button", { name: "Closed in the last 24 hours" }),
   ).toHaveCount(0);
+  await page.getByRole("link", { name: "Status changes across teams" }).click();
+  await expect(page).toHaveURL(new RegExp(`/activity\\?.*actor=${agent.id}`));
+  await expect(page.getByRole("button", { name: /^Actor/ })).toContainText(
+    `Cedar ${tag}`,
+  );
 
   await page.goto("/agents");
   const toggle = page.getByRole("button", {
@@ -228,6 +230,18 @@ test("closed in the last 24 hours stays closed until pressed, spans visible team
   await page.keyboard.press("Space");
   await expect(panel.getByText(`Closed later ${tag}`)).toBeVisible();
   await expect(refreshButton).toBeFocused();
+
+  const { task: unseen } = await api.request(createTaskRoute, {
+    body: { projectId: teamA.id, title: `Closed while open ${tag}` },
+  });
+  await api.request(updateTaskRoute, {
+    params: { ref: unseen.identifier },
+    body: { statusId: doneA.id },
+  });
+  await toggle.click();
+  await expect(panel).toHaveCount(0);
+  await toggle.click();
+  await expect(panel.getByText(`Closed while open ${tag}`)).toBeVisible();
 });
 
 test("handles ties across pages, cutoff equality, second-page retry, focus on added link, and 390 px layout", async ({

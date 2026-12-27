@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   archiveOutcomeRoute,
   type CreateTask,
+  createAgentRoute,
   createLabelRoute,
   createOutcomeRoute,
   createProjectRoute,
@@ -547,10 +548,10 @@ test("blockers and blocked tasks are links with their status, finished ones are 
   const blocker = shown.blockedBy.getByRole("link", { name: open1.identifier });
   const finished = shown.blockedBy.getByRole("link", { name: done.identifier });
   await expect(blocker).toHaveAccessibleName(
-    `Open ${open1.identifier} Mend the pump`,
+    `Open ${open1.identifier} Mend the pump Unassigned`,
   );
   await expect(finished).toHaveAccessibleName(
-    `Finished ${done.identifier} Order the pipe`,
+    `Finished ${done.identifier} Order the pipe Unassigned`,
   );
   await expect(finished.locator("[data-status-type=completed]")).toBeVisible();
   await expect(finished.getByText(done.title)).toHaveCSS(
@@ -564,7 +565,7 @@ test("blockers and blocked tasks are links with their status, finished ones are 
   await expect(shown.blockedBy.getByRole("listitem")).toHaveCount(3);
   await expect(shown.blockedBy.getByRole("button")).toHaveCount(2);
   await expect(shown.blocks.getByRole("link")).toHaveAccessibleName(
-    `Open ${waiting.identifier} Fill the pond`,
+    `Open ${waiting.identifier} Fill the pond Unassigned`,
   );
 
   await shown.blockedBy
@@ -577,6 +578,37 @@ test("blockers and blocked tasks are links with their status, finished ones are 
   await expect(shown.blocks).toHaveCount(0);
   await expect(shown.section).toBeFocused();
   expect(await graphOf(task)).toHaveLength(2);
+});
+
+test("blockers and blocked tasks name who holds them now, as sub-tasks do", async ({
+  page,
+}) => {
+  const { api, project, newTask, reader } = await team();
+  const tag = randomBytes(3).toString("hex");
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: `Maple ${tag}`, handle: `maple-${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const mine = { assigneeId: reader.user.id };
+  const held = { ...mine, delegateId: agent.id };
+  const blocker = await newTask("Sand the frame", held);
+  const waiting = await newTask("Varnish the frame", held);
+  const task = await newTask("Hang the frame", {
+    ...mine,
+    blockedBy: [blocker.id],
+    blocks: [waiting.id],
+  });
+  await signIn(page, reader.credentials);
+  const shown = await open(page, task);
+  await expect(shown.blockedBy.getByRole("link")).toHaveAccessibleName(
+    `Open ${blocker.identifier} Sand the frame Delegated to ${agent.displayName}`,
+  );
+  await expect(shown.blocks.getByRole("link")).toHaveAccessibleName(
+    `Open ${waiting.identifier} Varnish the frame Delegated to ${agent.displayName}`,
+  );
 });
 
 test("a choice that would close a loop says so in one sentence and changes nothing", async ({

@@ -227,10 +227,14 @@ function RelatedTasks({ task, label }: Listed) {
       <ul aria-label={label}>
         {nodes.map((node) => (
           <li key={node.id} className="flex items-center gap-1">
-            <TaskLink node={node} status={statusOf(node.id)}>
-              {removal || isHiddenTask(node) ? null : (
+            <TaskLink
+              node={node}
+              status={statusOf(node.id)}
+              hideStatus={Boolean(removal)}
+            >
+              {isHiddenTask(node) ? null : (
                 <>
-                  {node.isBlocked && <BlockedSign />}
+                  {!removal && node.isBlocked && <BlockedSign />}
                   <span className="min-w-0 truncate text-xs max-md:min-w-16 max-md:shrink-[9999]">
                     {node.delegateId ? (
                       <DelegatedTo
@@ -269,10 +273,12 @@ function RelatedTasks({ task, label }: Listed) {
 function TaskLink({
   node,
   status,
+  hideStatus,
   children,
 }: {
   node: GraphNode;
   status?: Status | undefined;
+  hideStatus?: boolean;
   children?: ReactNode;
 }) {
   if (isHiddenTask(node))
@@ -289,7 +295,9 @@ function TaskLink({
       <StatusDot status={status ?? { type, color: "var(--ink-muted)" }} />
       <span
         className={
-          children ? "shrink-0 text-xs max-md:sr-only md:min-w-20" : "sr-only"
+          children && !hideStatus
+            ? "shrink-0 text-xs max-md:sr-only md:min-w-20"
+            : "sr-only"
         }
       >
         {status?.name ?? (finished ? "Finished" : "Open")}
