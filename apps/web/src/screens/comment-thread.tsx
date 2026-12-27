@@ -9,15 +9,14 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api, captureSession, meQuery, timelineQuery } from "../api.ts";
 import type { Names } from "../changes.ts";
 import { keptCommentDraft } from "../comment-draft.ts";
-import { markdownPreview } from "../markdown/format.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
-import type { MentionSource } from "../ui/markdown.tsx";
+import { MarkdownExcerpt, type MentionSource } from "../ui/markdown.tsx";
 import { CommentCard, CommentForm } from "./task.tsx";
 
 type FocusMove = { to: boolean; from: HTMLElement | null };
@@ -55,8 +54,7 @@ export function CommentThread({
   const [replying, setReplying] = useState<"kept" | "asked" | null>(() =>
     keptCommentDraft(me.id, replySlot) ? "kept" : null,
   );
-  const resolvable =
-    first.type === "comment" && !first.parentId && !first.deletedAt;
+  const resolvable = !first.parentId && !first.deletedAt;
   const resolved =
     resolvable && first.resolvedAt !== null && first.resolvedById !== null;
   const all = [first, ...replies];
@@ -124,12 +122,13 @@ export function CommentThread({
       if (!session?.isCurrent()) return;
       const { queryKey } = timelineQuery(shared.identifier);
       const put = (i: TimelineItem): TimelineItem =>
-        i.kind === "comment" &&
-        i.comment.id === saved.id &&
-        i.comment.type === "comment"
+        i.kind === "comment" && i.comment.id === saved.id
           ? { ...i, comment: { ...i.comment, ...saved } }
           : i;
-      client.setQueryData(queryKey, (items) => items?.map(put));
+      client.setQueryData(
+        queryKey,
+        (page) => page && { ...page, data: page.data.map(put) },
+      );
       void client.invalidateQueries({ queryKey });
     },
     onError: () => {
@@ -177,7 +176,11 @@ export function CommentThread({
           {name}
         </span>{" "}
         <span className="min-w-12 flex-1 truncate">
-          {resolved ? markdownPreview(first.body) : ""}
+          {resolved && (
+            <Suspense fallback={null}>
+              <MarkdownExcerpt source={first.body} />
+            </Suspense>
+          )}
         </span>{" "}
         <span className="shrink-0 text-xs">
           {replies.length} {replies.length === 1 ? "reply" : "replies"}
@@ -231,6 +234,7 @@ export function CommentThread({
             {canReply && (
               <Button
                 ref={opener}
+                data-reply=""
                 variant="ghost"
                 aria-label={`Reply to ${name}`}
                 onClick={() => setReplying("asked")}

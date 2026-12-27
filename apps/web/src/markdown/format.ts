@@ -1,4 +1,8 @@
-import { addressWhitespace, applyLinkRules } from "@resolay/schema";
+import {
+  activityExcerptLength,
+  addressWhitespace,
+  applyLinkRules,
+} from "@resolay/schema";
 import MarkdownIt, {
   type StateCore,
   type StateInline,
@@ -12,10 +16,8 @@ import {
   type MarkdownSerializerState,
 } from "prosemirror-markdown";
 import { Fragment, Mark, type Node } from "prosemirror-model";
-import { safeHref } from "./links.ts";
+import { mentionPattern, safeHref } from "./links.ts";
 import { type CellAlignment, marks, nodes, schema } from "./schema.ts";
-
-const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
 const endsInHandle = /(?<![\w@.-])@[a-z0-9][a-z0-9_-]{0,37}$/i;
 
@@ -245,25 +247,6 @@ export function parseMarkdown(markdown: string): Node {
   return parser.parse(markdown);
 }
 
-export function markdownPreview(markdown: string, maxLength = 120): string {
-  const doc = parseMarkdown(markdown);
-  const plain =
-    doc
-      .textBetween(0, doc.content.size, " ", (leaf) =>
-        leaf.type === nodes.mention
-          ? `@${String(leaf.attrs.handle)}`
-          : leaf.type === nodes.image
-            ? String(leaf.attrs.alt ?? "").trim() || "Image"
-            : " ",
-      )
-      .replace(/\s+/gu, " ")
-      .trim() || markdown.replace(/\s+/gu, " ").trim();
-  const chars = [...plain];
-  return chars.length > maxLength
-    ? `${chars.slice(0, maxLength - 1).join("")}…`
-    : plain;
-}
-
 const checkbox = (item: Node | null): string =>
   item === null || item.attrs.checked === null
     ? ""
@@ -480,4 +463,20 @@ function withoutEscapesInCode(node: Node): Node {
 
 export function serializeMarkdown(doc: Node): string {
   return serializer.serialize(withoutEscapesInCode(doc)).trimEnd();
+}
+
+export function excerptOf(
+  markdown: string,
+  personName: (handle: string) => string | undefined,
+): string {
+  const doc = parseMarkdown(markdown);
+  const text = doc.textBetween(0, doc.content.size, " ", ({ type, attrs }) => {
+    if (type.name === "image") return attrs.alt?.trim() || "Image";
+    if (type.name !== "mention") return " ";
+    return personName(attrs.handle.toLowerCase()) ?? `@${attrs.handle}`;
+  });
+  const points = [...text.replace(/\s+/gu, " ").trim()];
+  return points.length > activityExcerptLength
+    ? `${points.slice(0, activityExcerptLength - 1).join("")}…`
+    : points.join("");
 }

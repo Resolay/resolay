@@ -891,7 +891,7 @@ test("visibleCondition returns no events for an inactive viewer, including an in
   }
 }, 60_000);
 
-test("shownNotifications omits comment bodies whose task the reader cannot read and keeps empty excerpts for missing comments", async () => {
+test("shownNotifications omits comment bodies whose task the reader cannot read, keeps empty excerpts for missing comments, and names no mention in a private or deleted one", async () => {
   const workspace = await setUpWorkspace();
   const lead = await addUser(workspace, "lead");
   const noah = await addUser(workspace, "noah");
@@ -918,6 +918,18 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
     privateTask.id,
     "Private comment body",
   );
+  const deletedComment = await commentOn(
+    workspace,
+    workspace.admin,
+    ownTask.id,
+    "Deleted comment body",
+  );
+  await act(
+    workspace,
+    workspace.admin,
+    "DELETE",
+    `/api/v1/comments/${deletedComment.id}`,
+  );
   const db = database(workspace.pool);
   const noahUser = await findUser(db, noah.id);
   if (!noahUser) throw new Error("User missing");
@@ -926,6 +938,7 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
     owner: false,
     authority: "full" as const,
   };
+  const at = new Date();
   const row = (commentId: typeof privateComment.id) => ({
     id: NotificationId.parse(randomUUID()),
     type: "taskNewComment" as const,
@@ -939,14 +952,25 @@ test("shownNotifications omits comment bodies whose task the reader cannot read 
     unread: true,
     unread_mention: false,
     mention_comment_id: null,
+    holder_mention_id: commentId,
+    holder_mention_at: at,
     last_read_at: null,
     wakes_at: null,
   });
   const groups = await shownNotifications(
     db,
-    [row(privateComment.id), row(readableComment.id)],
+    [row(privateComment.id), row(readableComment.id), row(deletedComment.id)],
     reader,
   );
+  expect(groups.map(({ shown }) => shown?.holderMention)).toEqual([
+    null,
+    {
+      commentId: readableComment.id,
+      at: at.toISOString(),
+      text: "Visible comment body",
+    },
+    null,
+  ]);
   expect(groups[0]?.shown?.comment).toEqual({
     id: privateComment.id,
     excerpt: "",

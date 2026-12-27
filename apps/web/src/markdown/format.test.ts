@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { type Command, EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
-import { markdownPreview, parseMarkdown, serializeMarkdown } from "./format.ts";
+import { excerptOf, parseMarkdown, serializeMarkdown } from "./format.ts";
 import { marks, nodes, schema } from "./schema.ts";
 
 const paragraph = (...content: Node[]) =>
@@ -397,24 +397,25 @@ test("an underscore typed after an escaped one in inline code is plain text", ()
   expect(serverMentions(serializeMarkdown(doc))).toEqual(["ada"]);
 });
 
-describe("markdownPreview", () => {
+describe("excerptOf", () => {
+  const preview = (markdown: string) => excerptOf(markdown, () => undefined);
   test("extracts plain text from fenced code, long image addresses, mentions, and links before truncating", () => {
-    expect(
-      markdownPreview("```javascript\nconst cache_key = user_id;\n```"),
-    ).toBe("const cache_key = user_id;");
+    expect(preview("```javascript\nconst cache_key = user_id;\n```")).toBe(
+      "const cache_key = user_id;",
+    );
     const longUrl = `https://example.test/${"a".repeat(360)}.png`;
-    expect(markdownPreview(`See ![Valve diagram](${longUrl}) first.`)).toBe(
+    expect(preview(`See ![Valve diagram](${longUrl}) first.`)).toBe(
       "See Valve diagram first.",
     );
-    expect(markdownPreview(`![](${longUrl})`)).toBe("Image");
+    expect(preview(`![](${longUrl})`)).toBe("Image");
     expect(
-      markdownPreview(
+      preview(
         "Ask @coder_one about **bold** and [the guide](https://example.test).",
       ),
     ).toBe("Ask @coder_one about bold and the guide.");
-    const longEmoji = `${"🌿".repeat(125)}`;
-    const clipped = markdownPreview(longEmoji);
-    expect([...clipped]).toHaveLength(120);
+    const longEmoji = `${"🌿".repeat(205)}`;
+    const clipped = preview(longEmoji);
+    expect([...clipped]).toHaveLength(200);
     expect(clipped.endsWith("…")).toBe(true);
   });
 });

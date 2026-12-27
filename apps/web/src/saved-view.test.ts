@@ -17,6 +17,7 @@ const other = "0190f6a0-0000-7000-8000-0000000000a2";
 const none = {
   status: [],
   assignee: [],
+  holder: [],
   priority: [],
   label: [],
   due: [],
@@ -25,6 +26,7 @@ const none = {
 const fields = [
   ["status", [id, other]],
   ["assignee", ["me", "none", id]],
+  ["holder", [other]],
   ["priority", ["0", "1", "2", "3", "4"]],
   ["label", ["none", id]],
   ["due", ["overdue", "soon", "none"]],
@@ -61,6 +63,7 @@ describe("the filter of a view", () => {
       "isNot",
       "is",
       "is",
+      "is",
       "isNot",
     ]);
     expect(filtersOfView(viewFilterOf(filters))).toEqual(filters);
@@ -75,7 +78,7 @@ describe("the filter of a view", () => {
     }));
     expect(filtersOfView(filter)).toEqual({
       ...Object.fromEntries(fields),
-      not: ["assignee", "label"],
+      not: ["assignee", "priority", "due"],
     });
     expect(filtersOfView([])).toEqual(none);
   });
@@ -216,6 +219,15 @@ describe("a change of an open view", () => {
     const ordered = { ...saved, display: own } as typeof saved;
     expect(isChanged(ordered, { ...draft, display: again })).toBe(false);
     const other = { ...again, orderByTimeInStatus: false };
+    expect(isChanged(ordered, { ...draft, display: other })).toBe(true);
+  });
+
+  test("is none when Recently finished is chosen again after another ordering", () => {
+    const own = { ...draft.display, orderByRecentlyFinished: true };
+    const again = { ...own, viewOrdering: "dateUpdated" } as typeof own;
+    const ordered = { ...saved, display: own } as typeof saved;
+    expect(isChanged(ordered, { ...draft, display: again })).toBe(false);
+    const other = { ...again, orderByRecentlyFinished: false };
     expect(isChanged(ordered, { ...draft, display: other })).toBe(true);
   });
 });

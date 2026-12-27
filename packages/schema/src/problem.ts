@@ -145,6 +145,10 @@ export const problemCatalog = {
     status: 409,
     title: "A project keeps at least one status of each type but triage",
   },
+  "too-many-favorites": {
+    status: 409,
+    title: "A person has at most 50 favorites. Remove one first.",
+  },
   "events-pruned": {
     status: 410,
     title: "Retention already pruned the requested events",

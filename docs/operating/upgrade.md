@@ -28,6 +28,8 @@ Stop every replica older than 0.8.0 before a workspace owner connects the server
 
 Stop every replica older than 0.9.0 before 0.9.0 starts. The upgrade fills the times that tasks entered their status and got their current holder. An older replica can leave those times wrong when it creates a task or changes its status, assignee, or agent.
 
+Stop every replica older than 0.10.0 before anyone saves a display default that groups by **Holder**. An older server leaves the grouping out when it returns that default. An older browser tab or SDK fails to read the default if a newer replica returns it with **Holder**.
+
 Stop every replica older than 0.10.0 before anyone resolves a comment thread. `GET /api/v1/events`, a webhook delivery that meets a [`comment.resolution_changed`](../webhooks.md#comment-thread-resolution) event, and `DELETE /api/v1/comments/{id}` on a resolved comment fail on an older replica. The 0.10.0 migration locks the `comment` table for a moment while it validates the new constraints.
 
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).

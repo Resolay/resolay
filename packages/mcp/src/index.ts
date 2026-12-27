@@ -35,6 +35,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
   listTeamsRoute,
+  listTemplatesRoute,
   listViewsRoute,
   meRoute,
   OutcomeListQuery,
@@ -93,6 +94,7 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
 const strictReadTools = new Set<ToolName>([
   "list_outcomes",
   "get_outcome",
+  "list_templates",
   "list_views",
 ]);
 
@@ -202,6 +204,7 @@ const toolScopes = {
   list_outcomes: "read",
   get_outcome: "read",
   save_outcome: "tasks:write",
+  list_templates: "read",
   list_views: "read",
   list_task_statuses: "read",
   get_task_status: "read",
@@ -290,6 +293,7 @@ export function createMcpServer(
     isWaiting,
     myActivityAt,
     parentIdentifier,
+    holderActedAt,
   }: ListedTask) => ({
     identifier,
     title,
@@ -301,23 +305,34 @@ export function createMcpServer(
     isWaiting,
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
     ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
+    ...(holderActedAt !== undefined ? { holderActedAt } : {}),
   });
 
   register(
     "list_tasks",
     {
-      description: "List tasks that match the filters.",
+      description:
+        "List tasks that match the filters. Your own work, including tasks given back to you, is `holder` me with `open` true.",
       inputSchema: TaskListInput.extend({
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true.",
+          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true and holderActedAt when holderActivity is true.",
         ),
       }),
     },
-    ({ open, blocked, waiting, archived, compact, rowContext, ...query }) =>
+    ({
+      open,
+      blocked,
+      waiting,
+      archived,
+      compact,
+      rowContext,
+      holderActivity,
+      ...query
+    }) =>
       answer(async () => {
         const page = await client.request(listTasksRoute, {
           query: {
@@ -327,6 +342,7 @@ export function createMcpServer(
             waiting: flag(waiting),
             archived: flag(archived),
             rowContext: flag(rowContext),
+            holderActivity: flag(holderActivity),
           },
         });
         return {
@@ -342,7 +358,7 @@ export function createMcpServer(
     "save_task",
     {
       description:
-        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels.",
+        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels. When you stop to ask, have failed, or want your work checked, hand the task to a person: set `delegateId` to null if they are the assignee, otherwise to them, and start `handoffNote` with the reason and what you need.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
@@ -391,7 +407,8 @@ export function createMcpServer(
   register(
     "list_comments",
     {
-      description: "List a task's comments, oldest first.",
+      description:
+        "List a task's comments, oldest first. A reply to your question has its ID as `parentId`. No reply is not a yes.",
       inputSchema: z.object({
         taskId: listCommentsRoute.request.params.shape.ref,
         ...listCommentsRoute.request.query.shape,
@@ -407,7 +424,7 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, edit the comment named by `id`, or set `resolved` with `id` to resolve or reopen a root comment thread. Pass `ifMatch` with `id` and `body` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost.",
+        "Post a comment on a task, edit the comment named by `id`, or set `resolved` with `id` to resolve or reopen a root comment thread. Pass `ifMatch` with `id` and `body` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost. To ask while you keep working, mention the person in a `comment`, which may stay unanswered. Report progress as `agent_progress` without a mention.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
@@ -596,6 +613,16 @@ export function createMcpServer(
         }),
       );
     },
+  );
+
+  register(
+    "list_templates",
+    {
+      description:
+        "List a team's task templates by team key. Copy the title and description into save_task and fill in any missing title.",
+      inputSchema: listTemplatesRoute.request.query.strict(),
+    },
+    (query) => answer(() => client.request(listTemplatesRoute, { query })),
   );
 
   register(

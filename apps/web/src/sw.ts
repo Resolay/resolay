@@ -8,7 +8,10 @@ import {
   type OfflineRule,
   offlineRuleFor,
   openTask,
+  readJson,
   savedAnswerInTheSameSession,
+  sessionRefused,
+  unauthenticated,
   withoutPullRequestDetails,
   withoutSavedAnswerHeader,
 } from "./offline.ts";
@@ -37,7 +40,10 @@ const openedTasksKey = "/offline/opened-tasks";
 const ownerKey = "/api/v1/me";
 const teamsPath = "/api/v1/projects";
 const latestAnswers = new Map<string, Response>();
+const latestChecks = new Map<string, number>();
+const tasksToForget = new Set<string>();
 
+let requestNumber = 0;
 let session = 0;
 let deletions = 0;
 let cleanupPending = true;
@@ -52,11 +58,23 @@ let pendingWrites: Promise<unknown> = caches
     () => {},
   );
 
-function asLatestAnswer<T>(
+async function asLatestAnswer(
   request: Request,
   response: Response,
-  save: () => Promise<T>,
-): Promise<T> {
+  order: number,
+  save: () => Promise<void>,
+): Promise<void> {
+  const { pathname } = new URL(request.url);
+  if (pathname === ownerKey || pathname === teamsPath) {
+    const body = await readJson(response);
+    const valid =
+      pathname === ownerKey
+        ? typeof body?.id === "string" && ["human", "agent"].includes(body.kind)
+        : Array.isArray(body?.data) &&
+          body.data.every((t: { id: string }) => typeof t?.id === "string");
+    if (!valid || order < (latestChecks.get(request.url) ?? 0)) return;
+    latestChecks.set(request.url, order);
+  }
   latestAnswers.set(request.url, response);
   return save().finally(() => {
     if (latestAnswers.get(request.url) === response) {
@@ -71,8 +89,19 @@ function afterPendingWrites<T>(use: () => Promise<T>): Promise<T> {
   return used;
 }
 
-function openSavedAnswers(): Promise<Cache> {
-  return cleanupPending ? forgetThePerson() : caches.open(apiCacheName);
+async function openSavedAnswers(remove?: string): Promise<Cache> {
+  if (remove) tasksToForget.add(remove);
+  const cache = cleanupPending
+    ? await forgetThePerson()
+    : await caches.open(apiCacheName);
+  if (tasksToForget.size) {
+    await forgetWhere(
+      cache,
+      (item) => item?.kind === "task" && tasksToForget.has(item.ref),
+    );
+    tasksToForget.clear();
+  }
+  return cache;
 }
 
 async function fromTheNetwork(request: Request | string): Promise<Response> {
@@ -101,7 +130,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (changesSession(request)) {
-    event.respondWith(fetchThenForgetThePerson(event));
+    event.respondWith(fetchAndCheckSession(event));
     return;
   }
   if (request.method !== "GET") return;
@@ -123,6 +152,10 @@ self.addEventListener("fetch", (event) => {
   }
   const rule = offlineRuleFor(request);
   if (rule !== null) event.respondWith(networkFirst(event, rule));
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data === unauthenticated) endSession(event);
 });
 
 self.addEventListener("push", (event) => {
@@ -175,18 +208,28 @@ async function openAt(url: string): Promise<void> {
   await (await open.focus()).navigate(target.href);
 }
 
-async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
+async function fetchAndCheckSession(event: FetchEvent): Promise<Response> {
+  const startedIn = session;
   const response = await fromTheNetwork(event.request);
-  endSession(event);
+  if (response.status === 401) {
+    const refused =
+      new URL(event.request.url).pathname === ownerKey ||
+      sessionRefused(event.request, (await readJson(response))?.type);
+    if (startedIn === session && refused) endSession(event);
+  } else if (response.status < 400 && changesSession(event.request)) {
+    endSession(event);
+  }
   return response;
 }
 
-function endSession(event: FetchEvent): void {
+function endSession(event: ExtendableEvent): void {
   session += 1;
+  personUnknown = false;
+  latestChecks.clear();
   event.waitUntil(
     endPushIf(() => noSubscriptionOfTheSession(fetch).catch(() => true)),
   );
-  event.waitUntil(afterPendingWrites(forgetThePerson));
+  event.waitUntil(afterPendingWrites(() => forgetThePerson()));
 }
 
 async function endPushIf(pushEnds: () => Promise<boolean>): Promise<void> {
@@ -212,8 +255,9 @@ async function networkFirst(
   const { request } = event;
   const startedIn = session;
   const deletionsAtStart = deletions;
+  const order = ++requestNumber;
   const { response, savable } = await answerNetworkFirst(
-    () => fetch(request),
+    () => fetchAndCheckSession(event),
     (reason) =>
       savedAnswerInTheSameSession({
         lookUp: () =>
@@ -226,17 +270,18 @@ async function networkFirst(
       }),
   );
   if (savable && startedIn === session) {
-    if (rule.kind !== "owner") {
+    if (rule.kind === "task" && [403, 404].includes(response.status)) {
+      latestChecks.set(rule.ref, requestNumber);
+      event.waitUntil(afterPendingWrites(() => openSavedAnswers(rule.ref)));
+    } else if (response.ok && rule.kind !== "owner") {
       const answer = response.clone();
       event.waitUntil(
-        asLatestAnswer(request, answer, () =>
-          save(request, answer, rule, startedIn, deletionsAtStart),
+        asLatestAnswer(request, answer, order, () =>
+          save(request, answer, rule, startedIn, deletionsAtStart, order),
         ),
       );
-    } else if (response.status === 401) {
-      endSession(event);
     } else if (response.ok) {
-      saveSignedInUser(event, response.clone(), startedIn);
+      saveSignedInUser(event, response.clone(), startedIn, order);
     }
   }
   return response;
@@ -248,13 +293,17 @@ async function save(
   rule: OfflineRule,
   startedIn: number,
   deletionsAtStart: number,
+  order: number,
 ): Promise<void> {
   await response.clone().blob();
   await afterPendingWrites(async () => {
     const cache = await openSavedAnswers();
-    if (startedIn !== session || personUnknown || !response.ok) return;
-    if (deletionsAtStart !== deletions) return;
+    if (startedIn !== session || personUnknown) return;
+    const teams = new URL(request.url).pathname === teamsPath;
+    if (deletionsAtStart !== deletions && !teams) return;
     if (latestAnswers.get(request.url) !== response) return;
+    if (rule.kind === "task" && order <= (latestChecks.get(rule.ref) ?? 0))
+      return;
     if (await losesATeam(cache, request, response)) {
       deletions += 1;
       await forgetWhere(
@@ -271,28 +320,32 @@ function saveSignedInUser(
   event: FetchEvent,
   response: Response,
   startedIn: number,
+  order: number,
 ): void {
   const { request } = event;
   let anotherPerson = false;
   const compare = async (user: { id: string; kind: string }) => {
-    if (startedIn !== session) return;
+    if (startedIn !== session || latestAnswers.get(request.url) !== response)
+      return;
     personUnknown = true;
     const cache = await openSavedAnswers();
     if (startedIn !== session) return;
     const owner = await cache.match(request);
-    anotherPerson =
+    const changed =
       user.kind !== "human" ||
       (owner !== undefined && (await owner.json()).id !== user.id);
+    if (startedIn !== session) return;
+    anotherPerson = changed;
     personUnknown = false;
     let liveCache = cache;
     if (anotherPerson) {
       session += 1;
-      liveCache = await forgetThePerson();
+      liveCache = await forgetThePerson(cache);
     }
     const newest = anotherPerson || latestAnswers.get(request.url) === response;
     if (user.kind === "human" && newest) await liveCache.put(request, response);
   };
-  const saved = asLatestAnswer(request, response, () =>
+  const saved = asLatestAnswer(request, response, order, () =>
     response
       .clone()
       .json()
@@ -309,11 +362,11 @@ function saveSignedInUser(
   );
 }
 
-async function forgetThePerson(): Promise<Cache> {
+async function forgetThePerson(existing?: Cache): Promise<Cache> {
   cleanupPending = true;
   const cache = await forgetSavedAnswers({
     forgetThePersonsAnswers: async () => {
-      const cache = await caches.open(apiCacheName);
+      const cache = existing ?? (await caches.open(apiCacheName));
       await cache.delete(ownerKey);
       await forgetWhere(cache, (rule) => rule?.kind !== "public");
     },
@@ -321,7 +374,6 @@ async function forgetThePerson(): Promise<Cache> {
     openTheLiveCache: () => caches.open(apiCacheName),
   });
   cleanupPending = false;
-  personUnknown = false;
   return cache;
 }
 

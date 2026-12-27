@@ -53,6 +53,12 @@ import {
 import { getActorRoute, listActorsRoute } from "./directory.ts";
 import { listConnectionEventsRoute, listEventsRoute } from "./events.ts";
 import {
+  createFavoriteRoute,
+  deleteFavoriteRoute,
+  listFavoritesRoute,
+  moveFavoriteRoute,
+} from "./favorites.ts";
+import {
   connectGitHubRoute,
   createGitHubManifestRoute,
   disconnectGitHubRoute,
@@ -80,6 +86,7 @@ import {
   listNotificationsRoute,
   listTaskSubscribersRoute,
   readAllNotificationsRoute,
+  readTaskNotificationsRoute,
   restoreNotificationRoute,
   subscribeToTaskRoute,
   unsubscribeFromEmailRoute,
@@ -183,6 +190,7 @@ import {
   updateTaskRoute,
 } from "./tasks.ts";
 import { documentTeamAliases } from "./team-openapi.ts";
+import * as templates from "./templates.ts";
 import {
   disableTotpRoute,
   enableTotpRoute,
@@ -432,6 +440,7 @@ export const contractRoutes = [
   archiveNotificationRoute,
   restoreNotificationRoute,
   readAllNotificationsRoute,
+  readTaskNotificationsRoute,
   archiveReadNotificationsRoute,
   getNotificationSettingsRoute,
   updateNotificationSettingsRoute,
@@ -444,11 +453,19 @@ export const contractRoutes = [
   createViewPreferencesRoute,
   updateViewPreferencesRoute,
   deleteViewPreferencesRoute,
+  templates.listTemplatesRoute,
+  templates.createTemplateRoute,
+  templates.updateTemplateRoute,
+  templates.deleteTemplateRoute,
   listViewsRoute,
   createViewRoute,
   getViewRoute,
   updateViewRoute,
   deleteViewRoute,
+  listFavoritesRoute,
+  createFavoriteRoute,
+  moveFavoriteRoute,
+  deleteFavoriteRoute,
   listEventsRoute,
   listConnectionEventsRoute,
   listWebhooksRoute,

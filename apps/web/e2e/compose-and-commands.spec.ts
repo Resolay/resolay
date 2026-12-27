@@ -1627,11 +1627,11 @@ test.describe("search answers arriving at different times", () => {
         await expect(exactFirst ? ordinary : exact).toHaveCount(0);
         await expect(menu.getByText("Searching tasks…")).toBeVisible();
         if (exactFirst) await team.hover();
-        else await field.press("ArrowDown");
+        else for (const _ of [1, 2]) await field.press("ArrowDown");
         await expect(chosen).toHaveAttribute("aria-selected", "true");
         held.resolve();
         await expect(menu.getByText("Searching tasks…")).toHaveCount(0);
-        const results = menu.getByRole("option");
+        const results = menu.getByRole("option", { name: /^(Go to Garden|K)/ });
         await expect(results).toHaveCount(3);
         await expect(results.nth(0)).toHaveAccessibleName(
           `${numbered.identifier} ${numbered.title}`,

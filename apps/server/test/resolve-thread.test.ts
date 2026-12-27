@@ -253,7 +253,7 @@ describe("resolving comment threads", () => {
     expect(bobInbox).toHaveLength(notificationsBefore);
   });
 
-  test("replies, hand-off notes, agent progress comments, and deleted root comments cannot be resolved", async () => {
+  test("a progress update can be resolved, and replies, hand-off notes, and deleted root comments cannot", async () => {
     const { project, task } = await setupTeam();
     const coder = await addAgent(workspace, `prog${teams}`);
     await setMember(
@@ -284,7 +284,10 @@ describe("resolving comment threads", () => {
     ).change?.handoff;
     if (!handoff) throw new Error("Expected handoff comment");
 
-    for (const id of [reply.id, progress.id, handoff.id]) {
+    expect((await resolveCall(progress.id, "resolve")).body).toMatchObject({
+      resolvedById: bob.id,
+    });
+    for (const id of [reply.id, handoff.id]) {
       for (const action of ["resolve", "reopen"] as const) {
         refused(
           await resolveCall(id, action, alice.credentials),
@@ -327,8 +330,8 @@ describe("resolving comment threads", () => {
     ).rejects.toThrow(/comment_resolved_root_only/);
     await expect(
       workspace.pool.query(
-        "UPDATE comment SET resolved_by_id = $1 WHERE id = $2",
-        [bob.id, progress.id],
+        "UPDATE comment SET resolved_by_id = $1, resolved_at = now() WHERE id = $2",
+        [bob.id, handoff.id],
       ),
     ).rejects.toThrow(/comment_resolved_root_only/);
   });

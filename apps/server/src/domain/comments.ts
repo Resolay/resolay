@@ -155,7 +155,7 @@ export function setCommentResolved(
   resolved: boolean,
   { at, mentions }: Omit<CommentDraft, "id">,
 ): CommentWrite | CommentResolutionRefusal {
-  if (stored.type !== "comment" || stored.parentId !== null)
+  if (stored.type === "handoff" || stored.parentId !== null)
     return { problem: "comment-not-thread" };
   if (stored.deletedAt !== null) return { problem: "comment-deleted" };
   if (resolved === (stored.resolvedAt !== null))

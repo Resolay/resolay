@@ -2,6 +2,7 @@ import type {
   ActorId,
   ActorSummary,
   ListedTask,
+  Notification,
   Priority,
   ProjectMember,
   Status,
@@ -33,6 +34,10 @@ const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
 const statusSince: SortKey = (task) => task.statusSince ?? "~";
 const holderSince: SortKey = (task) => task.holderSince ?? "";
+const finishedAt =
+  (none: string): SortKey =>
+  (task) =>
+    task.completedAt ?? task.canceledAt ?? none;
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
 
@@ -50,6 +55,8 @@ const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   "-statusSince": { keyOf: statusSince, direction: -1 },
   holderSince: { keyOf: holderSince, direction: 1 },
   "-holderSince": { keyOf: holderSince, direction: -1 },
+  finishedAt: { keyOf: finishedAt("~"), direction: 1 },
+  "-finishedAt": { keyOf: finishedAt(""), direction: -1 },
 };
 
 function compare(a: number | string, b: number | string): number {
@@ -71,22 +78,30 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 
 export const inDisplayOrder = (
   tasks: readonly ListedTask[],
-  { orderByTimeInStatus }: Pick<Display, "orderByTimeInStatus">,
-) => (orderByTimeInStatus ? mergeInSortOrder([tasks], "statusSince") : tasks);
+  {
+    orderByTimeInStatus,
+    orderByRecentlyFinished,
+  }: Pick<Display, "orderByTimeInStatus" | "orderByRecentlyFinished">,
+) =>
+  orderByRecentlyFinished
+    ? mergeInSortOrder([tasks], "-finishedAt")
+    : orderByTimeInStatus
+      ? mergeInSortOrder([tasks], "statusSince")
+      : tasks;
 
 export type GroupHeading =
   | { kind: "status"; status: Status }
   | { kind: "statusType"; type: StatusType; label: string }
   | { kind: "priority"; priority: Priority; label: string }
   | {
-      kind: "assignee";
+      kind: "assignee" | "holder";
       actorId: ActorId | null;
       label: string;
       handle?: string | undefined;
       startable: boolean;
       assignable: boolean;
     }
-  | { kind: "text"; label: string; oldest?: string };
+  | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
 
@@ -94,10 +109,10 @@ export function cardDropWrite(
   { task, statusChoices }: Pick<TaskRowData, "task" | "statusChoices">,
   h: GroupHeading | null,
 ): CardDrop {
-  if (!h || h.kind === "text") return "refused";
+  if (!h || h.kind === "text" || h.kind === "holder") return "refused";
   if (h.kind === "priority")
     return h.priority === task.priority ? "same" : { priority: h.priority };
-  if (h.kind === "assignee")
+  if ("actorId" in h)
     return h.actorId === task.assigneeId
       ? "same"
       : h.assignable
@@ -119,11 +134,17 @@ export type TaskGroup<Row> = {
   count?: number | string;
 };
 
+export type AgentMention = NonNullable<Notification["holderMention"]> & {
+  task: Notification["task"];
+  markRead: () => void;
+};
+
 export type TaskRowData = {
   task: ListedTask;
   status: Status | null;
   statusChoices: Status[];
   delegatedToMe: boolean;
+  mention?: AgentMention | undefined;
 };
 
 export function identifierWidth(
@@ -163,8 +184,8 @@ export function taskRows(
 type AssigneeContext = {
   me: ActorId;
   actors: readonly ActorSummary[];
-  members: readonly ProjectMember[];
-  visibility: TeamVisibility;
+  members?: readonly ProjectMember[];
+  visibility?: TeamVisibility;
 };
 
 export type GroupContext = {
@@ -251,7 +272,8 @@ export function groupRows<Row extends GroupedRow>(
         rows: rows.filter((row) => row.task.priority === priority),
       }));
     case "assignee":
-      return assignee ? groupByAssignee(rows, assignee) : [];
+    case "holder":
+      return assignee ? groupByActor(rows, assignee, grouping) : [];
     case "activityDate":
       return groupByActivityDate(rows, activityDate);
     case "none":
@@ -263,13 +285,14 @@ export function waitingFirst<Row extends GroupedRow>(
   rows: readonly Row[],
   me: ActorId,
   group: (others: Row[]) => TaskGroup<Row>[],
+  showEmpty = false,
 ): TaskGroup<Row>[] {
   const waits = ({ task }: Row) =>
     task.isWaiting === true && task.holderId === me;
   const inOrder = inSortOrder("holderSince");
   const waiting = rows.filter(waits).sort((a, b) => inOrder(a.task, b.task));
   const oldest = waiting[0]?.task.holderSince;
-  if (!oldest) return group([...rows]);
+  if (!oldest && !showEmpty) return group([...rows]);
   const heading = { kind: "text", label: "Waiting for you", oldest } as const;
   return [
     { key: "waiting", heading, rows: waiting },
@@ -277,9 +300,10 @@ export function waitingFirst<Row extends GroupedRow>(
   ];
 }
 
-function groupByAssignee<Row extends GroupedRow>(
+function groupByActor<Row extends GroupedRow>(
   rows: readonly Row[],
-  { me, actors, members, visibility }: AssigneeContext,
+  { me, actors, members = [], visibility }: AssigneeContext,
+  kind: "assignee" | "holder",
 ): TaskGroup<Row>[] {
   const byId = new Map(actors.map((actor) => [actor.id, actor]));
   const active = new Set(
@@ -292,7 +316,9 @@ function groupByAssignee<Row extends GroupedRow>(
     );
   };
   const name = (id: ActorId) => byId.get(id)?.displayName ?? "A former member";
-  const assigned = rows.flatMap(({ task }) => task.assigneeId ?? []);
+  const field = kind === "holder" ? "holderId" : "assigneeId";
+  const none = kind === "holder" ? "No one" : "No assignee";
+  const assigned = rows.flatMap(({ task }) => task[field] ?? []);
   const ids = [...new Set([...active, ...assigned])].sort(
     (a, b) =>
       Number(b === me) - Number(a === me) ||
@@ -302,17 +328,19 @@ function groupByAssignee<Row extends GroupedRow>(
   const duplicates = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
   const handle = (id: ActorId) =>
     duplicates.has(name(id)) ? byId.get(id)?.handle : undefined;
+  const starts = (id: ActorId) =>
+    active.has(id) && (kind === "assignee" || byId.get(id)?.kind === "human");
   return [...ids, null].map((actorId) => ({
     key: actorId ?? "unassigned",
     heading: {
-      kind: "assignee",
+      kind,
       actorId,
-      label: actorId ? name(actorId) : "No assignee",
+      label: actorId ? name(actorId) : none,
       handle: actorId ? handle(actorId) : undefined,
-      startable: !actorId || active.has(actorId),
+      startable: !actorId || starts(actorId),
       assignable: !actorId || active.has(actorId) || visits(actorId),
     },
-    rows: rows.filter((row) => row.task.assigneeId === actorId),
+    rows: rows.filter((row) => row.task[field] === actorId),
   }));
 }
 
@@ -345,6 +373,7 @@ function groupByActivityDate<Row extends GroupedRow>(
 
 export function withoutEmptyGroups<Row>(
   groups: readonly TaskGroup<Row>[],
+  keep?: string,
 ): TaskGroup<Row>[] {
-  return groups.filter((group) => group.rows.length > 0);
+  return groups.filter((group) => group.rows.length > 0 || group.key === keep);
 }

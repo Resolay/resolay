@@ -130,6 +130,18 @@ export const Notification = z
       description:
         "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one.",
     }),
+    holderMention: z
+      .object({
+        commentId: CommentId,
+        at: z.iso.datetime(),
+        text: Excerpt,
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "The group's oldest unread mention in a comment by the agent that holds the task now, with the time of the mention and the comment's text on one line. `null` when there is none, when a person or nobody holds the task, and once the comment is deleted.",
+      }),
     snoozedUntilAt: z.iso.datetime().nullable().openapi({
       description:
         "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",
@@ -185,6 +197,11 @@ export const NotificationListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description: "`true` also lists snoozed groups.",
   }),
+  holderMentionOnly: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "`true` keeps groups with a `holderMention` only.",
+  }),
 });
 export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 
@@ -198,6 +215,16 @@ export const UpdateNotification = z
   })
   .openapi("UpdateNotification");
 export type UpdateNotification = z.infer<typeof UpdateNotification>;
+
+export const ReadTaskNotifications = z
+  .object({
+    upToEventSeq: z.number().int().min(0).openapi({
+      description:
+        "The newest event sequence number the client has loaded for the task. Notifications with a higher sequence number stay unread.",
+    }),
+  })
+  .openapi("ReadTaskNotifications");
+export type ReadTaskNotifications = z.infer<typeof ReadTaskNotifications>;
 
 export const NotificationsUpTo = z
   .object({
@@ -372,6 +399,25 @@ export const readAllNotificationsRoute = createRoute({
     401: unauthenticatedResponse,
     403: humansOnlyResponse,
     404: upToNotFound,
+  },
+});
+
+export const readTaskNotificationsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/tasks/{ref}/notifications/read",
+  operationId: "readTaskNotifications",
+  security: authenticated,
+  request: {
+    params: z.object({ ref: TaskRef }),
+    body: { required: true, ...json(ReadTaskNotifications) },
+  },
+  responses: {
+    ...readAllNotificationsRoute.responses,
+    204: {
+      description:
+        "Every unread notification of the caller on this task up to `upToEventSeq` that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Repeating with the same `upToEventSeq` changes nothing.",
+    },
+    404: taskNotFound,
   },
 });
 

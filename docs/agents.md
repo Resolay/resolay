@@ -11,9 +11,53 @@ Each agent has its own account, handle, OAuth client ID and secret, and tokens. 
 - **Webhook.** A workspace owner, or a workspace admin who has joined every private Team of the agent, sets the agent's webhook URL with `PUT /api/v1/agents/{id}/webhook` and `{ "url": "…" }`. The first `PUT` creates the agent's subscription and answers `201` with its `whsec_…` secret, once. A later `PUT` changes the URL, and resumes a webhook the server disabled as `gone` or `failing`. `GET` reads it and `DELETE` removes it, under the same rule. The `PUT` also takes secret [custom headers](webhooks.md#custom-headers). The webhook sends only events that involve the agent, shown as `filter.involvesOwner: true`: `task.assigned` and `task.delegated` naming it as the previous or current actor, `comment.created` on a task it holds by someone else, a comment event that mentions it, `task.updated` that changes the status of a task it holds by someone else, `task.unblocked`, `task.children_resolved`, and `pull_request.updated` on a task it holds, and its own `agent.project_access_changed`. An agent without inbound HTTP polls `GET /api/v1/events` instead.
 - **Context.** `task.assigned`, `task.delegated`, and a `comment.created` that mentions someone carry `data.context`, so an agent can start from one delivery: the `task`, its `relayTrail` with every note, its `graph` neighbors (parent, children, blockers, and the tasks it blocks), the latest 20 `comments`, and `guidance`, the `agentGuidance` Markdown of the workspace and of the project. A workspace admin sets the workspace's with `PATCH /api/v1/workspace`, and a project admin the project's with `PATCH /api/v1/projects/{key}`. Over 256 KiB, `agent_progress` comments drop first, then other comments, then the description shortens, then notes drop, oldest first, and `truncated` is `true`.
 - **Safe writes.** Before updating a task with `save_task`, read its `version` and pass it as `ifMatch`. On a `412` error, read the task again before retrying with the current `version`. An edit with `save_comment` takes the comment's `editedAt`, or its `createdAt`, as `ifMatch`. When repeating `save_task` or a new `save_comment` after a lost answer, pass the same `idempotencyKey` (same target, body, and `ifMatch`); a repeat while the first call is still running gets `409` and can be sent again a little later, and a repeat after losing access gets `404`. See [Safe task updates and retries](mcp.md#safe-task-updates-and-retries).
-- **Handing over.** When a person must act, for example to review a result, hand the task over with a `handoffNote`: clear `delegateId` when that person is the assignee, and otherwise set `delegateId` to that person. A review status alone names nobody, and the task keeps showing as with the agent. After the hand-off the task [waits for that person](api.md#since-when-and-for-whom-a-task-waits). To see what waits longest for your owner, take the `ownerId` from `GET /api/v1/me` as the `holder` in [the filter of `list_tasks`](mcp.md#tools).
+- **Handing over.** When a person must act, hand the task over with a note. See [Ask, report, or stop](#ask-report-or-stop). To see what waits longest for your owner, take the `ownerId` from `GET /api/v1/me` as the `holder` in [the filter of `list_tasks`](mcp.md#tools).
 - **Deactivation.** Deactivating an agent returns every task it holds as delegate to that task's assignee, as for a person, and keeps its assignments. Its tokens stop working until it is reactivated, and `POST /oauth/token` answers it with `401 invalid_client`. Its [app connections](#app-connections) end for good.
 - **People only.** Personal access tokens, sign-in identities, agent management, creating a Team with `POST /api/v1/projects` or `POST /api/v1/teams`, and the admin and webhook routes answer an agent with `403`.
+
+## Ask, report, or stop
+
+| The agent                                                           | Call                                                                                                                                                                       | What happens                                                                                                                                      |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stops, because it has a question, failed, or wants its work checked | `save_task` with a `handoffNote` that starts with the reason and what it needs. Set `delegateId` to `null` when that person is the assignee, and otherwise to that person. | The task [waits for that person](api.md#since-when-and-for-whom-a-task-waits) while its status is `unstarted` or `started` and nothing blocks it. |
+| Keeps working, and has a question                                   | `save_comment` of type `comment` that mentions the person                                                                                                                  | The person gets an Inbox entry. They may read it and never answer.                                                                                |
+| Keeps working, and reports progress                                 | `save_comment` of type `agent_progress` without a mention                                                                                                                  | Nobody is alerted. A mention alerts, as in every comment.                                                                                         |
+
+A review status alone names nobody, and the task keeps showing as with the agent.
+
+### Find an answer without a webhook
+
+A comment changes neither the task's `version` nor its `updatedAt`, and agents have no Inbox. An agent that uses the [MCP tools](mcp.md#tools) and has no webhook looks for answers in these steps:
+
+1. Ask with `save_comment`, and keep the task's identifier and the `id` in the answer. If the answer is lost, send the same call with the same `idempotencyKey`, here and for every other write.
+
+   ```json
+   {
+     "taskId": "ENG-42",
+     "body": "@mia Should the export include archived tasks?",
+     "idempotencyKey": "eng-42-question-1"
+   }
+   ```
+
+2. Look for new and returned work with `list_tasks`. Leave out `updatedAfter`, and follow `nextCursor` until it is `null`.
+
+   ```json
+   { "holder": "me", "open": true, "compact": true }
+   ```
+
+   A task is new or was given to you again when it was not in your last list or its `holderSince` changed. Read it with `get_task`. The last entry of `relay` that made you the holder has the note in `handoff`, or `null` without one.
+
+   ```json
+   { "id": "ENG-42", "include": "relay" }
+   ```
+
+3. Look for a reply with `list_comments`, and follow `nextCursor` until it is `null`.
+
+   ```json
+   { "taskId": "ENG-42", "type": "comment" }
+   ```
+
+   A person's comment whose `parentId` is the `id` of your question is the reply. Another comment on the task can answer it too, so read those and decide. No reply is not a yes. Keep the last `cursor` you sent, start from it next time, and skip the comments you have read. `get_task` with `include` set to `comments` has only the latest 20 comments.
 
 ## App connections
 

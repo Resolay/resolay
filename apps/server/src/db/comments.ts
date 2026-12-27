@@ -210,7 +210,7 @@ export async function changeCommentResolution(
   if (!found) return { refusal: { problem: "not-found" } };
   const { stored, projectId } = found;
   const changing =
-    stored.type === "comment" &&
+    stored.type !== "handoff" &&
     stored.parentId === null &&
     stored.deletedAt === null &&
     resolved !== (stored.resolvedAt !== null);

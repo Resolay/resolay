@@ -189,7 +189,7 @@ const resolutionRoute = (action: "resolve" | "reopen", description: string) =>
       403: missingScopeResponse,
       404: commentNotFound,
       409: problemResponse("The comment was deleted."),
-      422: problemResponse("`comment-not-thread`: not a plain root comment."),
+      422: problemResponse("`comment-not-thread`: a reply or a hand-off note."),
     },
   });
 

@@ -12,6 +12,7 @@ import {
   type DependencyId,
   DisabledReason,
   type Email,
+  type FavoriteId,
   type LabelGroupId,
   type LabelId,
   type McpEndpoint,
@@ -37,6 +38,7 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  type TaskTemplate,
   TeamViewType,
   TeamVisibility,
   type ViewCondition,
@@ -73,7 +75,11 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-export type NotificationRecipient = { userId: ActorId; type: NotificationType };
+export type NotificationRecipient = {
+  userId: ActorId;
+  type: NotificationType;
+  commentId?: CommentId;
+};
 
 export type EventConnection = {
   grantId: string;
@@ -132,6 +138,7 @@ export const uniqueConstraint = {
   identitySubject: "user_identity_provider_subject",
   projectKey: "project_key_unique",
   statusName: "status_project_name",
+  templateName: "task_template_name",
   labelGroupName: "label_group_scope_name",
   labelName: "label_scope_name",
 } as const;
@@ -1519,7 +1526,7 @@ export const comment = pgTable(
     check("comment_body_not_empty", sql`length(${table.body}) > 0`),
     check(
       "comment_resolved_root_only",
-      sql`(${table.resolvedAt} IS NULL) = (${table.resolvedById} IS NULL) AND (${table.resolvedAt} IS NULL OR (${table.type} = 'comment' AND ${table.parentId} IS NULL AND ${table.deletedAt} IS NULL))`,
+      sql`(${table.resolvedAt} IS NULL) = (${table.resolvedById} IS NULL) AND (${table.resolvedAt} IS NULL OR (${table.type} <> 'handoff' AND ${table.parentId} IS NULL AND ${table.deletedAt} IS NULL))`,
     ),
     index("comment_task").on(table.taskId, table.id),
     index("comment_activity_order").on(table.createdAt, table.id),
@@ -1670,6 +1677,22 @@ export const viewPreferences = pgTable(
   ],
 );
 
+export const template = pgTable(
+  "task_template",
+  {
+    id: uuidv7().primaryKey().$type<TaskTemplate["id"]>(),
+    teamId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    name: text().notNull(),
+    title: text().notNull(),
+    description: text().notNull(),
+    version: integer().notNull().default(1),
+  },
+  (t) => [unique(uniqueConstraint.templateName).on(t.teamId, t.name)],
+);
+
 export const savedView = pgTable(
   "saved_view",
   {
@@ -1707,6 +1730,37 @@ export const savedView = pgTable(
     ),
     index("saved_view_project").on(table.projectId),
     index("saved_view_owner").on(table.ownerId),
+  ],
+);
+
+export const favorite = pgTable(
+  "favorite",
+  {
+    id: uuidv7().primaryKey().$type<FavoriteId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    teamId: uuid().references(() => project.id, { onDelete: "cascade" }),
+    viewId: uuid().references(() => savedView.id, { onDelete: "cascade" }),
+    outcomeId: uuid().references(() => outcome.id, { onDelete: "cascade" }),
+    taskId: uuid().references(() => task.id, { onDelete: "cascade" }),
+    position: integer().notNull(),
+  },
+  (table) => [
+    check(
+      "favorite_one_target",
+      sql`num_nonnulls(${table.teamId}, ${table.viewId}, ${table.outcomeId}, ${table.taskId}) = 1`,
+    ),
+    unique("favorite_once")
+      .on(
+        table.userId,
+        table.teamId,
+        table.viewId,
+        table.outcomeId,
+        table.taskId,
+      )
+      .nullsNotDistinct(),
+    index("favorite_view").on(table.viewId),
   ],
 );
 

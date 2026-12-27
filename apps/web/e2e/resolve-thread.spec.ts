@@ -88,7 +88,7 @@ const resolvedLine = (scope: Page | Locator, text?: string | RegExp) =>
     .locator("summary:not([hidden])")
     .filter({ hasText: text ?? /Resolved by / });
 
-test("ordinary root threads offer Resolve thread in the first comment menu and at the end, and replies, hand-offs, progress updates, and deleted first comments do not", async ({
+test("ordinary root threads offer Resolve thread in the first comment menu and at the end, as does a progress update that mentions a person, and replies, hand-offs, other progress updates, and deleted first comments do not", async ({
   page,
 }) => {
   const { api, team, reader, writer, task, say } = await setUpDiscussion();
@@ -126,6 +126,13 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
   await asAgent.request(createCommentRoute, {
     params: { ref: task.identifier },
     body: { body: "Checked main line.", type: "agent_progress" },
+  });
+  await asAgent.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: {
+      body: `@${reader.user.handle} Is the valve open?`,
+      type: "agent_progress",
+    },
   });
 
   await signIn(page, reader.credentials);
@@ -208,6 +215,9 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
   await expect(
     progressRow.getByRole("button", { name: /Resolve thread|Comment actions/ }),
   ).toHaveCount(0);
+  const asking = timelineRows(page).filter({ hasText: "Is the valve open?" });
+  await asking.getByRole("button", { name: "Resolve thread" }).click();
+  await expect(resolvedLine(asking)).toBeVisible();
 });
 
 test("resolving collapses a thread to one line with focus kept on the line, ignores a second click while resolving, opens by click and by keyboard, leaves a replied thread resolved, and reopens", async ({
@@ -363,24 +373,9 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
   });
 
   const secondRoot = await say(writer, "Can someone verify the backflow test?");
-  const mentionReply = await say(
-    writer,
-    `Please check the gauge @${reader.user.handle} before noon.`,
-    secondRoot.id,
-  );
   await writer.api.request(resolveCommentRoute, {
     params: { id: secondRoot.id },
   });
-
-  await expect
-    .poll(async () => {
-      const items = await reader.api.requestAll(listNotificationsRoute, {
-        query: { unreadOnly: "true", limit: 50 },
-      });
-      return items.find((item) => item.task.id === task.id)
-        ?.unreadMentionCommentId;
-    })
-    .toBe(mentionReply.id);
 
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}#comment-${directReply.id}`);
@@ -395,6 +390,21 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
   await expect(directTarget).toBeFocused();
 
   await page.goto("/inbox");
+  const mentionReply = await say(
+    writer,
+    `Please check the gauge @${reader.user.handle} before noon.`,
+    secondRoot.id,
+  );
+  await expect
+    .poll(async () => {
+      const items = await reader.api.requestAll(listNotificationsRoute, {
+        query: { unreadOnly: "true", limit: 50 },
+      });
+      return items.find((item) => item.task.id === task.id)
+        ?.unreadMentionCommentId;
+    })
+    .toBe(mentionReply.id);
+
   const inboxItem = page
     .getByRole("list", { name: "Notifications" })
     .getByRole("link", { name: new RegExp(task.title) });

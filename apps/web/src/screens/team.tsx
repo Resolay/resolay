@@ -2,6 +2,7 @@ import {
   type ListedTask,
   type Project,
   type ProjectId,
+  type SavedView,
   type Status,
   TeamViewType,
 } from "@resolay/schema";
@@ -57,6 +58,7 @@ import {
 import { Button } from "../ui/button.tsx";
 import { DisplayMenu, LayoutSwitch } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { useFavorite } from "../ui/favorite-button.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SaveView } from "../ui/save-view.tsx";
@@ -205,7 +207,7 @@ type Results = {
 };
 
 export function TeamTasks({
-  title,
+  savedView,
   tasks,
   filters,
   shownFilters = filters,
@@ -215,7 +217,7 @@ export function TeamTasks({
   ...results
 }: TeamView &
   Results & {
-    title?: string;
+    savedView?: SavedView;
     tasks: UseQueryResult<ListedTask[]>;
     filters: TaskFilters;
     shownFilters?: TaskFilters;
@@ -246,7 +248,7 @@ export function TeamTasks({
     <div className="px-4 py-6">
       <ProjectTaskHeader
         project={project}
-        title={title}
+        savedView={savedView}
         count={count}
         controls={controls?.(shown.statuses)}
         newTask={newTask}
@@ -322,22 +324,25 @@ function TeamViewTabs({ project }: { project: Project }) {
 
 export function ProjectTaskHeader({
   project,
-  title = project.name,
+  savedView,
   count,
   newTask = { projectId: project.id },
   controls,
 }: {
   project: Project;
-  title?: string | undefined;
+  savedView?: SavedView | undefined;
   count?: number | undefined;
   newTask?: ComposeContext;
   controls?: ReactNode;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const shown = savedView ?? project;
+  const { star, alert } = useFavorite(savedView ? "view" : "team", shown.id);
   return (
-    <div className="mx-auto max-w-248">
+    <div className="mx-auto grid max-w-248 grid-cols-1 gap-3">
       <ListHeader
-        title={title}
+        title={shown.name}
+        star={star}
         prefix={<span className="font-mono text-xs">{project.key}</span>}
         note={count}
         newTask={newTask}
@@ -372,6 +377,7 @@ export function ProjectTaskHeader({
           </>
         }
       />
+      {alert}
     </div>
   );
 }
