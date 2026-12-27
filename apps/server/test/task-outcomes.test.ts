@@ -462,7 +462,7 @@ test("unlink rechecks access after a held task row moves to another team", async
   expect(await storedRows(workspace, "task_change", task.id)).toBe(1);
 }, 30000);
 
-test("Project-filtered lists keep legacy child counts for a parent with a child in another team", async () => {
+test("Project-filtered lists count the same readable sub-tasks as the unfiltered list for a parent with a child in another team", async () => {
   const workspace = await setUpWorkspace();
   const { admin } = workspace;
   const source = await createProject(workspace, admin, "SOURCE");
@@ -495,7 +495,7 @@ test("Project-filtered lists keep legacy child counts for a parent with a child 
     (await listTasks(workspace, member.credentials, "")).data,
   );
   expect(filtered).toMatchObject([
-    { id: parent.id, childCounts: { backlog: 1 } },
+    { id: parent.id, childCounts: { backlog: 0 } },
   ]);
 });
 
