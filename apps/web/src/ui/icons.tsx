@@ -102,6 +102,15 @@ export function WaitingIcon() {
   return <LineIcon className="size-3.5" d={d} />;
 }
 
+export function HandoffIcon() {
+  return (
+    <LineIcon
+      className="mr-1 inline-block size-3 align-middle"
+      d="M3 3.5v3a3 3 0 0 0 3 3h7m-3-3 3 3-3 3"
+    />
+  );
+}
+
 export function BlockedIcon() {
   const d = "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5zM5.5 8h5";
   return <LineIcon className="size-3.5" d={d} />;
