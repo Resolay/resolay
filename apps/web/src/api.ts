@@ -773,9 +773,6 @@ export async function saveChange(
   const params = { ref: seen.identifier };
   const send = async (from: TaskDetail, body: UpdateTask) => {
     const { id, version } = from;
-    const headers = { "if-match": `"${version}"` };
-    if (!("delegateId" in body))
-      return api.request(updateTaskRoute, { params, headers, body });
     const ownKey = onAttempt?.(from);
     const slot = `${id}:${version}:${JSON.stringify(body)}`;
     const key = ownKey ?? changeKeys.get(slot) ?? idempotencyKey();

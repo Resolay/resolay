@@ -740,6 +740,59 @@ describe("saveChange", () => {
     expect(requests).toEqual(repeated);
   });
 
+  test("a priority write whose answer is lost keeps a later choice of the original priority", async () => {
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("location", { href: "https://resolay.example.test/" });
+    let current = { ...seen };
+    let loseAnswer = true;
+    let saved: { key: string | null; task: typeof seen } | undefined;
+    vi.stubGlobal("fetch", async (request: Request) => {
+      if (new URL(request.url).pathname.endsWith("/me"))
+        return Response.json({});
+      if (request.method === "GET") return Response.json(current);
+      const key = request.headers.get("idempotency-key");
+      if (key && key === saved?.key) {
+        if (loseAnswer) throw new TypeError("Failed to fetch");
+        return Response.json({ task: saved.task, change: null });
+      }
+      if (request.headers.get("if-match") !== `"${current.version}"`)
+        return Response.json(
+          {
+            ...refused,
+            type: problemType("precondition-failed"),
+            title: "Changed",
+          },
+          { status: 412, headers: { "content-type": problemMediaType } },
+        );
+      const { priority } = UpdateTask.parse(await request.json());
+      current = {
+        ...current,
+        priority: priority ?? current.priority,
+        version: current.version + 1,
+      };
+      const task = current;
+      if (!saved) {
+        saved = { key, task };
+        current = {
+          ...task,
+          priority: seen.priority,
+          version: task.version + 1,
+        };
+        throw new TypeError("Failed to fetch");
+      }
+      return Response.json({ task, change: null });
+    });
+    const body = { priority: 2 };
+    await expect(change(body)).rejects.toThrow();
+    loseAnswer = false;
+    await apiFetch("/api/v1/me");
+    await expect(change(body)).resolves.toMatchObject({
+      repeated: false,
+      task: { priority: 2, version: 8 },
+    });
+    expect(current).toMatchObject({ priority: seen.priority, version: 9 });
+  });
+
   test("a delegation whose answer is lost repeats with the same idempotency key, also on a later try after both fail", async () => {
     vi.stubGlobal("navigator", { onLine: true });
     vi.stubGlobal("location", { href: "https://resolay.example.test/" });
