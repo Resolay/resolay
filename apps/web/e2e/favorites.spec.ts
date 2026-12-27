@@ -372,7 +372,7 @@ test("at 390 px the star of every header stands beside the title, the buttons st
     await expectNoHorizontalScroll(page);
     if (path.startsWith("/teams/")) {
       const buttons = await Promise.all(
-        [`Join ${team.name}`, "New task"].map((name) =>
+        [`Join ${team.name}`, "Display options"].map((name) =>
           placeOf(main.getByRole("button", { name, exact: true }).first()),
         ),
       );

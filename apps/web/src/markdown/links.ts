@@ -1,4 +1,7 @@
 import { taskIdentifierPattern } from "@resolay/schema";
+import { createContext } from "react";
+
+export const LinksAsText = createContext(false);
 
 export { safeHref } from "@resolay/schema";
 
