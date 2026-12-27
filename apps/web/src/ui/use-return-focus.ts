@@ -5,6 +5,8 @@ const openedRows = new Map<string, string>();
 const entryOf = (l: { state: { __TSR_key?: string }; href: string }) =>
   l.state.__TSR_key ?? l.href;
 
+export const useSavedRow = () =>
+  openedRows.get(useLocation({ select: entryOf }));
 export const useHasSavedFocus = () =>
   openedRows.has(useLocation({ select: entryOf }));
 export const linkTo = (opened: string) =>

@@ -23,9 +23,11 @@ import {
 import { activityQuery, actorsQuery, meQuery } from "../api.ts";
 import { serverName } from "../inbox.ts";
 import { useLoadedActorNames } from "../names.ts";
+import { ActivityTasks } from "../ui/activity-tasks.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
+import { Segments } from "../ui/display-menu.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import {
   keepMenuOpen,
@@ -40,7 +42,46 @@ import { everyTenSeconds, ShortWhen } from "../ui/when.tsx";
 
 const taskLinkId = (entryId: string) => `activity-task-${entryId}`;
 
-export function ActivityScreen({ search }: { search: ActivitySearch }) {
+type Props = { search: ActivitySearch };
+export function ActivityScreen({ search }: Props) {
+  const navigate = useNavigate({ from: "/activity" });
+  const change = (next: ActivitySearch) =>
+    void navigate({ search: { ...search, ...next } });
+  const tasks = search.group === "task";
+  const choices = [
+    { value: "day", label: "By day" },
+    { value: "task", label: "By task" },
+  ];
+  const choose = (value: string) =>
+    change({ group: value === "task" ? "task" : undefined, period: undefined });
+  const teams = (all: boolean) => change({ teams: all ? "all" : undefined });
+  const filter = <TeamFilter all={!!search.teams} onChoose={teams} />;
+  return (
+    <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 sm:px-8 sm:py-8">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1
+          id="activity"
+          tabIndex={-1}
+          className="mr-auto font-semibold text-xl tracking-tight"
+        >
+          Activity
+        </h1>
+        <Segments
+          label="Group activity"
+          choices={choices}
+          value={search.group ?? "day"}
+          onChoose={choose}
+        />
+      </div>
+      {tasks ? (
+        <ActivityTasks {...{ search, change, filter }} />
+      ) : (
+        <Days search={search} />
+      )}
+    </div>
+  );
+}
+function Days({ search }: Props) {
   const { data: me } = useSuspenseQuery(meQuery);
   const queryClient = useQueryClient();
   const navigate = useNavigate({ from: "/activity" });
@@ -97,8 +138,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
     feed.error.status === 400;
 
   return (
-    <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 sm:px-8 sm:py-8">
-      <h1 className="font-semibold text-xl tracking-tight">Activity</h1>
+    <>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <ActorFilter
           actorId={search.actor}
@@ -205,7 +245,7 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
           </Button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

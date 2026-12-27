@@ -1,0 +1,219 @@
+import { randomBytes } from "node:crypto";
+import {
+  ChangedTasks,
+  createCommentRoute,
+  createProjectRoute,
+  createTaskRoute,
+  listActivityTasksRoute,
+  listStatusesRoute,
+} from "@resolay/schema";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+const tasks = "/activity?group=task";
+const route = "**/api/v1/activity/tasks?*";
+const button = (p: Page) =>
+  p.getByRole("button", { name: /^Mark reviewed through/ });
+const refresh = (p: Page) =>
+  p.getByRole("button", { name: "Refresh", exact: true });
+const status = (p: Page) =>
+  p.getByRole("status").filter({ hasText: "Joined teams" });
+async function prepare(page: Page) {
+  const { api } = await workspace();
+  const key = `P${randomBytes(2).toString("hex").toUpperCase()}`;
+  const team = await api.request(createProjectRoute, {
+    body: { key, name: "Printing" },
+  });
+  const reader = await newReader(api, team, "Kit");
+  const writer = await newReader(api, team, "Oren");
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: team.key },
+  });
+  const create = async (title: string, question?: string, done = false) => {
+    const statusId = statuses.find(
+      (s) => s.type === (done ? "completed" : "unstarted"),
+    )?.id;
+    const body = {
+      projectId: team.id,
+      statusId,
+      title,
+      ...(question && { assigneeId: reader.user.id, handoffNote: question }),
+    };
+    return (await writer.api.request(createTaskRoute, { body })).task;
+  };
+  const first = await create(
+    "Choose a cover stock",
+    "Can we use the recycled paper?",
+  );
+  const comment = (body: string) =>
+    writer.api.request(createCommentRoute, {
+      params: { ref: first.id },
+      body: { body },
+    });
+  await comment("Samples are in the studio.");
+  await create("Send the proof to the printer", undefined, true);
+  await create("Confirm the print run");
+  await signIn(page, reader.credentials);
+  return { reader, first, comment };
+}
+
+test("By task keeps one question first, restores the row and advances to the newest of two queued reviews", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60000);
+  const { reader, first, comment } = await prepare(page);
+  await page.goto("/activity?kind=status");
+  await page.getByRole("button", { name: "By task", exact: true }).click();
+  const link = page.getByRole("link", {
+    name: `${first.identifier} ${first.title}`,
+  });
+  await expect(link).toHaveAccessibleDescription(
+    /recycled paper.*Oren commented/,
+  );
+  await expect(page.locator("[data-row]").first()).toHaveText(
+    /Choose a cover stock/,
+  );
+  await expect(status(page)).toContainText("3 changed");
+  await expect(button(page)).toBeVisible();
+  await page.emulateMedia({ colorScheme: "light" });
+  for (const width of [1280, 390, 640]) {
+    await page.setViewportSize({ width, height: 850 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+  }
+  await link.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("[data-row]").nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(first.identifier));
+  await page.goBack();
+  await expect(link).toBeFocused();
+  const key = `review:${reader.user.id}:joined`;
+  const stored = () => page.evaluate((k) => localStorage.getItem(k), key);
+  expect(await stored()).toBeNull();
+  await comment("One more sample.");
+  const other = await context.newPage();
+  const response = other.waitForResponse(route);
+  await other.goto(tasks);
+  const fresh = ChangedTasks.parse(await (await response).json());
+  await expect(button(other)).toBeVisible();
+  await page.evaluate(
+    (k) =>
+      new Promise<void>((ready) => {
+        void navigator.locks.request(
+          k,
+          () =>
+            new Promise<void>((release) => {
+              window.addEventListener("release", () => release(), {
+                once: true,
+              });
+              ready();
+            }),
+        );
+      }),
+    key,
+  );
+  const waiting = () =>
+    page.evaluate(
+      async (k) =>
+        (await navigator.locks.query()).pending?.filter((l) => l.name === k)
+          .length,
+      key,
+    );
+  await button(other).click();
+  await expect.poll(waiting).toBe(1);
+  await button(page).click();
+  await expect.poll(waiting).toBe(2);
+  await page.evaluate(() => window.dispatchEvent(new Event("release")));
+  await expect(status(page)).toContainText("Reviewed through");
+  expect(JSON.parse((await stored()) ?? "null")).toEqual({
+    asOf: fresh.asOf,
+    lastSeq: fresh.lastSeq,
+  });
+  await expect(link).toBeVisible();
+  await expect(status(page)).toContainText("3 changed");
+  await refresh(page).click();
+  await expect(status(page)).toContainText("No changes");
+  await expect(button(page)).toBeVisible();
+  await page.getByRole("button", { name: "By day", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Kind: Status" }),
+  ).toBeVisible();
+});
+
+test("a partial, failed, dated or offline read cannot mark a review and the day feed remains available", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  const { reader } = await prepare(page);
+  const query = {
+    mode: "changes",
+    since: new Date(Date.now() - 86400000).toISOString(),
+  } as const;
+  const data = ChangedTasks.parse(
+    await reader.api.request(listActivityTasksRoute, { query }),
+  );
+  const rows = Array.from({ length: 51 }, (_, i) => ({
+    ...data.rows[0],
+    task: {
+      ...data.rows[0]?.task,
+      id: crypto.randomUUID(),
+      identifier: `JOB-${i + 1}`,
+    },
+  }));
+  await page.route(route, (r) => r.fulfill({ json: { ...data, rows } }));
+  await page.goto(tasks);
+  await expect(page.locator("[data-row]")).toHaveCount(50);
+  await expect(button(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.locator("[data-row]").last()).toBeFocused();
+  await expect(button(page)).toBeVisible();
+  await page.getByLabel("Period", { exact: true }).selectOption("7d");
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(button(page)).toHaveCount(0);
+  await page.route(route, (r) => r.fulfill({ status: 400 }), { times: 1 });
+  await page.getByLabel("Period", { exact: true }).selectOption("");
+  await page
+    .getByRole("button", { name: "Last 24 hours", exact: true })
+    .click();
+  await expect(page.getByLabel("Period", { exact: true })).toHaveValue("day");
+  await page.route(route, (r) => r.fulfill({ status: 404 }));
+  await page.getByLabel("Period", { exact: true }).selectOption("");
+  await expect(page.getByText(/Could not load changes/)).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "By day", exact: true }).click();
+  await expect(
+    page.getByRole("list", { name: "Activity entries" }),
+  ).toBeVisible();
+  await page.unroute(route);
+  await page.route(route, (r) => r.fulfill({ status: 503 }), { times: 1 });
+  await page.getByRole("button", { name: "By task", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(button(page)).toBeVisible();
+  await page.getByRole("button", { name: "By day", exact: true }).click();
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "locks", { value: undefined }),
+  );
+  await page.getByRole("button", { name: "By task", exact: true }).click();
+  await expect(status(page)).toContainText("This tab only");
+  await button(page).click();
+  await expect(status(page)).toContainText("Reviewed through");
+  await refresh(page).click();
+  await expect(status(page)).toContainText("No changes");
+  await page.getByRole("button", { name: /Teams: Joined/ }).click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "All", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "All teams" }),
+  ).toContainText("Last 24 hours");
+  await context.setOffline(true);
+  await expect(page.getByText("Connect to review")).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+});
