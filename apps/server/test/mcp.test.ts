@@ -73,6 +73,7 @@ const toolFields = {
     ...fieldsOf(UpdateTask),
     "teamId",
   ],
+  update_tasks: ["idempotencyKey", "items"],
   list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
   save_comment: [
     "id",
@@ -183,6 +184,7 @@ describe("the MCP server", () => {
         "get_task",
         "list_tasks",
         "save_task",
+        "update_tasks",
         "list_comments",
         "save_comment",
         "delete_comment",
