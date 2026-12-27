@@ -59,8 +59,7 @@ export function registerEventRoutes(
   app.openapi(listEventsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { after, types, limit, changesOnly, refreshViews } =
-      c.req.valid("query");
+    const { after, types, limit, changesOnly } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
@@ -68,7 +67,7 @@ export function registerEventRoutes(
         const teams = [...viewer.projectIds, ...viewer.publicProjectIds];
         const previous = sql`${event.data}->'previous'`;
         const refresh =
-          changesOnly === "true" && refreshViews === "true" && viewer.active
+          changesOnly === "true" && viewer.active
             ? or(
                 and(
                   eq(event.type, "actor.updated"),

@@ -72,21 +72,63 @@ test("changesOnly names the end of the log and whether a readable event follows"
   expect(await seenBy(bob.credentials, create(ops.id))).toBe(false);
 });
 
-test("changesOnly tells no more than the list of events about a task that moves away, a public team that closes and a lost membership", async () => {
-  const { workspace, alice, bob, eng, ops, seenBy } = await setUp();
+test("changesOnly reports a task moving away to callers who can still read its source team", async () => {
+  const { workspace, alice, bob, eng, ops } = await setUp();
+  const outsider = await person(workspace, "outsider");
+  const former = await person(workspace, "former-member");
+  const inactive = await person(workspace, "inactive-member");
+  await setMember(workspace, eng.key, former.id);
+  await setMember(workspace, eng.key, inactive.id);
   const task = await newTask(workspace, alice.credentials, {
     projectId: eng.id,
     title: "Work",
   });
-  expect(
-    await seenBy(bob.credentials, async () =>
-      written(
-        await patchTask(workspace, alice.credentials, task.id, {
-          projectId: ops.id,
-        }),
-      ),
-    ),
-  ).toBe(false);
+  await act(
+    workspace,
+    alice.credentials,
+    "DELETE",
+    `/api/v1/projects/ENG/members/${former.id}`,
+  );
+  await act(
+    workspace,
+    workspace.admin,
+    "PATCH",
+    `/api/v1/users/${inactive.id}`,
+    { deactivated: true },
+  );
+  const { lastSeq } = await changesAfter(workspace, bob.credentials, end);
+  written(
+    await patchTask(workspace, alice.credentials, task.id, {
+      projectId: ops.id,
+    }),
+  );
+  for (const [as, changed] of [
+    [bob.credentials, true],
+    [outsider.credentials, false],
+    [former.credentials, false],
+  ] as const) {
+    expect((await changesAfter(workspace, as, lastSeq)).changed).toBe(changed);
+  }
+  const listed = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/events?after=${lastSeq}`,
+    {
+      as: bob.credentials,
+    },
+  );
+  expect(EventsPage.parse(listed.body).data).toEqual([]);
+  const denied = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/events?changesOnly=true&after=${lastSeq}`,
+    { as: inactive.credentials },
+  );
+  expect(denied.status).toBe(401);
+});
+
+test("changesOnly skips a public team closing and reports the caller losing membership", async () => {
+  const { workspace, alice, bob, seenBy } = await setUp();
   await changeVisibility(workspace, alice.credentials, "OPS", "public");
   expect(
     await seenBy(bob.credentials, () =>

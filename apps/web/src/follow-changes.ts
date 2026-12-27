@@ -78,7 +78,7 @@ export const changesQuery = queryOptions({
     if (isBusy(client)) return held;
     void readAssignedAgain(client);
     const { lastSeq, changed = false } = await api.request(listEventsRoute, {
-      query: { after: held.lastSeq, changesOnly: "true", refreshViews: "true" },
+      query: { after: held.lastSeq, changesOnly: "true" },
       signal: AbortSignal.timeout(10_000),
     });
     held = client.getQueryData<typeof unknown>(queryKey) ?? held;
