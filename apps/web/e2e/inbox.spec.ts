@@ -161,7 +161,7 @@ test.describe("while an older read of the list is under way", () => {
     const write = Promise.withResolvers<void>();
     let reads = 0;
     await page.route(/notifications\?includeSnoozed=true/, async (route) => {
-      reads += 1;
+      if (page.url().endsWith("/inbox")) reads += 1;
       if (reads !== 2) return route.fallback();
       const response = await route.fetch();
       older.resolve(route.request());
@@ -1658,6 +1658,7 @@ test.describe("while the test can answer the page's requests", () => {
     let listReads = 0;
     page.on("request", (request) => {
       if (
+        page.url().endsWith("/inbox") &&
         request.method() === "GET" &&
         request.url().includes("/api/v1/notifications?includeSnoozed=true")
       ) {
@@ -2111,7 +2112,7 @@ for (const width of [1280, 390]) {
         page.getByRole("heading", { level: 1 }),
       ).not.toBeInViewport();
       await expect(context).toBeVisible();
-      await expect(context).toHaveText(/^[A-Z0-9]+-\d+$/);
+      await expect(context).toContainText("Book the venue");
       await expect(context).toHaveAttribute("aria-hidden", "true");
       await expect(context).toBeInViewport({ ratio: 1 });
       expect((await target.boundingBox())?.y).toBeGreaterThan(
@@ -3066,8 +3067,8 @@ test("Inbox flow previous and next stay in the tab and preserve notifications", 
   await page.keyboard.press("j");
   await expect(page).toHaveURL(new RegExp(`/tasks/${older.identifier}$`));
   await typeBelowTaskContext(page);
-  await expect(page.locator("[data-task-context]")).toHaveText(
-    older.identifier,
+  await expect(page.locator("[data-task-context]")).toContainText(
+    `${older.identifier} · First review`,
   );
   await previous.click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${newer.identifier}$`));

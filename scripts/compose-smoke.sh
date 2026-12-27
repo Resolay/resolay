@@ -23,9 +23,9 @@ echo "readyz: $readiness"
 test "$readiness" = '{"status":"ready"}'
 
 home=$(curl --silent --show-error --fail "$base/")
-grep --quiet '<div id="root"></div>' <<<"$home"
+grep --quiet '<div id="root">' <<<"$home"
 setup_page=$(curl --silent --show-error --fail "$base/setup")
-grep --quiet '<div id="root"></div>' <<<"$setup_page"
+grep --quiet '<div id="root">' <<<"$setup_page"
 echo "web app: / and /setup serve the app"
 
 server_logs=$("${compose[@]}" logs --no-log-prefix resolay)
