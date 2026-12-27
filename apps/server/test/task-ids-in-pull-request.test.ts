@@ -4,6 +4,7 @@ import {
   type NamedKind,
   taskNamesIn,
 } from "../src/domain/task-ids-in-pull-request.ts";
+import { markdownReader } from "../src/domain/tasks.ts";
 
 const publicUrl = new URL("https://resolay.example");
 const namesIn = (texts: {
@@ -194,27 +195,24 @@ test("a longer description without a blank line names no task", () => {
   expect(namesIn({ description })).toEqual({});
 });
 
+test("a table with many columns is read as fewer than four tokens for each character", () => {
+  const table = `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(7_900)}`;
+  const tokens = markdownReader(true).parse(table, {}).length;
+  expect(tokens / table.length).toBeLessThan(4);
+  expect(namesIn({ description: `Fixes ENG-42\n\n${table}` })).toEqual({
+    "ENG-42": "closes",
+  });
+});
+
 test.each([
-  ["wide spaces in a line", `a <a b=${"\u3000".repeat(500)}`],
-  ["wide spaces at the start", `<a b=${"\u3000".repeat(500)}`],
-  [
-    "a table with many columns",
-    `${"|a".repeat(128)}|\n${"|-".repeat(128)}|\n${"b\n".repeat(7_900)}`,
-  ],
+  ["wide spaces in a line", `a <a b=${"\u3000".repeat(2_000)}`],
+  ["wide spaces at the start", `<a b=${"\u3000".repeat(2_000)}`],
 ])(
-  "the work for %s is close to that for a list of the same length",
+  "a description with %s is read promptly",
   (_name, description) => {
-    const fastest = (text: string) =>
-      Math.min(
-        ...Array.from({ length: 10 }, () => {
-          const start = performance.now();
-          namesIn({ description: text });
-          return performance.now() - start;
-        }),
-      );
-    const list = fastest("- a\n".repeat(description.length / 4));
-    expect(fastest(description) / list).toBeLessThan(6);
+    expect(namesIn({ description })).toEqual({});
   },
+  500,
 );
 
 test.each([

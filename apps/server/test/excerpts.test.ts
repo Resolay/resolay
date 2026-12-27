@@ -1,8 +1,10 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { phrasedContent } from "../src/chat/content.ts";
 import {
   excerpt as cutExcerpt,
   lineExcerpt as excerpt,
+  markdown,
+  parsedLength,
 } from "../src/domain/excerpt.ts";
 import { digestMessage } from "../src/email/digest-message.ts";
 
@@ -63,8 +65,21 @@ test("the excerpt of a table with many columns starts with its cells", () => {
   expect(excerpt(wideTable)).toBe(`${"a ".repeat(99)}a…`);
 });
 
+function expectBoundedParse(run: () => void) {
+  const parse = vi.spyOn(markdown, "parse");
+  try {
+    run();
+    expect(parse).toHaveBeenCalledTimes(1);
+    const [src = ""] = parse.mock.calls[0] ?? [];
+    const tokens = parse.mock.results[0]?.value ?? [];
+    expect([...src].length).toBeLessThanOrEqual(parsedLength);
+    expect(tokens.length / src.length).toBeLessThan(4);
+  } finally {
+    parse.mockRestore();
+  }
+}
+
 test.each([
-  ["wide spaces in a tag", `<a b=${"\u3000".repeat(1995)}`],
   ["a table with many columns", wideTable],
   ["2,000 open brackets", "[".repeat(2001)],
   ["2,000 characters of empty links", "[](".repeat(668)],
@@ -73,18 +88,18 @@ test.each([
     "link openings before many wide spaces",
     `${"\\[](".repeat(166)}${"\u00a0".repeat(1313)})x`.padEnd(20_000, "x"),
   ],
-])("the work for %s is close to that for a small table", (_name, body) => {
-  const fastest = (text: string) =>
-    Math.min(
-      ...Array.from({ length: 10 }, () => {
-        const start = performance.now();
-        excerpt(text);
-        return performance.now() - start;
-      }),
-    );
-  const small = fastest(`| a | b |\n| - | - |\n${"| c | d |\n".repeat(198)}`);
-  expect(fastest(body) / small).toBeLessThan(16);
-});
+])(
+  "the parse for %s stays within the length and token limits",
+  (_name, body) => {
+    expectBoundedParse(() => {
+      excerpt(body);
+    });
+  },
+);
+
+test("wide spaces in a tag are read promptly", () => {
+  expect(excerpt(`<a b=${"\u3000".repeat(1995)}`)).toBe("<a b=");
+}, 500);
 
 test("on one line, the spaces of code collapse", () => {
   expect(excerpt("```\nif x:\n    a  = 1\n```\n\n`c  d`")).toBe(
@@ -255,19 +270,12 @@ test.each([
   ["quoted lines", "> a\n"],
   ["HTML comment openings", "<!--"],
 ])(
-  "the work for an email quote does not grow with a long body of %s",
+  "an email quote of a long body of %s parses at most 2,000 code points",
   (_name, part, delimiter = "") => {
-    const fastest = (length: number) => {
-      const body = part + delimiter + part.repeat(length / part.length);
-      return Math.min(
-        ...Array.from({ length: 10 }, () => {
-          const start = performance.now();
-          emailed(body);
-          return performance.now() - start;
-        }),
-      );
-    };
-    expect(fastest(200_000) / fastest(5_000)).toBeLessThan(8);
+    const body = part + delimiter + part.repeat(200_000 / part.length);
+    expectBoundedParse(() => {
+      emailed(body);
+    });
   },
 );
 

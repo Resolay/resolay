@@ -22,16 +22,6 @@ test.each([
   expect(parseXml(xml)).toBeNull();
 });
 
-test("the work for a refused document is close to that for a well-formed one", () => {
-  const fastest = (part: string) => {
-    const xml = `<r>${part.repeat(8_000)}</r>`;
-    return Math.min(
-      ...Array.from({ length: 5 }, () => {
-        const start = performance.now();
-        parseXml(xml);
-        return performance.now() - start;
-      }),
-    );
-  };
-  expect(fastest("<!--") / fastest("<a/>")).toBeLessThan(4);
-});
+test("a document with many unclosed comments is refused promptly", () => {
+  expect(parseXml(`<r>${"<!--".repeat(40_000)}</r>`)).toBeNull();
+}, 1_000);

@@ -6,7 +6,7 @@ const tableTokenLimit = 2_000;
 const quoteLineLimit = 1_000;
 const commentOrTag =
   /<!--[\s\S]*?-->|<\/?[a-z][a-z0-9-]*(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
-const markdown = new MarkdownIt({ maxNesting: 20 });
+export const markdown = new MarkdownIt({ maxNesting: 20 });
 markdown.inline.ruler.at("html_inline", (state) => {
   if (state.src[state.pos] !== "<") return false;
   commentOrTag.lastIndex = state.pos;
