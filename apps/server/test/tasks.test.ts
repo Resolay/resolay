@@ -1016,6 +1016,8 @@ describe("hand-off rules", () => {
       createdAt: change?.createdAt,
       editedAt: null,
       deletedAt: null,
+      resolvedById: null,
+      resolvedAt: null,
     });
     const events = await eventsOf(workspace, created.task.id);
     expect(events.map((event) => event.type)).toEqual([

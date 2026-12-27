@@ -1580,7 +1580,7 @@ function Activity({
             className={
               row.kind === "change"
                 ? "flex gap-2.5 px-3 text-xs"
-                : "text-[13px]"
+                : "min-w-0 text-[13px]"
             }
           >
             {row.kind === "change" ? (
@@ -1598,6 +1598,7 @@ function Activity({
               <CommentThread
                 first={row.comment}
                 replies={row.replies}
+                anchor={anchor}
                 names={names}
                 mentions={mentions}
                 identifier={identifier}
@@ -1749,18 +1750,22 @@ function Subscription({ identifier }: { identifier: string }) {
   );
 }
 
+type ExtraActions = Record<string, (opener: HTMLElement) => void>;
+
 export function CommentCard({
   comment,
   names,
   mentions,
   identifier,
   note,
+  extraActions,
 }: {
   comment: DiscussionComment;
   names: Names;
   mentions?: MentionSource;
   identifier?: string;
   note?: string | null;
+  extraActions?: ExtraActions | undefined;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const live = comment.deletedAt === null;
@@ -1785,12 +1790,20 @@ export function CommentCard({
           comment={comment}
           mentions={mentions}
           identifier={identifier}
+          extraActions={extraActions}
         >
           {head}
         </OwnComment>
       ) : (
         <>
-          {head}
+          {live && extraActions ? (
+            <div className="-my-1 flex items-center justify-between">
+              {head}
+              <RowActions label="Comment actions" choices={extraActions} />
+            </div>
+          ) : (
+            head
+          )}
           {live ? (
             <Markdown source={comment.body} />
           ) : (
@@ -1808,11 +1821,13 @@ function OwnComment({
   comment,
   mentions,
   identifier,
+  extraActions,
   children,
 }: {
   comment: DiscussionComment;
   mentions: MentionSource;
   identifier: string;
+  extraActions?: ExtraActions | undefined;
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
@@ -1890,12 +1905,16 @@ function OwnComment({
   const blocked = write.isPending || conflict || edit.text?.trim() === "";
   return (
     <>
-      <div className="-my-1 flex items-center justify-between">
+      <div data-open={open} className="-my-1 flex items-center justify-between">
         {children}
         {open === "edit" ? null : (
           <RowActions
             label="Comment actions"
-            choices={{ "Edit…": start("edit"), "Delete…": start("delete") }}
+            choices={{
+              "Edit…": start("edit"),
+              "Delete…": start("delete"),
+              ...extraActions,
+            }}
           />
         )}
       </div>
@@ -2083,6 +2102,7 @@ export function CommentForm({
   reply?: {
     to: CommentId;
     name: string;
+    resolved?: boolean;
     focusOnMount: boolean;
     onClose: () => void;
   };
@@ -2165,6 +2185,8 @@ export function CommentForm({
     const text = typed.current;
     if (!comment.isPending && text.trim() !== "") comment.mutate(text);
   };
+  const resolvedNote = reply?.resolved ? " (resolved thread)" : "";
+  const stayNote = reply?.resolved ? " (thread stays resolved)" : "";
   return (
     <form
       ref={form}
@@ -2185,15 +2207,20 @@ export function CommentForm({
     >
       <MarkdownField
         ref={editor}
-        label={reply ? `Reply to ${reply.name}` : "Comment"}
+        label={reply ? `Reply to ${reply.name}${resolvedNote}` : "Comment"}
         focusOnMount={reply?.focusOnMount ?? jump}
         defaultValue={initial}
         onChange={edit}
         onSubmit={send}
         mentions={mentions}
-        placeholder={reply ? "Leave a reply…" : "Leave a comment…"}
+        placeholder={reply ? `Leave a reply${stayNote}…` : "Leave a comment…"}
         footer={
-          <div className="flex justify-end gap-2 px-2.5 pb-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2">
+            {reply?.resolved && (
+              <span className="mr-auto text-xs text-ink-muted">
+                This thread is resolved.
+              </span>
+            )}
             {reply && (
               <Button
                 disabled={comment.isPending}

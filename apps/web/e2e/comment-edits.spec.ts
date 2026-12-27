@@ -74,7 +74,11 @@ const button = (page: Page, name: string) =>
 const activity = (page: Page) => page.getByRole("region", { name: "Activity" });
 
 async function startEdit(page: Page) {
-  await button(page, "Comment actions").click();
+  await page
+    .getByRole("article")
+    .last()
+    .getByRole("button", { name: "Comment actions" })
+    .click();
   await page.getByRole("menuitem", { name: "Edit…" }).click();
   await expect(editor(page)).toBeFocused();
 }
