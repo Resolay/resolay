@@ -91,8 +91,7 @@ const useLabels = (k?: ProjectKey) =>
   })[0]?.data;
 
 const useActors = (k?: ProjectKey) =>
-  useSuspenseQueries({ queries: k ? Array.of(everyActorQuery) : [] })[0]
-    ?.data ?? [];
+  useQueries({ queries: k ? Array.of(everyActorQuery) : [] })[0]?.data;
 
 export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const { projectKey, filters, statuses = [], onChange, tasks = [] } = p;
@@ -119,12 +118,26 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       focusFilterButton();
       setOpen(true);
     };
+    const outside = ({ target }: MouseEvent) => {
+      if (
+        !place.current ||
+        !(target instanceof Element) ||
+        target.closest('[role="menu"],button[aria-label="Filter"]')
+      )
+        return;
+      place.current = null;
+      setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("click", outside);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("click", outside);
+    };
   }, []);
   const byId = new Map<ActorId, EligibleActor>([
     [me.id, me],
-    ...actors.map((a) => [a.id, a] as const),
+    ...(actors ?? []).map((a) => [a.id, a] as const),
   ]);
   const ids = [
     ...new Set<ActorId>([
@@ -140,7 +153,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const dupes = duplicateNames(ids.flatMap((id) => byId.get(id) ?? []));
   const people = ids.map((id): [string, string] => [
     id,
-    actorLabel(byId.get(id), dupes),
+    actors ? actorLabel(byId.get(id), dupes) : "…",
   ]);
   const choices: Record<FilterKey, [string, string][]> = {
     status: [...statuses]
@@ -277,7 +290,7 @@ export function useFilterWords(
 ) {
   const labels = useLabels(key);
   const actors = useActors(key);
-  const dupes = duplicateNames(actors);
+  const dupes = duplicateNames(actors ?? []);
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
     status: (v) => statuses.find((s) => s.id === v)?.name,
     assignee: (v) =>
@@ -285,10 +298,12 @@ export function useFilterWords(
         ? "Me"
         : v === "none"
           ? "Unassigned"
-          : actorLabel(
-              actors.find((x) => x.id === v),
-              dupes,
-            ),
+          : !actors
+            ? "…"
+            : actorLabel(
+                actors.find((x) => x.id === v),
+                dupes,
+              ),
     holder: (v) => nameOf.assignee(v),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>

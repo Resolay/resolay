@@ -13,7 +13,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn, signInElsewhere } from "./sign-in.ts";
+import { signIn, signInElsewhere, signInWithoutChanges } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", viewport: { width: 1280, height: 600 } });
@@ -83,9 +83,9 @@ test("a task shows the name of someone who joined while it was open", async ({
 test("fifty rows share one refresh for a former member", async ({ page }) => {
   const { project, me, other, newTasks } = await team();
   await newTasks(50, { assigneeId: other.user.id });
-  const now = Date.now();
-  await page.clock.setFixedTime(now);
-  await signIn(page, me.credentials);
+  await signInWithoutChanges(page, me.credentials);
+  const now = await page.evaluate(() => Date.now());
+  const first = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const refresh = Promise.withResolvers<void>();
   let reads = 0;
@@ -93,6 +93,7 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
     const { searchParams } = new URL(route.request().url());
     if (!searchParams.has("cursor")) {
       reads++;
+      if (reads === 1) await first.promise;
       if (reads === 2) await release.promise;
       if (reads === 3) await refresh.promise;
     }
@@ -105,7 +106,14 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
   const former = main.getByText("A former member", { exact: true });
   try {
     await page.goto(`/teams/${project.key}?view=list`);
-    await expect(main.locator("a[data-row]")).toHaveCount(50);
+    try {
+      await expect.poll(() => reads).toBe(1);
+      await expect(main.locator("a[data-row]")).toHaveCount(50);
+      await expect(main.getByText("…", { exact: true })).toHaveCount(50);
+      await expect(former).toHaveCount(0);
+    } finally {
+      first.resolve();
+    }
     await expect.poll(() => reads).toBe(2);
     await expect(main.getByText("…", { exact: true })).toHaveCount(50);
     await expect(former).toHaveCount(0);
@@ -355,6 +363,18 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
   await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
   const shown = await scrolled(page);
   expect(shown).toBeLessThan(200);
+  await page.mouse.click(20, 580);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(await scrolled(page)).toBe(shown);
+
+  await page.keyboard.press("f");
+  await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
+  await page.evaluate(() => {
+    window.addEventListener("pointerdown", (event) => event.stopPropagation(), {
+      capture: true,
+      once: true,
+    });
+  });
   await page.mouse.click(20, 580);
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await scrolled(page)).toBe(shown);

@@ -1,5 +1,5 @@
 import type { ActorId } from "@resolay/schema";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, Fragment, useEffect, useMemo } from "react";
 import { everyActorQuery } from "../api.ts";
 import { shownName } from "../names.ts";
@@ -7,15 +7,16 @@ import { shownName } from "../names.ts";
 const checked = new WeakMap<object, Map<ActorId, Promise<unknown> | null>>();
 export function useActorLookup() {
   const {
-    data: actors,
+    data: actors = [],
+    isPending,
     isFetching,
     refetch,
-  } = useSuspenseQuery(everyActorQuery);
+  } = useQuery(everyActorQuery);
   const byId = useMemo(() => new Map(actors.map((a) => [a.id, a])), [actors]);
   const query = useQueryClient().getQueryCache().find(everyActorQuery);
   const missing = new Set<ActorId>();
   useEffect(() => {
-    if (!query || !missing.size) return;
+    if (isPending || !query || !missing.size) return;
     const seen = checked.get(query) ?? new Map();
     const ids = [...missing].filter((id) => !seen.has(id));
     if (!ids.length) return;

@@ -249,9 +249,11 @@ const appRoute = createRoute({
   beforeLoad: signInFirst,
   loader: ({ context: { queryClient }, location }) => {
     const aside = !location.pathname.startsWith("/settings");
+    const people =
+      aside && queryClient.prefetchQuery({ ...actorsQuery, retry: false });
     return Promise.all([
       queryClient.ensureQueryData(projectsQuery),
-      aside && queryClient.prefetchQuery({ ...actorsQuery, retry: false }),
+      !location.pathname.startsWith("/teams/") && people,
       aside &&
         Promise.race([
           queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
