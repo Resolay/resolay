@@ -236,7 +236,10 @@ export const apiFetch: typeof fetch = async (input, init) => {
   return apiFetch(input, init);
 };
 
-export const api = createClient({ fetch: apiFetch });
+export const incompletePage = Promise.withResolvers<void>();
+export const webApi: typeof createClient = (options) =>
+  createClient({ ...options, onIncomplete: incompletePage.resolve });
+export const api = webApi({ fetch: apiFetch });
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -276,7 +279,7 @@ function clientNotingSavedAnswers(
     saved,
 ) {
   const answers = { saved: false };
-  const client = createClient({
+  const client = webApi({
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (savedAnswerReasonOf(response) === null) return response;
@@ -444,7 +447,7 @@ export class ReloadNeeded extends Error {
 }
 
 const clientFor = (understands: (answer: unknown) => boolean) =>
-  createClient({
+  webApi({
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (!response.ok) return response;

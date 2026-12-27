@@ -81,6 +81,7 @@ type PersonalToken = {
 };
 
 export type ClientOptions = {
+  onIncomplete?: () => void;
   baseUrl?: string;
   fetch?: typeof fetch;
   headers?: Record<string, string>;
@@ -226,7 +227,7 @@ function underExtraHeaders(
 }
 
 export function createClient(options: ClientOptions = {}): Client {
-  const { token } = options;
+  const { token, onIncomplete } = options;
   const send = underExtraHeaders(
     options.fetch ?? globalThis.fetch,
     new Headers(options.headers),
@@ -277,6 +278,8 @@ export function createClient(options: ClientOptions = {}): Client {
         ? parseAnswer(schema, await response.json(), options)
         : undefined;
     if (view !== undefined) refuseOtherView(answer, String(view));
+    if (answer && typeof answer === "object" && "unreadableCount" in answer)
+      onIncomplete?.();
     return answer;
   }
 

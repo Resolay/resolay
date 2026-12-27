@@ -36,6 +36,7 @@ import {
 import {
   actorsQuery,
   api,
+  incompletePage,
   instanceQuery,
   managesProject,
   meQuery,
@@ -53,6 +54,7 @@ import { changesQuery } from "../follow-changes.ts";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
+import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -97,6 +99,10 @@ function focusMain(event: MouseEvent) {
 
 export function AppShell() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
+  const [partial, setPartial] = useState(false);
+  useEffect(() => {
+    void incompletePage.promise.then(() => setPartial(true));
+  }, []);
   const workspaceName = instance.workspaceName ?? "Resolay";
   const queryClient = useQueryClient();
   useEffect(() => followOtherTabs(queryClient), [queryClient]);
@@ -169,6 +175,12 @@ export function AppShell() {
           </header>
         )}
         <div className={wide ? "min-w-0 flex-1" : undefined}>
+          {partial && (
+            <Banner>
+              This page is older than the server and cannot show everything.{" "}
+              <Button onClick={() => location.reload()}>Reload</Button>
+            </Banner>
+          )}
           <SessionEndBanner />
           <TwoFactorBanner />
           <main id="main" className="focus-visible:-outline-offset-2">

@@ -1,7 +1,6 @@
 import { listProjectsRoute, type Project } from "@resolay/schema";
-import { createClient } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { apiFetch, captureSession, projectsQuery } from "../api.ts";
+import { apiFetch, captureSession, projectsQuery, webApi } from "../api.ts";
 import { savedAnswerReasonOf } from "../offline.ts";
 import {
   pendingTeams,
@@ -9,7 +8,7 @@ import {
   retirePendingTeams,
 } from "../pending-teams.ts";
 
-const currentTeams = createClient({
+const currentTeams = webApi({
   fetch: async (input, init) => {
     const response = await apiFetch(input, init);
     if (savedAnswerReasonOf(response) !== null)
