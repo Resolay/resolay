@@ -240,7 +240,7 @@ test("the button of a row shows on hover, a long description is cut between char
   await linkOf(page, empty).focus();
   await page.keyboard.press("Space");
   await expect(peekAt(page, empty).getByText("No description")).toBeVisible();
-  await expect(peekAt(page, empty).getByText("No holder")).toBeVisible();
+  await expect(peekAt(page, empty).getByText("Unassigned")).toHaveCount(2);
 });
 
 test("a peeked task that leaves the list closes the dialog and moves the focus to the page heading without scrolling", async ({

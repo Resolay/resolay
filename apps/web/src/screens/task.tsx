@@ -57,6 +57,7 @@ import {
   everyActorQuery,
   invalidateOutcomeProgress,
   labelsQuery,
+  managesProject,
   membersQuery,
   meQuery,
   offlineMessage,
@@ -126,7 +127,13 @@ import {
   type MentionSource,
   useMentionSource,
 } from "../ui/markdown.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  useWriteTrigger,
+} from "../ui/menu.tsx";
 import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
@@ -617,20 +624,33 @@ function Properties({
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
   const titled = underTitle ? above : write;
+  const [pending, setPending] = useState<Picker[]>([]);
+  const set = async (name: Picker, change: UpdateTask) => {
+    if (pending.includes(name)) return;
+    setPending((all) => [...all, name]);
+    await titled.record(change, () => change);
+    setPending((all) => all.filter((item) => item !== name));
+  };
+  const trigger = (name: Picker) => ({
+    "aria-busy": pending.includes(name),
+    "aria-disabled": pending.includes(name),
+    className: `${pickerTrigger} aria-busy:cursor-progress! aria-busy:transition-opacity aria-busy:delay-300 aria-busy:opacity-50`,
+  });
   const pickerState = (name: Picker) => ({
     open: picker === name,
     onOpenChange: (open: boolean) => {
+      if (open && pending.includes(name)) return;
       if (open) (document.activeElement as HTMLElement).blur();
       setPicker(open ? name : null);
     },
   });
-  const actorName = useActorNames();
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const status = statuses.find((each) => each.id === task.statusId);
   const statusName = status?.name ?? "Unknown";
   const priorityLabel = priorityOf(task.priority).label;
   const assigneeGroups = useTeamActors(project, members);
+  const hasAgent = assigneeGroups.members.some((a) => a.kind === "agent");
   const canDelegate = (actor: { id: ActorId }) =>
     actor.id !== task.assigneeId && actor.id !== task.delegateId;
   const { data: me } = useSuspenseQuery(meQuery);
@@ -639,16 +659,13 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const canHandBack = online && task.delegateId !== null;
-  const canTakeBack =
-    canHandBack &&
-    task.assigneeId === me.id &&
-    members.some(
-      ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
-    );
-  const set = (change: UpdateTask) => titled.record(change, () => change);
-  const take = () => set({ assigneeId: me.id });
+  let backLabel = "End delegation";
+  if (task.assigneeId === me.id) backLabel = "Take back";
+  else if (task.delegateId === me.id && task.assigneeId)
+    backLabel = "Hand back";
+  const take = () => set("assignee", { assigneeId: me.id });
   const openPicker = (name: Picker) => {
+    if (pending.includes(name)) return;
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
     const property = name === "hand-back" ? "delegate" : name;
@@ -664,7 +681,7 @@ function Properties({
     ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
     ["delegate", "Delegate to…", people.some(canDelegate)],
-    ["hand-back", "Hand back", canHandBack],
+    ["hand-back", backLabel, online && task.delegateId !== null],
   ];
   usePageCommands(task.identifier, () => [
     ...choices
@@ -674,15 +691,6 @@ function Properties({
         label,
         run: () => openPicker(name),
       })),
-    ...(canTakeBack
-      ? [
-          {
-            id: "take-back",
-            label: "Take back",
-            run: () => openPicker("hand-back"),
-          },
-        ]
-      : []),
     ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
   ]);
   useTaskKeys((key, event) => {
@@ -701,7 +709,7 @@ function Properties({
   const holderTime = <HolderTime row={row} inWords className="px-2" />;
   const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
-    task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
+    task.assigneeId === null ? "Unassigned" : actorText(task.assigneeId);
   return (
     <DetailDisclosure
       label="Properties"
@@ -723,9 +731,9 @@ function Properties({
         underTitle={underTitle}
         time={<StatusTime row={row} inWords className="px-2" />}
       >
-        <Menu {...pickerState("status")}>
+        <Menu write {...pickerState("status")}>
           <MenuTrigger
-            className={pickerTrigger}
+            {...trigger("status")}
             aria-label={`Status: ${statusName}`}
           >
             <StatusDot status={status} />
@@ -735,15 +743,15 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => set({ statusId })}
+              onChoose={(statusId) => set("status", { statusId })}
             />
           </MenuContent>
         </Menu>
       </Property>
       <Property label="Priority" underTitle={underTitle}>
-        <Menu {...pickerState("priority")}>
+        <Menu write {...pickerState("priority")}>
           <MenuTrigger
-            className={pickerTrigger}
+            {...trigger("priority")}
             aria-label={`Priority: ${priorityLabel}`}
           >
             <PriorityIcon priority={task.priority} decorative />
@@ -752,7 +760,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => set({ priority })}
+              onChoose={(priority) => set("priority", { priority })}
             />
           </MenuContent>
         </Menu>
@@ -777,9 +785,9 @@ function Properties({
         underTitle={underTitle}
         time={task.delegateId === null && holderTime}
       >
-        <Menu {...pickerState("assignee")}>
+        <Menu write {...pickerState("assignee")}>
           <MenuTrigger
-            className={pickerTrigger}
+            {...trigger("assignee")}
             aria-label={`Assignee: ${assignee}`}
           >
             <span className="truncate" title={assignee}>
@@ -795,12 +803,12 @@ function Properties({
             className="max-w-[min(22rem,calc(100vw-2rem))]"
           >
             <ActorChoices
+              groupAgents
               actors={assigneeGroups.members}
               others={assigneeGroups.others}
               current={task.assigneeId}
-              emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => set({ assigneeId })}
+              onChoose={(assigneeId) => set("assignee", { assigneeId })}
             />
           </MenuContent>
         </Menu>
@@ -834,8 +842,8 @@ function Properties({
             <Handoff
               task={task}
               mentions={mentions}
-              title="Hand back"
-              description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
+              title={backLabel}
+              description={`Assignee: ${assignee}`}
               delegateId={null}
               dialog={pickerState("hand-back")}
             />
@@ -863,6 +871,7 @@ function Properties({
             others: assigneeGroups.others.filter(canDelegate),
           }}
           dialog={pickerState("delegate")}
+          teamWithoutAgents={hasAgent ? undefined : project}
           isPublic={project.visibility === "public"}
         />
       </div>
@@ -883,6 +892,7 @@ function DueDateField({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(dueOn);
+  const offline = useWriteTrigger();
   const shown =
     dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
   if (open) {
@@ -913,6 +923,7 @@ function DueDateField({
   return (
     <div className="flex items-center gap-1">
       <button
+        {...offline}
         ref={trigger}
         type="button"
         aria-label={`Due date: ${shown}`}
@@ -923,6 +934,7 @@ function DueDateField({
       </button>
       {dueOn === null ? null : (
         <button
+          {...offline}
           type="button"
           aria-label="Clear due date"
           className="hit-area shrink-0 px-2"
@@ -1298,7 +1310,7 @@ function LabelPicker({
       ? "No labels"
       : applied.map(({ name }) => name).join(", ");
   return (
-    <Menu {...menu}>
+    <Menu write {...menu}>
       <MenuTrigger className={pickerTrigger} aria-label={`Labels: ${shown}`}>
         {applied.length === 0 ? (
           <span className="text-ink-muted">No labels</span>
@@ -1338,6 +1350,7 @@ type HandoffProps = {
   title: string;
   mentions: MentionSource;
   many?: boolean;
+  teamWithoutAgents?: Project | undefined;
   onCloseAutoFocus?: (event: Event) => void;
   onSent?: () => void;
 } & (
@@ -1357,10 +1370,11 @@ export function Handoff(
   const returned = "returned" in props ? props.returned : undefined;
   const back = returned ? (`${returned}/give` as const) : "back";
   const slot = "candidates" in props ? "to" : back;
+  const offline = useWriteTrigger(slot === "to");
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
-        <Button variant={slot === "back" ? "ghost" : "secondary"}>
+        <Button {...offline} variant={slot === "back" ? "ghost" : "secondary"}>
           {props.title}
         </Button>
       </DialogTrigger>
@@ -1385,7 +1399,7 @@ export function HandoffForm(
     onDone: () => void;
   },
 ) {
-  const { task, slot, initialDraft: draft } = props;
+  const { task, slot, initialDraft: draft, teamWithoutAgents: team } = props;
   const [save] = useState(() => task && handOffOnce(task));
   const write = useTaskWrite(task, undefined, false, save);
   const send = async (change: UpdateTask) => {
@@ -1400,6 +1414,11 @@ export function HandoffForm(
   const over = "over" in props && props.over;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
+  const [draftSaved, setDraftSaved] = useState(true);
+  const manage = team && slot && draftSaved && managesProject(team, me);
+  const members = team && `/teams/${team.key}/settings#members`;
+  const how = "Add an agent under Members in team settings.";
+  const agentHelp = manage ? <a href={members}>{how}</a> : how;
   const candidates = "candidates" in props ? props.candidates : null;
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
@@ -1408,7 +1427,6 @@ export function HandoffForm(
   const all = [...people, ...others, ...agents];
   const empty = candidates !== null && all.length === 0;
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
-  const [draftSaved, setDraftSaved] = useState(true);
   const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(
     slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),
@@ -1511,6 +1529,7 @@ export function HandoffForm(
             {group("Agents", agents)}
           </SelectField>
         )}
+        {team && <p className="[&_a]:underline">{agentHelp}</p>}
         <MarkdownField
           onSubmit={() => {
             if (!blocked) formRef.current?.requestSubmit();
@@ -1534,7 +1553,7 @@ export function HandoffForm(
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={blocked}>
-            {candidates ? "Delegate" : returned ? "Give back" : "Hand back"}
+            {candidates ? "Delegate" : returned ? "Give back" : props.title}
           </Button>
         </div>
       </form>
@@ -1604,7 +1623,7 @@ function ChangeLine({
         {byServer ? serverName : names.actor(actorId)}
       </span>{" "}
       <span className="text-ink-muted">
-        {describeChange(changes, names).join(", ")}
+        {describeChange(changes, { ...names, actorId }).join(", ")}
         {reason && (
           <>
             {` ${reason.lead} `}

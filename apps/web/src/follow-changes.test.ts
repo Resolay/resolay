@@ -1,19 +1,35 @@
+import { type ListedTask, listTasksRoute, type User } from "@resolay/schema";
 import {
   environmentManager,
   focusManager,
   onlineManager,
   QueryClient,
+  type QueryFunctionContext,
   QueryObserver,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { myTasksQuery } from "./api.ts";
+import {
+  api,
+  apiFetch,
+  captureSession,
+  meQuery,
+  myTasksQuery,
+  showSavedTask,
+} from "./api.ts";
 import { displayViews } from "./display-options.ts";
-import { changesQuery } from "./follow-changes.ts";
+import { changesQuery, rememberRead } from "./follow-changes.ts";
 import type { MyTasksView } from "./my-tasks.ts";
-import { inTurn } from "./task-writes.ts";
+import { savedAnswerHeader } from "./offline.ts";
+import { inTurn, keepingNewerShownTasks } from "./task-writes.ts";
 
 const asInTheApp = {
-  defaultOptions: { queries: { staleTime: 30_000, networkMode: "always" } },
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      networkMode: "always",
+      persister: rememberRead,
+    },
+  },
 } as const;
 const browser = { onLine: true };
 let overlay: string;
@@ -21,6 +37,7 @@ let log: { lastSeq: number };
 let page: { href: string; pathname: string };
 let answer: ((signal: AbortSignal) => Response | Promise<Response>) | null;
 let asked: string[];
+let readTask: () => Response | Promise<Response>;
 let client: QueryClient;
 let stop: () => void;
 
@@ -36,6 +53,7 @@ beforeEach(() => {
   };
   answer = null;
   asked = [];
+  readTask = () => new Response("old");
   vi.stubGlobal("navigator", browser);
   vi.stubGlobal("location", page);
   vi.stubGlobal("document", {
@@ -43,7 +61,9 @@ beforeEach(() => {
       overlay !== "" && selector.includes(overlay) ? {} : null,
   });
   vi.stubGlobal("fetch", async ({ url, signal }: Request) => {
-    const after = new URL(url).searchParams.get("after") ?? "";
+    const request = new URL(url);
+    if (request.pathname !== "/api/v1/events") return readTask();
+    const after = request.searchParams.get("after") ?? "";
     asked.push(after);
     if (answer) return answer(signal);
     return Response.json({ data: [], ...log, changed: +after < log.lastSeq });
@@ -80,9 +100,12 @@ async function followAndSettle() {
   asked = [];
 }
 
-function shown(
+const defaultRead = () =>
+  vi.fn(async (_context: QueryFunctionContext) => "read");
+
+function observe(
   subject: string,
-  read = vi.fn(async () => "read"),
+  read: (context: QueryFunctionContext) => Promise<unknown>,
   queryKey: readonly unknown[] = [subject],
 ) {
   const leave = new QueryObserver(client, {
@@ -96,14 +119,22 @@ function shown(
     before();
     leave();
   };
+}
+
+function shown(
+  subject: string,
+  read = defaultRead(),
+  queryKey: readonly unknown[] = [subject],
+) {
+  observe(subject, read, queryKey);
   return read;
 }
 
-test("a page without a position asks from beyond the end, reads its lists once more at the next question, and then only asks", async () => {
+test("a page without a position refreshes on the first look and then only asks", async () => {
   const tasks = shown("tasks");
   await follow();
   expect(asked).toEqual([start]);
-  expect(tasks).toHaveBeenCalledTimes(1);
+  expect(tasks).toHaveBeenCalledTimes(2);
   await pass(5);
   expect(tasks).toHaveBeenCalledTimes(2);
   await pass(10);
@@ -111,7 +142,7 @@ test("a page without a position asks from beyond the end, reads its lists once m
   expect(tasks).toHaveBeenCalledTimes(2);
 });
 
-test("a change makes the page read its tasks, teams, favorites, teams to join and notifications again, once more at the next question, and nothing else", async () => {
+test("a change refreshes all followed queries once", async () => {
   await followAndSettle();
   const reads = [
     shown("tasks"),
@@ -129,42 +160,209 @@ test("a change makes the page read its tasks, teams, favorites, teams to join an
   await pass(5);
   expect(counts()).toEqual([2, 2, 2, 2, 2, 1, 1]);
   expect(client.getQueryState(["tasks", "left"])?.isInvalidated).toBe(true);
-  await pass(5);
-  expect(counts()).toEqual([3, 3, 3, 3, 3, 1, 1]);
   await pass(20);
-  expect(counts()).toEqual([3, 3, 3, 3, 3, 1, 1]);
+  expect(counts()).toEqual([2, 2, 2, 2, 2, 1, 1]);
   expect(asked.slice(0, 3)).toEqual(["7", "9", "9"]);
 });
 
-test("the position moves without waiting for a read, and the repetition replaces a read that hangs or failed", async () => {
+function slowList() {
+  const pages: { signal: AbortSignal; reply: (text: string) => void }[] = [];
+  const starts = vi.fn(async ({ signal }: QueryFunctionContext) => {
+    const rows: string[] = [];
+    for (let index = 0; index < 10; index++) {
+      const { promise, resolve } = Promise.withResolvers<string>();
+      pages.push({ signal, reply: resolve });
+      rows.push(await promise);
+    }
+    return rows;
+  });
+  observe("tasks", starts);
+  const reply = async (offset: number, count: number, word: string) => {
+    for (let index = offset; index < offset + count; index++) {
+      expect(pages[index]?.signal.aborted).toBe(false);
+      pages[index]?.reply(word);
+      await pass(0);
+    }
+  };
+  return { starts, pages, reply };
+}
+
+test("a change during a ten-page read waits for the whole read and then refreshes once", async () => {
+  await followAndSettle();
+  const { starts, pages, reply } = slowList();
+  await reply(0, 3, "old");
+  log.lastSeq = 9;
+  await pass(5);
+  expect(starts).toHaveBeenCalledTimes(1);
+  await reply(3, 7, "old");
+  expect(client.getQueryData(["tasks"])).toEqual(Array(10).fill("old"));
+  await pass(5);
+  await reply(10, 10, "new");
+  expect(client.getQueryData(["tasks"])).toEqual(Array(10).fill("new"));
+  await pass(5);
+  expect(pages).toHaveLength(20);
+});
+
+test("a change at every look for a minute uses at most 70 page requests including catch-up", async () => {
+  await followAndSettle();
+  client.setQueryData(["tasks"], []);
+  const { starts, pages, reply } = slowList();
+  for (let look = 0; look < 12; look++) {
+    log.lastSeq++;
+    await pass(5);
+    await reply(look * 5, 5, String(log.lastSeq));
+    if (look % 2 === 1) {
+      expect(client.getQueryData(["tasks"])).toHaveLength(10);
+      expect(starts).toHaveBeenCalledTimes((look + 1) / 2);
+    }
+  }
+  await pass(5);
+  await reply(60, 10, "latest");
+  await pass(10);
+  expect(client.getQueryData(["tasks"])).toEqual(Array(10).fill("latest"));
+  expect(pages).toHaveLength(70);
+});
+
+test("the cursor moves while a read hangs and a failed read is tried again", async () => {
   await followAndSettle();
   const hanging = shown("tasks");
   const failing = shown("projects");
   await pass(0);
-  hanging.mockImplementationOnce(() => new Promise(() => {}));
-  failing.mockRejectedValueOnce(new Error("No"));
+  const held = Promise.withResolvers<string>();
+  hanging.mockImplementationOnce(() => held.promise);
+  failing.mockRejectedValueOnce(new Error("Unavailable"));
   log.lastSeq = 9;
   await pass(5);
-  hanging.mockResolvedValueOnce("new");
   failing.mockResolvedValueOnce("new");
   await pass(5);
   expect(asked).toEqual(["7", "9"]);
-  expect(client.getQueryData(["tasks"])).toBe("new");
+  expect(hanging).toHaveBeenCalledTimes(2);
   expect(client.getQueryData(["projects"])).toBe("new");
+  held.resolve("new");
+  await pass(10);
+  expect(hanging).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(["tasks"])).toBe("new");
 });
 
-test("a read that takes longer than the time between two changes still finishes", async () => {
-  await followAndSettle();
-  const tasks = shown("tasks");
-  await pass(0);
-  tasks.mockImplementation(
-    () => new Promise((done) => setTimeout(() => done("new"), 8_000)),
-  );
-  for (const seq of [9, 10, 11]) {
-    log.lastSeq = seq;
+for (const [failure, fail] of [
+  [
+    "a dropped read",
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+  ["reads that fail until the server returns", () => unavailable()],
+  [
+    "a stored answer",
+    () => new Response("old", { headers: { [savedAnswerHeader]: "server" } }),
+  ],
+] as const) {
+  test(`${failure} leaves the list due on the next look`, async () => {
+    await followAndSettle();
+    const request = shown(
+      "tasks",
+      vi.fn(({ signal }: QueryFunctionContext) => awaitedText(signal)),
+    );
+    await pass(0);
+    const errors = vi.fn(fail);
+    readTask = errors;
+    log.lastSeq = 9;
+    const failed =
+      failure === "reads that fail until the server returns" ? 3 : 1;
+    await pass(5 * failed);
+    expect(errors).toHaveBeenCalledTimes(failed);
+    expect(client.getQueryData(["tasks"])).toBe("old");
+    readTask = () => new Response("new");
     await pass(5);
-  }
-  expect(client.getQueryData(["tasks"])).toBe("new");
+    expect(client.getQueryData(["tasks"])).toBe("new");
+    await pass(10);
+    expect(request).toHaveBeenCalledTimes(failed + 2);
+  });
+}
+
+const awaitedText = async (signal: AbortSignal) => {
+  const response = await apiFetch("/api/v1/tasks/ENG-1", { signal });
+  if (!response.ok) throw new Error("Read failed");
+  return response.text();
+};
+
+const listAnswer = () => Response.json({ data: [], nextCursor: null });
+const listRead = () =>
+  shown(
+    "tasks",
+    vi.fn(async ({ signal }: QueryFunctionContext) => {
+      await api.request(listTasksRoute, { signal });
+      return "read";
+    }),
+  );
+
+test("a refused list read waits for the next change before trying again", async () => {
+  await followAndSettle();
+  readTask = listAnswer;
+  const read = listRead();
+  await pass(0);
+  readTask = () => Response.json({}, { status: 404 });
+  log.lastSeq++;
+  await pass(20);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(client.getQueryState(["tasks"])?.error).toMatchObject({ status: 404 });
+  readTask = listAnswer;
+  log.lastSeq++;
+  await pass(5);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(client.getQueryState(["tasks"])?.status).toBe("success");
+});
+
+test("a list read with a 503 keeps trying at later looks until it succeeds", async () => {
+  await followAndSettle();
+  readTask = listAnswer;
+  const read = listRead();
+  await pass(0);
+  readTask = unavailable;
+  log.lastSeq++;
+  await pass(15);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(client.getQueryState(["tasks"])?.error).toMatchObject({ status: 503 });
+  readTask = listAnswer;
+  await pass(15);
+  expect(read).toHaveBeenCalledTimes(5);
+  expect(client.getQueryState(["tasks"])?.status).toBe("success");
+});
+
+test("an older list response leaves the page's saved task in place", async () => {
+  await followAndSettle();
+  const person = { id: "person" } as User;
+  client.setQueryData(meQuery.queryKey, person);
+  const old = { id: "task", title: "old", version: 1 } as ListedTask;
+  const saved = { ...old, title: "saved", version: 2 };
+  client.setQueryData(["tasks"], [old]);
+  const answer = Promise.withResolvers<ListedTask[]>();
+  const read = vi.fn(keepingNewerShownTasks(() => answer.promise));
+  observe("tasks", read);
+  log.lastSeq = 9;
+  await pass(5);
+  await inTurn(old.id, async () =>
+    showSavedTask(client, saved, captureSession(client)),
+  );
+  answer.resolve([old]);
+  await pass(10);
+  expect(client.getQueryData(["tasks"])).toEqual([saved]);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("a menu holds a follow-up that was already due", async () => {
+  await followAndSettle();
+  const { starts, reply } = slowList();
+  log.lastSeq = 9;
+  await pass(5);
+  overlay = '[role="menu"]';
+  await reply(0, 10, "old");
+  await pass(15);
+  expect(starts).toHaveBeenCalledTimes(1);
+  overlay = "";
+  await pass(5);
+  await reply(10, 10, "new");
+  expect(starts).toHaveBeenCalledTimes(2);
 });
 
 test("a question without an answer ends after ten seconds, and a later one is answered", async () => {
@@ -186,7 +384,7 @@ test("a question without an answer ends after ten seconds, and a later one is an
   await pass(0.1);
   expect(client.isFetching()).toBe(0);
   answer = null;
-  await pass(60);
+  await pass(5);
   expect(asked).toEqual(["7", "7"]);
   expect(client.getQueryState(changesQuery.queryKey)?.status).toBe("success");
 });
@@ -225,6 +423,17 @@ test("after an error the next question comes after a minute, and then every five
   await pass(60);
   await pass(5);
   expect(asked).toEqual(["7", "7", "7", "7"]);
+});
+
+test("an unreadable proxy response keeps the one-minute interval", async () => {
+  await followAndSettle();
+  answer = () => new Response("<html>Maintenance</html>");
+  await pass(5);
+  answer = null;
+  await pass(59);
+  expect(asked).toHaveLength(1);
+  await pass(1);
+  expect(asked).toHaveLength(2);
 });
 
 for (const [name, comeBack] of [

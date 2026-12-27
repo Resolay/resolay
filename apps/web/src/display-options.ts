@@ -8,7 +8,7 @@ import type {
   ViewPreferencesValues,
   ViewType,
 } from "@resolay/schema";
-import { viewPreferencesOf } from "@resolay/schema";
+import { optionalDefaults, viewPreferencesOf } from "@resolay/schema";
 
 type Stored = Omit<ViewPreferencesValues, "viewOrderingDirection">;
 
@@ -32,17 +32,6 @@ export type DisplayChoices = {
   viewOrdering: Choices<Ordering>;
   showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
 };
-
-const optionalDefaults = {
-  fieldParent: true,
-  fieldSubTasks: true,
-  fieldLastHandoff: false,
-  fieldTimeInStatus: true,
-  fieldTimeWithHolder: true,
-  orderByTimeInStatus: false,
-  orderByRecentlyFinished: false,
-  showTimeline: false,
-} as const;
 
 const commonDefaults = {
   fieldPriority: true,
@@ -79,6 +68,14 @@ export const teamLayouts = [
   ...layoutChoices,
   { value: "timeline", label: "Timeline" },
 ] as const;
+
+export function layoutFor(
+  narrow: boolean,
+  linked: boolean,
+  choice?: ShownLayout,
+) {
+  return narrow && !linked ? (choice ?? "list") : undefined;
+}
 
 type LayoutKeys = Pick<Display, "layout" | "showTimeline">;
 

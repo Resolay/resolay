@@ -144,7 +144,7 @@ import {
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
-export const offlineMessage = "You're offline. Showing saved data.";
+export const offlineMessage = "You're offline. This change was not saved.";
 
 export const serverNotRespondingMessage =
   "Resolay isn't responding. Showing saved data.";
@@ -188,6 +188,9 @@ function firstAborted(signals: AbortSignal[]): Promise<void> {
   });
 }
 
+export const networkFailures = new WeakSet<Error>();
+export const savedReads = new WeakSet<AbortSignal>();
+
 export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const session = currentSession();
@@ -210,9 +213,12 @@ export const apiFetch: typeof fetch = async (input, init) => {
     response = await fetch(request);
   } catch (error) {
     if (!(error instanceof TypeError) || request.signal.aborted) throw error;
+    networkFailures.add(error);
     connectivity.observe({ kind: "network-failure", request: sent });
     throw isWrite ? new Error(offlineMessage) : error;
   }
+  if (init?.signal && savedAnswerReasonOf(response))
+    savedReads.add(init.signal);
   connectivity.observe(
     evidenceOf(response, {
       request: sent,

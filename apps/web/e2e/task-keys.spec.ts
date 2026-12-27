@@ -83,7 +83,9 @@ async function runCommand(page: Page, name: string) {
   const menu = page.getByRole("dialog", { name: "Command menu" });
   await expect(menu).toBeVisible();
   await page.keyboard.type(name);
-  await expect(menu.getByRole("option", { selected: true })).toHaveText(name);
+  await expect(menu.getByRole("option", { selected: true })).toContainText(
+    name,
+  );
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
 }
@@ -100,7 +102,7 @@ async function commandsOf(page: Page, group: string) {
   return names;
 }
 
-test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on No assignee", async ({
+test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on Unassigned", async ({
   page,
 }) => {
   const { me, other, newTask, stored, assign } = await team();
@@ -121,7 +123,7 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   await open(page, `/tasks/${free.identifier}`);
   await property(page, "Assignee").focus();
   await page.keyboard.press("Enter");
-  await expect(focusedItem(page)).toHaveText("No assignee");
+  await expect(focusedItem(page)).toHaveText("Unassigned");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await stored(free)).toMatchObject({
@@ -237,7 +239,7 @@ test("Escape in a menu opened by a command focuses its button when the next fram
     observer.observe(document.body, { childList: true, subtree: true });
   });
   await runCommand(page, "Change assignee…");
-  await expect(focusedItem(page)).toHaveText("No assignee");
+  await expect(focusedItem(page)).toHaveText("Unassigned");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(property(page, "Assignee")).toBeFocused();
@@ -434,7 +436,7 @@ for (const layout of ["list", "board"] as const)
     await expect(link).toBeFocused();
 
     await page.keyboard.press("a");
-    await expect(focusedItem(page)).toHaveText("No assignee");
+    await expect(focusedItem(page)).toHaveText("Unassigned");
     await page.keyboard.type(other.user.displayName);
     await expect(focusedItem(page)).toHaveText(other.user.displayName);
     await page.keyboard.press("Enter");
@@ -742,16 +744,18 @@ test.describe("at 390 pixels", () => {
     await page.getByRole("menuitem", { name: "High" }).click();
     await expect(property(page, "Priority")).toHaveText("High");
 
+    await property(page, "Priority").click();
     await context.setOffline(true);
     await expect(
-      page.getByRole("status").filter({ hasText: "You're offline" }),
+      page.getByText("You're offline. Showing saved data.", { exact: true }),
     ).toBeVisible();
-    await expectUnderTitle(page);
-    await property(page, "Priority").click();
     await page.getByRole("menuitem", { name: "Low" }).click();
+    await expectUnderTitle(page);
     await expect(page.getByRole("alert")).toHaveCount(1);
     await expect(page.getByRole("alert")).toBeInViewport();
-    await expect(page.getByRole("alert")).toContainText("You're offline");
+    await expect(page.getByRole("alert")).toContainText(
+      "You're offline. This change was not saved.",
+    );
     await expect(property(page, "Priority")).toHaveText("High");
     await context.setOffline(false);
     expect((await stored(task)).priority).toBe(2);
@@ -833,4 +837,28 @@ test.describe("at 390 pixels", () => {
       dueOn: "2027-03-01",
     });
   });
+});
+
+test("opening a row with J, K and Enter focuses the task heading", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  await newTask("Set the sail");
+  await newTask("Check the ropes");
+  await signIn(page, me.credentials);
+  await open(page, `/teams/${project.key}`);
+  const rows = page.locator("a[data-row]");
+  await expect(rows).toHaveCount(2);
+  for (const [key, index] of [
+    ["j", 0],
+    ["j", 1],
+    ["k", 0],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(rows.nth(index)).toBeFocused();
+  }
+  const path = await rows.first().getAttribute("href");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(path ?? "");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });

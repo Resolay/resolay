@@ -105,7 +105,7 @@ function filledHeadings({ reader, bea, gil, coder }: Team) {
     headingText(bea.displayName, 2),
     headingText(`${coder.displayName} · agent of Ada Admin`, 1),
     headingText(gil.displayName, 1),
-    headingText("No assignee", 1),
+    headingText("Unassigned", 1),
   ];
 }
 
@@ -239,7 +239,7 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   const mineCol = column(page, reader.user.displayName);
   const beaCol = column(page, bea.displayName);
   const gilCol = column(page, gil.displayName);
-  const noneCol = column(page, "No assignee");
+  const noneCol = column(page, "Unassigned");
 
   await expect(
     card(page, beaCol, tasks.waiting.identifier).getByTitle("Blocked"),
@@ -291,7 +291,7 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   const inBea = page.getByRole("button", {
     name: `New task in ${bea.displayName}`,
   });
-  const inNone = page.getByRole("button", { name: "New task in No assignee" });
+  const inNone = page.getByRole("button", { name: "New task in Unassigned" });
   for (const button of [inBea, inNone, newTaskButton]) {
     await button.press("Enter");
     await isFor(team.zed.displayName);
@@ -302,7 +302,7 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   await dialog.getByRole("button", { name: "Discard" }).click();
   await expect(dialog).toHaveCount(0);
   await inNone.click();
-  await isFor("No assignee");
+  await isFor("Unassigned");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
@@ -335,7 +335,7 @@ test("Holder groups and filters follow delegated work across team layouts and sa
 
   const agentCard = card(page, column(page, agent), delegated.identifier);
   await expect(agentCard).toHaveAttribute("draggable", "false");
-  await expect(headings(page).last()).toHaveText(headingText("No one", 1));
+  await expect(headings(page).last()).toHaveText(headingText("Unassigned", 1));
   await expect(
     column(page, agent).getByRole("button", { name: /^New task in/ }),
   ).toHaveCount(0);

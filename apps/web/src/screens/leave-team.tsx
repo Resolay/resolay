@@ -5,16 +5,17 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { api, meQuery } from "../api.ts";
+import { api, managesProject, meQuery } from "../api.ts";
 import { focusTeam } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 
-export function LeaveTeam({ team }: { team: Project }) {
+type Props = { team: Project; showPages?: boolean };
+export function LeaveTeam({ team, showPages }: Props) {
   const { data: me } = useSuspenseQuery(meQuery);
   const [confirming, setConfirming] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -48,6 +49,12 @@ export function LeaveTeam({ team }: { team: Project }) {
     : me.role === "admin"
       ? "You will no longer see its tasks, but you can join again."
       : "You will no longer see this team or its tasks, and you cannot come back unless someone adds you.";
+  const base = `/teams/${team.key}`;
+  const pages = {
+    Members: `${base}/members`,
+    ...(managesProject(team, me) && { Settings: `${base}/settings` }),
+    Projects: `/projects?team=${team.key}`,
+  };
   return (
     <Dialog
       open={confirming}
@@ -62,14 +69,24 @@ export function LeaveTeam({ team }: { team: Project }) {
           <button
             ref={trigger}
             type="button"
-            className="min-h-7 w-6 rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+            className={`min-h-7 w-6 rounded-md text-ink-muted hover:bg-hover hover:text-ink ${team.myRole === null ? "md:hidden" : ""}`}
             aria-label={`${team.name} actions`}
           >
             ⋯
           </button>
         </MenuTrigger>
         <MenuContent align="end">
-          <MenuItem onSelect={() => setConfirming(true)}>Leave team…</MenuItem>
+          {showPages &&
+            Object.entries(pages).map(([name, to]) => (
+              <MenuItem asChild key={name} className="md:hidden">
+                <Link to={to}>{name}</Link>
+              </MenuItem>
+            ))}
+          {team.myRole !== null && (
+            <MenuItem onSelect={() => setConfirming(true)}>
+              Leave team…
+            </MenuItem>
+          )}
         </MenuContent>
       </Menu>
       {confirming ? (

@@ -324,7 +324,6 @@ function groupByActor<Row extends GroupedRow>(
   };
   const name = (id: ActorId) => byId.get(id)?.displayName ?? "A former member";
   const field = kind === "holder" ? "holderId" : "assigneeId";
-  const none = kind === "holder" ? "No one" : "No assignee";
   const assigned = rows.flatMap(({ task }) => task[field] ?? []);
   const ids = [...new Set([...active, ...assigned])].sort(
     (a, b) =>
@@ -342,7 +341,7 @@ function groupByActor<Row extends GroupedRow>(
     heading: {
       kind,
       actorId,
-      label: actorId ? name(actorId) : none,
+      label: actorId ? name(actorId) : "Unassigned",
       handle: actorId ? handle(actorId) : undefined,
       startable: !actorId || starts(actorId),
       assignable: !actorId || active.has(actorId) || visits(actorId),

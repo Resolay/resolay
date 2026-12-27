@@ -237,7 +237,7 @@ describe("activity sentences", () => {
     ).toEqual([
       "removed the assignee",
       ", ",
-      "handed back to the assignee",
+      "handed the task back to the assignee",
       ", ",
       "changed description",
       ", ",

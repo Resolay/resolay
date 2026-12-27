@@ -17,13 +17,13 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
-const offlineMessage = "You're offline. Showing saved data.";
+const offlineMessage = "You're offline. This change was not saved.";
 const wcagAa = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const capturesFolder = join(homedir(), ".cache", "captures", "resolve-thread");
 
@@ -623,6 +623,7 @@ test("server and offline refusals show beside the control that was used, send no
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page, reader.credentials);
+  const followAgain = await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
 
   const longRow = threadRows(page).nth(0);
@@ -650,13 +651,14 @@ test("server and offline refusals show beside the control that was used, send no
     return { alertTop, firstReplyTop };
   });
   expect(menuPlacement.alertTop).toBeLessThan(menuPlacement.firstReplyTop);
+  await followAgain();
 
   const summary = resolvedLine(closedRow);
   await expect(threadDetails(closedRow)).not.toHaveAttribute("open", "");
 
   await context.setOffline(true);
   await expect(
-    page.getByRole("status").filter({ hasText: offlineMessage }),
+    page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
 
   await summary.click();
@@ -694,7 +696,7 @@ test("server and offline refusals show beside the control that was used, send no
 
   await context.setOffline(false);
   await expect(
-    page.getByRole("status").filter({ hasText: offlineMessage }),
+    page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeHidden();
 
   const { data: afterReconnect } = await reader.api.request(

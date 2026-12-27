@@ -19,4 +19,14 @@
   };
   apply();
   addEventListener("storage", apply);
+  function failed({ target }) {
+    const status = document.getElementById("startup");
+    if (!status || target.type !== "module") return;
+    status.querySelector("a").onclick = () => {
+      location.reload();
+      return false;
+    };
+    status.hidden = false;
+  }
+  document.addEventListener("error", failed, true);
 }

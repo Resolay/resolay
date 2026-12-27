@@ -112,7 +112,7 @@ test("delegate dialog groups people before agents, marks agents with their owner
   ]);
 });
 
-test("Cancel closes Delegate and Hand back without changing the task, returns focus to the opener, and keeps the draft note", async ({
+test("Cancel closes Delegate and Take back without changing the task, returns focus to the opener, and keeps the draft note", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -170,9 +170,9 @@ test("Cancel closes Delegate and Hand back without changing the task, returns fo
   await expect(delegateDialog).toHaveCount(0);
   await expect.poll(async () => (await stored()).delegateId).toBe(person.id);
 
-  const handBackTrigger = page.getByRole("button", { name: "Hand back" });
+  const handBackTrigger = page.getByRole("button", { name: "Take back" });
   await handBackTrigger.click();
-  const handBackDialog = page.getByRole("dialog", { name: "Hand back" });
+  const handBackDialog = page.getByRole("dialog", { name: "Take back" });
   await handBackDialog
     .getByLabel("Hand-off note")
     .fill("Keep this hand-back draft.");
