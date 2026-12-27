@@ -55,10 +55,10 @@ export function holdPasswordSignIn(tx: Transaction): Promise<boolean> {
 
 export async function applyPasswordSignIn(
   tx: Transaction,
-  passwordSignIn: boolean,
+  { from, to: passwordSignIn }: { from: boolean; to: boolean },
   by: { userId: string; client: ClientInfo },
 ): Promise<number | "sign-in-lockout" | "owner-not-linked"> {
-  const turnsOff = (await passwordSignInOf(tx)) && !passwordSignIn;
+  const turnsOff = from && !passwordSignIn;
   if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
   if (turnsOff && !(await ownerIsLinked(tx))) return "owner-not-linked";
   const sessionsEnded = turnsOff
