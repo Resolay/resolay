@@ -64,6 +64,7 @@ for (const layout of ["list", "board"] as const)
       description: "Two **thin** coats.\n\n![kiln](https://example.test/k.png)",
     });
     await page.setViewportSize({ width: 1280, height: 480 });
+    await stopFollowingChanges(page);
     await signIn(page, me.credentials);
     await page.goto(`/teams/${project.key}?view=${layout}`);
     const link = linkOf(page, task);

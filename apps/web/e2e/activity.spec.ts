@@ -11,7 +11,7 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, answered } from "./api.ts";
+import { agentApi, answered, stopFollowingChanges } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -472,6 +472,7 @@ test("a cached Activity comment link revalidates before focus and skips a delete
   const link = entries(page)
     .filter({ hasText: body })
     .getByRole("link", { name: "Open comment" });
+  await stopFollowingChanges(page);
   await signIn(page, reader.credentials);
   await goToActivity(page).click();
   await link.click();

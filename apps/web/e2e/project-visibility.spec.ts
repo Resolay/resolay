@@ -10,7 +10,7 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { answered } from "./api.ts";
+import { answered, stopFollowingChanges } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -488,6 +488,7 @@ test("View tasks waits for archived tasks and retries a refused request", async 
     },
   });
   await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await stopFollowingChanges(page);
   await signIn(page, reader.credentials);
   await page.goto(`/project/${outcome.id}`);
   const refusal = answered(page, "PATCH", /\/outcomes\//);

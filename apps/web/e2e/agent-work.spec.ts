@@ -57,7 +57,11 @@ test("people can inspect an agent's visible work and retry its list", async ({
   });
   const teamStatuses = (url: URL) =>
     url.pathname === `/api/v1/projects/${visible.key}/statuses`;
-  await page.route(teamStatuses, (route) => route.fulfill({ status: 400 }));
+  await page.route(teamStatuses, async (route) =>
+    (await page.evaluate(() => document.body.dataset.retryStatuses === "true"))
+      ? route.fallback()
+      : route.fulfill({ status: 400 }),
+  );
   await page
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: "Agents" })
@@ -87,7 +91,15 @@ test("people can inspect an agent's visible work and retry its list", async ({
   await expect(
     page.getByRole("button", { name: "Status: Unknown" }).first(),
   ).toBeDisabled();
-  await page.unroute(teamStatuses);
+  await page.evaluate(() => {
+    document.addEventListener(
+      "click",
+      () => {
+        document.body.dataset.retryStatuses = "true";
+      },
+      { capture: true, once: true },
+    );
+  });
   await statusesError.getByRole("button", { name: "Retry" }).click();
   await expect(statusesError).toHaveCount(0);
   await rows.first().focus();
