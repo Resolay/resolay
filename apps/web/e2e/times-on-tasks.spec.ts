@@ -239,7 +239,7 @@ test("a saved view keeps Time in status and hides the times it is told to", asyn
   await move(reader.api, moved, "In Progress");
   await move(reader.api, moved, "Todo");
   const view = await reader.api.request(createViewRoute, {
-    body: { teamId: team.id, name: "Slow work" },
+    body: { teamId: team.id, name: "Slow work", shared: true },
   });
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${key}/views/${view.id}`);
@@ -256,8 +256,7 @@ test("a saved view keeps Time in status and hides the times it is told to", asyn
   await menu
     .getByRole("menuitemcheckbox", { name: "Time with holder" })
     .click();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Save for everyone" }).click();
   await expect
     .poll(async () => {
       const params = { id: view.id };
@@ -272,12 +271,12 @@ test("a saved view keeps Time in status and hides the times it is told to", asyn
   await page.reload();
   await expect(links).toContainText([oldest.title, moved.title]);
   await openDisplay(page);
-  const changed = page.getByText("Changed, not saved");
+  const reset = menu.getByRole("menuitem", { name: "Reset to the view" });
   await menu.getByRole("menuitemradio", { name: "Newest created" }).click();
-  await expect(changed).toBeVisible();
+  await expect(reset).toBeEnabled();
   await inStatus.click();
   await expect(inStatus).toBeChecked();
-  await expect(changed).toHaveCount(0);
+  await expect(reset).toBeDisabled();
 });
 
 for (const width of [1280, 390])
