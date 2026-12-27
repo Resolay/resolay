@@ -336,6 +336,8 @@ The limit of 50 holds when you add a favorite, and only those that you can read 
 
 `POST /api/v1/tasks/{ref}/notifications/read` (for people, requiring `tasks:write`) takes `{ "upToEventSeq": <number> }` and marks the caller's unread, unarchived, awake notifications on that task with an event sequence number up to `upToEventSeq` as read, except mentions by the agent currently holding the task. Snoozed notifications stay snoozed. Repeating the call with the same `upToEventSeq` changes nothing.
 
+In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
+
 ## Safe retries
 
 Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.

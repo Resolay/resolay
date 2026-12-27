@@ -69,8 +69,9 @@ export function useRowNavigation<List extends HTMLElement>(
         listRef.current?.contains(document.activeElement)
           ? document.activeElement
           : null;
-      const focused =
-        active?.role === "checkbox" ? rowLinkAt<HTMLElement>(active) : active;
+      const focused = active?.matches("[role=checkbox], [data-mention]")
+        ? rowLinkAt<HTMLElement>(active)
+        : active;
       const column =
         scope === "column" &&
         (!event.shiftKey || sideways) &&

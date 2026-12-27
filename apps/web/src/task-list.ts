@@ -2,6 +2,7 @@ import type {
   ActorId,
   ActorSummary,
   ListedTask,
+  Notification,
   Priority,
   ProjectMember,
   Status,
@@ -119,11 +120,17 @@ export type TaskGroup<Row> = {
   count?: number | string;
 };
 
+export type AgentMention = NonNullable<Notification["holderMention"]> & {
+  task: Notification["task"];
+  markRead: () => void;
+};
+
 export type TaskRowData = {
   task: ListedTask;
   status: Status | null;
   statusChoices: Status[];
   delegatedToMe: boolean;
+  mention?: AgentMention | undefined;
 };
 
 export function identifierWidth(
