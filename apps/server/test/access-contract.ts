@@ -402,6 +402,7 @@ export const accessContract = defineAccessContract({
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
   archiveOutcome: operation("post /api/v1/outcomes/{id}/archive", writeTasks),
   restoreOutcome: operation("post /api/v1/outcomes/{id}/restore", writeTasks),
+  listActivityTasks: operation("get /api/v1/activity/tasks", read),
   listActivity: operation("get /api/v1/activity", read),
   listTasks: operation("get /api/v1/tasks", read),
   getAgentTaskCounts: operation("get /api/v1/agent-task-counts", read),
@@ -1739,6 +1740,9 @@ function requestFixtures(
     },
     archiveOutcome: { params: { id: r.outcomeToArchive.id } },
     restoreOutcome: { params: { id: r.archivedOutcome.id } },
+    listActivityTasks: {
+      query: { mode: "report", since: new Date().toISOString() },
+    },
     listActivity: { query: { actorId: r.operatorId, kind: ["created"] } },
     listTasks: { query: {} },
     getAgentTaskCounts: {},

@@ -11,6 +11,7 @@ import {
   type ProjectId,
   readTaskNotificationsRoute,
   restoreTaskRoute,
+  type Status,
   subscribeToTaskRoute,
   type TaskChangeId,
   type TaskDetail,
@@ -72,8 +73,10 @@ import {
   taskSubscribersQuery,
   timelineQuery,
   usersQuery,
+  valuesBehind,
 } from "../api.ts";
 import { describeChange, moveReason, type Names } from "../changes.ts";
+import { findComments } from "../commands.ts";
 import {
   type DraftSlot,
   keepCommentDraft,
@@ -341,7 +344,7 @@ export function useTaskWrite(
           const written = await save(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
-          if (written.repeated) return written;
+          if (written.repeated && wait) return written;
           showSavedTask(queryClient, written.task, session);
           return written;
         } catch (caught) {
@@ -364,7 +367,7 @@ export function useTaskWrite(
       if (!session?.isCurrent()) return;
       const lists = queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (wait) await lists;
-      if (repeated) showSavedTask(queryClient, saved, session);
+      if (wait && repeated) showSavedTask(queryClient, saved, session);
     },
     onError: (caught, _, session) => {
       if (!task || !session?.isCurrent()) return;
@@ -475,7 +478,7 @@ function TaskDetailView({
   const notification = useOpenedNotification(task.id, task.identifier);
   useComposeProject(project.id);
   const unsent = useUnsent().filter(
-    ({ taskId, state, over }) => taskId === task.id && state && !over,
+    ({ taskId, state }) => taskId === task.id && state,
   );
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
@@ -559,7 +562,7 @@ function TaskHeader({
   actionsRef: (element: HTMLDivElement | null) => void;
   notificationActions: ReactNode;
 }) {
-  usePageCommands(task.identifier, () => [archive]);
+  usePageCommands(task.identifier, () => [archive, findComments]);
   return (
     <header className="@container grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -642,14 +645,18 @@ function Properties({
   const fromActions = useRef(false);
   if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
-  const write = useTaskWrite(task, project);
-  const above = useTaskWrite(task, project);
+  const write = useTaskWrite(task, project, false);
+  const above = useTaskWrite(task, project, false);
   const titled = underTitle ? above : write;
   const [pending, setPending] = useState<Picker[]>([]);
   const set = async (name: Picker, change: UpdateTask) => {
     if (pending.includes(name)) return;
     setPending((all) => [...all, name]);
-    await titled.record(change, () => change);
+    await titled.record(change, (seen) => {
+      if (valuesBehind(change, seen) !== valuesBehind(change, task))
+        throw changedSince(task);
+      return change;
+    });
     setPending((all) => all.filter((item) => item !== name));
   };
   const trigger = (name: Picker) => ({
@@ -914,6 +921,7 @@ function Properties({
           task={task}
           mentions={mentions}
           title="Delegate to…"
+          reopenTo={statuses.find(({ type }) => type === "started")}
           candidates={{
             members: assigneeGroups.members.filter(canDelegate),
             others: assigneeGroups.others.filter(canDelegate),
@@ -1201,11 +1209,15 @@ function TaskActions({
     : task.archivedAt
       ? "This task is archived"
       : undefined;
-  const moveSelected = useRef(false);
+  const afterMenu = useRef<(() => void) | null>(null);
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
+  const find = () => findComments.run(relations.trigger.current);
+  const defer = (run: () => void) => () => {
+    afterMenu.current = run;
+  };
   const items = [...relations.commands, ...copies, archive];
   const move = { id: "move", label: "Move to team…", run: () => setOpen(true) };
   usePageCommands(task.identifier, () => (targets.length ? [move] : []));
@@ -1226,21 +1238,16 @@ function TaskActions({
         <MenuContent
           align="end"
           onCloseAutoFocus={(event) => {
-            if (!moveSelected.current) return;
+            if (!afterMenu.current) return;
             event.preventDefault();
-            moveSelected.current = false;
-            setOpen(true);
+            afterMenu.current();
+            afterMenu.current = null;
           }}
         >
-          {targets.length === 0 ? null : (
-            <MenuItem
-              onSelect={() => {
-                moveSelected.current = true;
-              }}
-            >
-              Move to team…
-            </MenuItem>
+          {targets.length > 0 && (
+            <MenuItem onSelect={defer(move.run)}>{move.label}</MenuItem>
           )}
+          <MenuItem onSelect={defer(find)}>{findComments.label}</MenuItem>
           {handoffs.map(({ label, run }) => (
             <MenuItem
               key={label}
@@ -1418,6 +1425,7 @@ function LabelChip({ label }: { label: Label }) {
 type HandoffProps = {
   title: string;
   mentions: MentionSource;
+  reopenTo?: Status | undefined;
   many?: boolean;
   teamWithoutAgents?: Project | undefined;
   owned?: (to: string) => number;
@@ -1510,6 +1518,9 @@ export function HandoffForm(
   const how = "Add an agent under Members in team settings.";
   const agentHelp = manage ? <a href={members}>{how}</a> : how;
   const candidates = "candidates" in props ? props.candidates : null;
+  const closed = task?.completedAt ?? task?.canceledAt;
+  const reopen = closed && !task?.archivedAt && props.reopenTo;
+  const [willReopen, setWillReopen] = useState(!draft || !!draft.statusId);
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
   const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
@@ -1598,6 +1609,7 @@ export function HandoffForm(
           const change = {
             ...(note && { handoffNote: note }),
             ...(owns && { assigneeId: me.id }),
+            ...(reopen && textOf(form, "reopenTo") && { statusId: reopen.id }),
           };
           void send({ delegateId, ...change }).then(sent);
         }}
@@ -1625,6 +1637,18 @@ export function HandoffForm(
               <optgroup label="Not in this team">{others.map(option)}</optgroup>
             )}
             {group("Agents", agents)}
+          </SelectField>
+        )}
+        {reopen && (
+          <SelectField
+            label="Status"
+            name="reopenTo"
+            disabled={readOnly}
+            value={willReopen ? reopen.id : ""}
+            onChange={(event) => setWillReopen(event.target.value !== "")}
+          >
+            <option value={reopen.id}>Reopen as {reopen.name}</option>
+            <option value="">Keep current status</option>
           </SelectField>
         )}
         {team && <p className="[&_a]:underline">{agentHelp}</p>}
@@ -1659,7 +1683,13 @@ export function HandoffForm(
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={blocked}>
-            {candidates ? "Delegate" : returned ? "Give back" : props.title}
+            {candidates
+              ? reopen && willReopen
+                ? "Reopen and delegate"
+                : "Delegate"
+              : returned
+                ? "Give back"
+                : props.title}
           </Button>
         </div>
       </form>

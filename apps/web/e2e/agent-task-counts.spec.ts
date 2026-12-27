@@ -11,7 +11,11 @@ import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
-test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+test.use({
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  serviceWorkers: "block",
+});
 
 test("Assigned reads agent counts independently, only while visible and online", async ({
   page,
@@ -90,7 +94,8 @@ test("Assigned reads agent counts independently, only while visible and online",
   const firstRow = page
     .getByRole("main")
     .getByText(first.title, { exact: true });
-  const fullLabel = "All agents, 2 open tasks, 1 blocked task";
+  const fullLabel = "All agents, 2 open tasks";
+  const blockedLink = page.getByRole("link", { name: "1 blocked task" });
   const readAgain = async (advance: () => Promise<unknown>) => {
     const response = page.waitForResponse((sent) =>
       sent.url().endsWith("/agent-task-counts"),
@@ -108,11 +113,21 @@ test("Assigned reads agent counts independently, only while visible and online",
     }, state);
 
   await signIn(page, reader.credentials);
-  let rowBefore: number | undefined;
+  const narrow = { width: 390, height: 844 };
+  const wide = { width: 1280, height: 844 };
+  const rowPosition = async () => {
+    await expect(firstRow).toBeInViewport();
+    const box = await firstRow.boundingBox();
+    if (!box) throw new Error("Missing first task row");
+    return box.y;
+  };
+  let narrowBefore: number;
+  let wideBefore: number;
   try {
     await expect.poll(reads).toBe(1);
-    await expect(firstRow).toBeInViewport();
-    rowBefore = (await firstRow.boundingBox())?.y;
+    narrowBefore = await rowPosition();
+    await page.setViewportSize(wide);
+    wideBefore = await rowPosition();
     await expect(counts).toHaveCount(0);
     await visibility("hidden");
     await visibility("visible");
@@ -121,10 +136,18 @@ test("Assigned reads agent counts independently, only while visible and online",
     release.resolve();
   }
   await expect(counts).toHaveAccessibleName(fullLabel);
-  await expect(counts).toHaveText("All agents · 2 open · 1 blocked");
-  await expect(firstRow).toBeInViewport();
-  expect((await firstRow.boundingBox())?.y).toBe(rowBefore);
-  expect((await counts.boundingBox())?.height).toBeGreaterThan(16);
+  await expect(counts).toHaveText("All agents · 2 open");
+  await expect(blockedLink).toHaveText("1 blocked");
+  expect(await rowPosition()).toBe(wideBefore);
+  await page.setViewportSize(narrow);
+  expect(await rowPosition()).toBeLessThanOrEqual(narrowBefore + 8);
+  await expect(blockedLink).toBeInViewport();
+  for (const link of [counts, blockedLink]) {
+    const box = await link.boundingBox();
+    expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(
+      24,
+    );
+  }
   await expectNoHorizontalScroll(page);
 
   const holder = page.getByRole("switch", { name: "Only what I hold" });
@@ -164,6 +187,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   await readAgain(() => page.clock.fastForward(30_000));
   await expect(counts).toHaveAccessibleName("All agents, 1 open task");
   await expect(counts).toHaveText("All agents · 1 open");
+  await expect(blockedLink).toHaveCount(0);
   answer = { status: 500 };
   await readAgain(() => page.clock.fastForward(30_000));
   await expect(counts).toHaveCount(0);
@@ -186,5 +210,22 @@ test("Assigned reads agent counts independently, only while visible and online",
     page.getByRole("heading", { name: "Survey agent, 2 visible open tasks" }),
   ).toBeVisible();
   await expect(page.getByText("Plot the survey route")).toBeVisible();
+  await expect(page.getByText("Label the sample bags")).toBeVisible();
+  await expect(page.getByText("Only blocked tasks")).toHaveCount(0);
+
+  await page.goBack();
+  await blockedLink.tap();
+  await expect(page).toHaveURL(/\/agents\?blocked=true$/);
+  const filtered = page.getByText("Only blocked tasks");
+  await expect(filtered).toBeVisible();
+  await expect(page.getByText("Plot the survey route")).toBeVisible();
+  await expect(page.getByText("Label the sample bags")).toHaveCount(0);
+  await page.reload();
+  await expect(filtered).toBeVisible();
+  await expect(page.getByText("Plot the survey route")).toBeVisible();
+  await expect(page.getByText("Label the sample bags")).toHaveCount(0);
+  await page.getByRole("link", { name: "Show all" }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(filtered).toHaveCount(0);
   await expect(page.getByText("Label the sample bags")).toBeVisible();
 });

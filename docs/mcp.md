@@ -4,11 +4,12 @@ The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable 
 
 ## Tools
 
-Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-one-call). Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
+Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-one-call). Its input is the call's path parameters, query, and body in one object, with the route's own schemas. Most tools return the API response as JSON. `get_task_report` includes `quietOpen` in `counts.open` for matching tasks without a row. The 5,000-row limit applies before the tool filters by outcome or closing actor. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
 
 | Tool                 | API call                                                                                                                                                                                                                                                 |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                                                                                                               |
+| `get_task_report`    | [Task report](api.md#task-report) with counts and compact rows. Pass `since` with an offset. Set `joined` to false with a saved `view`. Filter by `outcome` and, for `completed` or `canceled`, by closing actor ID in `by`.                             |
 | `list_tasks`         | `GET /api/v1/tasks`, with the same filters. Use `team` or `project` for a Team key.                                                                                                                                                                      |
 | `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`. Use `teamId` or `projectId` to set the Team.                                                                                                                                   |
 | `update_tasks`       | Up to 50 tasks: `PATCH /api/v1/tasks/{ref}` for each status, then `POST /api/v1/tasks/{ref}/comments` for each comment. See [Many tasks in one call](#many-tasks-in-one-call).                                                                           |
@@ -274,7 +275,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves only the tools that read:
 
-`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
+`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 

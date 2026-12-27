@@ -4,6 +4,7 @@ import {
   type ActivityStatus,
   ActorId,
   type TaskChanges,
+  ViewId,
 } from "@resolay/schema";
 import { delegationEnded, pullRequestSentence } from "./changes.ts";
 import { calendarDay, shortDay } from "./due.ts";
@@ -17,10 +18,32 @@ export const kindLabels: Record<ActivityKind, string> = {
 };
 
 export type ActivitySearch = {
+  group?: "task" | undefined;
+  period?: "day" | "7d" | "week" | undefined;
+  outcome?: keyof typeof outcomes | undefined;
+  by?: ActorId | undefined;
+  view?: ViewId | undefined;
   actor?: ActorId | undefined;
   kind?: string | undefined;
   teams?: "all" | undefined;
 };
+
+export const isReport = ({ period, view, outcome }: ActivitySearch) =>
+  period === "week" || !!(view || outcome);
+
+export const thisWeek = {
+  group: "task",
+  period: "week",
+  teams: "all",
+} as const;
+
+export const outcomes = {
+  all: "All outcomes",
+  closed: "Closed",
+  completed: "Completed",
+  canceled: "Canceled",
+  open: "Still open",
+} as const;
 
 export function kindsOf(value: unknown): ActivityKind[] {
   const given = typeof value === "string" ? value.split(",") : [];
@@ -32,7 +55,24 @@ export function activitySearchOf(
 ): ActivitySearch {
   const actor = ActorId.safeParse(search.actor);
   const kinds = kindsOf(search.kind);
+  const { group, period } = search;
+  const selected = Object.keys(outcomes).find(
+    (value) => value === search.outcome,
+  );
+  const outcome =
+    group === "task" ? (selected as ActivitySearch["outcome"]) : undefined;
   return {
+    group: group === "task" ? group : undefined,
+    period:
+      period === "day" || period === "7d" || period === "week"
+        ? period
+        : undefined,
+    outcome,
+    by:
+      outcome === "completed" || outcome === "canceled"
+        ? ActorId.safeParse(search.by).data
+        : undefined,
+    view: group === "task" ? ViewId.safeParse(search.view).data : undefined,
     actor: actor.data,
     kind: kinds.length > 0 ? kinds.join(",") : undefined,
     teams: search.teams === "all" ? "all" : undefined,

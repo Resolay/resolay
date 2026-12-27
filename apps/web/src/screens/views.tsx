@@ -19,6 +19,7 @@ import {
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { thisWeek } from "../activity.ts";
 import {
   api,
   managesProject,
@@ -582,6 +583,15 @@ function ViewTasks({ project, view, draft }: At) {
           <LayoutSwitch options={options} />
           <TaskFilterMenu {...props} statuses={shown} tasks={found} saved />
           <DisplayMenu options={options} />
+          {!change && (
+            <Link
+              to="/activity"
+              search={{ ...thisWeek, view: view.id }}
+              className="text-sm underline"
+            >
+              This week
+            </Link>
+          )}
           {!change && options.hasPersonal && <div hidden>{saveAsNew}</div>}
         </>
       )}

@@ -58,6 +58,7 @@ import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { isClosed } from "../ui/elapsed.tsx";
 import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
@@ -81,6 +82,37 @@ function related({ task: { id, graph }, label }: Listed): GraphNode[] {
     edge.kind === kind && edge[near] === id ? edge[far] : null,
   );
   return graph?.nodes.filter((node) => ids?.includes(node.id)) ?? [];
+}
+
+function TaskHolder({ node }: { node: GraphNode }) {
+  if (isHiddenTask(node)) return null;
+  return (
+    <span className="min-w-0 truncate text-xs max-md:min-w-16 max-md:shrink-[9999]">
+      {node.delegateId ? (
+        <DelegatedTo id={node.delegateId} words="max-md:sr-only" />
+      ) : node.holderId ? (
+        <ActorName id={node.holderId} />
+      ) : (
+        "Unassigned"
+      )}
+    </span>
+  );
+}
+
+export function BlockingTasks({ task }: { task: TaskDetail }) {
+  if (!task.isBlocked) return null;
+  return (
+    <div className="text-ink-muted">
+      Blocked by
+      {related({ task, label: "Blocked by" })
+        .filter((node) => isHiddenTask(node) || !isClosed(node.statusType))
+        .map((node) => (
+          <TaskLink key={node.id} node={node} hideStatus>
+            <TaskHolder node={node} />
+          </TaskLink>
+        ))}
+    </div>
+  );
 }
 
 export function ParentLink({ task }: { task: TaskDetail }) {
@@ -226,23 +258,16 @@ function RelatedTasks({ task, label }: Listed) {
       <ErrorAlert error={error} />
       <ul aria-label={label}>
         {nodes.map((node) => (
-          <li key={node.id} className="flex items-center gap-1">
-            <TaskLink node={node} status={statusOf(node.id)}>
-              {removal || isHiddenTask(node) ? null : (
+          <li key={node.id} className="flex items-start gap-1 md:items-center">
+            <TaskLink
+              node={node}
+              status={statusOf(node.id)}
+              hideStatus={Boolean(removal)}
+            >
+              {isHiddenTask(node) ? null : (
                 <>
-                  {node.isBlocked && <BlockedSign />}
-                  <span className="min-w-0 truncate text-xs max-md:min-w-16 max-md:shrink-[9999]">
-                    {node.delegateId ? (
-                      <DelegatedTo
-                        id={node.delegateId}
-                        words="max-md:sr-only"
-                      />
-                    ) : node.holderId ? (
-                      <ActorName id={node.holderId} />
-                    ) : (
-                      "Unassigned"
-                    )}
-                  </span>
+                  {!removal && node.isBlocked && <BlockedSign />}
+                  <TaskHolder node={node} />
                 </>
               )}
             </TaskLink>
@@ -269,10 +294,12 @@ function RelatedTasks({ task, label }: Listed) {
 function TaskLink({
   node,
   status,
+  hideStatus,
   children,
 }: {
   node: GraphNode;
   status?: Status | undefined;
+  hideStatus?: boolean;
   children?: ReactNode;
 }) {
   if (isHiddenTask(node))
@@ -289,7 +316,9 @@ function TaskLink({
       <StatusDot status={status ?? { type, color: "var(--ink-muted)" }} />
       <span
         className={
-          children ? "shrink-0 text-xs max-md:sr-only md:min-w-20" : "sr-only"
+          children && !hideStatus
+            ? "shrink-0 text-xs max-md:sr-only md:min-w-20"
+            : "sr-only"
         }
       >
         {status?.name ?? (finished ? "Finished" : "Open")}

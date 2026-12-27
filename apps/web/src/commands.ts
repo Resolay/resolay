@@ -1,3 +1,4 @@
+import type { Task } from "@resolay/schema";
 import type { ReactNode } from "react";
 
 export type Command = {
@@ -18,16 +19,31 @@ export type CommandGroup = {
   searchOnly?: boolean;
 };
 
+export const taskSearchScope = "Search titles, identifiers, and descriptions.";
+export const commentSearchHint = "Search comments on the task page.";
+export const findComments = {
+  id: "find-comments",
+  label: "Find in comments",
+  run(detail: HTMLElement | null) {
+    document.dispatchEvent(new CustomEvent("find-comments", { detail }));
+  },
+};
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function wordsOf(query: string): string[] {
   return query.split(/\s+/).filter(Boolean);
 }
 
-function patternOf(query: string): string {
-  return wordsOf(query.normalize("NFKC"))
+function patternOf(query: string, keepPhrases = false): string {
+  const parts = keepPhrases ? /"[^"]*"|[^\s"]+/g : /[^\s"]+/g;
+  return (query.normalize("NFKC").match(parts) ?? [])
+    .map((term) => term.replaceAll('"', "").trim())
+    .filter(Boolean)
     .sort((a, b) => b.length - a.length)
-    .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
+    .map((term) =>
+      term.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/\s+/g, "\\s+"),
+    )
     .join("|");
 }
 
@@ -59,8 +75,12 @@ export function splitAtMatches(text: string, query: string): string[] {
   return [...parts, text.slice(cursor)];
 }
 
-export function excerptWindow(markdown: string, query: string) {
-  const pattern = patternOf(query);
+export function excerptWindow(
+  markdown: string,
+  query: string,
+  keepPhrases = false,
+) {
+  const pattern = patternOf(query, keepPhrases);
   if (!pattern) return null;
   const re = new RegExp(pattern, "iu");
   let src = markdown;
@@ -118,6 +138,14 @@ export function matchExcerpt(
         );
   const end = Math.min(units.length, start + limit);
   return `${win.cutStart || start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${win.cutEnd || end < units.length ? "…" : ""}`;
+}
+
+export function taskExcerpt(
+  task: Pick<Task, "title" | "description">,
+  q?: string,
+) {
+  if (!q || excerptWindow(task.title, q, true)) return null;
+  return matchExcerpt(task.description, q);
 }
 
 export function matchingCommands(

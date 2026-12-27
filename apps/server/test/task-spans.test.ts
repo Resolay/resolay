@@ -177,6 +177,20 @@ test("a deleted status keeps its span without waiting, its unknown type counts a
     [closed.id, false],
     [ids.todo, true],
   ]);
+  const before = (await spans(left.id))?.at(-1);
+  await taskAction(workspace, ada.credentials, left.id, "archive");
+  const restored = Task.parse(
+    (await taskAction(workspace, ada.credentials, left.id, "restore")).body,
+  );
+  expect((await spans(left.id))?.slice(-2)).toMatchObject([
+    {
+      statusId: ids.todo,
+      from: before?.from,
+      to: restored.updatedAt,
+      waiting: false,
+    },
+    { statusId: ids.todo, from: restored.updatedAt, to: null, waiting: true },
+  ]);
 });
 
 test("a departure hands the task back, and it waits for its assignee from then on", async () => {
@@ -379,7 +393,7 @@ const step = fc.record({
 });
 
 test("over generated histories the spans have no gap and no overlap, and the last one holds the times and the waiting of the task list", async () => {
-  const { workspace, ada, bo, teams, create, page } = await team();
+  const { workspace, ada, bo, teams, create, page, write, ids } = await team();
   const people = [ada, bo];
   const idOf = (n: number | null) => (n === null ? null : people[n]?.id);
   const as = (n: number) => people[n]?.credentials as Credentials;
@@ -387,11 +401,20 @@ test("over generated histories the spans have no gap and no overlap, and the las
     fc.asyncProperty(
       somebody,
       holder,
+      fc.boolean(),
       fc.array(step, { minLength: 3, maxLength: 10 }),
-      async (creator, assignee, steps) => {
+      async (creator, assignee, blocked, steps) => {
+        const blocker =
+          blocked && assignee !== null && creator !== assignee
+            ? await create(as(creator))
+            : null;
         const { id, createdAt } = await create(as(creator), {
           assigneeId: idOf(assignee),
+          ...(blocker && { blockedBy: [blocker.id] }),
         });
+        const unblocked =
+          blocker &&
+          (await write(as(creator), blocker.id, { statusId: ids.done }));
         let key: "ENG" | "OPS" = "ENG";
         for (const { by, kind, fields } of steps) {
           if (kind === "delete") {
@@ -429,6 +452,10 @@ test("over generated histories the spans have no gap and no overlap, and the las
         if (!task || !answer) throw new Error("The task is not listed");
         const { spans } = answer;
         expect([answer.taskId, spans[0]?.from]).toEqual([id, createdAt]);
+        if (unblocked) {
+          expect(spans[0]).toMatchObject({ to: unblocked, waiting: false });
+          expect(spans[1]).toMatchObject({ from: unblocked, waiting: true });
+        }
         expect(spans.map(({ to }) => to)).toEqual([
           ...spans.slice(1).map(({ from }) => from),
           null,

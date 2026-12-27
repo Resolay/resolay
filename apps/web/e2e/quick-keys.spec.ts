@@ -390,6 +390,50 @@ test("arrows and enter at once choose a person below the filter field", async ({
   }
 });
 
+test("Enter opens a saved picker while its timeline is still loading", async ({
+  page,
+}) => {
+  const { api, project, reader } = await sharedTeam();
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Sort mail" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  const chip = page.getByRole("button", { name: /^Priority: / });
+  await expect(chip).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  const reading = Promise.withResolvers<void>();
+  const path = `/api/v1/tasks/${task.identifier}`;
+  await page.route(`**${path}/timeline`, async (route) => {
+    reading.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  const versions: (string | undefined)[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === path
+    )
+      versions.push(request.headers()["if-match"]);
+  });
+  const choose = (name: string) =>
+    page.getByRole("menuitem", { name, exact: true }).press("Enter");
+  try {
+    await chip.press("Enter");
+    await choose("Low");
+    await reading.promise;
+    await expect(chip).toHaveAccessibleName("Priority: Low");
+    await expect(chip).toBeFocused();
+    await page.keyboard.press("Enter");
+    await choose("High");
+    await expect(chip).toHaveAccessibleName("Priority: High");
+    expect(versions).toEqual([`"${task.version}"`, `"${task.version + 1}"`]);
+  } finally {
+    release.resolve();
+  }
+});
+
 for (const [field, names] of [
   ["Priority", ["Low", "No priority", "Urgent"]],
   ["Status", ["In Progress", "Done", "Todo"]],

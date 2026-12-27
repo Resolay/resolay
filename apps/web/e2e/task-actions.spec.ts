@@ -168,8 +168,14 @@ test("the keyboard and Properties share the hand-back note and Activity keeps bo
     await page.keyboard.press("Enter");
     const delegate = page.getByRole("menuitem", { name: "Delegate to…" });
     await expect(delegate).toBeVisible();
-    if (await page.getByRole("menuitem", { name: "Move to team…" }).isVisible())
+    const first = page.getByRole("menuitem").first();
+    await expect(first).toBeFocused();
+    if ((await first.textContent()) === "Move to team…")
       await page.keyboard.press("ArrowDown");
+    await expect(
+      page.getByRole("menuitem", { name: "Find in comments" }),
+    ).toBeFocused();
+    await page.keyboard.press("ArrowDown");
     await expect(delegate).toBeFocused();
   };
   await openWithKeyboard();

@@ -1,0 +1,321 @@
+import { randomBytes } from "node:crypto";
+import {
+  createAgentRoute,
+  createCommentRoute,
+  createProjectRoute,
+  createTaskRoute,
+  setProjectMemberRoute,
+  updateTaskRoute,
+} from "@resolay/schema";
+import { agentApi } from "./api.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block", colorScheme: "light" });
+
+async function prepare(page: Page, count = 0) {
+  const { api } = await workspace();
+  const tag = randomBytes(3).toString("hex");
+  const team = await api.request(createProjectRoute, {
+    body: {
+      key: `F${tag.toUpperCase()}`,
+      name: "Studio North",
+      visibility: "private",
+    },
+  });
+  const reader = await newReader(api, team, "Mira Vale");
+  const add = async (title: string, description?: string) =>
+    (
+      await api.request(createTaskRoute, {
+        body: { projectId: team.id, title, description },
+      })
+    ).task;
+  const task = await add(
+    "Approve the folding proof",
+    "Use **vermilion** in the second proof.",
+  );
+  const params = { ref: task.identifier };
+  for (let index = 0; index < count; index++) {
+    await api.request(createCommentRoute, {
+      params,
+      body: {
+        body: `Proof note ${index + 1}. Confirm heliotrope for the margin.`,
+      },
+    });
+  }
+  await signIn(page, reader.credentials);
+  return { api, tag, team, task, params, reader, add };
+}
+
+const scope = "Search titles, identifiers, and descriptions.";
+const commentHint = "Search comments on the task page.";
+const find = "Find in comments";
+const command = (page: Page) =>
+  page.getByRole("dialog", { name: "Command menu" });
+const activity = (page: Page) => page.getByRole("region", { name: "Activity" });
+const searchComments = (page: Page) =>
+  activity(page).getByRole("textbox", { name: "Search comments" });
+
+async function openCommand(page: Page, query: string) {
+  await page.getByRole("button", { name: "Command menu" }).click();
+  await command(page).getByRole("combobox").fill(query);
+}
+
+test("task searches explain their scope and point to comment search", async ({
+  page,
+}) => {
+  const { team, task } = await prepare(page, 1);
+  await page.goto(`/teams/${team.key}`);
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Text", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "Text", exact: true });
+  await expect(input).toHaveAccessibleDescription(scope);
+  await input.fill("heliotrope");
+  await input.press("Enter");
+  await expect(page.getByText("No tasks match these filters")).toBeVisible();
+  await expect(page.getByText(commentHint)).toBeVisible();
+  await openCommand(page, "heliotrope");
+  const combobox = command(page).getByRole("combobox");
+  await expect(combobox).toHaveAttribute(
+    "placeholder",
+    "Commands or tasks by title, ID, or description",
+  );
+  await expect(combobox).toHaveAccessibleDescription(scope);
+  await expect(command(page).getByText(commentHint)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Add blocker", exact: true }).click();
+  const taskPicker = page
+    .getByRole("dialog", { name: "Add blocker" })
+    .getByRole("combobox");
+  await expect(taskPicker).toHaveAttribute("placeholder", "Add blocker…");
+  await expect(taskPicker).toHaveAccessibleDescription(scope);
+  await page.keyboard.press("Escape");
+  await openCommand(page, "heliotrope");
+  await command(page).getByRole("button", { name: find }).click();
+  await expect(searchComments(page)).toBeFocused();
+  await searchComments(page).fill("heliotrope");
+  await expect(activity(page).getByText("1 found")).toBeVisible();
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: find }).click();
+  await expect(searchComments(page)).toBeFocused();
+  await expect(searchComments(page)).toHaveValue("heliotrope");
+  await openCommand(page, find);
+  await command(page).getByRole("option", { name: find }).click();
+  await expect(searchComments(page)).toBeFocused();
+  await expect(searchComments(page)).toHaveValue("heliotrope");
+  const toggle = activity(page).getByRole("button", { name: find });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(searchComments(page)).toHaveCount(0);
+});
+
+test("the text filter shows the command excerpt only for a description match", async ({
+  page,
+}) => {
+  const { team, task, add } = await prepare(page);
+  const titled = await add(
+    "Check vermilion stock",
+    "Use **vermilion** on the shelf label.",
+  );
+  const first = "Use vermilion in the second proof.";
+  await page.goto(`/teams/${team.key}?q=vermilion`);
+  await expect(
+    page
+      .getByRole("link", { name: new RegExp(task.identifier) })
+      .getByText(first),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: new RegExp(titled.identifier) }),
+  ).not.toContainText("on the shelf label");
+  await openCommand(page, "vermilion");
+  await expect(
+    command(page)
+      .getByRole("option")
+      .filter({ hasText: task.identifier })
+      .getByText(first),
+  ).toBeVisible();
+});
+
+test("description matches fit above the stay sequence as focus moves through the timeline", async ({
+  page,
+}) => {
+  const { team, add } = await prepare(page);
+  await add("Check the label", "Mark the shelf in vermilion.");
+  await page.goto(`/teams/${team.key}?q=vermilion`);
+  const rows = page.locator("main a[data-row]");
+  const excerpts = rows.locator("small");
+  await expect(excerpts).toHaveCount(2);
+  const fits = () =>
+    excerpts.evaluateAll((texts) =>
+      texts.every((text) => {
+        const row = text.closest("li");
+        const bounds = row?.getBoundingClientRect();
+        const box = text.getBoundingClientRect();
+        const bar = row
+          ?.querySelector("a[aria-hidden]")
+          ?.getBoundingClientRect();
+        const words = row
+          ?.querySelector("[id$=spans]")
+          ?.getBoundingClientRect();
+        return (
+          bounds &&
+          box.width > 0 &&
+          box.height > 0 &&
+          box.top >= bounds.top &&
+          box.bottom <= bounds.bottom &&
+          (!bar?.width || box.right <= bar.left || box.bottom <= bar.top) &&
+          (!words?.height || box.bottom <= words.top)
+        );
+      }),
+    );
+  expect(await fits()).toBe(true);
+  const timeline = page.getByRole("button", { name: "Timeline", exact: true });
+  await timeline.click();
+  const words = page.locator("main [id$=spans]");
+  await expect(words).toHaveCount(2);
+  for (const width of [1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width === 390) {
+      await expect(timeline).toHaveAttribute("aria-pressed", "false");
+      await timeline.click();
+    }
+    await expect(words).toHaveCount(2);
+    await expect(excerpts).toHaveCount(2);
+    await timeline.focus();
+    for (const index of [0, 1]) {
+      await page.keyboard.press("j");
+      await expect(rows.nth(index)).toBeFocused();
+      await expect(words.nth(index)).toBeVisible();
+      expect(await fits(), `${width} px`).toBe(true);
+    }
+  }
+});
+
+for (const state of ["waiting", "failed"] as const) {
+  test(`a ${state} comment link opens and focuses its exact text`, async ({
+    page,
+    context,
+  }) => {
+    const { task } = await prepare(page, 12);
+    await page.goto(`/tasks/${task.identifier}`);
+    const box = page.getByRole("textbox", { name: "Comment", exact: true });
+    await expect(box).toBeVisible();
+    if (state === "failed") {
+      await page.route(`**/api/v1/tasks/${task.identifier}/comments`, (route) =>
+        route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ status: 403, title: "Comment refused" }),
+        }),
+      );
+    }
+    await context.setOffline(true);
+    const texts = [
+      "Please use the print margins we agreed on yesterday.",
+      "Please use the print margins we agreed on today.",
+    ] as const;
+    const unsent = page.getByRole("region", { name: "Unsent comment" });
+    for (const [index, text] of texts.entries()) {
+      await box.fill(text);
+      await page.getByRole("button", { name: "Comment", exact: true }).click();
+      await expect(unsent).toHaveCount(index + 1);
+      await expect(box).toHaveText("");
+    }
+    if (state === "failed") {
+      await context.setOffline(false);
+      await expect(
+        unsent.getByRole("button", { name: "Send again" }),
+      ).toHaveCount(2);
+      await page.goto("/my-tasks/assigned");
+      await expect(
+        page.getByRole("heading", { name: "My tasks" }),
+      ).toBeVisible();
+    }
+    const summary = page.getByText(
+      state === "waiting"
+        ? /2 changes are waiting for the connection/
+        : /2 changes need your decision/,
+    );
+    await summary.click();
+    const link = page.getByRole("link", { name: /^2\. .* comment/ });
+    await expect(link).toBeVisible();
+    await link.click();
+    const target = unsent.filter({ hasText: texts[1] });
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport();
+    await expect(unsent.filter({ hasText: texts[0] })).not.toBeFocused();
+  });
+}
+
+test("closing Find in comments returns to the end of a long discussion", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { task } = await prepare(page, 60);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(activity(page).getByRole("article")).toHaveCount(60);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(activity(page).getByRole("article").last()).toBeInViewport();
+  const actions = page.getByRole("button", { name: "Task actions" });
+  await expect(actions).toBeInViewport();
+  await expect(
+    activity(page).getByRole("button", { name: find }),
+  ).not.toBeInViewport();
+  const originalTop = await page.evaluate(() => window.scrollY);
+  for (const close of ["Escape", "button"]) {
+    await actions.click();
+    await page.getByRole("menuitem", { name: find }).click();
+    const search = searchComments(page);
+    await expect(search).toBeFocused();
+    await expect(search).toBeInViewport();
+    await search.fill("Proof note 1.");
+    await activity(page)
+      .getByRole("button", { name: /Proof note 1\./ })
+      .click();
+    await expect(activity(page).getByRole("article").first()).toBeFocused();
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await activity(page).getByRole("button", { name: find }).click();
+    await expect(search).toHaveCount(0);
+    await expect(actions).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBe(originalTop);
+  }
+});
+
+test("the task history names the recipient of an undone hand-off", async ({
+  page,
+}) => {
+  const { api, tag, team, task, params, reader } = await prepare(page);
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Juniper", handle: `juniper-${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  await api.request(updateTaskRoute, {
+    params,
+    body: { delegateId: agent.id },
+  });
+  await (await agentApi(agent)).request(updateTaskRoute, {
+    params,
+    body: { delegateId: reader.user.id, handoffNote: "Which format?" },
+  });
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Give back to Juniper…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Give back to Juniper…" });
+  await dialog.getByRole("button", { name: "Give back" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(
+    activity(page).getByText(/took back the task from Juniper/),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    activity(page).getByText(/took back the task from Juniper/),
+  ).toBeVisible();
+});

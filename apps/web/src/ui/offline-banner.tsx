@@ -45,16 +45,18 @@ export function OfflineBanner() {
             <details>
               <summary className="cursor-pointer">{text}</summary>
               <ul>
-                {unsent.map(({ id, identifier, kind }) => (
+                {unsent.map(({ id, identifier, kind, text }, index) => (
                   <li key={id}>
                     <Link
                       to="/tasks/$identifier"
                       params={{ identifier }}
-                      className="font-medium text-ink underline"
+                      hash={`unsent-${id}`}
+                      className="block truncate font-medium text-ink underline"
                     >
-                      {identifier}
-                    </Link>{" "}
-                    {kind}
+                      {unsent.length > 1 && `${index + 1}. `}
+                      {identifier} {kind} ·{" "}
+                      {text.trim().split(/\s+/, 8).join(" ")}
+                    </Link>
                   </li>
                 ))}
               </ul>

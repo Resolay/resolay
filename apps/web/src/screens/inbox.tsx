@@ -22,6 +22,7 @@ import {
   createContext,
   type Dispatch,
   type MouseEvent,
+  type ReactNode,
   type RefObject,
   type SetStateAction,
   useContext,
@@ -44,11 +45,16 @@ import {
   unreadCountOf,
 } from "../inbox.ts";
 import { problemMessage } from "../problem-message.ts";
-import { currentSession, onSessionChange } from "../session-tabs.ts";
+import {
+  confirmedPerson,
+  currentSession,
+  onSessionChange,
+} from "../session-tabs.ts";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
 import { type UndoChange, undoOf, type Written } from "../task-undo.ts";
+import { ActorName } from "../ui/actor-name.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
@@ -61,7 +67,7 @@ import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { linkTo, useReturnFocus } from "../ui/use-return-focus.ts";
-import { useRowNavigation } from "../ui/use-row-navigation.ts";
+import { useRowNavigation, useRowOrder } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 
 export type Undo = {
@@ -289,15 +295,20 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
   const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
-  const items = everyGroup.filter(
+  const visible = everyGroup.filter(
     (item) =>
       (showSnoozed || item.snoozedUntilAt === null) &&
       (inboxTab === undefined || item.inboxTab === inboxTab),
   );
+  const [events, groups] = useRowOrder([{ key: tab, rows: visible }], {
+    showSnoozed,
+  });
+  const items = groups[0]?.rows ?? visible;
   const unreadInOther = unreadCountOf("other", everyGroup);
   const otherTab = useRef<HTMLAnchorElement>(null);
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
+  const list = { ...events, ref: listRef };
   const rememberOpened = useReturnFocus(listRef);
   useRestoredRow(listRef);
   const inbox = useInboxChanges();
@@ -468,7 +479,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
           {view.lists}
         </EmptyState>
       ) : (
-        <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
+        <ul {...list} aria-label="Notifications" className={`mt-4 ${rows}`}>
           {items.map((item) => (
             <InboxRow
               key={item.task.id}
@@ -518,7 +529,14 @@ function InboxRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const chosen = useRef<InboxCommand | null>(null);
   const unread = item.readAt === null;
-  const commentText = item.comment?.text ?? item.comment?.excerpt;
+  const { holderId } = item.task;
+  const moved =
+    !unread &&
+    item.type === "taskReturnedToYou" &&
+    holderId !== confirmedPerson();
+  let commentText: ReactNode = item.comment?.text ?? item.comment?.excerpt;
+  if (moved)
+    commentText = holderId ? <ActorName id={holderId} /> : "Unassigned";
   const actions = [
     ["toggleRead", unread ? "Mark as read" : "Mark as unread", "U"],
     ["snooze", "Snooze…", "H"],
@@ -565,6 +583,7 @@ function InboxRow({
             ) : null}
             {commentText ? (
               <span dir="auto" className="min-w-0 grow basis-32 truncate">
+                {moved && holderId && "Now with "}
                 {commentText}
               </span>
             ) : null}

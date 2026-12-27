@@ -23,9 +23,11 @@ import {
   TaskListPage,
   type TaskListQuery,
   type TaskRef,
+  type TaskReport,
   type TaskSort,
   type TeamViewType,
   taskIdentifierPattern,
+  taskReportLimit,
   type UpdateTask,
   type ValidationIssue,
   ViewFilter,
@@ -162,6 +164,8 @@ export type TaskWriteRefusal =
 const resolvedTypes: StatusType[] = ["completed", "canceled"];
 const openTasks = notInArray(status.type, resolvedTypes);
 const unarchivedTasks = isNull(task.archivedAt);
+export const holdsHandoff = (holder: ActorId) =>
+  and(eq(task.holderId, holder), task.awaitsHolder, unarchivedTasks, openTasks);
 
 const waitsOnBlocker = sql<boolean>`exists(select 1 from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id join ${status} as blocker_status on blocker_status.id = blocker.status_id where edge.blocked_id = ${task.id} and blocker_status.type not in ('completed', 'canceled'))`;
 
@@ -172,6 +176,16 @@ const heldBefore = (field: "assigneeId" | "delegateId") =>
 const handedBackColumn = sql<boolean>`(${task.awaitsHolder} and exists(select 1 from (select * from ${taskChange} as relay where relay.task_id = ${task.id} and relay.relay and relay.created_at <= ${task.holderSince} order by relay.id desc limit 1) as handed join ${actor} as giver on giver.id = handed.actor_id where handed.created_at = ${task.holderSince} and giver.kind = 'agent' and giver.id::text = coalesce(handed.changes #>> '{delegateId,from}', ${heldBefore("delegateId")}, ${heldBefore("assigneeId")})))`;
 
 const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and (${status.type} in ('unstarted', 'started') or ${status.type} in ('backlog', 'triage') and ${handedBackColumn}) and not ${waitsOnBlocker})`;
+
+const lastBlockerFinish = sql`(select max(coalesce(blocker.completed_at, blocker.canceled_at))
+  from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id
+  where edge.blocked_id = ${task}.id
+    and coalesce(blocker.completed_at, blocker.canceled_at) >= edge.created_at)`;
+
+const waitingSinceColumn =
+  sql<Date | null>`case when ${isWaitingColumn} then greatest(${task.statusSince}, ${task.holderSince}, (select max(${taskChange.createdAt}) from ${taskChange} where ${taskChange.taskId} = ${task.id} and ${taskChange.createdAt} > greatest(${task.statusSince}, ${task.holderSince}) and ${taskChange.changes} ? 'archivedAt'), ${lastBlockerFinish}) end`.mapWith(
+    task.statusSince,
+  );
 
 const childCountsOf = (counted: SQL) =>
   sql<
@@ -240,6 +254,8 @@ type TaskRow = Awaited<
   ReturnType<typeof tasksQuery<Record<never, never>>>
 >[number];
 
+type ReadTaskRow = TaskRow & { waitingSince: Date | null };
+
 const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
 
 const pullRequestStateColumn = (db: Queryable) =>
@@ -270,6 +286,16 @@ function standingOf({ statusType, since }: TaskRow): Standing {
     awaitsHolder: since.awaitsHolder,
     handedBack: since.handedBack,
   };
+}
+
+function toReadTask({ waitingSince, ...row }: ReadTaskRow): Task {
+  return withTimes(
+    {
+      ...toTask(row),
+      ...(waitingSince && { waitingSince: waitingSince.toISOString() }),
+    },
+    standingOf(row),
+  );
 }
 
 const nodeColumns = {
@@ -345,10 +371,13 @@ export async function readTasks(
 ): Promise<Task[]> {
   const rows = await tasksQuery(
     db,
-    { pullRequestState: pullRequestStateColumn(db) },
+    {
+      pullRequestState: pullRequestStateColumn(db),
+      waitingSince: waitingSinceColumn,
+    },
     caller,
   ).where(and(condition, visibleTo(caller)));
-  return rows.map((row) => withTimes(toTask(row), standingOf(row)));
+  return rows.map(toReadTask);
 }
 
 export async function findTask(
@@ -1764,7 +1793,7 @@ type MyActivity = ReturnType<typeof myActivity>;
 
 type HandoffLine = { at: string; actorId: ActorId; body: string | null };
 
-type ListedRow = TaskRow & {
+type ListedRow = ReadTaskRow & {
   myActivityAt: Date | null;
   parentIdentifier?: string | null;
   holderActivity?: { at: string | null } | null;
@@ -1888,7 +1917,7 @@ function decodeTaskCursor(
 function toListedTask(row: ListedRow): ListedTask {
   const { lastHandoff, statusName, statusType } = row;
   return {
-    ...withTimes(toTask(row), standingOf(row)),
+    ...toReadTask(row),
     ...(row.myActivityAt !== null && {
       myActivityAt: row.myActivityAt.toISOString(),
     }),
@@ -2056,6 +2085,7 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
   const shown = { id: view.id, version: view.version };
   const usesDay = filter.data.some(({ field }) => field === "due");
   return {
+    name: view.name,
     shown,
     paged: usesDay ? { ...shown, day: today } : shown,
     matching: and(
@@ -2064,6 +2094,48 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
       ...conditions,
     ),
   };
+}
+
+type ReportItem = Omit<
+  TaskReport["rows"][number],
+  "holder" | "closer" | "openMs" | "agentMs" | "waitMs" | "outcome"
+> &
+  Pick<Task, "holderId" | "createdAt" | "statusId"> & {
+    waitingSince: string | null;
+  };
+
+export async function inReport(
+  tx: Transaction,
+  reader: Caller,
+  joined: boolean,
+  start: Date,
+  end: Date,
+  filter?: SQL,
+  changed?: TaskId[],
+) {
+  const visible = readsTeam(reader, task.projectId, joined ? "joined" : "read");
+  const iso = (column: SQL) =>
+    sql`to_char(${column} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+  const finish = sql`coalesce(task.completed_at, task.canceled_at)`;
+  const scope = sql`from task join project on project.id=task.project_id join status on status.id=task.status_id
+    where ${and(changed ? inArray(task.id, changed) : unarchivedTasks, visible, filter)}`;
+  const quiet = sql`(${openTasks} and task.updated_at < ${start} and status.type <> 'started'
+    and task.delegate_id is null and not (${isWaitingColumn} and exists(select 1 from actor where id = task.holder_id and kind = 'human')))`;
+  const { rows } = await tx.execute<ReportItem>(sql`
+    select json_build_object('id', task.id, 'identifier', project.key || '-' || task.number,
+      'title', task.title, 'projectId', task.project_id) as task,
+      json_build_object('id', status.id, 'name', status.name, 'type', status.type, 'color', status.color) as status,
+      task.status_id as "statusId", task.holder_id as "holderId", ${iso(sql`task.holder_since`)} as "holderSince",
+      ${iso(sql`task.updated_at`)} as "updatedAt", ${iso(sql`task.archived_at`)} as "archivedAt",
+      ${iso(sql`task.created_at`)} as "createdAt",
+      ${isBlockedColumn} as "isBlocked", ${isWaitingColumn} as "isWaiting",
+      ${iso(waitingSinceColumn)} as "waitingSince", ${iso(finish)} as "finishedAt"
+    ${scope} ${changed ? sql`` : sql`and not ${quiet} and (${openTasks} or (${finish} >= ${start} and ${finish} < ${end}))`}
+    order by coalesce(${finish}, task.updated_at) desc, task.id desc limit ${taskReportLimit + 1}`);
+  if (changed) return { rows, quietOpen: 0 };
+  const totals = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n ${scope} and ${quiet}`);
+  return { rows, quietOpen: totals.rows[0]?.n ?? 0 };
 }
 
 export function listTasks(
@@ -2319,6 +2391,7 @@ export async function taskPage(
   const listed = tasksQuery(
     db,
     {
+      waitingSince: waitingSinceColumn,
       ...(query.rowContext && {
         parentIdentifier: sql<
           string | null
@@ -2370,4 +2443,4 @@ export async function taskPage(
   };
 }
 
-export { isWaitingColumn };
+export { isWaitingColumn, lastBlockerFinish, readView };

@@ -17,6 +17,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
+import { stopFollowingChanges } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -233,30 +234,150 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   }
 });
 
-test("at 390 px words for the two newest spans take the place of the bars, and screen readers still hear all of them", async ({
+test("all 20 timeline stays unfold in place with keyboard focus and are always shown at phone widths", async ({
   page,
 }) => {
-  const seeded = await seed();
-  const { key, mira, task } = seeded;
-  const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
-  await answerSpans(page, [{ task: row, holdings: longRow(seeded) }]);
-  await page.setViewportSize({ width: 390, height: 844 });
+  const { key, team, mira, agent, task } = await seed();
+  const row = await task("Prune the pear trees", { priority: 1 });
+  const next = await task("Paint the gate", { priority: 2 });
+  const holdings: Holding[] = [[10 * 24, null]];
+  for (let stay = 1; stay < 20; stay++) {
+    holdings.push(
+      stay % 2
+        ? [2 - stay / 120, agent.id]
+        : [2 - stay / 120, mira.user.id, { waiting: true }],
+    );
+  }
+  await answerSpans(page, [{ task: row, holdings }]);
+  await page.emulateMedia({ colorScheme: "light" });
   await signIn(page, mira.credentials);
-  await showTimeline(page, key);
-  const words = "losed 22 h, then waits for Mira Vane 2 h";
-  await expect(
-    item(page, row).getByText(`C${words}`, { exact: true }),
-  ).toBeVisible();
-  await expect(bars(page, row)).toHaveCount(6);
-  await expect(bars(page, row).filter({ visible: true })).toHaveCount(0);
-  await expect(main(page).getByText("With an agent")).toBeHidden();
-  await expect(link(page, row)).toHaveAccessibleDescription(
-    new RegExp(
-      `Unassigned for more than 2 days, then with Pruner .*, then c${words}`,
+  const words = [
+    "Unassigned for more than 6 days",
+    ...Array.from({ length: 18 }, (_, stay) =>
+      stay % 2 ? "waits for Mira Vane under 1 min" : "with Pruner under 1 min",
     ),
-  );
+    "with Pruner 1 h",
+  ].join(", then ");
+  const sequence = item(page, row).getByText(words, { exact: true });
+  const bounds = (part: ReturnType<typeof item>) =>
+    part.evaluate((element) => {
+      const { top, bottom, height } = element.getBoundingClientRect();
+      return { top, bottom, height };
+    });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/teams/${key}`);
+  await expect(layout(page, "List")).toHaveAttribute("aria-pressed", "true");
+  await layout(page, "Timeline").click();
+  await expect(sequence).toBeVisible();
+  expect((await bounds(sequence)).height).toBeGreaterThan(40);
+  await expect(bars(page, row)).toHaveCount(20);
+  await expect(bars(page, row).filter({ visible: true })).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width === 1280) await layout(page, "Timeline").click();
+    await layout(page, "Timeline").focus();
+    await expect(sequence).toBeHidden();
+    const folded = await bounds(item(page, row));
+    const title = await bounds(link(page, row));
+    const bar = await bounds(bars(page, row).last());
+    await page.keyboard.press("j");
+    await expect(link(page, row)).toBeFocused();
+    await expect(sequence).toBeVisible();
+    await expect(link(page, row)).toHaveAccessibleDescription(
+      new RegExp(`${words}$`),
+    );
+    expect(await bounds(link(page, row))).toEqual(title);
+    expect(await bounds(bars(page, row).last())).toEqual(bar);
+    expect((await bounds(sequence)).top).toBeGreaterThanOrEqual(bar.bottom);
+    expect((await bounds(item(page, row))).top).toBe(folded.top);
+    expect((await bounds(item(page, row))).height).toBeGreaterThan(
+      folded.height,
+    );
+    await expectNoHorizontalScroll(page);
+    await page.keyboard.press("j");
+    await expect(link(page, next)).toBeFocused();
+    await expect(sequence).toBeHidden();
+    await page.keyboard.press("k");
+    await expect(link(page, row)).toBeFocused();
+    await expect(sequence).toBeVisible();
+  }
+  for (const width of [640, 195]) {
+    await page.setViewportSize({ width, height: 800 });
+    await layout(page, "Timeline").focus();
+    await expect(sequence).toBeVisible();
+    expect((await bounds(sequence)).height).toBeGreaterThan(40);
+    await expectNoHorizontalScroll(page);
+  }
+
+  const saved = await mira.api.request(createViewRoute, {
+    body: {
+      teamId: team.id,
+      name: "Orchard work",
+      shared: true,
+      display: { showTimeline: true, taskGrouping: "none" },
+    },
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/teams/${key}/views/${saved.id}`);
+  await expect(bars(page, row)).toHaveCount(20);
+  await expect(sequence).toBeHidden();
+  await page.keyboard.press("j");
+  await expect(link(page, row)).toBeFocused();
+  await expect(sequence).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
+
+for (const target of ["checkbox", "title"] as const) {
+  test(`a timeline ${target} click reaches the row below expanded words`, async ({
+    page,
+  }) => {
+    const { key, mira, agent, task } = await seed();
+    const first = await task("Prune the pear trees", { priority: 1 });
+    const second = await task("Paint the gate", { priority: 2 });
+    const third = await task("Sweep the barn", { priority: 3 });
+    const holdings: Holding[] = Array.from({ length: 20 }, (_, stay) =>
+      stay % 2
+        ? [20 - stay, agent.id]
+        : [20 - stay, mira.user.id, { waiting: true }],
+    );
+    await answerSpans(page, [{ task: first, holdings }]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, mira.credentials);
+    await showTimeline(page, key);
+    await expect(bars(page, first)).toHaveCount(20);
+    await expect(bars(page, third)).toHaveCount(1);
+    const checkbox = ({ identifier }: Task) =>
+      page.getByRole("checkbox", { name: `Select ${identifier}` });
+    const words = (row: Task) => item(page, row).locator("[id$=spans]");
+    await page.keyboard.press("j");
+    await expect(link(page, first)).toBeFocused();
+    await expect(words(first)).toBeVisible();
+
+    const hit = target === "checkbox" ? checkbox(second) : link(page, second);
+    const box = await hit.boundingBox();
+    if (!box) throw new Error("The second row has no click target");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(hit).toBeFocused();
+    await page.mouse.up();
+
+    if (target === "title") {
+      await expect(
+        page.getByRole("heading", { name: second.title }),
+      ).toBeVisible();
+    } else {
+      await expect(checkbox(second)).toBeChecked();
+      await expect(words(first)).toBeHidden();
+      await expect(words(second)).toBeHidden();
+      await checkbox(third).click();
+      await expect(checkbox(third)).toBeChecked();
+      await expect(words(second)).toBeHidden();
+      await expect(words(third)).toBeHidden();
+    }
+  });
+}
 
 test("a row with one span says its holder and time once at 390 px and to screen readers", async ({
   page,
@@ -284,11 +405,13 @@ test("a row with one span says its holder and time once at 390 px and to screen 
     [free, `Unassigned ${lasting}`, []],
     [closed, `Closed ${lasting}`, ["Mira Vane"]],
   ] as const) {
-    await expect(item(page, row).getByText(words).last()).toBeVisible();
+    await expect(
+      item(page, row).getByText(words, { exact: true }),
+    ).toBeVisible();
     const visible = item(page, row).getByText(/Mira Vane|Unassigned|days/);
     await expect(
       visible.filter({ visible: true }).filter({ hasNotText: row.title }),
-    ).toHaveText([...others, words, words].slice(-others.length - 2));
+    ).toHaveText([...others, words]);
     await expect(link(page, row)).toHaveAccessibleDescription(
       new RegExp(`${[words, ...others].join(" ")}$`),
     );
@@ -564,6 +687,7 @@ test("the last span grows without a request, and a task handed over while the ti
   const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
   await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
   const requests = spanRequests(page);
+  const followAgain = await stopFollowingChanges(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   const described = (words: RegExp) =>
@@ -576,11 +700,10 @@ test("the last span grows without a request, and a task handed over while the ti
   await page.clock.fastForward(day);
   await described(/ Waits for Mira Vane 3 days$/);
   expect(requests).toHaveLength(before);
+  await followAgain();
   await change(row, { delegateId: agent.id });
-  await expect(async () => {
-    await page.clock.fastForward(5_000);
-    await described(/ Waits for Mira Vane .*, then with Pruner 3 days$/);
-  }).toPass();
+  await page.clock.fastForward(60_000);
+  await described(/ Waits for Mira Vane .*, then with Pruner 3 days$/);
   await expect(bars(page, row).last()).toHaveAttribute("data-span", "agent");
 });
 
@@ -700,6 +823,7 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   });
   if (!other) throw new Error("No browser");
   const theirs = await other.newPage();
+  await stopFollowingChanges(theirs);
   await signIn(theirs, reader.credentials);
   const requests = spanRequests(theirs);
   await theirs.goto(path);
@@ -779,6 +903,7 @@ test("50 of 120 rows ask once for their spans, also with a filter on due dates, 
     expect(
       main(page).getByRole("region", { name }).getByRole("heading"),
     ).toHaveText(`${name}${count}`);
+  await stopFollowingChanges(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   await group("Todo", "50 of 119");
@@ -830,6 +955,7 @@ test("30 days asks for 30 days on the clock of the bars, so that a span cut at t
     await route.fulfill({ response, json: answer });
   });
   const requests = spanRequests(page);
+  await stopFollowingChanges(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   const titles = (expected: (string | RegExp)[]) =>
@@ -898,9 +1024,10 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
   const { key, mira, task, change } = await seed();
   const row = await task("Prune the pear trees");
   await task("Order grafting knives");
-  let fails = true;
+  let refusedUntil = 1;
   await page.route("**/api/v1/task-spans?*", async (route) => {
-    if (!fails) return route.fallback();
+    const retried = await page.locator("body").getAttribute("data-span-retry");
+    if (retried === String(refusedUntil)) return route.fallback();
     await route.fulfill({
       status: 400,
       contentType: problemMediaType,
@@ -923,16 +1050,26 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
   await expect(rows).toHaveCount(2);
   await expect(barsShown).toHaveCount(0);
   const again = main(page).getByRole("button", { name: "Try again" });
-  fails = false;
-  await again.click();
+  const retry = async () => {
+    await page.evaluate((attempt) => {
+      document.addEventListener(
+        "click",
+        () => {
+          document.body.dataset.spanRetry = String(attempt);
+        },
+        { capture: true, once: true },
+      );
+    }, refusedUntil);
+    await again.click();
+  };
+  await retry();
   await expect(barsShown).toHaveCount(2);
   await expect(alert).toHaveCount(0);
-  fails = true;
+  refusedUntil += 1;
   await change(row, { assigneeId: mira.user.id });
   await expect(alert).toBeVisible({ timeout: 20_000 });
   await expect(barsShown).toHaveCount(2);
-  fails = false;
-  await again.click();
+  await retry();
   await expect(bars(page, row).last()).toHaveAttribute("data-span", "waits");
   await expect(alert).toHaveCount(0);
 });

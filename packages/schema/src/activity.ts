@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { Instant } from "./dates.ts";
 import { Outcome } from "./outcomes.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { validationResponse } from "./problem.ts";
@@ -14,10 +15,12 @@ import {
   BooleanQuery,
   CommentId,
   CommentType,
+  listTasksRoute,
   TaskChanges,
   TaskId,
   TaskIdentifier,
 } from "./tasks.ts";
+import { SavedView } from "./views.ts";
 
 export const ActivityKind = z
   .enum(["created", "status", "assignment", "comment", "other"])
@@ -109,6 +112,7 @@ const ActivityBase = z.object({
       description: "The task's current title, identifier, and project.",
     }),
 });
+export const ActivityTask = ActivityBase.shape.task;
 
 const Handoff = z
   .object({ id: CommentId, excerpt: Excerpt })
@@ -197,5 +201,100 @@ export const listActivityRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
+  },
+});
+
+const sequence = z
+  .string()
+  .regex(/^\d+$/)
+  .pipe(z.coerce.number<string>().int());
+export const ActivityTasksQuery = z
+  .strictObject({
+    mode: z.enum(["report", "changes"]),
+    after: sequence.optional(),
+    since: Instant.openapi({
+      description: "Start with Z or a UTC offset. Reports cover up to 90 days.",
+    }),
+    joined: BooleanQuery.default(true).openapi({ default: "true" }),
+    view: SavedView.shape.id.optional(),
+  })
+  .refine((q) => q.after === undefined || q.mode === "changes", {
+    path: ["after"],
+    message: "Use after only for changes.",
+  })
+  .refine((q) => !q.view || (!q.joined && q.mode === "report"), {
+    path: ["view"],
+    message: "Use joined=false and mode=report with a view.",
+  });
+export type ActivityTasksQuery = z.infer<typeof ActivityTasksQuery>;
+
+const time = z.iso.datetime();
+const elapsed = z.int().nonnegative().nullable();
+const summary = z.object({
+  task: ActivityTask,
+  status: ActivityStatus,
+  holder: z.union([ActivityActor, z.null()]),
+  holderSince: time.nullable(),
+  isBlocked: z.boolean(),
+  isWaiting: z.boolean(),
+  archivedAt: time.nullable(),
+  updatedAt: time,
+  outcome: z.enum(["completed", "canceled", "open"]),
+  finishedAt: time.nullable(),
+  closer: z.union([ActivityActor, z.null()]),
+});
+const times = { openMs: elapsed, agentMs: elapsed, waitMs: elapsed };
+export const taskReportLimit = 5000;
+export const TaskReport = z
+  .object({
+    asOf: time,
+    lastSeq: z.int().nonnegative(),
+    pruned: z.boolean(),
+    view: SavedView.pick({ id: true, name: true, version: true }).optional(),
+    quietOpen: z.int().nonnegative(),
+    rows: z.array(summary.extend(times)).max(taskReportLimit),
+  })
+  .openapi("TaskReport");
+export type TaskReport = z.infer<typeof TaskReport>;
+
+const request = z.object({
+  source: z.enum(["handoff", "mention", "comment"]),
+  author: ActivityActor,
+  excerpt: z.string(),
+});
+const changed = summary.extend({
+  at: time,
+  action: z.enum(["created", "updated", "archived", "restored", "commented"]),
+  actor: ActivityActor,
+  request: request.nullable(),
+  snoozed: z.boolean(),
+  unreadComments: z.int().nonnegative(),
+  waitingSince: time.optional(),
+});
+export const reviewMark = TaskReport.pick({ asOf: true, lastSeq: true });
+export const ChangedTasks = reviewMark
+  .extend({
+    pruned: z.boolean(),
+    rows: z.array(changed).max(taskReportLimit),
+  })
+  .openapi("ChangedTasks");
+export type ChangedTasks = z.infer<typeof ChangedTasks>;
+
+export const listActivityTasksRoute = createRoute({
+  ...listTasksRoute,
+  path: "/api/v1/activity/tasks",
+  operationId: "listActivityTasks",
+  description:
+    "Changes include task changes and new comments, but exclude comment edits and updates to linked pull requests.",
+  request: { query: ActivityTasksQuery },
+  responses: {
+    ...listTasksRoute.responses,
+    200: {
+      description:
+        "Changes returns one row per changed task. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+      content: {
+        "application/json": { schema: z.union([TaskReport, ChangedTasks]) },
+      },
+    },
   },
 });

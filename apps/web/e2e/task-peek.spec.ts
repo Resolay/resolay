@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
+  createAgentRoute,
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
@@ -9,11 +10,14 @@ import {
   deleteCommentRoute,
   latestCommentsShown,
   listNotificationsRoute,
+  listStatusesRoute,
   problemMediaType,
   problemType,
+  setProjectMemberRoute,
   type Task,
+  updateTaskRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -46,6 +50,8 @@ const headingOf = (page: Page, task: Task) =>
   peekAt(page, task).getByRole("heading", {
     name: `Peek at ${task.identifier}`,
   });
+const taskCount = (page: Page) =>
+  page.getByRole("heading", { level: 1 }).locator("..");
 
 for (const layout of ["list", "board"] as const)
   test(`Space on a task of a ${layout} shows it with one read, and Space or Esc goes back to the same place`, async ({
@@ -60,6 +66,7 @@ for (const layout of ["list", "board"] as const)
       description: "Two **thin** coats.\n\n![kiln](https://example.test/k.png)",
     });
     await page.setViewportSize({ width: 1280, height: 480 });
+    await stopFollowingChanges(page);
     await signIn(page, me.credentials);
     await page.goto(`/teams/${project.key}?view=${layout}`);
     const link = linkOf(page, task);
@@ -243,37 +250,367 @@ test("the button of a row shows on hover, a long description is cut between char
   await expect(peekAt(page, empty).getByText("Unassigned")).toHaveCount(2);
 });
 
-test("a peeked task that leaves the list closes the dialog and moves the focus to the page heading without scrolling", async ({
-  page,
-}) => {
-  const { api, project, me, newTask } = await team();
-  for (let index = 0; index < 12; index += 1) await newTask(`Slip ${index}`);
-  const task = await newTask("Fire the test tile");
-  await page.setViewportSize({ width: 1280, height: 400 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
-  await linkOf(page, task).focus();
-  await page.evaluate("scrollTo(0, 150)");
-  await expect.poll(() => page.evaluate("scrollY")).toBe(150);
+async function holdRefresh(page: Page, path: string) {
   const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
   await page.route(
-    (url) => url.pathname === "/api/v1/tasks",
+    (url) => url.pathname === path,
     async (route) => {
+      started.resolve();
       await release.promise;
       await route.fallback();
     },
   );
-  const reading = page.waitForRequest(
-    (request) => new URL(request.url()).pathname === "/api/v1/tasks",
+  return async () => {
+    await page.clock.fastForward(5000);
+    await started.promise;
+    return release.resolve;
+  };
+}
+
+test("a click opens the same row after a teammate archives the row above it", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const first = await newTask("Sort the tiles", { priority: 1 });
+  const second = await newTask("Polish the tiles", { priority: 2 });
+  const third = await newTask("Pack the tiles", { priority: 3 });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?view=list`);
+  await expect(page.locator("main a[data-row]")).toHaveText([
+    first.title,
+    second.title,
+    third.title,
+  ]);
+  const refresh = await holdRefresh(page, "/api/v1/tasks");
+  await other.api.request(archiveTaskRoute, {
+    params: { ref: first.identifier },
+  });
+  const release = await refresh();
+  const target = linkOf(page, second);
+  await target.hover();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await expect(target).toBeFocused();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The second task is off screen");
+  release();
+  await expect(taskCount(page)).toContainText(/2$/);
+  await expect.soft(linkOf(page, first)).toHaveCount(0, { timeout: 1000 });
+  await expect
+    .soft(page.getByText("No longer in view"))
+    .toBeVisible({ timeout: 1000 });
+  await page.clock.fastForward(10_000);
+  await expect(page.getByText("No longer in view")).toBeVisible();
+  await page.mouse.click(box.x + box.width / 2 + 1, box.y + box.height / 2);
+  await expect(page).toHaveURL(new RegExp(`/tasks/${second.identifier}$`));
+});
+
+test("a held board counts the cards in each column until the pointer leaves", async ({
+  page,
+}) => {
+  const { api, project, me, other, newTask } = await team();
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const status = (name: string) => statuses.find((s) => s.name === name)?.id;
+  const moved = await newTask("Sort the tiles", { statusId: status("Todo") });
+  const gone = await newTask("Pack the tiles", { statusId: status("Todo") });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}?view=board`);
+  const todo = page.getByRole("region", { name: "Todo", exact: true });
+  const started = page.getByRole("region", {
+    name: "In Progress",
+    exact: true,
+  });
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*2$/);
+  const refresh = await holdRefresh(page, "/api/v1/tasks");
+  await other.api.request(updateTaskRoute, {
+    params: { ref: moved.identifier },
+    body: { statusId: status("In Progress") },
+  });
+  await other.api.request(archiveTaskRoute, {
+    params: { ref: gone.identifier },
+  });
+  const release = await refresh();
+  await linkOf(page, moved).hover();
+  release();
+  await expect(taskCount(page)).toContainText(/1$/);
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*2$/);
+  await expect(
+    todo.getByRole("link", { name: moved.identifier }),
+  ).toBeVisible();
+  await expect(
+    todo.getByRole("listitem").filter({ hasText: "No longer in view" }),
+  ).toBeVisible();
+  await expect(started.getByRole("heading")).toHaveText(/^In Progress\s*0$/);
+  await page.mouse.move(0, 0);
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*0$/);
+  await expect(started.getByRole("heading")).toHaveText(/^In Progress\s*1$/);
+  await expect(
+    started.getByRole("link", { name: moved.identifier }),
+  ).toBeVisible();
+
+  const saving = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${moved.identifier}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    saving.resolve();
+    await finish.promise;
+    await route.continue();
+  });
+  await started.getByRole("listitem").dragTo(todo);
+  await saving.promise;
+  await expect(todo.getByRole("heading")).toHaveText(/^Todo\s*1$/);
+  await expect(started.getByRole("heading")).toHaveText(/^In Progress\s*0$/);
+  await expect(
+    todo.getByRole("link", { name: moved.identifier }),
+  ).toBeVisible();
+  finish.resolve();
+  await expect(todo.getByRole("listitem")).toHaveAttribute("draggable", "true");
+});
+
+for (const [layout, input] of [
+  ["list", "pointer"],
+  ["board", "pointer"],
+  ["list", "keyboard"],
+  ["board", "touch"],
+] as const)
+  test(`a live update keeps the ${input} on the same task in a ${layout}`, async ({
+    page,
+  }) => {
+    const { api, project, me, newTask } = await team();
+    const first = await newTask("Sort the tiles", { priority: 1 });
+    const second = await newTask("Polish the tiles", { priority: 2 });
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}?view=${layout}`);
+    const links = page.locator("main a[data-row]");
+    await expect(links.first()).toContainText(first.title);
+    const refresh = await holdRefresh(page, "/api/v1/tasks");
+    await api.request(updateTaskRoute, {
+      params: { ref: first.identifier },
+      body: { title: "Sort by size", priority: 4 },
+    });
+    const arrived = await newTask("Label the boxes");
+    const release = await refresh();
+    const target = linkOf(page, second);
+    if (input === "touch")
+      await target.dispatchEvent("pointerdown", { pointerType: "touch" });
+    else if (input === "keyboard") {
+      await page.keyboard.press("j");
+      await page.keyboard.press("j");
+      await expect(target).toBeFocused();
+    } else await target.hover();
+    release();
+    await expect(taskCount(page)).toContainText(/3$/);
+    await expect(linkOf(page, arrived)).toHaveCount(0);
+    if (input === "keyboard")
+      await expect(linkOf(page, first)).toContainText("Sort by size");
+    else await expect(linkOf(page, first)).toContainText(first.title);
+    await expect(links.nth(1)).toContainText(second.title, { timeout: 1000 });
+    if (input === "touch")
+      await target.dispatchEvent("pointerup", { pointerType: "touch" });
+    else if (input === "keyboard") {
+      await expect(target).toBeFocused();
+      await page.clock.fastForward(5_000);
+    } else {
+      expect(
+        await target.evaluate((row) => row.closest("li")?.matches(":hover")),
+      ).toBe(true);
+      await page.mouse.move(0, 0);
+    }
+    await expect(links.first()).toContainText(second.title);
+    await expect(linkOf(page, first)).toContainText("Sort by size");
+  });
+
+for (const input of ["pointer", "keyboard"] as const)
+  test(`a live update keeps the next timeline row in place for the ${input} below expanded words`, async ({
+    page,
+  }) => {
+    const { api, project, me, newTask } = await team();
+    const first = await newTask("Sort the tiles", { priority: 1 });
+    const second = await newTask("Polish the tiles", { priority: 2 });
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}`);
+    await page.getByRole("button", { name: "Timeline", exact: true }).click();
+    const rows = page.locator("main a[data-row]");
+    const words = page.locator("main [id$=spans]");
+    await expect(words).toHaveCount(2);
+    const refresh = await holdRefresh(page, "/api/v1/tasks");
+    await api.request(updateTaskRoute, {
+      params: { ref: first.identifier },
+      body: { title: "Sort by size", priority: 4 },
+    });
+    const arrived = await newTask("Label the boxes");
+    const release = await refresh();
+    await page.keyboard.press("j");
+    await expect(linkOf(page, first)).toBeFocused();
+    await expect(words.first()).toBeVisible();
+    const target = linkOf(page, second);
+    if (input === "pointer") await target.hover();
+    release();
+    await expect(taskCount(page)).toContainText(/3$/);
+    await expect(linkOf(page, arrived)).toHaveCount(0);
+    if (input === "keyboard")
+      await expect(linkOf(page, first)).toContainText("Sort by size");
+    await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
+    if (input === "pointer") {
+      expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
+      await page.mouse.down();
+      await expect(target).toBeFocused();
+      await page.mouse.up();
+      await expect(
+        page.getByRole("heading", { name: second.title }),
+      ).toBeVisible();
+    } else {
+      await page.keyboard.press("j");
+      await expect(target).toBeFocused();
+      await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
+      await expect(words.first()).toBeHidden();
+      await expect(words.nth(1)).toBeVisible();
+      await page.clock.fastForward(5_000);
+      await expect(rows.first()).toContainText(second.title);
+      await expect(target).toBeFocused();
+    }
+  });
+
+test("an incoming assignment keeps the pointer on the same Inbox task", async ({
+  page,
+}) => {
+  const { me, newTask } = await team();
+  const task = await newTask("Pack the tiles", { assigneeId: me.user.id });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto("/inbox");
+  const target = linkOf(page, task);
+  await expect(target).toBeVisible();
+  const refresh = await holdRefresh(page, "/api/v1/notifications");
+  await newTask("Print the labels", { assigneeId: me.user.id });
+  const release = await refresh();
+  await target.hover();
+  release();
+  await expect(
+    page.getByRole("link", { name: "Priority 2 unread" }),
+  ).toBeVisible();
+  expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
+  await page.clock.fastForward(16_000);
+  await expect(page.locator("main a[data-row]").first()).toContainText(
+    "Print the labels",
   );
-  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-  await reading;
-  await page.keyboard.press("Space");
+});
+
+async function agentWork() {
+  const { api, project, me, other, newTask } = await team();
+  const agent = await api.request(createAgentRoute, {
+    body: {
+      displayName: "Kiln",
+      handle: `kiln-${randomBytes(4).toString("hex")}`,
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const bot = await agentApi(agent);
+  const assign = (title: string) =>
+    newTask(title, { assigneeId: me.user.id, delegateId: agent.id });
+  return { api, project, me, other, agent, bot, assign };
+}
+
+for (const change of ["canceled", "delegated"])
+  test(`Peek names a task that was ${change} while open`, async ({ page }) => {
+    const { api, project, me, other, agent, bot, assign } = await agentWork();
+    const task = await assign("Glaze the plate");
+    const { data } = await api.request(listStatusesRoute, {
+      params: { key: project.key },
+    });
+    const canceled = data.find((s) => s.type === "canceled");
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/agents?agent=${agent.id}`);
+    await linkOf(page, task).press("Space");
+    await expect(headingOf(page, task)).toBeFocused();
+    await bot.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body:
+        change === "canceled"
+          ? { statusId: canceled?.id }
+          : { delegateId: other.user.id },
+    });
+    await page.clock.fastForward(5000);
+    await expect(page.locator("main a[data-row]")).toHaveCount(0);
+    const reason =
+      change === "canceled"
+        ? "Canceled"
+        : `Delegated to ${other.user.displayName}`;
+    await expect(peekAt(page, task).locator("[data-peek]")).toContainText(
+      reason,
+    );
+    await expect(peekAt(page, task)).not.toContainText("Completed");
+  });
+
+test("Peek keeps a returned task and continues through the same agent's work", async ({
+  page,
+}) => {
+  const { api, project, me, agent, bot, assign } = await agentWork();
+  const first = await assign("Shape the bowl");
+  const second = await assign("Paint the bowl");
+  const third = await assign("Fire the bowl");
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const done = data.find((status) => status.type === "completed");
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/agents?agent=${agent.id}`);
+  await linkOf(page, second).press("Space");
+  await expect(headingOf(page, second)).toBeFocused();
+  await bot.request(updateTaskRoute, {
+    params: { ref: second.identifier },
+    body: { delegateId: null, handoffNote: "Ready for review" },
+  });
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]")).toHaveCount(2);
+  await expect(peekAt(page, second)).toContainText(
+    `Handed back to ${me.user.displayName}`,
+  );
+  await page.keyboard.press("j");
+  await expect(headingOf(page, third)).toBeFocused();
+  await bot.request(updateTaskRoute, {
+    params: { ref: third.identifier },
+    body: { statusId: done?.id },
+  });
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]")).toHaveCount(1);
+  await expect(peekAt(page, third)).toContainText("Completed");
+  await page.keyboard.press("k");
+  await expect(headingOf(page, first)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(linkOf(page, first)).toBeFocused();
+});
+
+test("closing Peek after an archive focuses the task at the old position", async ({
+  page,
+}) => {
+  const { api, project, me, newTask } = await team();
+  await newTask("Prepare the tile", { priority: 1 });
+  const task = await newTask("Fire the test tile", { priority: 2 });
+  const next = await newTask("Inspect the tile", { priority: 3 });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).press("Space");
   await expect(headingOf(page, task)).toBeFocused();
-  release.resolve();
-  await expect(peekAt(page, task)).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(await page.evaluate("scrollY")).toBe(150);
+  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]")).toHaveCount(2);
+  await expect(peekAt(page, task)).toContainText("Archived");
+  await page.keyboard.press("Escape");
+  await expect(linkOf(page, next)).toBeFocused();
 });
 
 test("offline the dialog says that it shows a saved copy", async ({
@@ -385,11 +722,13 @@ test("Peek shows the latest comment that still has a text, cut after a few lines
     .analyze();
   expect(violations).toEqual([]);
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, talked)).toBeFocused();
 
   await linkOf(page, buried).focus();
   await page.keyboard.press("Space");
   await expect(latestOf(page, buried)).toContainText("Still here");
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, buried)).toBeFocused();
 
   await linkOf(page, quiet).focus();
   const read = page.waitForResponse((answer) =>

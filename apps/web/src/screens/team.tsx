@@ -296,7 +296,7 @@ export function TeamTasks({
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (
-    <div className="px-4 py-6">
+    <div className="px-4 py-6" data-focus-tab={!hasFilters(shownFilters)}>
       <ProjectTaskHeader
         project={project}
         savedView={savedView}
@@ -312,6 +312,7 @@ export function TeamTasks({
           {...results}
           tasks={filtered}
           groupStatuses={shown.statuses}
+          q={shownFilters.q}
           newTask={newTask}
         />
       ) : tasks.isError ? (
@@ -443,12 +444,14 @@ function ProjectTaskResults({
   display,
   newTask,
   onClearFilters,
+  q,
   noMatch,
   timeZone,
   onLayout,
 }: TeamView &
   Results & {
     tasks: readonly ListedTask[];
+    q?: string | undefined;
     groupStatuses: readonly Status[];
     newTask: ComposeContext;
   }) {
@@ -462,9 +465,9 @@ function ProjectTaskResults({
   const onBoard = layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[layout]];
   const { label, types } = teamViews[viewType];
-  if (noMatch && tasks.length === 0) return noMatch;
-  if (onClearFilters && tasks.length === 0)
-    return (
+  const noTasks =
+    noMatch ||
+    (onClearFilters && (
       <div className="mx-auto max-w-248">
         <EmptyState
           title="No tasks match these filters"
@@ -473,8 +476,8 @@ function ProjectTaskResults({
           Change or clear the filters to see tasks in {project.name}.
         </EmptyState>
       </div>
-    );
-  const empty = (
+    ));
+  const empty = noTasks || (
     <EmptyState
       title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
       action={<NewTask context={newTask} label="Create task" />}
@@ -493,7 +496,7 @@ function ProjectTaskResults({
     assignee: { me: me.id, actors, members, visibility: project.visibility },
   });
   const groups =
-    showEmptyGroups && (onBoard || tasks.length > 0)
+    showEmptyGroups && (tasks.length > 0 || (onBoard && !noTasks))
       ? allGroups
       : withoutEmptyGroups(allGroups);
   const presentation = {
@@ -504,6 +507,7 @@ function ProjectTaskResults({
     statusInHeading: grouping === "status",
     holder: "name" as const,
     timeZone,
+    q,
   };
   if (onBoard) {
     return (
@@ -517,10 +521,11 @@ function ProjectTaskResults({
   }
   return (
     <div className="mx-auto max-w-248">
-      {layout === "timeline" && tasks.length > 0 ? (
+      {layout === "timeline" ? (
         <TaskAxis
           groups={groups}
           presentation={presentation}
+          empty={empty}
           onList={() => onLayout(layoutChange("list", display))}
         />
       ) : (

@@ -5,6 +5,8 @@ import {
 } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  ActivityTasksQuery,
+  ActorId,
   BooleanQuery,
   CreateComment,
   CreateLabel,
@@ -26,6 +28,7 @@ import {
   IdempotencyKey,
   LabelScopeInput,
   type ListedTask,
+  listActivityTasksRoute,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -103,6 +106,7 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
 }
 
 const strictReadTools = new Set<ToolName>([
+  "get_task_report",
   "list_outcomes",
   "get_outcome",
   "list_templates",
@@ -212,6 +216,7 @@ const NewComment = CreateComment.extend({
 
 const toolScopes = {
   get_task: "read",
+  get_task_report: "read",
   list_tasks: "read",
   save_task: "tasks:write",
   update_tasks: "tasks:write",
@@ -344,6 +349,51 @@ export function createMcpServer(
     ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
     ...(holderActedAt !== undefined ? { holderActedAt } : {}),
   });
+
+  register(
+    "get_task_report",
+    {
+      description:
+        "Report tasks still open or closed since an instant in the last 90 days. Only teams you joined are included, even with joined=false. Use joined=false with a view. quietOpen counts open tasks without a row. rows[].closer names who closed each task when known. Filter by closing actor ID with completed or canceled.",
+      inputSchema: z.strictObject({
+        since: ActivityTasksQuery.shape.since,
+        joined: z.boolean().default(true),
+        view: ActivityTasksQuery.shape.view,
+        outcome: z
+          .enum(["all", "completed", "canceled", "closed", "open"])
+          .default("all"),
+        by: ActorId.optional(),
+      }),
+    },
+    ({ since, joined, view, outcome: filter, by }) => {
+      if (by && filter !== "completed" && filter !== "canceled")
+        return invalid("Choose completed or canceled with by.");
+      return answer(async () => {
+        const report = await client.request(listActivityTasksRoute, {
+          query: { mode: "report", since, joined: flag(joined), view },
+          signal,
+        });
+        if (!("quietOpen" in report))
+          throw new Error("Expected a task report.");
+        const includeOpen = filter === "all" || filter === "open";
+        const quietOpen = includeOpen ? report.quietOpen : 0;
+        const counts = { completed: 0, canceled: 0, open: quietOpen };
+        const rows = [];
+        for (const row of report.rows) {
+          const { outcome, closer, openMs, agentMs, waitMs } = row;
+          if (by && closer?.id !== by) continue;
+          const closed = filter === "closed" && outcome !== "open";
+          if (filter !== "all" && outcome !== filter && !closed) continue;
+          const { identifier } = row.task;
+          counts[outcome]++;
+          rows.push({ identifier, outcome, closer, openMs, agentMs, waitMs });
+        }
+        const scope = { since, joined, view: report.view, asOf: report.asOf };
+        const notice = "Approximate milliseconds. Unknown times are null.";
+        return { ...scope, counts, quietOpen, notice, rows };
+      });
+    },
+  );
 
   register(
     "list_tasks",

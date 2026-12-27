@@ -16,7 +16,7 @@ import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
 import { actor, comment, status, task, taskChange } from "./schema.ts";
-import { isWaitingColumn, visibleTo } from "./tasks.ts";
+import { holdsHandoff, visibleTo } from "./tasks.ts";
 
 export async function changeItemsOf(
   db: Queryable,
@@ -137,14 +137,7 @@ export async function currentHandoffOf(
       comment,
       and(eq(comment.changeId, taskChange.id), isNull(comment.deletedAt)),
     )
-    .where(
-      and(
-        eq(task.id, taskId),
-        eq(task.holderId, me),
-        isWaitingColumn,
-        visibleTo(reader),
-      ),
-    );
+    .where(and(eq(task.id, taskId), holdsHandoff(me), visibleTo(reader)));
   const [handoff, ...others] = rows.filter(({ change: { changes } }) => {
     const { assigneeId, delegateId } = changes;
     const before = delegateId?.from ?? assigneeId?.from;

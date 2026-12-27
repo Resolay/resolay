@@ -18,6 +18,7 @@ import { createTestPool } from "./database.ts";
 import {
   addAgent,
   addUser,
+  agentToken,
   createProject,
   setMember,
   setUpWorkspace,
@@ -31,6 +32,8 @@ import {
   newTask,
   patchTask,
   person,
+  readTask,
+  statusIdOf,
   written,
 } from "./task-fixtures.ts";
 
@@ -80,6 +83,84 @@ async function eventToastBlocksReadBy(
   await work();
   return (await flushedEventToastBlocks(pool)) - before;
 }
+
+test("stored task events and webhook bodies omit waiting times for tasks that wait", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin, pool } = workspace;
+  const project = await createProject(workspace, admin, "ENG");
+  const reader = await person(workspace, "reader");
+  const agent = await addAgent(workspace, "printer");
+  await setMember(workspace, project.key, reader.id);
+  await setMember(workspace, project.key, agent.id);
+  const receiver = await startReceiver();
+  const types = [
+    "task.created",
+    "task.assigned",
+    "task.delegated",
+    "task.updated",
+  ];
+  await subscribe(workspace, receiver.url, types);
+  const task = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Review the proof",
+    statusId: await statusIdOf(workspace, project.key, "unstarted"),
+    assigneeId: reader.id,
+    delegateId: agent.id,
+  });
+  const waiting = () => readTask(workspace, admin, task.id);
+  expect(await waiting()).toMatchObject({
+    isWaiting: true,
+    waitingSince: task.createdAt,
+  });
+  written(
+    await patchTask(workspace, admin, task.id, {
+      title: "Review the front cover",
+    }),
+  );
+  expect(await waiting()).toMatchObject({
+    isWaiting: true,
+    waitingSince: task.createdAt,
+  });
+  const returned = written(
+    await patchTask(workspace, await agentToken(workspace, agent), task.id, {
+      delegateId: null,
+      handoffNote: "Which color?",
+    }),
+  );
+  expect(await waiting()).toMatchObject({
+    holderId: reader.id,
+    isWaiting: true,
+    waitingSince: returned.change?.change.createdAt,
+  });
+
+  const { rows } = await pool.query<{
+    seq: string;
+    type: string;
+    data: unknown;
+  }>(
+    "SELECT seq, type, data FROM event WHERE task_id = $1 AND type = ANY($2) ORDER BY seq",
+    [task.id, types],
+  );
+  expect(rows.map(({ type }) => type)).toEqual([
+    "task.created",
+    "task.assigned",
+    "task.delegated",
+    "task.updated",
+    "task.updated",
+    "task.delegated",
+  ]);
+  await dispatchOnce(dispatcherFor(workspace));
+  const deliveries = (await receiver.waitFor(rows.length)).map(({ body }) =>
+    JSON.parse(body),
+  );
+  expect(deliveries.map(({ seq }) => seq).sort((a, b) => a - b)).toEqual(
+    rows.map(({ seq }) => Number(seq)),
+  );
+  for (const { data } of [...rows, ...deliveries])
+    expect
+      .soft(JSON.stringify(data))
+      .not.toMatch(/"(waitingSince|isWaiting|statusSince|holderSince)"\s*:/);
+});
 
 test("a fan-out pass over many subscriptions reads none of an event's context bundle, and sending the event to all of them reads the bundle once", {
   timeout: 60_000,

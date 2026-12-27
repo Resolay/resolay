@@ -112,7 +112,7 @@ export function RowSpans({
         aria-hidden
         tabIndex={-1}
         onClick={onClick}
-        className={`z-10 flex h-3 pointer-coarse:pointer-events-none items-center justify-end gap-px overflow-hidden max-md:hidden md:@max-[60rem]/rows:bottom-1.5 ${column}`}
+        className={`z-10 flex h-3 pointer-coarse:pointer-events-none items-center justify-end gap-px overflow-hidden max-md:hidden md:@max-[60rem]/rows:top-[2.375rem] ${column}`}
       >
         <span style={{ flexGrow: (stays[0]?.from ?? now) - start }} />
         {stays.map((stay) => (
@@ -125,15 +125,15 @@ export function RowSpans({
           />
         ))}
       </Link>
-      <span id={id} className="sr-only">
-        {staysInWords(stays)}
-      </span>
-      <span
-        aria-hidden
-        className="wrap-anywhere w-full text-ink-muted text-xs md:hidden"
-      >
-        {staysInWords(stays.slice(-2))}
-      </span>
+      {stays.length > 0 && (
+        <span
+          id={id}
+          aria-hidden
+          className="col-span-full row-start-2 block w-full min-w-0 wrap-anywhere text-ink-muted text-xs md:hidden md:pt-0.5 md:pb-1 md:transition-none md:group-has-focus-visible/row:block md:in-[ul:active]:[transition:display_0s_86400s_allow-discrete]"
+        >
+          {staysInWords(stays)}
+        </span>
+      )}
     </>
   );
 }

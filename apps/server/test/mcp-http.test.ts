@@ -60,6 +60,7 @@ const legacyReadTools = [
 
 const readTools = [
   ...legacyReadTools,
+  "get_task_report",
   "list_teams",
   "get_team",
   "list_outcomes",
@@ -483,6 +484,118 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     });
   });
 
+  test("the report tool sends one scoped read over stdio and HTTP and filters the same rows locally", async () => {
+    const workspace = await setUpWorkspace();
+    const reader = await addUser(workspace, "reader");
+    const project = await createProject(workspace, reader.credentials, "ENG");
+    const key = await personalToken(workspace, reader.credentials, ["read"]);
+    const statusId = await statusIdOf(workspace, "ENG", "completed");
+    const task = await newTask(workspace, reader.credentials, {
+      title: "Published",
+      projectId: project.id,
+      statusId,
+    });
+    await newTask(workspace, workspace.admin, {
+      title: "Released",
+      projectId: project.id,
+      statusId,
+    });
+    const quiet = await newTask(workspace, workspace.admin, {
+      title: "Later",
+      projectId: project.id,
+    });
+    await workspace.pool.query(
+      "update task set updated_at=now()-interval '1 day',created_at=now()-interval '1 day' where id=$1",
+      [quiet.id],
+    );
+    const saved = await send(workspace.app, "POST", "/api/v1/views", {
+      as: reader.credentials,
+      body: { teamId: project.id, name: "My report", shared: false },
+    });
+    expect(saved.status, saved.text).toBe(201);
+    const { id: view } = saved.body as { id: string };
+    const since = new Date(Date.now() - 60000)
+      .toISOString()
+      .replace("Z", "+00:00");
+    const urlPath = "/api/v1/activity/tasks";
+    const observed = vi.spyOn(workspace.app, "fetch");
+    const url = await listen(workspace.app);
+    const stdio = await connected(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        env: { RESOLAY_URL: url, RESOLAY_TOKEN: key.secret },
+        stderr: "pipe",
+      }),
+    );
+    const args = {
+      since,
+      joined: false,
+      view,
+      outcome: "completed",
+      by: reader.id,
+    };
+    const name = "get_task_report";
+    for (const client of [
+      stdio,
+      await overHttp(url, key.secret),
+      await overHttp(url, key.secret, "/mcp/readonly"),
+    ]) {
+      observed.mockClear();
+      const result = await call(client, name, args);
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      const reads = observed.mock.calls
+        .map(([req]) => req)
+        .filter((r) => r.method === "GET" && r.url.includes("/api/v1/"));
+      expect(reads.map((r) => new URL(r.url).pathname)).toEqual([urlPath]);
+      const body = result.structuredContent;
+      expect(body).toMatchObject({
+        since,
+        joined: false,
+        view: { id: view, name: "My report", version: 1 },
+        asOf: expect.any(String),
+        notice: expect.stringContaining("Approximate"),
+        quietOpen: 0,
+        counts: { open: 0, completed: 1, canceled: 0 },
+      });
+      expect(body?.rows).toEqual([
+        {
+          identifier: task.identifier,
+          outcome: "completed",
+          closer: { id: reader.id, kind: "human", name: "reader" },
+          openMs: 0,
+          agentMs: 0,
+          waitMs: 0,
+        },
+      ]);
+      expect(result.content).toEqual([
+        { type: "text", text: JSON.stringify(body) },
+      ]);
+      for (const outcome of ["open", "closed", "all"]) {
+        const match = await call(client, name, {
+          since,
+          joined: false,
+          view,
+          outcome,
+        });
+        const open = outcome === "closed" ? 0 : 1;
+        expect(match.structuredContent).toMatchObject({
+          quietOpen: open,
+          counts: { open, completed: outcome === "open" ? 0 : 2, canceled: 0 },
+        });
+        expect(match.structuredContent?.rows).toHaveLength(
+          outcome === "open" ? 0 : 2,
+        );
+      }
+      expect((await call(client, name, { ...args, after: 0 })).isError).toBe(
+        true,
+      );
+      expect(
+        (await call(client, name, { ...args, outcome: "open" })).isError,
+      ).toBe(true);
+    }
+  });
+
   test("/mcp lists the same tools with the same input schemas as resolay mcp over stdio", async () => {
     const { workspace, asMia } = await team();
     const url = await listen(workspace.app);
@@ -496,7 +609,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(26);
+    expect(tools).toHaveLength(27);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 

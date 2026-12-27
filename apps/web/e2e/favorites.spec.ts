@@ -351,6 +351,7 @@ test("a team's tasks accept focus while favorites are still loading", async ({
   await signIn(page, reader.credentials);
   const favorite = links(page).filter({ hasText: task.title });
   await expect(favorite).toBeVisible();
+  await page.goto("about:blank");
 
   const asked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

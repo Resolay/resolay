@@ -7,6 +7,7 @@ import {
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { everyActorQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
+import { commentSearchHint, taskSearchScope } from "../commands.ts";
 import { shownName } from "../names.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
 import {
@@ -174,6 +175,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
           >
             <TextField
               label="Text"
+              hint={taskSearchScope}
               name="text"
               defaultValue={filters.q}
               onInput={({ currentTarget: input }) => {
@@ -383,6 +385,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       <span role="status" className="sr-only">
         {count !== undefined && `${count} ${count === 1 ? "task" : "tasks"}`}
       </span>
+      {filters.q && count === 0 && <span>{commentSearchHint}</span>}
     </section>
   );
 }

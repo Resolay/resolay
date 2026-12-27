@@ -41,6 +41,12 @@ test("a shared view preserves text in a save and draft, and a stale save keeps t
   const steel = page.getByText("Sort the steel fittings", { exact: true });
   const valve = page.getByText("Inspect the pressure valve", { exact: true });
   await expect(steel).toBeVisible();
+  const match = page.getByRole("link", {
+    name: `${key}-1 Sort the steel fittings`,
+    exact: true,
+  });
+  await expect(match.getByText(`${q} steel`, { exact: true })).toBeVisible();
+  await expect(match).toHaveAccessibleDescription(/!Lantern, Bracket steel/);
   await page.getByRole("button", { name: "Save view", exact: true }).click();
   const form = page.getByRole("dialog", { name: "Save view" });
   await form.getByLabel("Name").fill("Fittings for review");

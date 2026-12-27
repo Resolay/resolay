@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useIsMutating } from "@tanstack/react-query";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   composing,
   insideKeyOwner,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import type { TaskGroup } from "../task-list.ts";
 
 export const rowSteps: Partial<Record<string, 1 | -1>> = {
   j: 1,
@@ -37,6 +39,72 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
   const away = (card: Element) =>
     Math.abs(card.getBoundingClientRect().top - top);
   return cards.reduce((near, card) => (away(card) < away(near) ? card : near));
+}
+
+type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
+type Hold<G> = { key: string; groups: G[]; picture?: G[]; pointer?: boolean };
+const pointerHoldMs = 15_000;
+const focusHoldMs = 3_000;
+
+export function useRowOrder<G extends Group>(
+  groups: G[],
+  display?: object,
+  keepPicture = false,
+) {
+  const key = JSON.stringify([location.href, display]);
+  const saving = useIsMutating();
+  const held = useRef<Hold<G>>(null);
+  const [, redraw] = useState(0);
+  if (saving || held.current?.key !== key) held.current = null;
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function release() {
+    if (held.current) redraw((n) => n + 1);
+    held.current = null;
+  }
+  function hold(e: React.SyntheticEvent) {
+    const pointer = "pointerType" in e;
+    if (!pointer && held.current?.pointer) return;
+    clearTimeout(timer.current);
+    const departed =
+      e.target instanceof Element && e.target.closest("[data-departed]");
+    if (saving || !(rowLinkAt(e.target) || departed)) return release();
+    held.current ??= { key, groups };
+    held.current.pointer = pointer;
+    if (keepPicture && pointer) held.current.picture ??= shown;
+    const ms = pointer ? pointerHoldMs : focusHoldMs;
+    if (!(pointer && e.pointerType === "touch"))
+      timer.current = window.setTimeout(release, ms);
+  }
+  const events: React.HTMLAttributes<HTMLElement> = {
+    onPointerDown: hold,
+    onPointerMove: hold,
+    onPointerUp: (e) => e.pointerType === "touch" && release(),
+    onPointerCancel: release,
+    onPointerLeave: release,
+    onFocus: (e) => e.target.matches(":focus-visible") && hold(e),
+    onBlur: (e) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) release();
+    },
+  };
+  const snapshot = held.current;
+  const [active, departed] = snapshot
+    ? rowsInPicture(snapshot.picture ?? snapshot.groups, groups)
+    : [groups];
+  const picture = snapshot?.picture;
+  const shown = picture ?? active;
+  return [events, shown, release, active, picture && departed] as const;
+}
+
+export function rowsInPicture<G extends Group>(picture: G[], groups: G[]) {
+  const rows = groups.flatMap((g) => g.rows);
+  const latest = new Map(rows.map((r) => [r.task.id, r]));
+  const ordered = picture.map((g) => {
+    const current = groups.find((each) => each.key === g.key);
+    const rows = g.rows.flatMap((r) => latest.get(r.task.id) ?? []);
+    return { ...g, ...current, rows };
+  });
+  return [ordered, (id: string) => !latest.has(id)] as const;
 }
 
 export function useRowNavigation<List extends HTMLElement>(

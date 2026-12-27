@@ -23,6 +23,7 @@ import {
   waitingFirst,
   withoutEmptyGroups,
 } from "./task-list.ts";
+import { rowsInPicture } from "./ui/use-row-navigation.ts";
 
 const me = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
 const teammate = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
@@ -121,6 +122,32 @@ function rowsOf(tasks: ListedTask[], known = statuses) {
 }
 
 const handedOn = { assigneeId: me, delegateId: teammate };
+
+test("available rows follow the held order across moves, arrivals and departures", () => {
+  const grouped = (tasks: ListedTask[]) =>
+    groupRows(rowsOf(tasks), "status", { statuses, activityDate: utcDay });
+  const left = task(1, todo, mine);
+  const moved = task(2, todo, mine);
+  const stayed = task(3, todo, mine);
+  const arrived = task(4, todo, mine);
+  const picture = grouped([left, moved, stayed]);
+  const latest = grouped([
+    arrived,
+    stayed,
+    { ...moved, statusId: inProgress.id },
+  ]);
+  const [groups, departed] = rowsInPicture(picture, latest);
+  const todoRows = (set: typeof picture) =>
+    set.find(({ key }) => key === todo.id)?.rows.map(({ task }) => task);
+  expect(todoRows(picture)).toEqual([left, moved, stayed]);
+  expect(todoRows(groups)).toEqual([
+    { ...moved, statusId: inProgress.id },
+    stayed,
+  ]);
+  expect([left, moved, stayed].filter(({ id }) => departed(id))).toEqual([
+    left,
+  ]);
+});
 
 test("identifier width uses the longest rendered identifier across groups, or zero for an empty list", () => {
   const row = (identifier: string) => ({ task: { identifier } });

@@ -278,7 +278,7 @@ test("a dropped change check recovers on the next look while a server error wait
 
   const asked = questionsOf(page);
   await page.route(changes, (route) =>
-    route.fulfill({ status: 503, json: {} }),
+    route.fulfill({ status: 503, headers: { "Retry-After": "30" }, json: {} }),
   );
   const serverError = page.waitForResponse(
     (response) => changes(new URL(response.url())) && response.status() === 503,
@@ -306,6 +306,7 @@ test("an open menu stays open while its task moves, and the list shows the move 
   expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
+  await page.mouse.move(0, 0);
   await nextQuestion(page);
   await expect(
     page

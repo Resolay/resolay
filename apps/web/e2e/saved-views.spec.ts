@@ -188,10 +188,16 @@ for (const width of widths)
       filter: [{ field: "assignee", operator: "isNot", values: ["me"] }],
     });
     const viewport = { width, height: 800 };
-    const page = await openAs(browser, ben, `/teams/${key}`, {
+    const context = await browser.newContext({
+      serviceWorkers: "block",
+      locale: "en-US",
       viewport,
       timezoneId: farWest,
     });
+    const page = await context.newPage();
+    await stopFollowingChanges(page);
+    await signIn(page, ben.credentials);
+    await page.goto(`/teams/${key}`);
     await tab(page).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(`/teams/${key}/views`);
@@ -2210,6 +2216,7 @@ test("the saved result stays, marked as updating, until the whole list for a cha
   const shown = await task("Pump", { labelIds: [bug.id] });
   const plain = await task("Buoy");
   const { id } = await view(ada, "Bugs", { filter: bugs(bug.id) });
+  await stopFollowingChanges(page);
   await signIn(page, ada.credentials);
   await page.goto(`/teams/${key}/views/${id}`);
   await expect(taskLink(page, shown)).toBeVisible();
@@ -2222,7 +2229,16 @@ test("the saved result stays, marked as updating, until the whole list for a cha
     if (!url.searchParams.has("view")) await release.promise;
     await route.continue();
   });
+  const reordered = page.waitForResponse((response) => {
+    const { pathname, searchParams } = new URL(response.url());
+    return (
+      pathname === "/api/v1/tasks" &&
+      searchParams.get("view") === id &&
+      searchParams.get("sort") === "-createdAt"
+    );
+  });
   await displayBy(page, "Ordering", "Newest created");
+  await reordered;
   await expect(taskLink(page, shown)).toBeVisible();
   expect(asked.map((url) => url.searchParams.get("view"))).toEqual([id]);
   await button(page, "Labels is, switch to is not").focus();

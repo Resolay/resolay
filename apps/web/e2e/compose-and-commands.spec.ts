@@ -417,6 +417,7 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   await signIn(page, reader.credentials);
+  await visit(page, `/teams/${garden.key}`);
   const dialog = composer(page);
   const fields: [string, string, Locator][] = [
     ["Title", "Control", dialog.getByRole("textbox", { name: "Title" })],
@@ -436,7 +437,6 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
     ],
   ];
   for (const [name, modifier, field] of fields) {
-    await visit(page, `/teams/${garden.key}`);
     await page.keyboard.press("c");
     await page.keyboard.type(`From ${name}`);
     await expect(
@@ -469,8 +469,11 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
       });
     await dialog.getByRole("textbox", { name: "Title" }).fill(`By ${name}`);
     await field.focus();
+    const created = answered(page, "POST", /\/api\/v1\/tasks$/);
     await page.keyboard.press(`${modifier}+Enter`);
     await expect(page.getByText(`By ${name}`, { exact: true })).toBeVisible();
+    expect((await created).status()).toBe(201);
+    await expect(dialog).toHaveCount(0);
   }
   const { data } = await api.request(listTasksRoute, {
     query: { project: garden.key, sort: "createdAt" },
@@ -1973,6 +1976,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   ).toHaveText([
     "Rename task",
     "Archive task",
+    "Find in comments",
     "Add sub-task",
     "Change status…",
     "Change priority…",

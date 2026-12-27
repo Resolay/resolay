@@ -1880,6 +1880,7 @@ test("an empty project opens New task with the project selected, an empty board 
   const { api } = await workspace();
   const empty = await newProject(api, "Shed");
   const reader = await newReader(api, empty);
+  await stopFollowingChanges(page);
   await signIn(page, reader.credentials);
   await page.goto(`/projects/${empty.key}`);
   await expect(page.getByText("No tasks yet")).toBeVisible();

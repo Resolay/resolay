@@ -12,6 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Checkbox } from "radix-ui";
 import {
+  type ComponentProps,
   type CSSProperties,
   type DragEvent,
   type MouseEvent,
@@ -22,6 +23,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -33,6 +35,7 @@ import {
   saveChange,
   showSavedTask,
 } from "../api.ts";
+import { taskExcerpt } from "../commands.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { elapsed, millisecondsSince } from "../elapsed.ts";
@@ -89,7 +92,11 @@ import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
-import { useRowNavigation } from "./use-row-navigation.ts";
+import {
+  rowLinkAt,
+  useRowNavigation,
+  useRowOrder,
+} from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 import { everyTenSeconds, ShortWhen, SnoozedUntil } from "./when.tsx";
 
@@ -102,6 +109,7 @@ export type TaskPresentation = {
   holder: "name" | "role" | "group";
   timeZone?: string | undefined;
   axis?: Axis;
+  q?: string | undefined;
 };
 
 export type TaskChange =
@@ -143,7 +151,9 @@ function rowsNear(container: HTMLElement | null, path: string) {
 function focusTheTask(root: HTMLElement, order: string[], reveal = true) {
   const links = new Map(taskLinks(root).map((row) => [row.pathname, row]));
   const path = order.find((each) => links.has(each));
-  const tab = document.querySelector<HTMLElement>('main [aria-current="page"]');
+  const tab = root
+    .closest("[data-focus-tab=true]")
+    ?.querySelector<HTMLElement>('[aria-current="page"]');
   const target = (path && links.get(path)) || tab || pageHeading();
   if (!target) return;
   if (!path && !tab) target.tabIndex = -1;
@@ -208,7 +218,12 @@ async function send(
   return { ...(await saveChange(seen, body, changeOf)), changed: true };
 }
 
-function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
+type Region = RefObject<HTMLElement | null>;
+function useTaskWrite(
+  region: Region,
+  release: () => void,
+  peek?: ListedTask,
+): TaskWrite {
   const available = useOnline();
   const offline = useWriteTrigger();
   const notice = useContext(UndoNotice);
@@ -245,6 +260,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (order.length) lastOrder.current = order;
     return lastOrder.current[0] === path ? lastOrder.current : [path];
   };
+  if (peek) orderOf(peek);
   const followFocus = (task: ListedTask) => restoreFocus(orderOf(task));
   const change: TaskWrite["change"] = async (tasks, body, ownerFor) => {
     const session = captureSession(queryClient);
@@ -290,6 +306,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       byKey?.set(task.id, saved.version);
       changed.add(task.id);
       if (answer.changed) done.push({ before, saved });
+      release();
       showSavedTask(queryClient, saved, session, task);
     };
     const changeOne = (task: ListedTask) =>
@@ -322,6 +339,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       return new Set<string>();
     }
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    release();
     if (!order || !session.isCurrent()) return changed;
     restoreFocus(order, heading);
     const rows = taskLinks(region.current);
@@ -385,6 +403,7 @@ function useRowIds() {
   return {
     identifier: `${base}identifier`,
     title: `${base}title`,
+    excerpt: `${base}excerpt`,
     priority: `${base}priority`,
     status: `${base}status`,
     summary: `${base}summary`,
@@ -517,7 +536,7 @@ export function TaskPropertySummary({
 function Holder({
   id,
   row: { task, delegatedToMe },
-  presentation: { fields, holder },
+  presentation: { fields, holder, axis },
   inRow = false,
 }: {
   id: string;
@@ -549,7 +568,7 @@ function Holder({
     <span
       id={id}
       title={`Delegated to ${name}`}
-      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 md:shrink-[999] lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 md:shrink-[999] lg:max-w-56 ${axis ? "@min-[60rem]/rows:min-w-6" : ""} ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
       <span className="order-2 shrink-0 whitespace-nowrap">Delegated to</span>
       <span className="order-1 grow basis-0.5 overflow-hidden whitespace-pre">
@@ -642,7 +661,21 @@ type ItemProps = {
   selection: TaskSelection;
   peek: ReturnType<typeof useTaskPeek>;
   set?: readonly [number, number] | undefined;
+  departed?: boolean | undefined;
 };
+
+function DepartedRow({ children, ...props }: ComponentProps<"li">) {
+  return (
+    <li {...props} data-departed>
+      <div className="contents" inert aria-hidden>
+        {children}
+      </div>
+      <span className="pointer-events-none absolute right-2 top-1 z-10 rounded bg-surface px-1 text-xs text-ink-muted">
+        No longer in view
+      </span>
+    </li>
+  );
+}
 
 function openOrSelect({ row: { task }, onOpen, selection }: ItemProps) {
   return (click: MouseEvent<HTMLAnchorElement>) => {
@@ -727,7 +760,7 @@ function RowTime({
 }
 
 const axisRow =
-  "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
+  "col-span-full md:@max-[60rem]/rows:block md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:grid-rows-[calc(2.5rem-1px)_auto]";
 const rowPadding =
   "pr-2 pl-6 md:pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
@@ -773,14 +806,17 @@ function HandoffLine({
 
 function TaskRow(item: ItemProps) {
   const { row, presentation, write, selection, onOpen } = item;
-  const { axis } = presentation;
+  const Row = item.departed ? DepartedRow : "li";
+  const { axis, q } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
+  const excerpt = useMemo(() => taskExcerpt(task, q), [task, q]);
   const context = rowContext(ids.context, item, true);
   const handoff =
     !axis && presentation.fields.fieldLastHandoff && task.lastHandoff;
-  const description = describedBy(ids, row, presentation);
+  const description =
+    describedBy(ids, row, presentation) + (excerpt ? ` ${ids.excerpt}` : "");
   const titleWidth =
     presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
   const handoffColumns = presentation.fields.fieldPriority
@@ -789,13 +825,8 @@ function TaskRow(item: ItemProps) {
   const titleContext = context
     ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2"
     : "";
-  return (
-    <li
-      aria-posinset={item.set?.[0]}
-      aria-setsize={item.set?.[1]}
-      data-selected={selected || undefined}
-      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
-    >
+  const contents = (
+    <>
       {task.archivedAt === null && (
         <Checkbox.Root
           checked={selected}
@@ -828,7 +859,7 @@ function TaskRow(item: ItemProps) {
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
-        data-row={task.id}
+        data-row={item.departed ? undefined : task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={
@@ -845,10 +876,15 @@ function TaskRow(item: ItemProps) {
         >
           <span
             dir="auto"
-            id={ids.title}
+            id={excerpt ? undefined : ids.title}
             className={`min-w-0 max-w-full truncate max-md:@max-[20rem]/rows:whitespace-normal max-md:@max-[20rem]/rows:wrap-anywhere ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
           >
-            {task.title}
+            {excerpt ? <span id={ids.title}>{task.title}</span> : task.title}
+            {excerpt && (
+              <small id={ids.excerpt} className="block truncate text-ink-muted">
+                {excerpt}
+              </small>
+            )}
           </span>
           {context}
         </span>
@@ -893,12 +929,28 @@ function TaskRow(item: ItemProps) {
           className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
         />
       )}
+    </>
+  );
+  return (
+    <Row
+      aria-posinset={item.set?.[0]}
+      aria-setsize={item.set?.[1]}
+      data-selected={selected || undefined}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+    >
+      {axis ? (
+        <div className="contents md:@max-[60rem]/rows:flex md:@max-[60rem]/rows:h-14 md:@max-[60rem]/rows:items-center md:@max-[60rem]/rows:gap-2 md:@max-[60rem]/rows:pb-5">
+          {contents}
+        </div>
+      ) : (
+        contents
+      )}
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}
         />
       )}
-    </li>
+    </Row>
   );
 }
 
@@ -917,15 +969,16 @@ function TaskCard(
   },
 ) {
   const { row, presentation, write, selection, peek, active, onDrag } = props;
+  const Card = props.departed ? DepartedRow : "li";
   const selected = selection.ids?.has(row.task.id);
   const { task } = row;
   const ids = useRowIds();
   const context = rowContext(ids.context, props);
   return (
-    <li
+    <Card
       aria-posinset={props.set?.[0]}
       aria-setsize={props.set?.[1]}
-      draggable={write.available && !!onDrag}
+      draggable={!props.departed && write.available && !!onDrag}
       data-dragging={active ? "" : undefined}
       data-selected={selected || undefined}
       onDragStart={(e) => {
@@ -959,7 +1012,7 @@ function TaskCard(
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
-        data-row={task.id}
+        data-row={props.departed ? undefined : task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
@@ -991,7 +1044,7 @@ function TaskCard(
         <PeekButton task={task} peek={peek} className="relative ml-auto" />
         <RowTime id={ids.since} row={row} presentation={presentation} />
       </div>
-    </li>
+    </Card>
   );
 }
 
@@ -1132,7 +1185,12 @@ function useProgressiveLimit(
     const flush = () => flushSync(() => setLimit(Number.POSITIVE_INFINITY));
     const onKey = (e: KeyboardEvent) => {
       const nav = /^(j|k|Arrow|Home|End|Page)/i.test(e.key);
-      if (nav || ((e.ctrlKey || e.metaKey) && /^[af]$/i.test(e.key))) flush();
+      if (
+        nav ||
+        rowLinkAt(e.target) ||
+        ((e.ctrlKey || e.metaKey) && /^[af]$/i.test(e.key))
+      )
+        flush();
     };
     document.addEventListener("keydown", onKey, {
       capture: true,
@@ -1149,7 +1207,7 @@ function useProgressiveLimit(
 }
 
 export function TaskList({
-  groups,
+  groups: latest,
   presentation,
   empty,
   selected,
@@ -1157,20 +1215,27 @@ export function TaskList({
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   selected?: Parameters<typeof useTaskSelection>[2];
 }) {
+  const [events, groups, release, active, departed] = useRowOrder(
+    latest,
+    presentation.fields,
+    true,
+  );
+  const picturedPresentation = useRef(presentation);
+  if (!departed) picturedPresentation.current = presentation;
   const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
-    groups,
+    active,
     (task) => write.followFocus(task),
     selected,
   );
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
   let left = useProgressiveLimit(total, 25, 120, selection.rows.length > 0);
   const partial = left < total;
-  const peek = useTaskPeek(groups);
+  const peek = useTaskPeek(active);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
-  const write = useTaskWrite(listRef);
+  const write = useTaskWrite(listRef, release, peek.row?.task);
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
@@ -1188,9 +1253,10 @@ export function TaskList({
             <TaskRow
               key={row.task.id}
               row={row}
+              departed={departed?.(row.task.id)}
               set={partial ? [index + 1, group.rows.length] : undefined}
               labels={labelsOf(row.task)}
-              presentation={presentation}
+              presentation={picturedPresentation.current}
               write={write}
               onOpen={onOpen}
               selection={selection}
@@ -1210,6 +1276,7 @@ export function TaskList({
   return (
     <div
       ref={listRef}
+      {...events}
       data-task-rows
       data-selecting={selection.rows.length > 0 || undefined}
       className="mt-4 grid grid-cols-1 gap-6"
@@ -1240,32 +1307,37 @@ export function TaskList({
           </section>
         ),
       )}
-      <TaskKeyMenu groups={groups} write={write} selection={selection} />
-      <TaskPeek peek={peek} onOpen={onOpen} />
+      <TaskKeyMenu groups={active} write={write} selection={selection} />
+      <TaskPeek peek={peek} onOpen={onOpen} follow={write.followFocus} />
     </div>
   );
 }
 
 export function TaskBoard({
-  groups,
+  groups: latest,
   presentation,
   empty,
   onNewTaskIn,
 }: ViewProps & {
   onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
 }) {
+  const [events, groups, release, active, departed] = useRowOrder(
+    latest,
+    presentation.fields,
+    true,
+  );
   const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
-  const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const selection = useTaskSelection(active, (task) => write.followFocus(task));
   const longest = Math.max(0, ...groups.map((g) => g.rows.length));
   const limit = useProgressiveLimit(longest, 8, 30, selection.rows.length > 0);
   const partial = limit < longest;
-  const peek = useTaskPeek(groups);
+  const peek = useTaskPeek(active);
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
-  const write = useTaskWrite(boardRef);
+  const write = useTaskWrite(boardRef, release, peek.row?.task);
   useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
@@ -1280,7 +1352,7 @@ export function TaskBoard({
       ...rows.filter((r) => dest(r.task.id) === g.key && !g.rows.includes(r)),
     ],
   }));
-  const from = drag && groups.find((g) => g.key === drag.from);
+  const from = drag && active.find((g) => g.key === drag.from);
   const dragging = from?.rows.find((r) => r.task.id === drag?.id);
   const stale = drag !== null && !dragging;
   const edgeSpeed = useRef(0);
@@ -1334,6 +1406,7 @@ export function TaskBoard({
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
           ref={boardRef}
+          {...events}
           data-task-rows
           aria-label="Board"
           data-scroll-restoration-id="task-board"
@@ -1380,6 +1453,7 @@ export function TaskBoard({
                     if (!dragging || !drop || typeof drop === "string") return;
                     e.preventDefault();
                     const { task } = dragging;
+                    release();
                     setDrag(null);
                     setMoves((m) => ({ ...m, [task.id]: group.key }));
                     void write
@@ -1408,6 +1482,7 @@ export function TaskBoard({
                         <TaskCard
                           key={row.task.id}
                           row={row}
+                          departed={departed?.(row.task.id)}
                           set={partial ? [i + 1, group.rows.length] : undefined}
                           labels={labelsOf(row.task)}
                           presentation={presentation}
@@ -1444,8 +1519,8 @@ export function TaskBoard({
           ) : null}
         </div>
       </div>
-      <TaskKeyMenu groups={groups} write={write} selection={selection} />
-      <TaskPeek peek={peek} onOpen={onOpen} />
+      <TaskKeyMenu groups={active} write={write} selection={selection} />
+      <TaskPeek peek={peek} onOpen={onOpen} follow={write.followFocus} />
     </div>
   );
 }

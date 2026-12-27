@@ -20,9 +20,11 @@ import {
 import {
   type Command,
   type CommandGroup,
-  matchExcerpt,
+  commentSearchHint,
   matchingCommands,
   splitAtMatches,
+  taskExcerpt,
+  taskSearchScope,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { liveOnlyHeader } from "../offline.ts";
@@ -210,10 +212,7 @@ export function CommandPalette({
         )}
       </>
     ),
-    excerpt:
-      splitAtMatches(task.title, query).length === 1
-        ? matchExcerpt(task.description, query)
-        : null,
+    excerpt: taskExcerpt(task, query),
     run: () => onOpenTask(task.identifier),
   });
   const shown: OptionGroup[] = [
@@ -253,6 +252,9 @@ export function CommandPalette({
       : options.length === 0 && query.trim() !== ""
         ? "No results"
         : null;
+  const find = commands
+    .flatMap(({ commands }) => commands)
+    .find(({ id }) => id === "find-comments");
   const notice =
     !online && !onlyTasks && search.error === null ? "You're offline." : status;
 
@@ -267,13 +269,18 @@ export function CommandPalette({
       <input
         role="combobox"
         aria-label={title}
+        aria-description={taskSearchScope}
         aria-expanded={options.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={activeId}
         autoComplete="off"
         spellCheck={false}
-        placeholder={onlyTasks ? `${title}…` : "Type a command or search…"}
+        placeholder={
+          onlyTasks
+            ? `${title}…`
+            : "Commands or tasks by title, ID, or description"
+        }
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
@@ -367,6 +374,14 @@ export function CommandPalette({
         }
       >
         {notice}
+        {notice === "No results" &&
+          (find ? (
+            <button type="button" className="ml-2 underline" onClick={find.run}>
+              {find.label}
+            </button>
+          ) : (
+            ` · ${commentSearchHint}`
+          ))}
       </p>
     </DialogContent>
   );

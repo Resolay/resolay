@@ -102,6 +102,30 @@ async function commandsOf(page: Page, group: string) {
   return names;
 }
 
+test("a priority change by key puts the focused task first as soon as it saves", async ({
+  page,
+}) => {
+  const { project, me, newTask } = await team();
+  await newTask("Stack the plates");
+  await newTask("Stack the bowls");
+  await signIn(page, me.credentials);
+  await open(page, `/teams/${project.key}`);
+  const links = page.locator("main a[data-row]");
+  const path = await links.nth(1).getAttribute("href");
+  await links.nth(1).press("p");
+  await expect(focusedItem(page)).toHaveText("No priority");
+  await page.keyboard.press("Home");
+  await expect(focusedItem(page)).toHaveText("Urgent");
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Priority: Urgent" }),
+  ).toBeVisible();
+  await expect(links.first()).toHaveAttribute("href", path ?? "", {
+    timeout: 1500,
+  });
+  await expect(links.first()).toBeFocused();
+});
+
 test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on Unassigned", async ({
   page,
 }) => {

@@ -79,7 +79,7 @@ const priorityTypes = NotificationType.options.filter(
   (type) => inboxTabOf[type] === "priority",
 );
 
-const mentionTypes = NotificationType.options.filter(
+export const mentionTypes = NotificationType.options.filter(
   (type) => notificationCategoryOf[type] === "mentions",
 );
 

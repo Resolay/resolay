@@ -764,6 +764,8 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
 
 const changeKeys = new Map<string, string>();
 
+export { valuesBehind };
+
 export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,

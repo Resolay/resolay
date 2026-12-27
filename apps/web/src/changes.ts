@@ -123,7 +123,9 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
   }
   if (changes.delegateId) {
     const { from, to } = changes.delegateId;
-    if (to !== null) {
+    if (from && to === names.actorId) {
+      sentences.push(`took back the task from ${names.actor(from)}`);
+    } else if (to !== null) {
       sentences.push(`delegated the task to ${names.actor(to)}`);
     } else if (!created) {
       sentences.push(delegationEnded(names.actorId === from));
