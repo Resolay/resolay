@@ -150,7 +150,8 @@ export function listActivityTasks(
       );
       const { entriesOf, types } = await history(needed.map((r) => r.task.id));
       for (const row of batch) {
-        const { createdAt, statusId, holderId, ...item } = row;
+        const { createdAt, statusId, holderId, waitStart, ...item } = row;
+        const input = { ...row, waitingSince: waitStart ?? undefined };
         const entries = entriesOf.get(item.task.id) ?? [];
 
         const { type } = item.status;
@@ -176,7 +177,7 @@ export function listActivityTasks(
         if (!change) {
           result.rows.push({
             ...common,
-            ...elapsedTimes(spansOf(row, entries, types, start), actors, end),
+            ...elapsedTimes(spansOf(input, entries, types, start), actors, end),
           });
           continue;
         }
@@ -191,7 +192,7 @@ export function listActivityTasks(
         let waitingSince: string | undefined;
         if (item.isWaiting && holderId === me && item.holderSince) {
           const since = new Date(Math.max(floor, Date.parse(item.holderSince)));
-          const { spans, consistent } = spansOf(row, entries, types, since);
+          const { spans, consistent } = spansOf(input, entries, types, since);
           if (consistent && spans.every((s) => s.statusType)) {
             for (const span of spans.reverse()) {
               if (!span.waiting || span.holderId !== me) break;

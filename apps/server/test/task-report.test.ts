@@ -744,6 +744,34 @@ test("changes prefer a waiting hand-off and show discussion while blocked", asyn
   ).toEqual([]);
 });
 
+test("the report and changes count the wait from restoration after a completed status was removed", async () => {
+  const { w, create, write, todo } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const closed = await addStatus(w, "ENG", "Published", "completed");
+  const task = await create({ assigneeId: reader.id });
+  await write(task.id, { statusId: closed.id }, reader.credentials);
+  await act(
+    w,
+    w.admin,
+    "DELETE",
+    `/api/v1/statuses/${closed.id}?moveTo=${todo}`,
+  );
+  await taskAction(w, w.admin, task.id, "archive");
+  await taskAction(w, w.admin, task.id, "restore");
+  const [row] = (await changes(w, reader.credentials)).rows;
+  if (!row?.holderSince) throw new Error("Expected a holder");
+  expect(row).toMatchObject({
+    action: "restored",
+    isWaiting: true,
+    waitingSince: row.updatedAt,
+  });
+  const period = await report(w, reader.credentials, "", row.holderSince);
+  expect(period.rows[0]?.waitMs).toBe(
+    Date.parse(period.asOf) - Date.parse(row.updatedAt),
+  );
+});
+
 test("changes put the oldest awake request first and keep the latest archive and closure", async () => {
   const { w, create, done, write } = await team();
   const reader = await addUser(w, "reader");
