@@ -18,11 +18,8 @@ else
   run=resolay-upgrade-local
   attempt=1
 fi
-project=$run-$attempt-$(random_hex 4)
 compose_files=(--file "$root/docker/compose.yaml" --file "$root/docker/compose.upgrade.yaml")
-compose=(docker compose --project-name "$project" "${compose_files[@]}")
 
-receiver_port=4402
 export RESOLAY_PUBLIC_URL=http://localhost:3000
 export RESOLAY_EGRESS_ALLOW=host.docker.internal
 export UPGRADE_IMAGE=$UPGRADE_IMAGE_UNDER_TEST
@@ -50,7 +47,6 @@ if ! is_image_under_test "$tagged_image_id"; then
   exit 1
 fi
 
-work=$(mktemp -d)
 remove_stack() {
   local status=$?
   if [ "$status" -ne 0 ]; then
@@ -62,7 +58,6 @@ remove_stack() {
   rm -rf "$work"
   exit "$status"
 }
-trap remove_stack EXIT
 
 is_project_of_an_earlier_attempt_of_this_run() {
   [[ $1 =~ ^$run-([0-9]+)-[0-9a-f]{8}$ ]] && [ "${BASH_REMATCH[1]}" -lt "$attempt" ]
@@ -248,7 +243,25 @@ if [ "${#start_points[@]}" -eq 0 ]; then
 fi
 
 remove_stacks_left_by_earlier_attempts_of_this_run
-for start_point in "${start_points[@]}"; do
-  upgrade_from "$start_point"
+workers=1
+if [ "${GITHUB_ACTIONS:-}" = true ]; then workers=4; fi
+pids=()
+for ((i = 0; i < workers && i < ${#start_points[@]}; i++)); do
+  (
+    receiver_port=$((4402 + i))
+    project=$run-$attempt-$(random_hex 4)
+    compose=(docker compose --project-name "$project" "${compose_files[@]}")
+    work=$(mktemp -d)
+    trap remove_stack EXIT
+    for ((j = i; j < ${#start_points[@]}; j += workers)); do
+      upgrade_from "${start_points[j]}"
+    done
+  ) &
+  pids+=("$!")
 done
+status=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || status=1
+done
+[ "$status" -eq 0 ] || exit 1
 echo "upgrade test: passed from ${start_points[*]}"
