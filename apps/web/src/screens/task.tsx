@@ -13,6 +13,7 @@ import {
   readTaskNotificationsRoute,
   restoreTaskRoute,
   subscribeToTaskRoute,
+  type TaskChangeId,
   type TaskDetail,
   type TaskId,
   type Timeline,
@@ -83,6 +84,7 @@ import {
 import { calendarDay, shortDay } from "../due.ts";
 import { readVisitKey } from "../follow-changes.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
+import { handedBack, handOffOnce } from "../hand-back.ts";
 import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
 import {
@@ -135,6 +137,11 @@ import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
 import { AgentMentionBox } from "./agent-mention-box.tsx";
 import { CommentThread } from "./comment-thread.tsx";
+import {
+  HandedBackBox,
+  markdownViewQuery,
+  useHandedBack,
+} from "./handed-back.tsx";
 import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import {
@@ -154,16 +161,22 @@ export async function loadTask(
   queryClient: QueryClient,
   identifier: string,
 ): Promise<TaskDetail> {
-  const [task, projects, timeline] = await Promise.all([
+  const [task, projects, timeline, actors, me] = await Promise.all([
     queryClient.ensureQueryData(taskQuery(identifier)),
     queryClient.ensureQueryData(projectsQuery),
     queryClient.ensureQueryData(timelineQuery(identifier)),
     queryClient.ensureQueryData(actorsQuery),
+    queryClient.ensureQueryData(meQuery),
     queryClient.ensureQueryData(taskSubscribersQuery(identifier)),
   ]);
   const project = projectById(projects, task.projectId);
   if (!project) return task;
+  const returned = handedBack(timeline.data, task, me.id);
+  const giver = actors.find(({ id }) => id === returned?.change.actorId);
   await Promise.all([
+    giver?.kind === "agent" &&
+      returned?.handoff?.deletedAt === null &&
+      queryClient.prefetchQuery(markdownViewQuery),
     queryClient.ensureQueryData(membersQuery(project.key)),
     ...projectsOfHistory(task, timeline.data, projects).flatMap(({ key }) => [
       queryClient.ensureQueryData(statusesQuery(key)),
@@ -263,7 +276,12 @@ const changedSince = ({ identifier }: TaskDetail) =>
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
-export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
+export function useTaskWrite(
+  task: TaskDetail,
+  project?: Project,
+  wait = true,
+  save = saveChange,
+) {
   const queryClient = useQueryClient();
   const notice = useContext(UndoNotice);
   const [error, setError] = useState<Error | null>(null);
@@ -275,7 +293,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
           queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
         const body = change(seen);
         try {
-          const written = await saveChange(seen, body);
+          const written = await save(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
           if (written.repeated) return written;
@@ -407,6 +425,7 @@ function TaskDetailView({
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
+  const returned = useHandedBack(task, project, timeline.data);
   useComposeProject(project.id);
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
@@ -422,6 +441,9 @@ function TaskDetailView({
         <div ref={setUnderTitle} className="-mx-2 -my-4 flex flex-wrap" />
       )}
       <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+        <Suspense fallback={null}>
+          <HandedBackBox {...{ task, mentions, returned }} />
+        </Suspense>
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
@@ -453,6 +475,7 @@ function TaskDetailView({
           taskId={task.id}
           identifier={task.identifier}
           mentions={mentions}
+          hint={returned?.hint}
         />
       </div>
     </div>
@@ -1273,8 +1296,10 @@ type HandoffProps = {
   dialog: OpenState;
 } & (
   | {
-      delegateId: null;
+      delegateId: ActorId | null;
       description: string;
+      returned?: TaskChangeId;
+      over?: boolean;
     }
   | {
       candidates: ReturnType<typeof useTeamActors>;
@@ -1282,14 +1307,13 @@ type HandoffProps = {
     }
 );
 
-function Handoff(props: HandoffProps) {
+export function Handoff(props: HandoffProps) {
   const { dialog } = props;
+  const quiet = "delegateId" in props && !props.returned;
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
-        <Button variant={"candidates" in props ? "secondary" : "ghost"}>
-          {props.title}
-        </Button>
+        <Button variant={quiet ? "ghost" : "secondary"}>{props.title}</Button>
       </DialogTrigger>
       {dialog.open ? (
         <HandoffForm {...props} onDone={() => dialog.onOpenChange(false)} />
@@ -1299,11 +1323,15 @@ function Handoff(props: HandoffProps) {
 }
 
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
-  const write = useTaskWrite(props.task, undefined, false);
+  const returned = "returned" in props ? props.returned : undefined;
+  const [save] = useState(() => handOffOnce(props.task));
+  const write = useTaskWrite(props.task, undefined, false, save);
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
-  const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : "back"}`;
+  const kept = returned ? (`${returned}/give` as const) : "back";
+  const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : kept}`;
+  const over = "over" in props && props.over;
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
   const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
@@ -1317,8 +1345,9 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
     ? selectedId
     : "";
   useEffect(() => {
-    keepCommentDraft(me.id, slot, [keptCommentDraft(me.id, slot), selectedId]);
-  }, [me.id, slot, selectedId]);
+    const note = over ? "" : keptCommentDraft(me.id, slot);
+    keepCommentDraft(me.id, slot, [note, selectedId]);
+  }, [me.id, slot, selectedId, over]);
   const option = (actor: (typeof all)[number]) => {
     const name = actorText(actor.id);
     const label = duplicates.has(actor.displayName)
@@ -1338,6 +1367,9 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
     );
   const formRef = useRef<HTMLFormElement>(null);
   const path = location.pathname;
+  const needsNote = returned && !("delegateId" in props && props.delegateId);
+  const [blank, setBlank] = useState(!keptCommentDraft(me.id, slot));
+  const blocked = write.isPending || empty || over || (needsNote && blank);
   return (
     <DialogContent
       title={props.title}
@@ -1362,12 +1394,13 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
-          const delegateId = candidates === null ? null : (chosenId as ActorId);
+          const delegateId =
+            "delegateId" in props ? props.delegateId : (chosenId as ActorId);
           const sent = () => {
             const sameRecipient = keptDetail(me.id, slot) === chosenId;
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
-            props.onDone();
+            if (formRef.current) props.onDone();
           };
           const change = note === "" ? {} : { handoffNote: note };
           const send = write.mutateAsync(() => ({ delegateId, ...change }));
@@ -1400,26 +1433,26 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         )}
         <MarkdownField
           onSubmit={() => {
-            if (!write.isPending && !empty) formRef.current?.requestSubmit();
+            if (!blocked) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
+          readOnly={write.isPending || over}
           name="note"
           defaultValue={keptCommentDraft(me.id, slot)}
-          onChange={(note) => keepCommentDraft(me.id, slot, [note, chosenId])}
-          placeholder="What they need to know. Optional."
+          onChange={(note) => {
+            setBlank(note.trim() === "");
+            keepCommentDraft(me.id, slot, [note, chosenId]);
+          }}
+          placeholder={`What they need to know.${needsNote ? "" : " Optional."}`}
           mentions={props.mentions}
         />
-        <ErrorAlert error={write.error} />
+        <ErrorAlert error={commentProblem(write.error, "note")} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={props.onDone}>
             Cancel
           </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={write.isPending || empty}
-          >
-            {candidates === null ? "Hand back" : "Delegate"}
+          <Button type="submit" variant="primary" disabled={blocked}>
+            {candidates ? "Delegate" : returned ? "Give back" : "Hand back"}
           </Button>
         </div>
       </form>
@@ -2046,10 +2079,10 @@ function keyOf(row: TimelineRow): string {
 const lostTask =
   "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
-function commentProblem(error: Error | null): Error | null {
+function commentProblem(error: Error | null, what = "comment"): Error | null {
   if (error?.message === offlineMessage)
     return new Error(
-      "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.",
+      `You're offline. Your ${what} may not have been sent. Your text is kept, and sending it again does not post it twice.`,
     );
   return isProblem(error, "not-found") ? new Error(lostTask) : error;
 }
@@ -2062,6 +2095,7 @@ function UnsentComment({ taskId }: { taskId: TaskId }) {
     edit: "edit",
     to: "note",
     back: "note",
+    give: "note",
   };
   const kindOf = (slot: string) =>
     slot === taskId
@@ -2094,11 +2128,13 @@ export function CommentForm({
   taskId,
   identifier,
   mentions,
+  hint,
   reply,
 }: {
   taskId: TaskId;
   identifier: string;
   mentions: MentionSource;
+  hint?: ReactNode;
   reply?: {
     to: CommentId;
     name: string;
@@ -2207,6 +2243,7 @@ export function CommentForm({
     >
       <MarkdownField
         ref={editor}
+        hint={hint}
         label={reply ? `Reply to ${reply.name}${resolvedNote}` : "Comment"}
         focusOnMount={reply?.focusOnMount ?? jump}
         defaultValue={initial}
