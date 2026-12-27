@@ -4,6 +4,7 @@ import {
   listTasksRoute,
   type TaskListPage,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   queryOptions,
   useQueries,
@@ -11,21 +12,27 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Suspense, useId, useRef } from "react";
 import { thisWeek } from "../activity.ts";
 import * as queries from "../api.ts";
-import { displayViews } from "../display-options.ts";
+import { displayViews, teamLayouts } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
+import type { AxisDays } from "../task-axis.ts";
 import { taskRows } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
+import { Segments } from "../ui/display-menu.tsx";
 import { Total } from "../ui/elapsed.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { TaskAxis } from "../ui/task-axis.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
+import { useToday } from "../ui/when.tsx";
 import { useSnoozed } from "./inbox.tsx";
+
+type Scope = TaskListPage["view"] & { day: string | false };
 
 async function heldTasks(
   holder: ActorId,
@@ -33,11 +40,13 @@ async function heldTasks(
   visit: string,
   blocked: boolean,
   signal: AbortSignal,
+  scope?: Scope,
 ) {
   const tasks = new Map<ListedTask["id"], ListedTask>();
   const sort = "holderSince";
   const query = {
     holder,
+    view: scope?.id,
     open: "true",
     sort,
     limit: 50,
@@ -52,6 +61,8 @@ async function heldTasks(
       query: { ...query, cursor },
       signal,
     });
+    if (scope && answer.view?.version !== scope.version)
+      throw new queries.ReloadNeeded();
     for (const task of answer.data) tasks.set(task.id, task);
     nextCursor = answer.nextCursor;
     if (!nextCursor) break;
@@ -61,21 +72,41 @@ async function heldTasks(
 
 type AgentTasks = Awaited<ReturnType<typeof heldTasks>>;
 
-const agentTasksKey = (holder: ActorId, blocked: boolean) =>
-  ["tasks", "agent-work", holder, blocked] as const;
+const agentTasksKey = (holder: ActorId, blocked: boolean, scope?: Scope) =>
+  ["tasks", "agent-work", holder, blocked, scope] as const;
+
+const unavailableView = (error: Error) =>
+  !queries.networkFailures.has(error) &&
+  (!isProblem(error) || error.status < 500);
 
 function agentTasks(
   holder: ActorId,
   visit: string,
   former: boolean,
   blocked: boolean,
+  scope?: Scope,
 ) {
-  const queryKey = agentTasksKey(holder, blocked);
+  const queryKey = agentTasksKey(holder, blocked, scope);
   return queryOptions({
     queryKey,
-    queryFn: ({ client, signal }) => {
+    retry: (count, error) =>
+      (!scope || !unavailableView(error)) && queries.shouldRetry(count, error),
+    queryFn: async ({ client, signal }) => {
       const cached = client.getQueryData<AgentTasks>(queryKey);
-      return heldTasks(holder, cached?.pages ?? 1, visit, blocked, signal);
+      const pages = cached?.pages ?? 1;
+      try {
+        return await heldTasks(holder, pages, visit, blocked, signal, scope);
+      } catch (error) {
+        if (
+          scope &&
+          (error instanceof queries.ReloadNeeded ||
+            isProblem(error, "validation"))
+        )
+          void client.invalidateQueries(queries.viewQuery(scope.id), {
+            cancelRefetch: false,
+          });
+        throw error;
+      }
     },
     enabled: ({ state: { data } }) =>
       blocked || !former || data?.visit !== visit || data.tasks.length > 0,
@@ -85,29 +116,57 @@ function agentTasks(
 
 export function AgentWorkScreen() {
   const online = useOnline();
-  const { agent, blocked } = useSearch({ from: "/app/agents" });
+  const search = useSearch({ from: "/app/agents" });
+  const { agent, ...allAgents } = search;
+  const { blocked, ...unblocked } = search;
+  const { view, ...unfiltered } = search;
+  const key = JSON.stringify([agent, blocked, view]);
+  const { timeline, ...list } = search;
+  const navigate = useNavigate({ from: "/agents" });
+  const choose = (days?: AxisDays) =>
+    void navigate({ search: days ? { ...list, timeline: days } : list });
   const { data } = useQuery(queries.everyActorQuery);
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
   const offline = <EmptyState title="Not available offline" />;
-  const view = `${agent}${blocked}`;
+  const across = view !== undefined && " · All visible teams";
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 [&>a]:underline">
-        <h1 className="text-base font-semibold">{title}</h1>
+        <h1 className="text-base font-semibold wrap-anywhere">{title}</h1>
+        <Segments
+          label="Layout"
+          value={timeline ? "timeline" : "list"}
+          choices={teamLayouts.filter(({ value }) => value !== "board")}
+          onChoose={(layout) =>
+            choose(layout === "timeline" ? (timeline ?? 7) : undefined)
+          }
+        />
+        {view !== undefined && (
+          <Link to="/agents" search={unfiltered}>
+            Clear view
+          </Link>
+        )}
         {blocked && (
           <p className="mr-auto text-sm text-ink-muted [&_a]:underline">
-            Only blocked tasks · <Link to="/agents">Show all</Link>
+            Only blocked tasks ·{" "}
+            <Link to="/agents" search={unblocked}>
+              Show all
+            </Link>
           </p>
         )}
-        {agent && <Link to="/agents">All agents</Link>}
+        {agent && (
+          <Link to="/agents" search={allAgents}>
+            All agents
+          </Link>
+        )}
         {selected && (
           <Link
             to="/activity"
             search={{ teams: "all", kind: "status", actor: selected.id }}
             className="text-sm text-ink-muted underline"
           >
-            Status changes across teams
+            {across ? `Status changes${across}` : "Status changes across teams"}
           </Link>
         )}
         {(!agent || selected) && (
@@ -118,19 +177,32 @@ export function AgentWorkScreen() {
               ...(selected && { outcome: "completed", by: selected.id }),
             }}
           >
-            This week
+            This week{across}
           </Link>
         )}
       </header>
       <Suspense fallback={<LoadingRows />}>
-        {online ? <AgentGroups key={view} only={agent} /> : offline}
+        {online ? <AgentGroups key={key} choose={choose} /> : offline}
       </Suspense>
     </div>
   );
 }
 
-function AgentGroups({ only }: { only: string | undefined }) {
-  const { blocked = false } = useSearch({ from: "/app/agents" });
+function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
+  const search = useSearch({ from: "/app/agents" });
+  const { agent: only, blocked = false, view, timeline } = search;
+  const scoped = view !== undefined;
+  const saved = useQuery({ ...queries.viewQuery(view ?? ""), enabled: !!view });
+  const found = saved.isSuccess && saved.data?.id === view ? saved.data : null;
+  const today = useToday(found?.timeZone);
+  const scope =
+    found && !found.missing.length
+      ? {
+          id: found.id,
+          version: found.version,
+          day: found.filter.some(({ field }) => field === "due") && today,
+        }
+      : undefined;
   const actors = useSuspenseQuery(queries.everyActorQuery).data;
   const projects = useSuspenseQuery(queries.projectsQuery).data;
   const me = useSuspenseQuery(queries.meQuery).data.id;
@@ -141,9 +213,12 @@ function AgentGroups({ only }: { only: string | undefined }) {
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
-    queries: agents.map(({ id, deactivatedAt }) =>
-      agentTasks(id, visit, Boolean(deactivatedAt), blocked),
-    ),
+    queries:
+      scoped && !scope
+        ? []
+        : agents.map(({ id, deactivatedAt }) =>
+            agentTasks(id, visit, Boolean(deactivatedAt), blocked, scope),
+          ),
   });
   const waiting = useQuery({
     queryKey: ["tasks", "agent-work", "waiting"],
@@ -167,13 +242,26 @@ function AgentGroups({ only }: { only: string | undefined }) {
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
   const side = [waiting, ...statusQueries, ...labelQueries];
   const ready = useRef(false);
-  if (only && !agents.length) return <EmptyState title="Agent not found" />;
+  if (view && saved.isPending) return <LoadingRows />;
+  if (only && !agents.length && (!scoped || scope))
+    return <EmptyState title="Agent not found" />;
   ready.current ||=
     !isPending &&
     !results.some((q) => q.isPending) &&
     !side.some((q) => q.isPending && !q.failureCount);
   if (!ready.current) return <LoadingRows />;
-  const none = blocked ? "No blocked tasks" : "No visible open tasks";
+  const unavailable =
+    scoped &&
+    (!scope || results.some(({ error }) => error && unavailableView(error)));
+  const team = projects.find(({ id }) => id === found?.teamId);
+  const across = scoped && " · All visible teams";
+  const none = scoped
+    ? unavailable
+      ? "View unavailable"
+      : "No agent tasks in this view"
+    : blocked
+      ? "No blocked tasks"
+      : "No visible open tasks";
   const idle: React.ReactNode[] = [];
   const groups = agents.flatMap((agent, index) => {
     const result = results[index];
@@ -185,13 +273,18 @@ function AgentGroups({ only }: { only: string | undefined }) {
     const label = deactivatedAt ? `${displayName} (deactivated)` : displayName;
     const name = duplicate ? `${label} @${handle}` : label;
     const link = (
-      <Link key={id} to="/agents" search={{ agent: id }} className="underline">
+      <Link
+        key={id}
+        to="/agents"
+        search={{ ...search, agent: id }}
+        className="underline"
+      >
         {name}
       </Link>
     );
     const tasks = result.data?.tasks ?? [];
     if (result.isSuccess && !tasks.length) {
-      if (!deactivatedAt && !only && !blocked)
+      if (!scoped && !deactivatedAt && !only && !blocked)
         idle.push(idle.length ? ", " : "", link);
       return [];
     }
@@ -200,7 +293,7 @@ function AgentGroups({ only }: { only: string | undefined }) {
     const load = () => {
       if (!result.isError && result.data) {
         client.setQueryData<AgentTasks>(
-          agentTasksKey(id, blocked),
+          agentTasksKey(id, blocked, scope),
           (data) => data && { ...data, pages: data.pages + 1 },
         );
       }
@@ -229,11 +322,12 @@ function AgentGroups({ only }: { only: string | undefined }) {
       },
     ];
   });
+  const Rows = timeline ? TaskAxis : TaskList;
   return (
     <>
       {waiting.isSuccess && waiting.data.length === 0 ? (
         <p className="mx-2 mt-2 text-sm text-ink-muted">
-          Nothing is waiting for you
+          Nothing is waiting for you{across}
         </p>
       ) : (
         <Link
@@ -249,6 +343,7 @@ function AgentGroups({ only }: { only: string | undefined }) {
               <Total past={0} since={oldest} />
             </>
           )}
+          {across}
         </Link>
       )}
       {problem}
@@ -264,8 +359,17 @@ function AgentGroups({ only }: { only: string | undefined }) {
           </Button>
         </div>
       )}
-      <TaskList
-        groups={groups}
+      {found && !unavailable && (
+        <h2 className="mx-2 mt-4 text-sm font-medium wrap-anywhere">
+          {team && `${team.key} · `}
+          {found.name} · Open agent tasks
+        </h2>
+      )}
+      <Rows
+        onList={() => choose()}
+        {...(timeline && { byAgent: { days: timeline, onChoose: choose } })}
+        key={JSON.stringify([scope, unavailable])}
+        groups={unavailable ? [] : groups}
         presentation={{
           fields: { ...displayViews.myTasks.builtIn, fieldTimeInStatus: false },
           statusInHeading: false,
