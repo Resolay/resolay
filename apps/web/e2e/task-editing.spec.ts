@@ -272,8 +272,10 @@ test("three spaces submitted during a title save restore the saved title", async
   } finally {
     first.release();
   }
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Check delivery");
   await expect(title).toHaveValue("Check delivery");
-  expect((await storedTask(reader, task)).title).toBe("Check delivery");
 });
 
 test("Escape discards typing during a title save", async ({ page }) => {
@@ -750,7 +752,14 @@ test("Archive task takes the task out of lists, its page still opens and says th
 test("a saved title can be edited again while the lists are still being read", async ({
   page,
 }) => {
-  const { task } = await openedTask(page, "Tie beans");
+  const { api, task } = await openedTask(page, "Tie beans");
+  await api.request(createTaskRoute, {
+    body: { projectId: task.projectId, parentId: task.id, title: "Find twine" },
+  });
+  await page.reload();
+  await expect(page.getByRole("list", { name: "Sub-tasks" })).toContainText(
+    "Find twine",
+  );
   const title = titleField(page);
   const path = `**/api/v1/tasks/${task.identifier}`;
   const save = await holdFirst(page, "PATCH", path);

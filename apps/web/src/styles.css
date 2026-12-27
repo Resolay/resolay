@@ -11,6 +11,10 @@ html:has([data-task-context]) {
   @apply scroll-pt-20 sidebar:scroll-pt-8;
 }
 
+html:has([data-task-context]:not(.invisible)) [data-task-actions-trigger] {
+  @apply fixed top-12 right-6 z-20 sidebar:top-0;
+}
+
 @custom-variant dark {
   @media (prefers-color-scheme: dark) {
     &:not(:where([data-appearance="light"], [data-appearance="light"] *)) {
@@ -132,15 +136,22 @@ html:has([data-task-context]) {
   }
 
   .markdown ul {
-    @apply list-disc pl-5;
+    @apply list-disc [&>li:not([data-checked])]:ms-5;
   }
 
   .markdown ol {
-    @apply list-decimal pl-5;
+    @apply list-decimal [&>li:not([data-checked])]:ms-5;
   }
-
+  @scope (:has(> :first-child:dir(rtl), > div > :first-child:dir(rtl))) {
+    :scope:is(.markdown li, .markdown blockquote) {
+      direction: rtl;
+    }
+  }
+  :is(.markdown :is(ul, ol, pre, a, code), time) {
+    @apply [direction:ltr] [unicode-bidi:isolate];
+  }
   .markdown li[data-checked] {
-    @apply -ml-5 flex min-h-6 list-none items-start gap-2;
+    @apply flex min-h-6 list-none items-start gap-2;
   }
 
   .markdown li[data-checked] > label {
@@ -156,7 +167,7 @@ html:has([data-task-context]) {
   }
 
   .markdown blockquote {
-    @apply border-line border-l-2 pl-3 text-ink-muted;
+    @apply border-line border-s-2 ps-3 text-ink-muted;
   }
 
   .markdown code {
@@ -193,7 +204,7 @@ html:has([data-task-context]) {
   }
 
   .markdown :is(th, td) {
-    @apply border border-line px-2 py-1 align-top;
+    @apply border border-line px-2 py-1 align-top [unicode-bidi:plaintext];
   }
 
   .markdown th {

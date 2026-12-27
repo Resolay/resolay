@@ -1,0 +1,1 @@
+export default { forgetForOthers: false };

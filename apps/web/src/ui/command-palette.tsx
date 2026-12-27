@@ -122,13 +122,13 @@ function useTaskSearch(
 function Marked({ text, query }: { text: string; query: string }) {
   let start = 0;
   return (
-    <span className="min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text">
+    <bdi className="min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text">
       {splitAtMatches(text, query).map((part, index) => {
         const key = start;
         start += part.length;
         return index % 2 === 0 ? part : <mark key={key}>{part}</mark>;
       })}
-    </span>
+    </bdi>
   );
 }
 

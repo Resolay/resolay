@@ -8,9 +8,10 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import { api, myTasksQueryKey, networkFailures, savedReads } from "./api.ts";
+import { connectivity } from "./connectivity.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
-const unknown = { lastSeq: Number.MAX_SAFE_INTEGER };
+const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: true };
 const owed = new WeakMap<Query, object>();
 
 export const rememberRead: QueryPersister = async (read, context, query) => {
@@ -63,25 +64,26 @@ const readAssignedAgain = (client: QueryClient) =>
 export const changesQuery = queryOptions({
   queryKey: ["changes"],
   queryFn: async ({ client, queryKey }) => {
-    const held = client.getQueryData<typeof unknown>(queryKey) ?? unknown;
+    let held = client.getQueryData<typeof unknown>(queryKey) ?? unknown;
     if (isBusy(client)) return held;
     void readAssignedAgain(client);
     const { lastSeq, changed = false } = await api.request(listEventsRoute, {
       query: { after: held.lastSeq, changesOnly: "true" },
       signal: AbortSignal.timeout(10_000),
     });
+    held = client.getQueryData<typeof unknown>(queryKey) ?? held;
     if (isBusy(client)) return held;
     const filters = { predicate: isFollowed };
     for (const query of client.getQueryCache().findAll(filters)) {
       const active = query.isActive() && !query.isStatic();
-      if (changed || held === unknown) {
+      if (changed || held.readOnceMore) {
         query.invalidate();
         if (active) owed.set(query, {});
       }
       if (active && owed.has(query) && query.state.fetchStatus === "idle")
         void query.fetch().catch(() => {});
     }
-    return { lastSeq };
+    return { lastSeq, readOnceMore: false };
   },
   retry: false,
   refetchInterval: ({ state: { error } }) => {
@@ -92,3 +94,10 @@ export const changesQuery = queryOptions({
   refetchOnWindowFocus: "always",
   refetchOnReconnect: "always",
 });
+
+export const readAfterReconnect = (client: QueryClient) =>
+  connectivity.subscribe(() => {
+    if (connectivity.current() !== "online") return;
+    const key = changesQuery.queryKey;
+    client.setQueryData(key, (held) => held && { ...held, readOnceMore: true });
+  });

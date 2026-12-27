@@ -190,6 +190,8 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
 
+`GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.
+
 `GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. List filters apply to the returned rows only.
 
 `GET /tasks?handoffLine=true` includes the current `statusName` and `statusType` and the latest assignment or delegation change as `lastHandoff`. Its `at` and `actorId` identify the change and its writer. Its `text` shows up to 120 plain characters from the first nonblank line of the current note, or is `null` when there is no readable note. A null `lastHandoff` means there has been no such change. An omitted field means the server did not supply it.
@@ -217,6 +219,8 @@ Every task answer carries these fields:
 | `isWaiting`   | `true` while the task waits for its holder: its status is `unstarted` or `started`, it is neither blocked nor archived, and somebody else or the server gave it to the holder or reopened it. A task that an agent held and gave to the holder waits in every open status. It ends when the holder changes the status. A comment or an edit does not end it. |
 
 `GET /tasks?waiting=true` keeps the tasks that wait. `sort=statusSince` and `sort=holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `GET /tasks?holder={id}&waiting=true&sort=holderSince` lists what waits for one person or agent. An older server ignores `waiting` but answers `400` to the new sorts, so send both. Everybody who can read a task gets these fields. Events leave them out.
+
+`GET /tasks/{ref}?include=comments` adds `currentHandoff: { actorId, at, body }` while the task waits for you as its holder: who handed it to you, when, and the whole note. The field is absent when that hand-off has no note or the note was deleted, when the task came back by reopening alone, when more than one change could be the hand-off, and on an older server.
 
 For a task from before the upgrade that added these fields, the server takes them from its history. Where a status that was deleted since, or a move by the holder, leaves open what happened, it takes the later time and counts the task as not waiting.
 

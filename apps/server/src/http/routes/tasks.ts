@@ -6,6 +6,7 @@ import {
   Dependency,
   deleteDependencyRoute,
   GraphEdgeKind,
+  getAgentTaskCountsRoute,
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
@@ -22,7 +23,7 @@ import {
   withGraphTeamIds,
   withTeamId,
 } from "@resolay/schema";
-import { type Database, readSnapshot } from "../../db/client.ts";
+import { type Database, one, readSnapshot } from "../../db/client.ts";
 import { editPair, linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
 import {
@@ -34,6 +35,7 @@ import { callerInSnapshot } from "../../db/outcomes.ts";
 import { linksOf } from "../../db/pull-requests.ts";
 import { listTaskSpans } from "../../db/task-spans.ts";
 import {
+  agentTaskCounts,
   createTask,
   findTask,
   listTasks,
@@ -45,6 +47,7 @@ import {
 } from "../../db/tasks.ts";
 import {
   changeItemsOf,
+  currentHandoffOf,
   latestDiscussion,
   timelineOf,
 } from "../../db/timeline.ts";
@@ -167,6 +170,14 @@ export function registerTaskRoutes(
       : problem(c, page.problem);
   });
 
+  app.openapi(getAgentTaskCountsRoute, async (c) => {
+    const auth = await authorizeVisit(c, db);
+    if ("denied" in auth) return auth.denied;
+    return c.json(one(await agentTaskCounts(db, auth.caller)), 200, {
+      "Cache-Control": "no-store",
+    });
+  });
+
   app.openapi(getTaskRoute, async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
@@ -195,7 +206,12 @@ export function registerTaskRoutes(
             ),
           }
         : {}),
-      ...(discussion !== undefined ? discussion : {}),
+      ...(discussion !== undefined
+        ? {
+            ...discussion,
+            ...(await currentHandoffOf(db, found.id, auth.caller)),
+          }
+        : {}),
       ...(include.has("pullRequests")
         ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),

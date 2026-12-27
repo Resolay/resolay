@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import {
@@ -21,6 +22,19 @@ function webBuild(): Plugin {
     },
     apply: "build",
     enforce: "post",
+    writeBundle({ dir }) {
+      if (!dir) return;
+      const files = globSync("**/*", { cwd: dir, withFileTypes: true });
+      for (const file of files) {
+        if (!file.isFile() || /\.(?:br|gz)$/.test(file.name)) continue;
+        const path = join(file.parentPath, file.name);
+        const source = readFileSync(path);
+        const br = brotliCompressSync(source);
+        const gz = gzipSync(source);
+        if (br.length < source.length) writeFileSync(`${path}.br`, br);
+        if (gz.length < source.length) writeFileSync(`${path}.gz`, gz);
+      }
+    },
     async generateBundle(_, bundle) {
       const files = Object.values(bundle);
       const urls = files.map(({ fileName }) => `/${fileName}`);

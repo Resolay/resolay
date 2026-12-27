@@ -443,6 +443,7 @@ export function MarkdownEditor({
           mention: (node) => {
             const dom = document.createElement("span");
             dom.className = "md-mention";
+            dom.dir = "auto";
             dom.dataset.mention = node.attrs.handle;
             dom.textContent =
               latest.current.mentions.personName(node.attrs.handle) ??

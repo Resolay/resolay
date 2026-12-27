@@ -347,8 +347,10 @@ test("a team's tasks accept focus while favorites are still loading", async ({
   const { team, reader, newTask, favor } = await seed();
   const task = await newTask("Check the mooring");
   await favor("task", task.id);
-  await signIn(page, reader.credentials);
   await stopFollowingChanges(page);
+  await signIn(page, reader.credentials);
+  const favorite = links(page).filter({ hasText: task.title });
+  await expect(favorite).toBeVisible();
 
   const asked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -368,7 +370,6 @@ test("a team's tasks accept focus while favorites are still loading", async ({
   const row = page
     .getByRole("main")
     .getByRole("link", { name: new RegExp(task.title) });
-  const favorite = links(page).filter({ hasText: task.title });
   try {
     await expect(row).toHaveCount(0);
     await page.clock.runFor(1_000);

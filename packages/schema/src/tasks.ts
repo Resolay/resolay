@@ -918,6 +918,13 @@ export const TaskDetail = Task.extend({
     description:
       "With `include=comments`: true when the task has discussion comments older than those in `comments`.",
   }),
+  currentHandoff: z
+    .object({ actorId: ActorId, at: z.iso.datetime(), body: z.string() })
+    .optional()
+    .openapi({
+      description:
+        "With `include=comments`: who handed the task to the caller, when, and the whole note in Markdown. Present only while the task waits for the caller as its holder and that hand-off still has a note.",
+    }),
   pullRequests: z.array(PullRequestLink).optional().openapi({
     description:
       "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",
@@ -1018,6 +1025,26 @@ export const listTasksRoute = createRoute({
     422: problemResponse(
       "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
     ),
+  },
+});
+
+export const getAgentTaskCountsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/agent-task-counts",
+  operationId: "getAgentTaskCounts",
+  security: authenticated,
+  responses: {
+    200: {
+      description: "Counts of visible open and blocked tasks held by agents.",
+      ...json(
+        z.object({
+          open: z.int().nonnegative(),
+          blocked: z.int().nonnegative(),
+        }),
+      ),
+    },
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
   },
 });
 
