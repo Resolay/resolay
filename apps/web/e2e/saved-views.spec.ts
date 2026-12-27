@@ -1613,6 +1613,7 @@ test("a filter with a deleted label is not saved until the label is out of it, a
   );
   await expect(save).toBeDisabled();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Filter")).toBeFocused();
   await main(page)
     .getByRole("button", { name: "Remove Labels filter" })
     .focus();

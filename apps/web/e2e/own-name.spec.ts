@@ -45,6 +45,7 @@ test("changing name on Preferences updates the menu, comments, and lists, disabl
   await expect(nameField).toHaveValue("a".repeat(101));
   await saveButton.click();
   await expect(nameField).toHaveAttribute("aria-invalid", "true");
+  await expect(nameField).toHaveAccessibleDescription(/100/);
 
   await nameField.fill("  After Name  ");
   await saveButton.click();

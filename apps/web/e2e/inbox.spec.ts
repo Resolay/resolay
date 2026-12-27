@@ -19,6 +19,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, answered, stopFollowingChanges } from "./api.ts";
+import { expectFocusOn } from "./focus.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -482,7 +483,7 @@ test("by key the actions open from the row's button, and Undo gives a snoozed ro
   await button("Paint the lobby").press("Enter");
   await expect(action("Mark as read")).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(lobby).toBeFocused();
+  await expectFocusOn(lobby);
   await page.keyboard.press("h");
   await oneHour.press("Enter");
   await expect(lobby).toContainText("Snoozed until");
@@ -1971,7 +1972,7 @@ for (const { on, use } of [
         await expect.poll(unreadMention).toBe(place.id);
         await timelineHasDate;
         await expect(page.getByText("which date?")).toBeVisible();
-        await page.route("**/api/v1/events?*", (route) => route.abort());
+        await stopFollowingChanges(page);
         const menu = page.getByRole("button", { name: "Open navigation" });
         const link = page
           .getByRole("navigation", { name: "Main" })
