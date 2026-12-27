@@ -97,7 +97,7 @@ function makeTask(
     parentId: null,
     labelIds: [],
     dueOn: null,
-    holderId: overrides.assigneeId ?? null,
+    holderId: overrides.delegateId ?? overrides.assigneeId ?? null,
     creatorId: ada,
     isBlocked: false,
     childCounts: {
@@ -307,7 +307,10 @@ describe("filterTasks", () => {
   });
 });
 
-test("filterTasks shows the tasks of each case of the table shared with the server", () => {
+test.each([
+  [ada, grace],
+  [grace, ada],
+])("filterTasks shows the shared cases for reader %s", (reader, other) => {
   const id = (n: number) =>
     `0190f6a0-0000-7000-8000-000000000a${String(n).padStart(2, "0")}`;
   const caseStatuses = StatusType.options.map((type, position) =>
@@ -320,14 +323,13 @@ test("filterTasks shows the tasks of each case of the table shared with the serv
       position,
     }),
   );
-  const ids: Partial<Record<Name | "me", string>> = {
+  const ids: Partial<Record<Name, string>> = {
     "gone status": id(20),
     "gone label": id(21),
     bug,
     docs,
-    reader: ada,
-    me: ada,
-    other: grace,
+    reader,
+    other,
     leaver: id(22),
   };
   for (const status of caseStatuses) ids[status.type] = status.id;
@@ -349,7 +351,7 @@ test("filterTasks shows the tasks of each case of the table shared with the serv
     ]);
     const shows = filterTasks(
       inTeamView(at.viewType ?? "allTasks", listedTasks, caseStatuses).tasks,
-      filtersFromSearch(Object.fromEntries(search)),
+      forReader(filtersFromSearch(Object.fromEntries(search)), reader),
       caseStatuses,
       calendarDay(new Date(instant), at.timeZone ?? "UTC"),
     );

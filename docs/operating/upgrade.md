@@ -28,6 +28,8 @@ Stop every replica older than 0.8.0 before a workspace owner connects the server
 
 Stop every replica older than 0.9.0 before 0.9.0 starts. The upgrade fills the times that tasks entered their status and got their current holder. An older replica can leave those times wrong when it creates a task or changes its status, assignee, or agent.
 
+Stop every replica older than 0.10.0 before anyone saves a display default that groups by **Holder**. An older server leaves the grouping out when it returns that default. An older browser tab or SDK fails to read the default if a newer replica returns it with **Holder**.
+
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).
 
 From 0.8.0, linked pull requests also [change the status of their tasks](../integrations/github.md#status-changes). The upgrade itself moves no task whose open pull requests the server has read, and merges from before it count for nothing. To keep the statuses of a team as they are, set all four stages to **No change** under **Pull requests** in its settings.
