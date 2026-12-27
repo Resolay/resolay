@@ -1,8 +1,4 @@
-import {
-  type ActivityEntry,
-  ActivityKind,
-  type ActorId,
-} from "@resolay/schema";
+import { type ActivityEntry, ActivityKind } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   useInfiniteQuery,
@@ -11,8 +7,12 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { DropdownMenu } from "radix-ui";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   type ActivitySearch,
   activitySentence,
@@ -30,12 +30,11 @@ import { Chevron } from "../ui/chevron.tsx";
 import { Segments } from "../ui/display-menu.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import {
-  keepMenuOpen,
   Menu,
+  MenuCheckboxItem,
   MenuContent,
-  MenuItemCheck,
+  MenuItem,
   MenuTrigger,
-  menuItem,
 } from "../ui/menu.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { everyTenSeconds, ShortWhen } from "../ui/when.tsx";
@@ -54,8 +53,7 @@ export function ActivityScreen({ search }: Props) {
   ];
   const choose = (value: string) =>
     change({ group: value === "task" ? "task" : undefined, period: undefined });
-  const teams = (all: boolean) => change({ teams: all ? "all" : undefined });
-  const filter = <TeamFilter all={!!search.teams} onChoose={teams} />;
+  const filter = scope(search, change);
   return (
     <div className="mx-auto min-w-0 max-w-4xl px-4 py-5 sm:px-8 sm:py-8">
       <div className="flex flex-wrap items-center gap-2">
@@ -140,40 +138,11 @@ function Days({ search }: Props) {
   return (
     <>
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <ActorFilter
-          actorId={search.actor}
-          nameOf={nameOf}
-          onChoose={(actor) => {
-            const { kind, teams } = search;
-            changeFilters({
-              ...(kind && { kind }),
-              ...(teams && { teams }),
-              ...(actor && { actor }),
-            });
-          }}
-        />
-        <KindFilter
-          kinds={kinds}
-          onChoose={(selected) => {
-            const { actor, teams } = search;
-            changeFilters({
-              ...(actor && { actor }),
-              ...(teams && { teams }),
-              ...(selected.length > 0 && { kind: selected.join(",") }),
-            });
-          }}
-        />
-        <TeamFilter
-          all={search.teams === "all"}
-          onChoose={(all) => {
-            const { actor, kind } = search;
-            changeFilters({
-              ...(actor && { actor }),
-              ...(kind && { kind }),
-              ...(all && { teams: "all" }),
-            });
-          }}
-        />
+        <ActorFilter search={search} change={changeFilters} nameOf={nameOf} />
+        {kindMenu(kinds, (selected) =>
+          changeFilters({ ...search, kind: selected.join(",") || undefined }),
+        )}
+        {scope(search, changeFilters)}
         {filtered && (
           <Button variant="ghost" onClick={clear}>
             Clear filters
@@ -251,26 +220,12 @@ function Days({ search }: Props) {
 
 type Names = { nameOf: ReturnType<typeof useLoadedActorNames> };
 
-function ActorFilter({
-  actorId,
-  nameOf,
-  onChoose,
-}: Names & {
-  actorId: ActorId | undefined;
-  onChoose: (id: ActorId | null) => void;
-}) {
-  const {
-    data: actors = [],
-    isPending,
-    isError,
-    refetch,
-  } = useQuery(actorsQuery);
-  const label = actorId ? nameOf(actorId, "Selected actor") : "Everyone";
+function filterMenu(label: string, choices: ReactNode, title?: string) {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button className="min-w-0 max-w-full" title={label}>
-          <span className="truncate">Actor: {label}</span>
+        <Button className="min-w-0 max-w-full" title={title}>
+          <span className="truncate">{label}</span>
           <Chevron className="shrink-0" />
         </Button>
       </MenuTrigger>
@@ -278,109 +233,115 @@ function ActorFilter({
         align="start"
         className="max-w-[min(22rem,calc(100vw-2rem))]"
       >
-        <ActorChoices
-          actors={actors}
-          showHandles
-          emptyLabel="Everyone"
-          onChoose={onChoose}
-        />
-        {isPending && (
-          <p className="px-2 py-1 text-ink-muted">Loading actors…</p>
-        )}
-        {isError && (
-          <DropdownMenu.Item
-            className={menuItem}
-            onSelect={() => void refetch()}
-          >
-            Retry loading actors
-          </DropdownMenu.Item>
-        )}
+        {choices}
       </MenuContent>
     </Menu>
   );
 }
 
-function KindFilter({
-  kinds,
-  onChoose,
-}: {
-  kinds: ActivityKind[];
-  onChoose: (kinds: ActivityKind[]) => void;
-}) {
-  function toggle(kind: ActivityKind) {
-    onChoose(
-      kinds.includes(kind)
-        ? kinds.filter((value) => value !== kind)
-        : [...kinds, kind],
+type Change = (next: ActivitySearch) => void;
+function ActorFilter({
+  search,
+  nameOf,
+  change,
+}: Props & Names & { change: Change }) {
+  const {
+    data: actors = [],
+    isPending,
+    isError,
+    refetch,
+  } = useQuery(actorsQuery);
+  const label = search.actor
+    ? nameOf(search.actor, "Selected actor")
+    : "Everyone";
+  return filterMenu(
+    `Actor: ${label}`,
+    <>
+      <ActorChoices
+        actors={actors}
+        showHandles
+        emptyLabel="Everyone"
+        onChoose={(actor) => change({ ...search, actor: actor ?? undefined })}
+      />
+      {isPending && <p className="px-2 py-1 text-ink-muted">Loading actors…</p>}
+      {isError && (
+        <MenuItem onSelect={() => void refetch()}>
+          Retry loading actors
+        </MenuItem>
+      )}
+    </>,
+    label,
+  );
+}
+
+function kindMenu(
+  kinds: ActivityKind[],
+  onChoose: (kinds: ActivityKind[]) => void,
+) {
+  const [first] = kinds;
+  const label = !first
+    ? "All"
+    : kinds.length === 1
+      ? kindLabels[first]
+      : `${kinds.length} selected`;
+  return filterMenu(
+    `Kind: ${label}`,
+    <>
+      <MenuCheckboxItem
+        checked={kinds.length === 0}
+        onSelect={() => onChoose([])}
+      >
+        All
+      </MenuCheckboxItem>
+      {ActivityKind.options.map((kind) => (
+        <MenuCheckboxItem
+          key={kind}
+          checked={kinds.includes(kind)}
+          onCheckedChange={(checked) =>
+            onChoose(
+              checked ? [...kinds, kind] : kinds.filter((k) => k !== kind),
+            )
+          }
+        >
+          {kindLabels[kind]}
+        </MenuCheckboxItem>
+      ))}
+    </>,
+  );
+}
+
+function scope(search: ActivitySearch, change: Change) {
+  function menu<K extends "teams" | "period">(
+    field: K,
+    label: string,
+    options: Record<string, ActivitySearch[K]>,
+  ) {
+    const choices = Object.entries(options);
+    const selected = search[field];
+    const current = choices.find(([, value]) => value === selected);
+    return filterMenu(
+      `${label}: ${current?.[0]}`,
+      choices.map(([name, value]) => (
+        <MenuCheckboxItem
+          key={name}
+          checked={value === selected}
+          onSelect={() => change({ ...search, [field]: value })}
+        >
+          {name}
+        </MenuCheckboxItem>
+      )),
     );
   }
-  const label =
-    kinds.length === 0
-      ? "All"
-      : kinds.length === 1 && kinds[0]
-        ? kindLabels[kinds[0]]
-        : `${kinds.length} selected`;
   return (
-    <Menu>
-      <MenuTrigger asChild>
-        <Button>
-          Kind: {label}
-          <Chevron />
-        </Button>
-      </MenuTrigger>
-      <MenuContent align="start">
-        <DropdownMenu.CheckboxItem
-          className={menuItem}
-          checked={kinds.length === 0}
-          onSelect={() => onChoose([])}
-        >
-          <MenuItemCheck /> All
-        </DropdownMenu.CheckboxItem>
-        {ActivityKind.options.map((kind) => (
-          <DropdownMenu.CheckboxItem
-            key={kind}
-            className={menuItem}
-            checked={kinds.includes(kind)}
-            onSelect={keepMenuOpen}
-            onCheckedChange={() => toggle(kind)}
-          >
-            <MenuItemCheck /> {kindLabels[kind]}
-          </DropdownMenu.CheckboxItem>
-        ))}
-      </MenuContent>
-    </Menu>
-  );
-}
-
-function TeamFilter({
-  all,
-  onChoose,
-}: {
-  all: boolean;
-  onChoose: (all: boolean) => void;
-}) {
-  const label = (choice: boolean) => (choice ? "All" : "Joined");
-  return (
-    <Menu>
-      <MenuTrigger asChild>
-        <Button>
-          Teams: {label(all)}
-          <Chevron />
-        </Button>
-      </MenuTrigger>
-      <MenuContent align="start">
-        {[false, true].map((choice) => (
-          <DropdownMenu.CheckboxItem
-            key={label(choice)}
-            className={menuItem}
-            checked={all === choice}
-            onSelect={() => onChoose(choice)}
-          >
-            <MenuItemCheck /> {label(choice)}
-          </DropdownMenu.CheckboxItem>
-        ))}
-      </MenuContent>
-    </Menu>
+    <>
+      {menu("teams", "Teams", { Joined: undefined, All: "all" })}
+      {search.group &&
+        menu("period", "Period", {
+          "Since last review": undefined,
+          "Last 24 hours": "day",
+          "Last 7 days": "7d",
+        })}
+    </>
   );
 }
 

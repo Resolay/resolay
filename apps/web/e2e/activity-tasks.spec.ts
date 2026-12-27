@@ -17,8 +17,11 @@ const button = (p: Page) =>
   p.getByRole("button", { name: /^Mark reviewed through/ });
 const refresh = (p: Page) =>
   p.getByRole("button", { name: "Refresh", exact: true });
-const status = (p: Page) =>
-  p.getByRole("status").filter({ hasText: "Joined teams" });
+const status = (p: Page) => p.getByRole("status", { name: "Changes" });
+async function choosePeriod(page: Page, name: string) {
+  await page.getByRole("button", { name: /^Period/ }).click();
+  await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+}
 async function prepare(page: Page) {
   const { api } = await workspace();
   const key = `P${randomBytes(2).toString("hex").toUpperCase()}`;
@@ -70,8 +73,13 @@ test("By task keeps one question first, restores the row and advances to the new
     name: `${first.identifier} ${first.title}`,
   });
   await expect(link).toHaveAccessibleDescription(
-    /recycled paper.*Oren commented/,
+    /^Todo .*hand-off.*recycled paper.*Kit.*Waiting .*Oren commented.*1 unread comment$/i,
   );
+  await expect(link.locator('[data-status-type="unstarted"]')).toBeVisible();
+  await expect(link).not.toContainText("Held");
+  await expect(page.locator("main")).not.toContainText("0 unread comments");
+  await expect(status(page)).toContainText(/Yesterday .* to Today /);
+  await expect(status(page)).not.toContainText("Joined teams");
   await expect(page.locator("[data-row]").first()).toHaveText(
     /Choose a cover stock/,
   );
@@ -80,6 +88,9 @@ test("By task keeps one question first, restores the row and advances to the new
   await page.emulateMedia({ colorScheme: "light" });
   for (const width of [1280, 390, 640]) {
     await page.setViewportSize({ width, height: 850 });
+    const age = await link.locator("time").boundingBox();
+    const title = await link.getByText(first.title).boundingBox();
+    expect(Math.abs((age?.y ?? 0) - (title?.y ?? 0))).toBeLessThan(5);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
@@ -158,33 +169,56 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
   const data = ChangedTasks.parse(
     await reader.api.request(listActivityTasksRoute, { query }),
   );
+  const sample = data.rows.find((r) => r.request);
+  if (!sample?.request || !sample.holderSince)
+    throw new Error("Expected a hand-off");
+  const { request, holderSince } = sample;
   const rows = Array.from({ length: 51 }, (_, i) => ({
-    ...data.rows[0],
+    ...sample,
     task: {
-      ...data.rows[0]?.task,
+      ...sample.task,
       id: crypto.randomUUID(),
       identifier: `JOB-${i + 1}`,
     },
+    isBlocked: true,
+    isWaiting: false,
+    waitingSince: undefined,
+    request: i === 0 ? request : null,
+    actor: request.author,
+    action: "updated",
+    at: holderSince,
+    updatedAt: holderSince,
+    unreadComments: 0,
   }));
   await page.route(route, (r) => r.fulfill({ json: { ...data, rows } }));
   await page.goto(tasks);
   await expect(page.locator("[data-row]")).toHaveCount(50);
+  const first = page.locator("[data-row]").first();
+  await expect(first).toHaveAccessibleDescription(
+    /^(?!.*Oren.*Oren).*hand-off.*Blocked/i,
+  );
+  await expect(first.getByTitle("Blocked")).toBeVisible();
+  await expect(page.locator("[data-row]").nth(1)).toHaveAccessibleDescription(
+    /^(?!.*No note).*Assigned by Oren$/,
+  );
   await expect(button(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Show more" }).click();
   await expect(page.locator("[data-row]").last()).toBeFocused();
   await expect(button(page)).toBeVisible();
-  await page.getByLabel("Period", { exact: true }).selectOption("7d");
+  await choosePeriod(page, "Last 7 days");
   await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
   await page.getByRole("button", { name: "Show more" }).click();
   await expect(button(page)).toHaveCount(0);
   await page.route(route, (r) => r.fulfill({ status: 400 }), { times: 1 });
-  await page.getByLabel("Period", { exact: true }).selectOption("");
+  await choosePeriod(page, "Since last review");
   await page
     .getByRole("button", { name: "Last 24 hours", exact: true })
     .click();
-  await expect(page.getByLabel("Period", { exact: true })).toHaveValue("day");
+  await expect(
+    page.getByRole("button", { name: "Period: Last 24 hours" }),
+  ).toBeVisible();
   await page.route(route, (r) => r.fulfill({ status: 404 }));
-  await page.getByLabel("Period", { exact: true }).selectOption("");
+  await choosePeriod(page, "Since last review");
   await expect(page.getByText(/Could not load changes/)).toBeVisible();
   await expect(button(page)).toHaveCount(0);
   await page.getByRole("button", { name: "By day", exact: true }).click();
@@ -201,7 +235,7 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
     Object.defineProperty(navigator, "locks", { value: undefined }),
   );
   await page.getByRole("button", { name: "By task", exact: true }).click();
-  await expect(status(page)).toContainText("This tab only");
+  await expect(page.getByText("This tab only")).toBeVisible();
   await button(page).click();
   await expect(status(page)).toContainText("Reviewed through");
   await refresh(page).click();
@@ -210,9 +244,7 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
   await page
     .getByRole("menuitemcheckbox", { name: "All", exact: true })
     .click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "All teams" }),
-  ).toContainText("Last 24 hours");
+  await expect(status(page)).toContainText("Last 24 hours");
   await context.setOffline(true);
   await expect(page.getByText("Connect to review")).toBeVisible();
   await expect(button(page)).toHaveCount(0);

@@ -9,15 +9,19 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useState } from "react";
 import type { ActivitySearch } from "../activity.ts";
 import { apiFetch, meQuery, onMismatch, projectsQuery } from "../api.ts";
+import { calendarDay, shortDay } from "../due.ts";
 import { duration } from "../elapsed.ts";
 import { liveOnlyHeader } from "../offline.ts";
+import { ClippedName } from "./actor-name.tsx";
 import { Button } from "./button.tsx";
 import { LoadingRows } from "./loading-rows.tsx";
 import { row, rows } from "./section.tsx";
+import { StatusDot } from "./status-dot.tsx";
+import { BlockedSign } from "./task-views.tsx";
 import { useOnline } from "./use-online.ts";
 import { useReturnFocus, useSavedRow } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
-import { shownTime } from "./when.tsx";
+import { ShortWhen, useToday } from "./when.tsx";
 
 const live = createClient({
   fetch: apiFetch,
@@ -74,7 +78,7 @@ async function load(
     const query = { mode: "changes", since, joined, after } as const;
     const data = await live.request(listActivityTasksRoute, { query, signal });
     if ("quietOpen" in data) throw new Error("Expected changes.");
-    const scope = { local, storage, me, period, teams, since };
+    const scope = { local, storage, me, period, since };
     return { ...data, ...scope, reset, first: !start && !period };
   };
   try {
@@ -101,11 +105,10 @@ export function ActivityTasks({ search, change, filter }: Props) {
     staleTime: Infinity,
     queryFn: ({ signal }) => load(me.id, search, signal),
   });
-  const select = (period?: ActivitySearch["period"]) => change({ period });
   const { isFetching, error, data } = feed;
   const fallback = isProblem(error) && error.status === 400;
   const failure = fallback ? (
-    <Button onClick={() => select("day")}>Last 24 hours</Button>
+    <Button onClick={() => change({ period: "day" })}>Last 24 hours</Button>
   ) : (
     "Try By day."
   );
@@ -114,18 +117,6 @@ export function ActivityTasks({ search, change, filter }: Props) {
     <>
       <div className="my-4 flex flex-wrap items-center gap-2">
         {filter}
-        <select
-          aria-label="Period"
-          className="h-8 max-w-full rounded-md border border-line bg-surface px-2 text-[13px]"
-          value={period ?? ""}
-          onChange={(e) =>
-            select(([undefined, "day", "7d"] as const)[e.target.selectedIndex])
-          }
-        >
-          <option value="">Since last review on this browser</option>
-          <option value="day">Last 24 hours</option>
-          <option value="7d">Last 7 days</option>
-        </select>
         <Button disabled={!online || isFetching} onClick={refresh}>
           {feed.isError ? "Retry" : "Refresh"}
         </Button>
@@ -164,6 +155,14 @@ function List(data: Awaited<ReturnType<typeof load>>) {
       ? "Waiting for you"
       : "Other changes",
   );
+  const today = useToday();
+  const stamp = (at: string) => {
+    const date = new Date(at);
+    const day = calendarDay(date);
+    const nights = (Date.parse(today) - Date.parse(day)) / 86400000;
+    const label = ["Today", "Yesterday"][nights] ?? shortDay(day, today);
+    return `${label} ${date.toLocaleTimeString(undefined, { timeStyle: "short" })}`;
+  };
   const n = data.rows.length;
   const age = (at: string) => duration(Date.parse(asOf) - Date.parse(at));
   const more = () => {
@@ -174,17 +173,15 @@ function List(data: Awaited<ReturnType<typeof load>>) {
   };
   const save = async () => set(await review(storage, mark.parse(data)));
   return (
-    <div ref={ref} className="grid gap-3 text-[13px]">
-      <p role="status" className="text-ink-muted">
-        {data.teams ? "All teams" : "Joined teams"} ·{" "}
+    <div ref={ref} className="grid grid-cols-1 gap-3 text-[13px]">
+      <p role="status" aria-label="Changes" className="text-ink-muted">
         {data.first && "Last 24 hours · "}
-        {n ? `${n} changed` : "No changes"} · {shownTime(since)} to{" "}
-        {shownTime(asOf)} {Intl.DateTimeFormat().resolvedOptions().timeZone}
-        {(done?.local ?? data.local) && " · This tab only"}
+        {n ? `${n} changed` : "No changes"} · {stamp(since)} to {stamp(asOf)}
+        {done?.local && " · This tab only"}
         {data.pruned && " · Event history expired. Showing changes by date."}
         {data.reset &&
           " · Review is ahead of the server. Showing the last 24 hours."}
-        {done?.saved && ` · Reviewed through ${shownTime(done.saved.asOf)}`}
+        {done?.saved && ` · Reviewed through ${stamp(done.saved.asOf)}`}
       </p>
       {[...groups].map(([title, items]) => (
         <section key={title}>
@@ -192,18 +189,36 @@ function List(data: Awaited<ReturnType<typeof load>>) {
           <ul className={rows}>
             {items.map((r) => {
               const { id, identifier, title } = r.task;
-              const { request, holderSince, waitingSince, finishedAt } = r;
-              const held = holderSince ? ` · Held ${age(holderSince)}` : "";
-              const state = finishedAt
-                ? `${r.outcome} by ${r.closer?.name ?? "Unknown"} · ${age(finishedAt)} ago`
-                : `${r.holder?.name ?? "Unassigned"}${held}`;
-              const wait = waitingSince && age(waitingSince);
+              const { request, holderSince, finishedAt, actor, action } = r;
+              const waiting = r.isWaiting && r.holder?.id === me;
+              const wait = r.waitingSince && age(r.waitingSince);
+              const handoff = request?.source === "handoff";
               const note = request
-                ? `${request.author.name} (${request.source}) · ${request.excerpt}`
-                : holderSince && !finishedAt
-                  ? "No note"
-                  : "";
-
+                ? `${request.author.name} (${handoff ? "hand-off" : request.source}) · ${request.excerpt}`
+                : waiting && "No note";
+              const changed = action === "updated" || action === "created";
+              const closed = changed && finishedAt === r.updatedAt;
+              let last = `${actor.name} ${action}`;
+              if (closed) last = "";
+              else if (changed && holderSince === r.updatedAt)
+                last =
+                  handoff && request.author.id === actor.id
+                    ? ""
+                    : `Assigned by ${actor.name}`;
+              const held =
+                !finishedAt && holderSince && `Held ${age(holderSince)}`;
+              const details = [
+                waiting
+                  ? wait
+                    ? `Waiting ${wait === "90 days" ? "at least 90 days" : wait}`
+                    : "Waiting"
+                  : held,
+                r.archivedAt && action !== "archived" && "Archived",
+                r.snoozed && "Snoozed",
+                last,
+                r.unreadComments &&
+                  `${r.unreadComments} unread comment${r.unreadComments === 1 ? "" : "s"}`,
+              ].filter(Boolean);
               return (
                 <li key={id} className={row}>
                   <Link
@@ -212,26 +227,42 @@ function List(data: Awaited<ReturnType<typeof load>>) {
                     params={{ identifier }}
                     onClick={(e) => remember(identifier, e)}
                     aria-label={`${identifier} ${title}`}
-                    aria-describedby={id}
-                    className="w-full wrap-anywhere rounded-sm hover:bg-hover"
+                    aria-describedby={`${id}-time ${id}`}
+                    className="grid w-full min-w-0 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
                   >
-                    <span className="font-mono text-ink-muted">
-                      {identifier}
-                    </span>{" "}
-                    <bdi className="font-semibold">{title}</bdi>
-                    <span
-                      id={id}
-                      className="block text-ink-muted sm:ml-2 sm:inline"
-                    >
-                      {r.status.name} · {state} {r.isBlocked && " · Blocked"}{" "}
-                      {r.archivedAt && " · Archived"}{" "}
-                      {r.snoozed && " · Snoozed"}{" "}
-                      {wait &&
-                        ` · Waiting ${wait === "90 days" ? "at least 90 days" : wait === "under 1 min" ? wait : `about ${wait}`}`}
-                      <span className="block text-ink">{note}</span>
-                      {r.actor.name} {r.action} {age(r.at)} ago ·{" "}
-                      {r.unreadComments} unread comment
-                      {r.unreadComments !== 1 && "s"}
+                    <span className="flex items-center gap-2">
+                      <span className="font-mono text-ink-muted text-xs">
+                        {identifier}
+                      </span>
+                      <span title={r.status.name}>
+                        <StatusDot status={r.status} />
+                      </span>
+                      <bdi
+                        className="min-w-0 flex-1 truncate font-semibold"
+                        title={title}
+                      >
+                        {title}
+                      </bdi>
+                      <span id={`${id}-time`} className="shrink-0">
+                        <span className="sr-only">{r.status.name} </span>
+                        <ShortWhen at={r.at} />
+                      </span>
+                    </span>
+                    <span id={id}>
+                      {note && (
+                        <span className="line-clamp-2 text-ink">{note}</span>
+                      )}
+                      <span className="flex flex-wrap items-center gap-x-3 text-ink-muted text-xs">
+                        {r.isBlocked && <BlockedSign />}
+                        {finishedAt ? (
+                          `${r.outcome === "completed" ? "Completed" : "Canceled"} by ${r.closer?.name ?? "Unknown"}${closed ? "" : ` · ${age(finishedAt)} ago`}`
+                        ) : (
+                          <ClippedName label={r.holder?.name ?? "Unassigned"} />
+                        )}
+                        {details.map((detail) => (
+                          <span key={String(detail)}>{detail}</span>
+                        ))}
+                      </span>
                     </span>
                   </Link>
                 </li>
@@ -242,7 +273,14 @@ function List(data: Awaited<ReturnType<typeof load>>) {
       ))}
       {limit < n && <Button onClick={more}>Show more</Button>}
       {limit >= n && !period && !done && (
-        <Button onClick={save}>Mark reviewed through {shownTime(asOf)}</Button>
+        <div className="flex flex-wrap items-center gap-2 text-ink-muted">
+          <Button onClick={save} className="text-ink">
+            Mark reviewed through {stamp(asOf)}
+          </Button>
+          <span className="grow basis-16 text-balance text-xs">
+            {data.local ? "This tab only" : "On this browser"}
+          </span>
+        </div>
       )}
     </div>
   );
