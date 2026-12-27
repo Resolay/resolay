@@ -180,6 +180,14 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   ).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/kind=status/);
+  await expect(page.getByRole("button", { name: /^Period:/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Teams: Joined" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "All" }).click();
+  await expect(page.getByRole("button", { name: "Teams: All" })).toBeVisible();
+  await expect(page).toHaveURL(
+    new RegExp(`actor=${writer.user.id}.*kind=status`),
+  );
+  await expect(rows).toHaveCount(1);
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page).toHaveURL("/activity");
 

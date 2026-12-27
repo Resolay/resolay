@@ -335,6 +335,7 @@ function scope(
     choices: (readonly [string, ActivitySearch[K]])[],
     selected = search[field],
   ) {
+    if (!search.group && field !== "teams") return null;
     const current = choices.find(([, value]) => value === selected);
     const resetBy = field === "period" || field === "outcome";
     return filterMenu(
@@ -345,6 +346,7 @@ function scope(
           checked={value === selected}
           onSelect={() =>
             change({
+              ...search,
               [field]: value,
               ...(field === "period" && { outcome: undefined }),
               ...(resetBy && { by: undefined }),
