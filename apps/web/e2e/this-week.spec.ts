@@ -170,7 +170,7 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
     page.getByRole("heading", { name: "Still open 32" }),
   ).toBeVisible();
   await expect(
-    page.getByText("17 quiet open tasks are not listed."),
+    page.getByRole("button", { name: "Include 17 quiet tasks" }),
   ).toBeVisible();
   await expect(page.locator("[data-row]")).toHaveCount(40);
   const first = page.locator("[data-row]").first();
@@ -258,6 +258,171 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   await expect(
     page.getByRole("list", { name: "Activity entries" }),
   ).toBeVisible();
+});
+
+test("quiet tasks replace the report, stay through refresh, and can return to the summary", async ({
+  page,
+}) => {
+  const { reader, team } = await prepare();
+  const view = await reader.api.request(createViewRoute, {
+    body: { teamId: team.id, name: "Print queue", viewType: "allTasks" },
+  });
+  await reader.api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Proof the cover" },
+  });
+  const initial = TaskReport.parse(
+    await reader.api.request(listActivityTasksRoute, {
+      query: {
+        mode: "report",
+        since: new Date(Date.now() - 86400000).toISOString(),
+        joined: "false",
+        view: view.id,
+      },
+    }),
+  );
+  const [listed] = initial.rows;
+  if (!listed) throw new Error("Expected a report row");
+  const quiet = {
+    ...listed,
+    task: {
+      ...listed.task,
+      id: crypto.randomUUID(),
+      identifier: "PRINT-2",
+      title: "Order paper",
+    },
+  };
+  const summary = {
+    ...initial,
+    asOf: "2026-12-25T17:00:00.000Z",
+    quietOpen: 1,
+  };
+  const expanded = {
+    ...summary,
+    asOf: "2026-12-28T18:00:00.000Z",
+    quietOpen: 0,
+    rows: [
+      { ...listed, task: { ...listed.task, title: "Approve the cover" } },
+      quiet,
+    ],
+  };
+  let failure: "old" | "overflow" | "access" | undefined;
+  const requests: URLSearchParams[] = [];
+  await page.route(route, (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    requests.push(params);
+    if (!params.has("includeQuiet")) return r.fulfill({ json: summary });
+    if (failure === "access") return r.fulfill({ status: 403 });
+    if (failure)
+      return r.fulfill({
+        status: 400,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:resolay:problem:validation",
+          title: "Request validation failed",
+          status: 400,
+          errors: [
+            {
+              in: "query",
+              pointer: failure === "old" ? "" : "/since",
+              detail:
+                failure === "old" ? "Unrecognized query key." : "Too large.",
+            },
+          ],
+        },
+      });
+    return r.fulfill({ json: expanded });
+  });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined }),
+  );
+  await signIn(page, reader.credentials);
+  await page.clock.setFixedTime(new Date(summary.asOf));
+  const path = `/activity?group=task&period=week&view=${view.id}`;
+  await page.goto(path);
+  const include = page.getByRole("button", { name: "Include 1 quiet task" });
+  const rows = page.locator("main [data-row]");
+  await expect(include).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: "Still open 2" }),
+  ).toBeVisible();
+  const reportStatus = page
+    .getByRole("status")
+    .filter({ hasText: "Approximate times" });
+  const originalStatus = await reportStatus.textContent();
+  const captures = process.env.RESOLAY_REPORT_CAPTURES;
+  if (captures) await mkdir(captures, { recursive: true });
+  const checkWidths = async (name: string) => {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+      if (captures)
+        await page.screenshot({
+          path: join(captures, `quiet-${name}-${width}.png`),
+        });
+    }
+  };
+  await checkWidths("summary");
+  await page.clock.setFixedTime(new Date(expanded.asOf));
+  await include.click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("Approve the cover");
+  await expect(reportStatus).not.toHaveText(originalStatus ?? "");
+  await expect(
+    page.getByRole("heading", { name: "Still open 2" }),
+  ).toBeVisible();
+  expect(requests[0]?.get("view")).toBe(view.id);
+  expect(requests[0]?.get("joined")).toBe("false");
+  const expected = new URLSearchParams(requests[0]);
+  expected.set("includeQuiet", "true");
+  expect(Object.fromEntries(requests[1] ?? [])).toEqual(
+    Object.fromEntries(expected),
+  );
+  await checkWidths("expanded");
+  const copy = page.getByRole("button", { name: "Copy 2 tasks as Markdown" });
+  await copy.click();
+  const manual = page.getByRole("textbox", { name: "Report Markdown" });
+  await expect(manual).toHaveValue(/Order paper/);
+  const text = await manual.inputValue();
+  expect([...text.matchAll(/^- \[(.*?)\]/gm)].map((entry) => entry[1])).toEqual(
+    [listed.task.identifier, quiet.task.identifier],
+  );
+
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  const back = page.getByRole("button", { name: "Back to summary" });
+  const alert = page.getByRole("alert");
+  failure = "old";
+  await refresh.click();
+  await expect(alert).toContainText("Unavailable");
+  expect(Object.fromEntries(requests.at(-1) ?? [])).toEqual(
+    Object.fromEntries(expected),
+  );
+  await expect(manual).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
+  await back.click();
+  await expect(include).toBeVisible();
+  expect(requests.at(-1)?.get("since")).toBe(expected.get("since"));
+
+  failure = "overflow";
+  await include.click();
+  await expect(alert).toContainText("exceeds 5,000 rows");
+  await expect(alert).toContainText("saved Team view");
+  await back.click();
+  await expect(include).toBeVisible();
+
+  failure = undefined;
+  await include.click();
+  await expect(copy).toBeVisible();
+  failure = "access";
+  await refresh.click();
+  await expect(alert).toContainText("Could not load report");
+  await expect(rows).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+  await page.getByRole("button", { name: "By day", exact: true }).click();
+  await page.goto(path);
+  await expect(include).toBeVisible();
 });
 
 test("Agents links and saved filter links open the named report scope", async ({
