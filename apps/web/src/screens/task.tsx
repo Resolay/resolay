@@ -126,7 +126,13 @@ import {
   type MentionSource,
   useMentionSource,
 } from "../ui/markdown.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  useWriteTrigger,
+} from "../ui/menu.tsx";
 import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
@@ -710,7 +716,7 @@ function Properties({
         underTitle={underTitle}
         time={<StatusTime row={row} inWords className="px-2" />}
       >
-        <Menu {...pickerState("status")}>
+        <Menu write {...pickerState("status")}>
           <MenuTrigger
             className={pickerTrigger}
             aria-label={`Status: ${statusName}`}
@@ -728,7 +734,7 @@ function Properties({
         </Menu>
       </Property>
       <Property label="Priority" underTitle={underTitle}>
-        <Menu {...pickerState("priority")}>
+        <Menu write {...pickerState("priority")}>
           <MenuTrigger
             className={pickerTrigger}
             aria-label={`Priority: ${priorityLabel}`}
@@ -764,7 +770,7 @@ function Properties({
         underTitle={underTitle}
         time={task.delegateId === null && holderTime}
       >
-        <Menu {...pickerState("assignee")}>
+        <Menu write {...pickerState("assignee")}>
           <MenuTrigger
             className={pickerTrigger}
             aria-label={`Assignee: ${assignee}`}
@@ -869,6 +875,7 @@ function DueDateField({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [base, setBase] = useState(dueOn);
+  const offline = useWriteTrigger();
   const shown =
     dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
   if (open) {
@@ -899,6 +906,7 @@ function DueDateField({
   return (
     <div className="flex items-center gap-1">
       <button
+        {...offline}
         ref={trigger}
         type="button"
         aria-label={`Due date: ${shown}`}
@@ -909,6 +917,7 @@ function DueDateField({
       </button>
       {dueOn === null ? null : (
         <button
+          {...offline}
           type="button"
           aria-label="Clear due date"
           className="hit-area shrink-0 px-2"
@@ -1284,7 +1293,7 @@ function LabelPicker({
       ? "No labels"
       : applied.map(({ name }) => name).join(", ");
   return (
-    <Menu {...menu}>
+    <Menu write {...menu}>
       <MenuTrigger className={pickerTrigger} aria-label={`Labels: ${shown}`}>
         {applied.length === 0 ? (
           <span className="text-ink-muted">No labels</span>
@@ -1343,10 +1352,11 @@ export function Handoff(
   const returned = "returned" in props ? props.returned : undefined;
   const back = returned ? (`${returned}/give` as const) : "back";
   const slot = "candidates" in props ? "to" : back;
+  const offline = useWriteTrigger(slot === "to");
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
-        <Button variant={slot === "back" ? "ghost" : "secondary"}>
+        <Button {...offline} variant={slot === "back" ? "ghost" : "secondary"}>
           {props.title}
         </Button>
       </DialogTrigger>

@@ -7,7 +7,6 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
-  offlineMessage,
   projectById,
   projectsQuery,
 } from "../api.ts";
@@ -311,7 +310,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             <p className="px-2 text-ink-muted">
               {write.available
                 ? !oneTeam && "Status and Labels need tasks of one team."
-                : offlineMessage}
+                : "You're offline"}
             </p>
           </>
         )}
