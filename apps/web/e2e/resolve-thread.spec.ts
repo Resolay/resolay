@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -18,10 +17,12 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const offlineMessage = "You're offline. This change was not saved.";
 const wcagAa = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -48,7 +49,7 @@ async function setUpDiscussion(names?: {
   writerName?: string;
 }) {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: {
       key: `T${suffix}`,
@@ -108,7 +109,7 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
       handoffNote: "Check valve pressure first.",
     },
   });
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const agent = await api.request(createAgentRoute, {
     body: {
       handle: `runner-${suffix}`,
@@ -656,7 +657,7 @@ test("server and offline refusals show beside the control that was used, send no
   const summary = resolvedLine(closedRow);
   await expect(threadDetails(closedRow)).not.toHaveAttribute("open", "");
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
@@ -694,7 +695,7 @@ test("server and offline refusals show beside the control that was used, send no
   await expect(closedRow.getByRole("alert")).toHaveText(offlineMessage);
   await expect(summary).toBeVisible();
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeHidden();

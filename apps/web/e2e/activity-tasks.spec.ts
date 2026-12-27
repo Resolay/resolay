@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   ChangedTasks,
   createCommentRoute,
@@ -7,10 +6,12 @@ import {
   listActivityTasksRoute,
   listStatusesRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { signInWithoutChanges } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const tasks = "/activity?group=task";
 const route = "**/api/v1/activity/tasks?*";
@@ -25,7 +26,7 @@ async function choosePeriod(page: Page, name: string) {
 }
 async function prepare(page: Page) {
   const { api } = await workspace();
-  const key = `P${randomBytes(2).toString("hex").toUpperCase()}`;
+  const key = `P${uniqueSuffix(4).toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Printing" },
   });
@@ -58,7 +59,7 @@ async function prepare(page: Page) {
   await comment("Samples are in the studio.");
   await create("Send the proof to the printer", undefined, true);
   await create("Confirm the print run");
-  await signIn(page, reader.credentials);
+  await signInWithoutChanges(page, reader.credentials);
   return { reader, first, comment };
 }
 
@@ -182,6 +183,7 @@ test("a long right-to-left task leaves its whole age inside the row", async ({
     (row) => row.task.id === first.id,
   );
   if (!sample?.request) throw new Error("Expected a hand-off");
+  await page.clock.setFixedTime(new Date(data.asOf));
   await page.route(route, (r) =>
     r.fulfill({
       json: {
@@ -297,7 +299,7 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
     .getByRole("menuitemcheckbox", { name: "All", exact: true })
     .click();
   await expect(status(page)).toContainText("Last 24 hours");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText("Connect to review")).toBeVisible();
   await expect(button(page)).toHaveCount(0);
 });

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createLabelRoute,
   createProjectRoute,
@@ -6,6 +5,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import {
@@ -22,7 +22,7 @@ const rounds = Array.from({ length: 20 }, (_, index) => index);
 
 async function createTeam() {
   const { api } = await workspace();
-  const key = `Q${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `Q${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Quick ${key}` },
   });

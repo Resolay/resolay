@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveOutcomeRoute,
   archiveTaskRoute,
@@ -17,7 +16,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
@@ -55,7 +54,7 @@ async function focusMenuItem(page: Page, menu: Locator, name: string) {
 
 async function createTeams() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { key: `T${suffix}`, name: `Team ${suffix}` },
   });
@@ -94,7 +93,7 @@ test.afterEach(async () => {
 async function setup() {
   teams ??= createTeams();
   const { api, team, other } = await teams;
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   async function create(
     body: Parameters<typeof api.request<typeof createOutcomeRoute>>[1]["body"],
   ) {

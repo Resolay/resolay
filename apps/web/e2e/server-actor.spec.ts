@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   type ActivityEntry,
   createProjectRoute,
@@ -9,6 +8,7 @@ import {
   type TimelineItem,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -26,7 +26,7 @@ for (const viewport of [
     context,
   }) => {
     const { api } = await workspace();
-    const key = `S${randomBytes(3).toString("hex").toUpperCase()}`;
+    const key = `S${uniqueSuffix().toUpperCase()}`;
     const project = await api.request(createProjectRoute, {
       body: { key, name: `Server ${key}` },
     });

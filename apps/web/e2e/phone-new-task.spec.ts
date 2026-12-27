@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createOutcomeRoute,
@@ -9,15 +8,15 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { confirmConversion } from "./input-method.ts";
-import { workspaceName } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 type Box = { left: number; right: number; top: number; bottom: number };
@@ -315,14 +314,14 @@ test("in a low window and when only the visual viewport shrinks, New task and ot
 
   await checkUsableInBand({ top: 0, bottom: 195 });
 
-  await page.setViewportSize({ width: 390, height: 422 });
+  await resizeApp(page, { width: 390, height: 422 });
   await checkUsableInBand({ top: 0, bottom: 422 });
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await shrinkVisualViewport(page, 20, 422);
   await checkUsableInBand({ top: 20, bottom: 442 });
 
-  await page.setViewportSize({ width: 844, height: 390 });
+  await resizeApp(page, { width: 844, height: 390 });
   await shrinkVisualViewport(page, 12, 195);
   await checkUsableInBand({ top: 12, bottom: 207 });
   await cancel.click();
@@ -349,7 +348,7 @@ test("in a low window and when only the visual viewport shrinks, New task and ot
   await expect(teamDialog).toHaveCount(0);
 
   await restoreVisualViewport(page);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await resizeApp(page, { width: 1280, height: 800 });
   await page.getByRole("button", { name: "Create team" }).click();
   await expect(teamDialog).toBeVisible();
   const normalForm = await teamDialog.boundingBox();
@@ -407,28 +406,32 @@ test("at 200% text size and 390 pixels wide, the team, heading and every field o
     ),
   ).toBe(true);
 
-  const boxOf = async (locator: Locator): Promise<Box> => {
-    const box = await locator.boundingBox();
-    if (box === null) throw new Error("Missing element box");
-    return {
-      left: box.x,
-      right: box.x + box.width,
-      top: box.y,
-      bottom: box.y + box.height,
-    };
-  };
-
-  const bounds = await boxOf(dialog);
-  expect(bounds.left).toBeGreaterThanOrEqual(0);
-  expect(bounds.right).toBeLessThanOrEqual(390);
-
+  const edges = ({
+    x,
+    y,
+    width,
+    height,
+  }: Pick<DOMRect, "x" | "y" | "width" | "height">): Box => ({
+    left: x,
+    right: x + width,
+    top: y,
+    bottom: y + height,
+  });
   const teamField = dialog.getByRole("combobox", { name: "Team" });
   const heading = dialog.getByRole("heading", {
     name: "New task",
     exact: true,
   });
-  const teamBox = await boxOf(teamField);
-  const headingBox = await boxOf(heading);
+  const [frame, teamRect, headingRect] = await boxesOf(
+    dialog,
+    teamField,
+    heading,
+  );
+  const bounds = edges(frame);
+  expect(bounds.left).toBeGreaterThanOrEqual(0);
+  expect(bounds.right).toBeLessThanOrEqual(390);
+  const teamBox = edges(teamRect);
+  const headingBox = edges(headingRect);
   expect(teamBox.right - teamBox.left).toBeGreaterThan(120);
   for (const part of [teamBox, headingBox]) {
     expect(part.left).toBeGreaterThanOrEqual(bounds.left);
@@ -450,21 +453,31 @@ test("at 200% text size and 390 pixels wide, the team, heading and every field o
 
   for (const [, field] of fields) {
     await field.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
-    const box = await boxOf(field);
-    expect(box.left).toBeGreaterThanOrEqual(bounds.left);
-    expect(box.right).toBeLessThanOrEqual(bounds.right);
+    const [box, outer] = await boxesOf(field, dialog);
+    expect(box.x).toBeGreaterThanOrEqual(outer.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(outer.x + outer.width);
   }
 
-  const dueInput = await boxOf(dialog.getByLabel("Due date"));
-  expect(dueInput.left).toBeGreaterThanOrEqual(bounds.left);
-  expect(dueInput.right).toBeLessThanOrEqual(bounds.right);
+  const [dueInput, outer] = await boxesOf(
+    dialog.getByLabel("Due date"),
+    dialog,
+  );
+  expect(dueInput.x).toBeGreaterThanOrEqual(outer.x);
+  expect(dueInput.x + dueInput.width).toBeLessThanOrEqual(
+    outer.x + outer.width,
+  );
 
   await scroller.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
-  const placed = await Promise.all(
-    fields.map(async ([name, field]) => ({ name, box: await boxOf(field) })),
+  const [, ...rects] = await boxesOf(
+    dialog,
+    ...fields.map(([, field]) => field),
   );
+  const placed = rects.map((rect, index) => ({
+    name: fields[index]?.[0],
+    box: edges(rect),
+  }));
   for (let i = 0; i < placed.length; i++) {
     for (let j = i + 1; j < placed.length; j++) {
       const first = placed[i];
@@ -572,7 +585,7 @@ test.describe("by touch", () => {
     await expect(page).toHaveURL("/inbox");
     await expectTaskHeaderAt(page, team, 48);
 
-    await page.setViewportSize({ width: 844, height: 480 });
+    await resizeApp(page, { width: 844, height: 480 });
     await expect(trigger).toBeHidden();
     await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     const mainOnTall = await page.getByRole("main").boundingBox();

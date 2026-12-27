@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createLabelRoute,
@@ -12,7 +11,8 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -24,7 +24,7 @@ const longName = "Alexandra Montgomery of the North Workshop";
 
 async function seed() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const makeTeam = (prefix: string, visibility: "public" | "private") =>
     api.request(createProjectRoute, {
       body: {
@@ -165,8 +165,10 @@ for (const width of [390, 768, 1024, 1280, 1920])
         await progress.hover();
       }
       if (width === 390 && layout === "list") {
-        const titleBox = await row.locator("[id$=title]").boundingBox();
-        const progressBox = await progress.boundingBox();
+        const [titleBox, progressBox] = await boxesOf(
+          row.locator("[id$=title]"),
+          progress,
+        );
         expect(progressBox?.y).toBeGreaterThan(titleBox?.y ?? Infinity);
       }
       if (layout === "list" && width >= 1024) {
@@ -184,10 +186,10 @@ for (const width of [390, 768, 1024, 1280, 1920])
         await expect(
           item(page, short).getByTitle("1 of 1 sub-tasks done"),
         ).toBeInViewport({ ratio: 1 });
-        const [titleBox, parentBox] = await Promise.all([
-          item(page, short).locator("[id$=title]").boundingBox(),
-          parentText.boundingBox(),
-        ]);
+        const [titleBox, parentBox] = await boxesOf(
+          item(page, short).locator("[id$=title]"),
+          parentText,
+        );
         expect(parentBox?.x).toBeGreaterThanOrEqual(
           (titleBox?.x ?? Infinity) + (titleBox?.width ?? 0),
         );
@@ -195,14 +197,20 @@ for (const width of [390, 768, 1024, 1280, 1920])
           Math.abs((parentBox?.y ?? Infinity) - (titleBox?.y ?? 0)),
         ).toBeLessThan(4);
         const columns = (task: Task) =>
-          item(page, task)
-            .locator("[id$=holder], [id$=held], [id$=since]")
-            .evaluateAll((parts) =>
-              parts.map((part) => part.getBoundingClientRect().left),
-            );
-        const withoutParent = await columns(root);
-        expect(withoutParent).toHaveLength(3);
-        expect(await columns(short)).toEqual(withoutParent);
+          item(page, task).locator("[id$=holder], [id$=held], [id$=since]");
+        await expect(columns(root)).toHaveCount(3);
+        await expect(columns(short)).toHaveCount(3);
+        const edges = (
+          await boxesOf(
+            columns(root).first(),
+            columns(root).nth(1),
+            columns(root).last(),
+            columns(short).first(),
+            columns(short).nth(1),
+            columns(short).last(),
+          )
+        ).map((box) => box.x);
+        expect(edges.slice(3)).toEqual(edges.slice(0, 3));
       }
       await expectNoHorizontalScroll(page);
       if (layout === "list" && width >= 1024) {

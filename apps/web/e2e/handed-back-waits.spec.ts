@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -15,7 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -25,7 +24,7 @@ test.use({ ...unrecorded, serviceWorkers: "block" });
 
 async function setUp(teamOf: "admin" | "reader" = "admin") {
   const { api, project: first } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const body = {
     key: `H${tag.toUpperCase()}`,
     name: `Harbor ${tag}`,

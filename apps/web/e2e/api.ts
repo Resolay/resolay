@@ -17,6 +17,8 @@ export function answered(page: Page, method: string, path: RegExp) {
 
 const changesRequest = /\/api\/v1\/events\?.*changesOnly=true/;
 
+export const nextChangeCheck = (page: Page) => page.clock.fastForward(5_000);
+
 export async function stopFollowingChanges(page: Page) {
   await page.route(changesRequest, (route) => {
     const { searchParams } = new URL(route.request().url());
@@ -57,9 +59,10 @@ export async function signedInApi(
 export async function agentApi(
   { clientId, clientSecret }: { clientId: string; clientSecret: string },
   scope = "read tasks:write comments:write",
+  base = serverUrl,
 ): Promise<Client> {
   const fromOneAddress = { [forwardedFor]: ownAddress() };
-  const response = await fetch(new URL("/oauth/token", serverUrl), {
+  const response = await fetch(new URL("/oauth/token", base), {
     method: "POST",
     headers: {
       ...fromOneAddress,
@@ -73,7 +76,7 @@ export async function agentApi(
   }
   const { access_token } = OAuthTokenResponse.parse(await response.json());
   return createClient({
-    baseUrl: serverUrl.origin,
+    baseUrl: base.origin,
     token: access_token,
     headers: fromOneAddress,
   });

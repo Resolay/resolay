@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -10,12 +9,13 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 async function newProject(api: Client): Promise<Project> {
-  const key = `S${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `S${uniqueSuffix().toUpperCase()}`;
   return api.request(createProjectRoute, {
     body: { key, name: `Statuses ${key}` },
   });
@@ -36,14 +36,16 @@ test("each default status shows the shape of its type in its stored color, Done 
   const { data: statuses } = await api.request(listStatusesRoute, {
     params: { key: project.key },
   });
+  let canceledId = "";
   for (const status of statuses) {
-    await api.request(createTaskRoute, {
+    const { task } = await api.request(createTaskRoute, {
       body: {
         projectId: project.id,
         title: `Task in ${status.name}`,
         statusId: status.id,
       },
     });
+    if (status.name === "Canceled") canceledId = task.identifier;
   }
 
   await signIn(page, admin);
@@ -69,7 +71,7 @@ test("each default status shows the shape of its type in its stored color, Done 
   const canceledTitle = canceled.getByText("Task in Canceled", { exact: true });
   await expect(canceledTitle).toHaveCSS("text-decoration-line", "line-through");
   const muted = await canceled
-    .getByText(/^S[0-9A-F]+-\d+$/)
+    .getByText(canceledId, { exact: true })
     .evaluate(
       (identifier) =>
         identifier.ownerDocument.defaultView?.getComputedStyle(identifier)
@@ -203,7 +205,7 @@ test.describe("default branch setting", () => {
     await page.reload();
     await expect(rule).toBeChecked();
     for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 844 });
+      await resizeApp(page, { width, height: 844 });
       await section.scrollIntoViewIfNeeded();
       expect(
         await section.evaluate((node) => node.scrollWidth <= node.clientWidth),

@@ -1,6 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { createInviteRoute, updateUserRoute } from "@resolay/schema";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -20,7 +19,7 @@ test.use({
 });
 
 function suffix() {
-  return randomBytes(4).toString("hex");
+  return uniqueSuffix(8);
 }
 
 async function openMembers(page: Page) {

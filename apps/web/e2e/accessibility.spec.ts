@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   createProjectRoute,
@@ -19,7 +18,7 @@ import {
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
-import { workspaceName } from "./instance.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -289,7 +288,7 @@ test("axe as wired here reports contrast, target size and page title violations 
 });
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 async function gardenWithATask(api: Client) {

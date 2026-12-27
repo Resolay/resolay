@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createLabelRoute,
   createProjectRoute,
@@ -8,17 +8,19 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
 
 async function seedTeam() {
   const { api } = await workspace();
-  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `F${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Filters ${key}` },
   });
@@ -434,8 +436,8 @@ test.describe("when labels fail to load", () => {
     await page.keyboard.press("Escape");
 
     fail = false;
-    await page.context().setOffline(true);
-    await page.context().setOffline(false);
+    await setWorkerOffline(page.context(), true);
+    await setWorkerOffline(page.context(), false);
 
     await expect(activeFilters(page)).toContainText("Labels is Bug");
     await page.getByRole("button", { name: "Filter", exact: true }).click();
@@ -450,13 +452,13 @@ test("assignee menu includes non-member assignees on team tasks and disambiguate
   page,
 }) => {
   const { api } = await workspace();
-  const key = `P${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `P${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Public ${key}`, visibility: "public" },
   });
   const reader = await newReader(api, project);
-  const s1 = randomBytes(3).toString("hex");
-  const s2 = randomBytes(3).toString("hex");
+  const s1 = uniqueSuffix();
+  const s2 = uniqueSuffix();
   const samMember = await joinByInvite(api, {
     email: `sam-${s1}@example.test`,
     handle: `sam-${s1}`,
@@ -530,7 +532,7 @@ test("selected assignee with no remaining team task stays in the Assignee menu s
 }) => {
   const { project, reader } = await seedTeam();
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const outsider = await joinByInvite(api, {
     email: `outsider-${suffix}@example.test`,
     handle: `outsider-${suffix}`,
@@ -608,7 +610,7 @@ test.describe("at 390 pixels by touch", () => {
   }) => {
     const { project, reader } = await seedTeam();
     const { api } = await workspace();
-    const suffix = randomBytes(3).toString("hex");
+    const suffix = uniqueSuffix();
     const longName =
       "AlexandriaBartholomewConstellationMontgomeryVanderbiltABCDEF";
     const member = await joinByInvite(api, {
@@ -688,7 +690,7 @@ test.describe("at 768 pixels with a mouse", () => {
   }) => {
     const { project, reader } = await seedTeam();
     const { api } = await workspace();
-    const suffix = randomBytes(3).toString("hex");
+    const suffix = uniqueSuffix();
     const longName =
       "AlexandriaBartholomewConstellationMontgomeryVanderbiltABCDEF";
     const member = await joinByInvite(api, {

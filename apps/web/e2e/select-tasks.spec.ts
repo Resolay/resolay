@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
@@ -14,15 +13,18 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { clickAfterSessionEnds, signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `S${suffix}`, name: `Shoal ${suffix}`, visibility: "private" },
   });
@@ -432,7 +434,7 @@ test("offline the bar says so and nothing is sent", async ({
   await openTeam(page, `/teams/${project.key}`, 2);
   await selectAll(page);
   const sent = patchesOf(page);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     bar(page).getByText("You're offline", { exact: true }),
   ).toBeVisible();
@@ -451,7 +453,7 @@ test("offline the bar says so and nothing is sent", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expectSelected(page, tasks);
   expect(sent).toEqual([]);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(
     bar(page).getByRole("button", { name: "Priority" }),
   ).toBeEnabled();
@@ -469,11 +471,15 @@ for (const width of [1280, 390])
     await links(page).first().focus();
     await page.keyboard.press("x");
     const expectClear = async () => {
-      const row = await page.locator("li:has(a[data-row]:focus)").boundingBox();
-      const over = await bar(page).boundingBox();
-      expect((row?.y ?? 0) + (row?.height ?? 0)).toBeLessThanOrEqual(
-        over?.y ?? 0,
-      );
+      await expect
+        .poll(async () => {
+          const [row, over] = await boxesOf(
+            page.locator("li:has(a[data-row]:focus)"),
+            bar(page),
+          );
+          return row.y + row.height - over.y;
+        })
+        .toBeLessThanOrEqual(0);
       await expect(bar(page)).toBeInViewport({ ratio: 1 });
     };
     for (let step = 1; step < 20; step += 1) {
@@ -775,8 +781,12 @@ test("a choice that waits for an earlier one on the same task does not replace w
   );
   await expect(priorityOf(page, near)).toHaveAccessibleName("Priority: High");
   await expect(priorityOf(page, far)).toHaveAccessibleName("Priority: Low");
-  const [first, second] = await stored([near, far] as Task[]);
-  expect([first?.priority, second?.priority]).toEqual([2, 4]);
+  await expect
+    .poll(async () =>
+      (await stored([near, far] as Task[])).map((task) => task.priority),
+    )
+    .toEqual([2, 4]);
+  const [first] = await stored([near, far] as Task[]);
   expect(first?.statusId).not.toBe(near?.statusId);
 });
 
@@ -800,9 +810,9 @@ test("a later choice for one task is kept when an earlier change of many has not
   await expect(priorityOf(page, tasks[5])).toHaveAccessibleName(
     "Priority: Low",
   );
-  expect((await stored(tasks)).map(({ priority }) => priority)).toEqual([
-    2, 2, 2, 2, 2, 4,
-  ]);
+  await expect
+    .poll(async () => (await stored(tasks)).map(({ priority }) => priority))
+    .toEqual([2, 2, 2, 2, 2, 4]);
 });
 
 test("when the session ends during a change of many tasks, the ones that wait are not sent and stay selected", async ({
@@ -816,9 +826,8 @@ test("when the session ends during a change of many tasks, the ones that wait ar
   await selectAll(page);
   await page.keyboard.press("p");
   await expect(page.getByRole("menu")).toBeVisible();
-  await page.context().clearCookies();
   const sent = patchesOf(page);
-  await page.getByRole("menuitem", { name: "High" }).click();
+  await clickAfterSessionEnds(page.getByRole("menuitem", { name: "High" }));
   await expect(
     page.getByRole("dialog", { name: "Sign in again" }),
   ).toBeVisible();
@@ -843,8 +852,10 @@ test("at 390 pixels the bar does not cover the last row when the selection start
   await expect(bar(page)).toBeInViewport({ ratio: 1 });
   await expect
     .poll(async () => {
-      const row = await page.locator("li:has(a[data-row]:focus)").boundingBox();
-      const over = await bar(page).boundingBox();
+      const [row, over] = await boxesOf(
+        page.locator("li:has(a[data-row]:focus)"),
+        bar(page),
+      );
       return (over?.y ?? 0) - (row?.y ?? 0) - (row?.height ?? 0);
     })
     .toBeGreaterThanOrEqual(0);
@@ -1025,13 +1036,15 @@ test("a quick correction in a label group wins over the choice that still waits,
     await expect(
       page.getByText("changed since the list loaded"),
     ).toBeAttached();
-    expect(
-      (await stored(rows)).map(({ labelIds }) => [...labelIds].sort()),
-    ).toEqual(
-      rows.map((task) =>
-        [task === near ? green.id : blue.id, rust.id, salt.id].sort(),
-      ),
-    );
+    await expect
+      .poll(async () =>
+        (await stored(rows)).map(({ labelIds }) => [...labelIds].sort()),
+      )
+      .toEqual(
+        rows.map((task) =>
+          [task === near ? green.id : blue.id, rust.id, salt.id].sort(),
+        ),
+      );
     if (rows.length > 1) {
       await expect(choice("Blue")).toHaveCount(0);
       await expect(day).toHaveValue("2027-04-03");

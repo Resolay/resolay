@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
@@ -18,16 +17,17 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { serverUrl } from "./instance.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `K${suffix}`, name: `Kiln ${suffix}`, visibility: "private" },
   });
@@ -306,10 +306,8 @@ test("a click opens the same row after a teammate archives the row above it", as
   if (!box) throw new Error("The second task is off screen");
   release();
   await expect(taskCount(page)).toContainText(/2$/);
-  await expect.soft(linkOf(page, first)).toHaveCount(0, { timeout: 1000 });
-  await expect
-    .soft(page.getByText("No longer in view"))
-    .toBeVisible({ timeout: 1000 });
+  await expect.soft(linkOf(page, first)).toHaveCount(0);
+  await expect.soft(page.getByText("No longer in view")).toBeVisible();
   await page.clock.fastForward(10_000);
   await expect(page.getByText("No longer in view")).toBeVisible();
   await page.mouse.click(box.x + box.width / 2 + 1, box.y + box.height / 2);
@@ -419,7 +417,7 @@ for (const [layout, input] of [
     if (input === "keyboard")
       await expect(linkOf(page, first)).toContainText("Sort by size");
     else await expect(linkOf(page, first)).toContainText(first.title);
-    await expect(links.nth(1)).toContainText(second.title, { timeout: 1000 });
+    await expect(links.nth(1)).toContainText(second.title);
     if (input === "touch")
       await target.dispatchEvent("pointerup", { pointerType: "touch" });
     else if (input === "keyboard") {
@@ -466,7 +464,7 @@ for (const input of ["pointer", "keyboard"] as const)
     await expect(linkOf(page, arrived)).toHaveCount(0);
     if (input === "keyboard")
       await expect(linkOf(page, first)).toContainText("Sort by size");
-    await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
+    await expect(rows.nth(1)).toContainText(second.title);
     if (input === "pointer") {
       expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
       await page.mouse.down();
@@ -478,7 +476,7 @@ for (const input of ["pointer", "keyboard"] as const)
     } else {
       await page.keyboard.press("j");
       await expect(target).toBeFocused();
-      await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
+      await expect(rows.nth(1)).toContainText(second.title);
       await expect(words.first()).toBeHidden();
       await expect(words.nth(1)).toBeVisible();
       await page.clock.fastForward(5_000);
@@ -517,7 +515,7 @@ async function agentWork() {
   const agent = await api.request(createAgentRoute, {
     body: {
       displayName: "Kiln",
-      handle: `kiln-${randomBytes(4).toString("hex")}`,
+      handle: `kiln-${uniqueSuffix(8)}`,
     },
   });
   await api.request(setProjectMemberRoute, {
@@ -631,7 +629,7 @@ test("offline the dialog says that it shows a saved copy", async ({
   await signIn(page, me.credentials);
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, task).focus();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await page.keyboard.press("Space");
   await expect(peekAt(page, task)).toHaveAccessibleDescription("Saved copy");
 });

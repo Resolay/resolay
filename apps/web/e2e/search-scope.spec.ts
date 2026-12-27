@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -8,15 +7,17 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block", colorScheme: "light" });
 
 async function prepare(page: Page, count = 0) {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const team = await api.request(createProjectRoute, {
     body: {
       key: `F${tag.toUpperCase()}`,
@@ -212,7 +213,7 @@ for (const state of ["waiting", "failed"] as const) {
         }),
       );
     }
-    await context.setOffline(true);
+    await setWorkerOffline(context, true);
     const texts = [
       "Please use the print margins we agreed on yesterday.",
       "Please use the print margins we agreed on today.",
@@ -225,7 +226,7 @@ for (const state of ["waiting", "failed"] as const) {
       await expect(box).toHaveText("");
     }
     if (state === "failed") {
-      await context.setOffline(false);
+      await setWorkerOffline(context, false);
       await expect(
         unsent.getByRole("button", { name: "Send again" }),
       ).toHaveCount(2);

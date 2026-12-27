@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -8,10 +7,12 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const address = "https://github.com/acme/web/pull/128";
 const sizes = [
@@ -21,7 +22,7 @@ const sizes = [
 
 async function taskWith(pullRequests: UpdateTask["pullRequests"] = []) {
   const { api } = await workspace();
-  const key = `P${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `P${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Printing ${key}` },
   });
@@ -322,7 +323,7 @@ test("offline, when the task cannot be edited, its links stay and every control 
   const shown = parts(page);
   await expect(shown.actions).toBeVisible();
   await expect(shown.add).toBeVisible();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(shown.section.getByRole("button")).toHaveCount(0);
   await expect(shown.links).toHaveAccessibleName("acme/web#128 Print faster");
   await page.keyboard.press("Control+k");
@@ -336,7 +337,7 @@ test("offline, when the task cannot be edited, its links stay and every control 
   await expect(
     menu.getByRole("option", { name: "Link pull request…" }),
   ).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 });
 
 for (const view of ["list", "board"]) {

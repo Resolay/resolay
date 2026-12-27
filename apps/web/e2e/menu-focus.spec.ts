@@ -1,9 +1,10 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
   listNotificationsRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -22,7 +23,7 @@ let shared: ReturnType<typeof createTeam> | undefined;
 
 async function createTeam(more: string[] = []) {
   const { api } = await workspace();
-  const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `M${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Menus ${key}` },
   });
@@ -105,13 +106,11 @@ for (const [name, reach] of Object.entries(places)) {
   }) => {
     const { button, heading, field, clicked = field, open } = await reach(page);
     await expect(button).toBeVisible();
-    const middle = async (target: Locator) => {
-      const box = await target.boundingBox();
-      if (!box) throw new Error("The target has no box");
-      return [box.x + box.width / 2, box.y + box.height / 2] as const;
-    };
-    const headingAt = await middle(heading);
-    const fieldAt = await middle(field);
+    const middle = (box: Pick<DOMRect, "x" | "y" | "width" | "height">) =>
+      [box.x + box.width / 2, box.y + box.height / 2] as const;
+    const [title, input] = await boxesOf(heading, field);
+    const headingAt = middle(title);
+    const fieldAt = middle(input);
     for (const [way, close, focused] of [
       ["Escape", () => page.keyboard.press("Escape"), button],
       ["a click on a heading", () => page.mouse.click(...headingAt), button],
@@ -122,7 +121,7 @@ for (const [name, reach] of Object.entries(places)) {
       await expect(
         page.locator('[role^="menuitem"]:focus, [role="menu"]:focus'),
       ).toHaveCount(1);
-      await page.evaluate(() => new Promise((done) => setTimeout(done)));
+      await expect(page.getByRole("menu").last()).toBeVisible();
       await close();
       await expect(page.getByRole("menu"), way).toHaveCount(0);
       await expect(focused, way).toBeFocused();

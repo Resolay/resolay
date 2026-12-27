@@ -1,4 +1,5 @@
 import { loginRoute } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 import { fromTheApp } from "./people.ts";
 import { expect, fromItsOwnAddress, type Locator, type Page } from "./test.ts";
@@ -47,6 +48,15 @@ export async function signIn(
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
 }
 
+export async function signInWithoutChanges(
+  page: Page,
+  credentials: Parameters<typeof signIn>[1],
+) {
+  await stopFollowingChanges(page);
+  await page.clock.setFixedTime(Date.now());
+  await signIn(page, credentials);
+}
+
 export async function signInElsewhere(
   page: Page,
   credentials: { email: string; password: string },
@@ -56,4 +66,27 @@ export async function signInElsewhere(
     headers: { origin: serverUrl.origin, [forwardedFor]: ownAddress() },
   });
   expect(answer.status()).toBe(200);
+}
+
+export async function clickAfterSessionEnds(target: Locator) {
+  const page = target.page();
+  const release = await page.evaluateHandle(() => {
+    const original = window.fetch;
+    const clicked = Promise.withResolvers<void>();
+    window.fetch = async (...args) => {
+      await clicked.promise;
+      return original(...args);
+    };
+    return () => {
+      window.fetch = original;
+      clicked.resolve();
+    };
+  });
+  try {
+    await page.context().clearCookies();
+    await target.click();
+  } finally {
+    await release.evaluate((resume) => resume());
+    await release.dispose();
+  }
 }

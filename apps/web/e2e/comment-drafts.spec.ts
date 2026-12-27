@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -7,6 +6,7 @@ import {
   type Task,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -14,7 +14,7 @@ import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function newProject(api: Client, name: string): Promise<Project> {

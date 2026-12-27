@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   type CreateTask,
@@ -11,15 +10,17 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `E${suffix}`, name: "Packing room" },
   });
@@ -193,12 +194,12 @@ test("a pull request state filter keeps matching rows through a connection loss"
   await page.goto(`${path}?pullRequest=open`);
   await expect(linkOf(page, open)).toBeVisible();
   await expect(linkOf(page, closed)).toHaveCount(0);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByText("You're offline. Showing saved data."),
   ).toBeVisible();
   await expect(linkOf(page, open)).toBeVisible();
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(
     page.getByText("You're offline. Showing saved data."),
   ).toHaveCount(0);
@@ -268,7 +269,7 @@ for (const width of [1280, 390]) {
       const agent = await api.request(createAgentRoute, {
         body: {
           displayName: name,
-          handle: `packing-${randomBytes(4).toString("hex")}`,
+          handle: `packing-${uniqueSuffix(8)}`,
         },
       });
       await api.request(setProjectMemberRoute, {

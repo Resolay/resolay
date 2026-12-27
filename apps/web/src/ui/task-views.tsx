@@ -551,7 +551,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32 md:shrink-[999]" : "w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-34 md:shrink-[999]" : "w-34"}`}
       >
         <ClippedName
           label={

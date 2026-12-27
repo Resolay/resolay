@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createLabelRoute,
   createOutcomeRoute,
@@ -13,6 +12,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
@@ -26,7 +26,7 @@ import {
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function newProject(

@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { createCommentRoute, createTaskRoute } from "@resolay/schema";
+import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -52,13 +53,13 @@ test("task titles and comment blocks follow the direction of their own text", as
   const capture = process.env.RESOLAY_DIRECTION_CAPTURE;
   if (capture) {
     for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 900 });
+      await resizeApp(page, { width, height: 900 });
       await page.screenshot({
         path: `${capture}-${width}.png`,
         fullPage: true,
       });
     }
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await resizeApp(page, { width: 1280, height: 900 });
   }
 
   await expect(title).toHaveCSS("direction", "rtl");

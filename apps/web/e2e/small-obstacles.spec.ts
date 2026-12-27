@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createLabelRoute,
   createOutcomeRoute,
@@ -9,16 +9,18 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn, signInElsewhere } from "./sign-in.ts";
+import { signIn, signInElsewhere, signInWithoutChanges } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", viewport: { width: 1280, height: 600 } });
 
 async function team() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `O${tag}`, name: `Orchard ${tag}` },
   });
@@ -78,12 +80,54 @@ test("a task shows the name of someone who joined while it was open", async ({
   await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
 });
 
+test("after two failed reads of the people a task shows its assignee when the person tries again", async ({
+  page,
+}) => {
+  const { project, me, other, newTask } = await team();
+  const task = await newTask("Check the press", { assigneeId: other.user.id });
+  await signInWithoutChanges(page, me.credentials);
+  const first = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/api/v1/actors?*", async (route) => {
+    const read = ++reads;
+    if (read > 2) return route.fallback();
+    if (read === 1) await first.promise;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: `Could not read the people on attempt ${read}.`,
+      },
+    });
+  });
+  const row = itemOf(page, task);
+  try {
+    await page.goto(`/teams/${project.key}`);
+    await expect(row.getByText("…", { exact: true })).toBeVisible();
+  } finally {
+    first.resolve();
+  }
+  for (const read of [1, 2]) {
+    await expect(page.getByRole("alert")).toContainText(
+      `Could not read the people on attempt ${read}.`,
+    );
+    await expect(
+      page.getByText("A former member", { exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Try again" }).click();
+  }
+  await expect(row).toContainText(other.user.displayName);
+});
+
 test("fifty rows share one refresh for a former member", async ({ page }) => {
   const { project, me, other, newTasks } = await team();
   await newTasks(50, { assigneeId: other.user.id });
-  const now = Date.now();
-  await page.clock.setFixedTime(now);
-  await signIn(page, me.credentials);
+  await signInWithoutChanges(page, me.credentials);
+  const now = await page.evaluate(() => Date.now());
+  const first = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const refresh = Promise.withResolvers<void>();
   let reads = 0;
@@ -91,6 +135,7 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
     const { searchParams } = new URL(route.request().url());
     if (!searchParams.has("cursor")) {
       reads++;
+      if (reads === 1) await first.promise;
       if (reads === 2) await release.promise;
       if (reads === 3) await refresh.promise;
     }
@@ -103,7 +148,14 @@ test("fifty rows share one refresh for a former member", async ({ page }) => {
   const former = main.getByText("A former member", { exact: true });
   try {
     await page.goto(`/teams/${project.key}?view=list`);
-    await expect(main.locator("a[data-row]")).toHaveCount(50);
+    try {
+      await expect.poll(() => reads).toBe(1);
+      await expect(main.locator("a[data-row]")).toHaveCount(50);
+      await expect(main.getByText("…", { exact: true })).toHaveCount(50);
+      await expect(former).toHaveCount(0);
+    } finally {
+      first.resolve();
+    }
     await expect.poll(() => reads).toBe(2);
     await expect(main.getByText("…", { exact: true })).toHaveCount(50);
     await expect(former).toHaveCount(0);
@@ -353,6 +405,18 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
   await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
   const shown = await scrolled(page);
   expect(shown).toBeLessThan(200);
+  await page.mouse.click(20, 580);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(await scrolled(page)).toBe(shown);
+
+  await page.keyboard.press("f");
+  await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
+  await page.evaluate(() => {
+    window.addEventListener("pointerdown", (event) => event.stopPropagation(), {
+      capture: true,
+      once: true,
+    });
+  });
   await page.mouse.click(20, 580);
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await scrolled(page)).toBe(shown);
@@ -698,7 +762,7 @@ test("Create more keeps an assignee chosen by hand over the filter's", async ({
 
 test("the command menu opens Move to team", async ({ page }) => {
   const { api, me, newTask } = await team();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const target = await api.request(createProjectRoute, {
     body: { key: `T${tag}`, name: `Press ${tag}` },
   });
@@ -754,10 +818,10 @@ test("a long delegate is cut on the task page and named in full by its tooltip, 
     await expect(name).toBeVisible();
     await expect(name).toHaveAttribute("title", person.user.displayName);
     await expect(name).toHaveCSS("text-overflow", "ellipsis");
-    const words = await name.boundingBox();
-    const back = await row
-      .getByRole("button", { name: "Take back" })
-      .boundingBox();
+    const [words, back] = await boxesOf(
+      name,
+      row.getByRole("button", { name: "Take back" }),
+    );
     if (!words || !back) throw new Error("The delegate is not shown");
     expect(back.x).toBeGreaterThanOrEqual(words.x + words.width);
     expect(back.y).toBeLessThan(words.y + words.height);
@@ -798,7 +862,7 @@ test("filter values that nobody edited go when the team of a new task changes, a
   page,
 }) => {
   const { api, project, me } = await team();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const target = await api.request(createProjectRoute, {
     body: { key: `T${tag}`, name: `Press ${tag}` },
   });
@@ -995,7 +1059,7 @@ test("Esc after F returns to the Filter button when the row is gone", async ({
 
 async function twoTeams() {
   const first = await team();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const second = await first.api.request(createProjectRoute, {
     body: { key: `T${tag}`, name: `Press ${tag}` },
   });

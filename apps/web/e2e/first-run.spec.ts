@@ -8,6 +8,7 @@ import {
   workspaceName,
   workspaceSetupLock,
 } from "./instance.ts";
+import { ensureWorkspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -139,6 +140,7 @@ test("set up the workspace and turn on two-factor authentication for its first a
 test("the break-glass banner disappears when two-factor authentication is enabled and returns on focus after a shell reset", async ({
   page,
 }) => {
+  await ensureWorkspace();
   await signIn(page, admin);
   const shown = page.getByText(banner);
   await shown.getByRole("link", { name: "Go to Security & access" }).click();
@@ -192,6 +194,7 @@ test("a visible break-glass banner refreshes two-factor status after a minute an
             },
     });
   });
+  await ensureWorkspace();
   await signIn(page, admin);
   const shown = page.getByText(banner);
   await expect(shown).toBeVisible();
@@ -200,12 +203,8 @@ test("a visible break-glass banner refreshes two-factor status after a minute an
   await page.clock.pauseAt(now + 1000);
   await page.clock.runFor(60_000);
   await expect.poll(() => checks, { timeout: 5000 }).toBe(2);
-  await expect
-    .poll(async () => {
-      await page.clock.runFor(1);
-      return shown.count();
-    })
-    .toBe(0);
+  await page.clock.resume();
+  await expect(shown).toHaveCount(0);
   await page.clock.runFor(120_000);
   expect(checks).toBe(2);
 });

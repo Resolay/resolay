@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   type CommentId,
@@ -16,22 +15,24 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
 
 async function seed() {
   const { api } = await workspace();
-  const key = `A${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `A${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Harbor ${key}` },
   });
   const reader = await newReader(api, team, "Mira Ito");
   const newAgent = async (displayName: string) => {
-    const handle = `${displayName.toLowerCase()}-${randomBytes(3).toString("hex")}`;
+    const handle = `${displayName.toLowerCase()}-${uniqueSuffix()}`;
     const agent = await api.request(createAgentRoute, {
       body: { handle, displayName },
     });
@@ -134,10 +135,10 @@ for (const width of [1280, 390])
     await open(page, seeded, task.identifier);
 
     await expect(handed(page)).toBeInViewport();
-    const box = await handed(page).boundingBox();
-    const description = await page
-      .getByRole("textbox", { name: "Description" })
-      .boundingBox();
+    const [box, description] = await boxesOf(
+      handed(page),
+      page.getByRole("textbox", { name: "Description" }),
+    );
     expect(box && description && box.y + box.height <= description.y).toBe(
       true,
     );
@@ -509,8 +510,12 @@ test("the box is whole the first time the page shows, also when the note loads l
     page.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();
   await expect(handed(page)).toContainText("Oak or pine?");
-  const heights = await page.evaluate<(number | null)[]>("window.boxHeights");
-  expect(heights).toEqual([(await handed(page).boundingBox())?.height]);
+  await expect.poll(() => page.evaluate("window.boxHeights.length")).toBe(1);
+  const { seen, height } = await handed(page).evaluate((box) => ({
+    seen: (window as Window & { boxHeights?: (number | null)[] }).boxHeights,
+    height: box.getBoundingClientRect().height,
+  }));
+  expect(seen).toEqual([height]);
 });
 
 test("a deleted note does not wait for the Markdown file, and a file that cannot be read leaves the note as plain text", async ({
@@ -556,7 +561,7 @@ test("one answer waits per hand-back until it is discarded", async ({
   const start = handed(page).getByRole("button", { name });
   await start.click();
   await note(page).fill("Oak.");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await giveBack(page).click();
   const waiting = page.getByRole("region", { name: "Unsent note" });
   await expect(waiting).toContainText("Oak.");
@@ -570,7 +575,7 @@ test("one answer waits per hand-back until it is discarded", async ({
       ? route.fulfill({ status: 403 })
       : route.fallback(),
   );
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(waiting.getByRole("alert")).toBeVisible();
   await expect(start).toHaveCount(0);
   await waiting.getByRole("button", { name: "Discard" }).click();

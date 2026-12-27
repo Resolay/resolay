@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveNotificationRoute,
   type CommentId,
@@ -20,10 +19,12 @@ import {
 } from "@resolay/schema";
 import { agentApi, answered, stopFollowingChanges } from "./api.ts";
 import { expectFocusOn } from "./focus.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { boxesOf, resizeApp } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const NotificationPage = pageOf(Notification);
 
@@ -655,7 +656,7 @@ test("an expired undo shortcut is inactive outside the Inbox", async ({
   const { undo } = rowActions(page);
   await expect(undo).toBeVisible();
   for (const width of [390, 768, 1280]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resizeApp(page, { width, height: 844 });
     const message = page.getByRole("status").filter({ has: undo });
     await expect(message).toBeInViewport();
   }
@@ -789,11 +790,8 @@ test.describe(() => {
         type: "taskAssignedToYou",
       })),
     );
-    await page.route("**/api/v1/notifications/*/restore", async (route) => {
-      const response = await route.fetch();
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      await route.fulfill({ response });
-    });
+    const restore = "**/api/v1/notifications/*/restore";
+    await stopFollowingChanges(page);
     const row = await openInbox(page, reader);
     await row("Order tables").focus();
     for (const title of titles.slice(1).toReversed()) {
@@ -801,7 +799,22 @@ test.describe(() => {
       await expect(row(title)).toHaveCount(0);
     }
     for (const title of titles.slice(1)) {
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(
+        restore,
+        async (route) => {
+          const response = await route.fetch();
+          held.resolve();
+          await release.promise;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
       await page.keyboard.press("Control+z");
+      await held.promise;
+      await expect(row(title)).toHaveCount(0);
+      release.resolve();
       await expect(row(title)).toBeFocused();
     }
     await page.keyboard.press("Backspace");
@@ -895,7 +908,7 @@ test.describe("in the UTC time zone", () => {
     await expect(time).toContainText("now");
     await expect(time).toHaveAttribute("datetime", at);
     await expect(time).toHaveAttribute("title", /\d:\d\d:\d\d.* UTC$/);
-    await page.context().setOffline(true);
+    await setWorkerOffline(page.context(), true);
     await page.clock.fastForward("05:20");
     await expect(time).toHaveText("5 min5 minutes ago");
     await page.clock.fastForward("03:00:00");
@@ -1525,9 +1538,8 @@ for (const width of [1280, 390]) {
     await expect(other).toHaveAccessibleName("Other 1 unread");
     await expect(priority).toHaveAttribute("aria-current", "page");
     await expect(other).not.toHaveAttribute("aria-current");
-    expect((await priority.boundingBox())?.y).toBe(
-      (await other.boundingBox())?.y,
-    );
+    const [firstTab, secondTab] = await boxesOf(priority, other);
+    expect(firstTab.y).toBe(secondTab.y);
     await expect(row("Sign the lease")).toBeVisible();
     await expect(row("Paint the lobby")).toHaveCount(0);
 
@@ -1577,8 +1589,7 @@ test("an empty Priority tab links to the unread notifications in Other, and an e
   );
   const link = page.getByRole("link", { name: "1 unread in Other" });
   await expect(link).toBeVisible();
-  const textBox = await message.boundingBox();
-  const linkBox = await link.boundingBox();
+  const [textBox, linkBox] = await boxesOf(message, link);
   if (!textBox || !linkBox)
     throw new Error("Expected the empty inbox text and link");
   expect(linkBox.y).toBeGreaterThan(textBox.y + textBox.height);
@@ -2131,9 +2142,8 @@ for (const width of [1280, 390]) {
       await expect(context).toContainText("Book the venue");
       await expect(context).toHaveAttribute("aria-hidden", "true");
       await expect(context).toBeInViewport({ ratio: 1 });
-      expect((await target.boundingBox())?.y).toBeGreaterThan(
-        await context.evaluate((node) => node.getBoundingClientRect().bottom),
-      );
+      const [mention, line] = await boxesOf(target, context);
+      expect(mention.y).toBeGreaterThan(line.y + line.height);
 
       await typeBelowTaskContext(page);
     });
@@ -2881,12 +2891,12 @@ async function typeBelowTaskContext(page: Page) {
   await editor.evaluate((node) =>
     (node as HTMLElement).focus({ preventScroll: true }),
   );
-  const edge = await context.evaluate(
-    (node) => node.getBoundingClientRect().bottom,
-  );
   await expect
-    .poll(async () => (await editor.boundingBox())?.y)
-    .toBeGreaterThanOrEqual(edge);
+    .poll(async () => {
+      const [field, line] = await boxesOf(editor, context);
+      return field.y - line.y - line.height;
+    })
+    .toBeGreaterThanOrEqual(0);
   await page.keyboard.type("Draft");
   await expect(editor).toContainText("Draft");
   await expect
@@ -2916,7 +2926,7 @@ test("Inbox flow offers Give back to an active person outside a public team", as
   const giver = await newReader(api, project, "Outside reviewer");
   const team = await api.request(createProjectRoute, {
     body: {
-      key: `T${randomBytes(3).toString("hex").toUpperCase()}`,
+      key: `T${uniqueSuffix().toUpperCase()}`,
       name: "Review team",
       visibility: "public",
     },

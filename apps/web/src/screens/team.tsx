@@ -94,7 +94,6 @@ let switchedFromTab = false;
 export function loadTeam(queryClient: QueryClient, { key }: Project) {
   const reads = [
     queryClient.ensureQueryData(statusesQuery(key)),
-    queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(membersQuery(key)),
   ];
   return Promise.all(
@@ -263,7 +262,7 @@ export function TeamTasks({
     statuses.find(({ type }) => type === "unstarted");
   const resolved = forReader(filters, me.id);
   const start = startOf(resolved);
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: actors = [] } = useQuery(actorsQuery);
   if (resolved.holder.length === 1 && !resolved.not.includes("holder")) {
     const holder = actors.find((a) => a.id === resolved.holder[0]);
     if (holder?.kind === "agent") {
@@ -456,7 +455,7 @@ function ProjectTaskResults({
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const { data: actors = [] } = useQuery(everyActorQuery);
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();

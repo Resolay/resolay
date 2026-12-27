@@ -1,19 +1,18 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn, signInElsewhere } from "./sign-in.ts";
+import { clickAfterSessionEnds, signIn, signInElsewhere } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 test("the sidebar lists Inbox, My tasks, Activity and the teams the person has joined, leaves out a team they have not joined, and reaches each page", async ({
@@ -316,8 +315,7 @@ async function signOut(page: Page) {
 }
 
 async function loseTheSession(page: Page) {
-  await page.context().clearCookies();
-  await page.getByRole("link", { name: "Inbox" }).click();
+  await clickAfterSessionEnds(page.getByRole("link", { name: "Inbox" }));
   await expect(
     page.getByRole("dialog", { name: "Sign in again" }),
   ).toBeVisible();

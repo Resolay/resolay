@@ -1,14 +1,13 @@
-import { randomBytes } from "node:crypto";
 import { createProjectRoute, updateProjectRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test("old team links keep their search, resolve earlier keys, and leave Back at the referrer", async ({
   page,
 }) => {
-  const suffix = randomBytes(2).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix(4).toUpperCase();
   const oldKey = `OLD${suffix}`;
   const newKey = `NEW${suffix}`;
   const api = await signedInApi(admin);
@@ -53,7 +52,7 @@ test("old team links keep their search, resolve earlier keys, and leave Back at 
 test("a link with an earlier key and Teams in capital letters opens the same view of the team", async ({
   page,
 }) => {
-  const suffix = randomBytes(2).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix(4).toUpperCase();
   const api = await signedInApi(admin);
   const team = await api.request(createProjectRoute, {
     body: { key: `CAP${suffix}`, name: "Capital letters" },

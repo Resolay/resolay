@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createTaskRoute,
   instanceRoute,
@@ -12,8 +11,10 @@ import {
 import { answered } from "./api.ts";
 import { turnOnTwoFactor } from "./authenticator.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import {
+  clickAfterSessionEnds,
   failTenSignInsElsewhere,
   refuseTheCodeStep,
   signIn,
@@ -37,7 +38,7 @@ test.afterAll(() => idp.close());
 async function readerWithATask() {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  const title = `Oil the hinge ${randomBytes(3).toString("hex")}`;
+  const title = `Oil the hinge ${uniqueSuffix()}`;
   const { task } = await reader.api.request(createTaskRoute, {
     body: { projectId: project.id, title },
   });
@@ -248,7 +249,7 @@ test("a new task that is refused because the session ended is not sent again by 
   page,
 }) => {
   const { reader, project } = await readerWithATask();
-  const title = `Paint the fence ${randomBytes(3).toString("hex")}`;
+  const title = `Paint the fence ${uniqueSuffix()}`;
   await signIn(page, reader.credentials);
   await page.goto(`/teams/${project.key}`);
   await page.getByRole("button", { name: "New task", exact: true }).click();
@@ -263,9 +264,8 @@ test("a new task that is refused because the session ended is not sent again by 
       answers.push(response.status());
   });
 
-  await page.context().clearCookies();
   const create = composer.getByRole("button", { name: "Create task" });
-  await create.click();
+  await clickAfterSessionEnds(create);
   const readAfterwards = answered(page, "GET", /^\/api\/v1\/tasks$/);
   await enterPassword(page, reader);
   await expect(question(page)).toHaveCount(0);

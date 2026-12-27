@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createIdentityProviderRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -58,7 +58,7 @@ async function expectShownNowhere(page: Page, secret: string) {
 test("an admin adds an identity provider with its redirect URI known before saving, never sees the client secret again, and its sign-in button follows Enabled", async ({
   page,
 }) => {
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const slug = `idp-${suffix}`;
   const displayName = `Company SSO ${suffix}`;
   const clientSecret = `secret-${randomBytes(16).toString("hex")}`;
@@ -163,7 +163,7 @@ test("an admin adds an identity provider with its redirect URI known before savi
 test("deleting an identity provider asks first, then removes it from the list", async ({
   page,
 }) => {
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const displayName = `Retired SSO ${suffix}`;
   const api = await signedInApi(admin);
   await api.request(createIdentityProviderRoute, {

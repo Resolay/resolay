@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   createCommentRoute,
@@ -10,6 +9,8 @@ import {
   type Task,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import {
@@ -24,7 +25,7 @@ test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `N${suffix}`, name: `Kiln ${suffix}`, visibility: "private" },
   });
@@ -91,10 +92,10 @@ test("Peek shows the whole note of the hand-off above the description, and a tas
     name: "Latest comment",
   });
   await expect(latest).toContainText("The samples are dry");
-  const top = async (part: typeof note) => (await part.boundingBox())?.y ?? 0;
   const description = peekAt(page, asked).getByText("About: Choose the glaze");
-  expect(await top(note)).toBeLessThan(await top(description));
-  expect(await top(description)).toBeLessThan(await top(latest));
+  const [message, about, comment] = await boxesOf(note, description, latest);
+  expect(message.y).toBeLessThan(about.y);
+  expect(about.y).toBeLessThan(comment.y);
   const { violations } = await new AxeBuilder({ page })
     .include('[role="dialog"]')
     .analyze();
@@ -105,11 +106,13 @@ test("Peek shows the whole note of the hand-off above the description, and a tas
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(note).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, asked)).toBeFocused();
 
   const read = page.waitForResponse((answer) =>
     commentsRead(new URL(answer.url())),
   );
   await linkOf(page, plain).focus();
+  await expect(linkOf(page, plain)).toBeFocused();
   await page.keyboard.press("Space");
   await (await read).finished();
   await expect(

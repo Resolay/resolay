@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createLabelRoute,
   createProjectRoute,
@@ -13,7 +12,8 @@ import {
   updateUserRoute,
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -26,7 +26,7 @@ const start = "\\w+day, \\w+ \\d+(,| at) \\d+:\\d\\d [AP]M";
 
 async function seed(displayName = "Ben Reader") {
   const { api } = await workspace();
-  const key = `T${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `T${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Harbor ${key}` },
   });
@@ -471,7 +471,7 @@ test("the name of the holder, Peek, a long status and the lower line of a card k
     const name = page
       .getByRole("button", { name: `Status: ${long.name}` })
       .getByText(long.name);
-    const [text, since] = [await name.boundingBox(), await time.boundingBox()];
+    const [text, since] = await boxesOf(name, time);
     if (!text || !since) throw new Error("Both show");
     expect(
       text.x + text.width <= since.x || text.y + text.height <= since.y,

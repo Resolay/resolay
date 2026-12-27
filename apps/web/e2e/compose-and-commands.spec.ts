@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createAgentRoute,
@@ -24,7 +23,8 @@ import type { Client } from "@resolay/sdk";
 import { answered, stopFollowingChanges } from "./api.ts";
 import { expectFocusOn } from "./focus.ts";
 import { confirmConversion } from "./input-method.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
@@ -39,7 +39,7 @@ import {
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function newProject(api: Client, name: string): Promise<Project> {
@@ -686,7 +686,7 @@ test("New task stays on the list or board, restores focus and offers a link to t
   await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
     "Status: Default (Backlog)",
   );
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await page.keyboard.type("Water the ferns");
   const description = dialog.getByRole("textbox", { name: "Description" });
   await description.fill("Water slowly.");
@@ -696,14 +696,14 @@ test("New task stays on the list or board, restores focus and offers a link to t
   await link.fill("https://example.test");
   await link.press("Enter");
   await description.press("ControlOrMeta+K");
-  const dialogBox = await dialog.boundingBox();
-  if (!dialogBox) throw new Error("Dialog has no bounds");
-  for (const element of [
+  const [dialogBox, ...controls] = await boxesOf(
+    dialog,
     link,
     dialog.getByRole("button", { name: "Apply" }),
     dialog.getByRole("button", { name: "Remove link" }),
-  ]) {
-    const box = await element.boundingBox();
+  );
+  if (!dialogBox) throw new Error("Dialog has no bounds");
+  for (const box of controls) {
     if (!box) throw new Error("Control has no bounds");
     expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
     expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);
@@ -715,7 +715,7 @@ test("New task stays on the list or board, restores focus and offers a link to t
     );
   }
   await dialog.getByRole("button", { name: "Remove link" }).click();
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await resizeApp(page, { width: 1280, height: 720 });
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
@@ -1497,16 +1497,16 @@ test("at 390 pixels the properties of New task wrap and stay inside the dialog w
   expect(
     await row.evaluate((element) => element.scrollWidth - element.clientWidth),
   ).toBe(0);
-  const bounds = await dialog.boundingBox();
-  if (bounds === null) throw new Error("Dialog has no bounds");
   const tops = new Set<number>();
-  for (const control of [
+  const [bounds, ...controls] = await boxesOf(
+    dialog,
     propertyChip(dialog, "Status"),
     propertyChip(dialog, "Priority"),
     propertyChip(dialog, "Assignee"),
     project,
-  ]) {
-    const box = await control.boundingBox();
+  );
+  if (!bounds) throw new Error("Dialog has no bounds");
+  for (const box of controls) {
     if (box === null) throw new Error("Control has no bounds");
     expect(box.x).toBeGreaterThanOrEqual(bounds.x);
     expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);

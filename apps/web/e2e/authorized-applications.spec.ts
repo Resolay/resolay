@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { admin, serverUrl } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -58,6 +58,18 @@ function authorizedApplications(page: Page): Locator {
   return page.getByRole("region", { name: "Authorized applications" });
 }
 
+async function openGrantList(page: Page) {
+  let reads = 0;
+  const onMount = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === listOAuthGrantsRoute.path &&
+      ++reads === 2,
+  );
+  await page.goto("/settings/account/security");
+  await (await onMount).finished();
+  return authorizedApplications(page);
+}
+
 function scrollsSideways(element: Locator): Promise<boolean> {
   return element.evaluate((box) => box.scrollWidth > box.clientWidth);
 }
@@ -76,8 +88,7 @@ test("a person sees the MCP client they connected under Authorized applications 
     throw new Error("The grant is listed and its token was just used");
   }
 
-  await page.goto("/settings/account/security");
-  const section = authorizedApplications(page);
+  const section = await openGrantList(page);
   const row = section.getByRole("listitem");
   await expect(row).toHaveCount(1);
   const authorized = time.format(new Date(grant.createdAt));
@@ -98,7 +109,7 @@ test("a person sees the MCP client they connected under Authorized applications 
   await expect(revoke).toHaveText("Revoke access");
   await expectNoHorizontalScroll(page);
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect(row.getByText("Test client", { exact: true })).toBeVisible();
   await revoke.scrollIntoViewIfNeeded();
   const box = await revoke.boundingBox();
@@ -139,8 +150,7 @@ test("two grants of one test client show as two rows whose Revoke access buttons
   ]);
   expect(new Set(grants.map(revokeNameOf)).size).toBe(2);
 
-  await page.goto("/settings/account/security");
-  const section = authorizedApplications(page);
+  const section = await openGrantList(page);
   await expect(section.getByRole("listitem")).toHaveCount(2);
   await expect(
     section.getByRole("button", { name: "Revoke access for Test client" }),
@@ -171,8 +181,7 @@ test("at 390 pixels wide and from the keyboard alone, Revoke access opens its di
   ]) {
     await connect(page, name);
   }
-  await page.goto("/settings/account/security");
-  const section = authorizedApplications(page);
+  const section = await openGrantList(page);
   await expect(section.getByRole("listitem")).toHaveCount(3);
   const revokeFor = (name: string) =>
     section.getByRole("button", { name: `Revoke access for ${name} on` });
@@ -227,8 +236,7 @@ test("Revoke access confirmed on an open page for a grant already revoked throug
     await connect(page, name);
   }
   const grants = await grantsOf(reader);
-  await page.goto("/settings/account/security");
-  const section = authorizedApplications(page);
+  const section = await openGrantList(page);
   await expect(section.getByRole("listitem")).toHaveCount(2);
   const dialog = page.getByRole("dialog", { name: "Revoke access" });
   const revokeFor = (name: string) =>
@@ -246,8 +254,10 @@ test("Revoke access confirmed on an open page for a grant already revoked throug
       page,
       dialog.getByRole("button", { name: "Revoke access" }),
     );
+    const reloaded = page.waitForResponse(`**${listOAuthGrantsRoute.path}`);
     await page.keyboard.press("Enter");
     await expect(dialog).toBeHidden();
+    await (await reloaded).finished();
     await expect(revokeFor(name)).toHaveCount(0);
     await expect(page.getByRole("alert")).toHaveCount(0);
   };
@@ -276,8 +286,7 @@ async function revokeWithNextEndedElsewhere(
   if (first === undefined || next === undefined) {
     throw new Error("Two grants are listed");
   }
-  await page.goto("/settings/account/security");
-  const section = authorizedApplications(page);
+  const section = await openGrantList(page);
   await expect(section.getByRole("listitem")).toHaveCount(names.length);
   await reader.api.request(revokeOAuthGrantRoute, { params: { id: next.id } });
   const reload = Promise.withResolvers<void>();
@@ -290,7 +299,12 @@ async function revokeWithNextEndedElsewhere(
 
   await moveFocusTo(page, "Tab", revokeOf(first));
   await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Revoke access" });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(
+    dialog.getByRole("button", { name: "Revoke access" }),
+  ).toBeFocused();
   const reloading = page.waitForRequest(`**${listOAuthGrantsRoute.path}`);
   await page.keyboard.press("Enter");
   await reloading;
@@ -358,8 +372,7 @@ test("after Revoke access succeeds, the row leaves the list and focus moves to t
 }) => {
   await signedInReader(page);
   await connect(page, "Test client");
-  await page.goto("/settings/account/security");
-  const section = authorizedApplications(page);
+  const section = await openGrantList(page);
   await expect(section.getByRole("listitem")).toHaveCount(1);
   await page.route(`**${listOAuthGrantsRoute.path}`, (route) =>
     route.fulfill({ status: 500 }),
@@ -395,8 +408,7 @@ test("a client name of 200 characters without a break wraps inside its row and i
   const shown = list.getByText(name, { exact: true });
   await expect(shown).toBeVisible();
   expect(await scrollsSideways(list)).toBe(false);
-  const listBox = await list.boundingBox();
-  const nameBox = await shown.boundingBox();
+  const [listBox, nameBox] = await boxesOf(list, shown);
   expect(
     listBox !== null &&
       nameBox !== null &&

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -6,6 +5,7 @@ import {
   listStatusesRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -15,7 +15,7 @@ test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
 
 async function team() {
   const { api } = await workspace();
-  const key = `D${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `D${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Dates ${key}` },
   });

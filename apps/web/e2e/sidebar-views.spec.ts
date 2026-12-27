@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
 import {
+  createFavoriteRoute,
   createProjectRoute,
   createTaskRoute,
   createTeamRoute,
@@ -9,17 +9,17 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { workspaceName } from "./instance.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInWithoutChanges } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 function viewsLinkOf(container: Page | Locator, teamName: string) {
@@ -252,9 +252,13 @@ test("a private team that the person has left disappears with its Views link, an
     body: { teamId: first.id, name: "Secret work", shared: true },
   });
 
-  await page.route(/changesOnly=true/, (route) => route.abort());
-  await signIn(page, credentials);
+  await guestApi.request(createFavoriteRoute, {
+    body: { type: "team", id: first.id },
+  });
+  await signInWithoutChanges(page, credentials);
   const nav = page.getByRole("navigation", { name: "Main" });
+  const favorites = nav.getByRole("list", { name: "Favorites" });
+  await expect(favorites).toContainText(first.name);
   await viewsLinkOf(page, first.name).click();
   await expect(page).toHaveURL(`/teams/${first.key}/views`);
   await expect(page.getByRole("link", { name: "Secret work" })).toBeVisible();
@@ -264,6 +268,13 @@ test("a private team that the person has left disappears with its Views link, an
     .getByRole("button", { name: `${first.name} actions` })
     .click();
   await page.getByRole("menuitem", { name: "Leave team…" }).click();
+  const refreshing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/favorites", async (route) => {
+    refreshing.resolve();
+    await release.promise;
+    await route.fallback();
+  });
   await page
     .getByRole("dialog", { name: `Leave ${first.name}?` })
     .getByRole("button", { name: "Leave team" })
@@ -272,17 +283,21 @@ test("a private team that the person has left disappears with its Views link, an
   await expect(
     page.getByRole("main").getByRole("heading", { name: "Teams", level: 1 }),
   ).toBeFocused();
-  await expect(
-    nav.getByRole("link", { name: first.name, exact: true }),
-  ).toHaveCount(0);
   await expect(viewsLinkOf(page, first.name)).toHaveCount(0);
 
   const secondViews = viewsLinkOf(page, second.name);
+  await refreshing.promise;
   await secondViews.focus();
   await expect(secondViews).toBeFocused();
+  release.resolve();
+  await expect(favorites).toHaveCount(0);
+  await expect(
+    nav.getByRole("link", { name: first.name, exact: true }),
+  ).toHaveCount(0);
   await owner.api.request(removeProjectMemberRoute, {
     params: { key: second.key, actorId: user.id },
   });
+  await expect(secondViews).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/teams/${second.key}/views`);
   await expect(

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createCommentRoute,
@@ -11,11 +10,11 @@ import {
   updateProjectRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { nextChangeCheck } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
-
-const nextQuestion = (page: Page) => page.clock.fastForward(5_000);
 
 function questionsOf(page: Page) {
   const asked: string[] = [];
@@ -27,7 +26,7 @@ function questionsOf(page: Page) {
 
 async function setUp(page: Page) {
   const { api } = await workspace();
-  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `F${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Follow ${key}` },
   });
@@ -80,7 +79,7 @@ test("a task page shows another person's changes and keeps the comment being typ
     params: { ref: task.identifier },
     body: { body: "The green paint is here." },
   });
-  await nextQuestion(page);
+  await nextChangeCheck(page);
 
   await expect(
     page.getByRole("heading", { name: "Paint the gate", level: 1 }),
@@ -130,7 +129,7 @@ for (const field of ["Comment", "Reply to Ada Admin"]) {
           params: { ref: task.identifier },
           body: { description: lines(`${text}, and more`) },
         });
-      await nextQuestion(page);
+      await nextChangeCheck(page);
       await expect(page.getByText(text)).toHaveCount(6);
       await expect(typing).toBeInViewport({ ratio: 1 });
     }
@@ -158,7 +157,7 @@ for (const layout of ["list", "board"]) {
       params: { ref: second.identifier },
     });
     await create("Trim the hedge", { statusId: status("Todo") });
-    await nextQuestion(page);
+    await nextChangeCheck(page);
     await expect(link("Trim the hedge")).toBeVisible();
     await expect(link("Rake the leaves")).toHaveCount(0);
     await expect(
@@ -201,7 +200,7 @@ test("My tasks and the Inbox show an assignment by another person", async ({
   await page.goto("/my-tasks/assigned");
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await change(mine.identifier, { assigneeId: reader.user.id });
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(
     page.getByRole("main").getByRole("link", { name: "Order the bricks" }),
   ).toBeVisible();
@@ -213,7 +212,7 @@ test("My tasks and the Inbox show an assignment by another person", async ({
   ).toBeVisible();
   const next = await create("Order the sand");
   await change(next.identifier, { assigneeId: reader.user.id });
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(
     rows.getByRole("link", { name: "Order the sand" }),
   ).toBeVisible();
@@ -241,7 +240,7 @@ test("a dropped change check recovers on the next look while a server error wait
   const settled = page.waitForResponse((response) =>
     changes(new URL(response.url())),
   );
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await settled;
   const offline = page
     .getByRole("status")
@@ -252,7 +251,7 @@ test("a dropped change check recovers on the next look while a server error wait
   const dropped = page.waitForEvent("requestfailed", (request) =>
     changes(new URL(request.url())),
   );
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await dropped;
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(resolve)),
@@ -260,7 +259,7 @@ test("a dropped change check recovers on the next look while a server error wait
   const recovered = page.waitForResponse(
     (response) => changes(new URL(response.url())) && response.ok(),
   );
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await recovered;
   await expect(offline).toBeHidden();
 
@@ -283,9 +282,9 @@ test("a dropped change check recovers on the next look while a server error wait
   const serverError = page.waitForResponse(
     (response) => changes(new URL(response.url())) && response.status() === 503,
   );
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await (await serverError).finished();
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   expect(asked).toHaveLength(1);
 });
 
@@ -300,14 +299,14 @@ test("an open menu stays open while its task moves, and the list shows the move 
   await expect(menu).toBeVisible();
   await change(task.identifier, { statusId: status("In Progress") });
   const asked = questionsOf(page);
-  await nextQuestion(page);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
+  await nextChangeCheck(page);
   await expect(menu).toBeVisible();
   expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await page.mouse.move(0, 0);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(
     page
       .getByRole("region", { name: "In Progress" })
@@ -329,15 +328,15 @@ test("the link field of the editor keeps its address while another person change
   await address.fill("https://example.com/ti");
   await change(task.identifier, { description: "See the new shop" });
   const asked = questionsOf(page);
-  await nextQuestion(page);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
+  await nextChangeCheck(page);
   await expect(address).toBeFocused();
   await expect(address).toHaveValue("https://example.com/ti");
   expect(asked).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(address).toHaveCount(0);
   await page.getByRole("textbox", { name: "Comment", exact: true }).click();
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(description).toHaveText("See the new shop");
 });
 
@@ -346,7 +345,8 @@ async function openDescription(page: Page, description: string) {
   const { identifier } = await create("Lay the path", { description });
   await page.goto(`/tasks/${identifier}`);
   const editor = page.getByRole("textbox", { name: "Description" });
-  await editor.click();
+  await editor.focus();
+  await expect(editor).toBeFocused();
   return {
     editor,
     comment: page.getByRole("textbox", { name: "Comment", exact: true }),
@@ -372,15 +372,17 @@ test("the caret in the description stays when another person changes the text, a
     page,
     "Sand gravel",
   );
-  await expect(async () => {
-    await page.keyboard.press("Home");
-    for (const _ of "Sand ") await page.keyboard.press("ArrowRight");
-    expect(await page.evaluate(() => getSelection()?.anchorOffset)).toBe(
-      "Sand ".length,
-    );
-  }).toPass();
+  await expect(editor).toHaveText("Sand gravel");
+  await page.keyboard.press("Home");
+  await expect
+    .poll(() => page.evaluate(() => getSelection()?.anchorOffset))
+    .toBe(0);
+  for (const _ of "Sand ") await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(() => page.evaluate(() => getSelection()?.anchorOffset))
+    .toBe("Sand ".length);
   await changeElsewhere("Bark");
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await arrived();
   await switchWindow(editor);
   await expect(editor).toBeFocused();
@@ -409,7 +411,7 @@ test("the description shows another person's text once the focus leaves the edit
   const bold = page.getByRole("button", { name: "Bold" });
   await expect(bold).toBeFocused();
   await changeElsewhere("Bark");
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await arrived();
   await switchWindow(bold);
   await expect(bold).toBeFocused();
@@ -467,8 +469,8 @@ test("the team settings keep a name being typed while another person changes the
     params: { key },
     body: { key: `${key}X` },
   });
-  await nextQuestion(page);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
+  await nextChangeCheck(page);
   await expect(name).toHaveValue("Half a name");
   expect(asked).toEqual([]);
 });
@@ -483,7 +485,7 @@ test("a click below the description works while another person's longer text wai
   await changeElsewhere(
     Array.from({ length: 8 }, (_, line) => `Step ${line}`).join("\n\n"),
   );
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await arrived();
   await expect(editor).toHaveText("Sand gravel");
   await page.getByRole("button", { name: "Add sub-task" }).hover();

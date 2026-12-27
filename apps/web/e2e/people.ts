@@ -1,16 +1,25 @@
-import { randomBytes } from "node:crypto";
 import {
   acceptInviteWithTokenRoute,
   createInviteRoute,
+  instanceRoute,
   listProjectsRoute,
   type Project,
   setProjectMemberRoute,
+  setupRoute,
   type User,
   type WorkspaceRole,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import {
+  admin,
+  forwardedFor,
+  ownAddress,
+  serverUrl,
+  setupToken,
+  uniqueSuffix,
+  workspaceName,
+} from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 
 export type Reader = {
@@ -39,6 +48,20 @@ export function fromTheApp(address = ownAddress(), base = serverUrl): Client {
   });
 }
 
+export async function ensureWorkspace() {
+  const app = fromTheApp();
+  if (!(await app.request(instanceRoute)).setupComplete) {
+    const { email, handle, displayName, password } = admin;
+    await app.request(setupRoute, {
+      body: {
+        token: setupToken,
+        workspaceName,
+        admin: { email, handle, displayName, password },
+      },
+    });
+  }
+}
+
 export async function workspace(base = serverUrl) {
   const api = await signedInApi(admin, undefined, base);
   const [project] = await api.requestAll(listProjectsRoute);
@@ -52,7 +75,7 @@ export async function newReader(
   name?: string,
   base = serverUrl,
 ): Promise<Reader> {
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const credentials = {
     email: `reader-${suffix}@example.test`,
     password: passphrases.reader,
