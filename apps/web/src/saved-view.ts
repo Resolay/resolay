@@ -14,15 +14,18 @@ import {
 } from "./task-filters.ts";
 
 export const viewFilterOf = (filters: TaskFilters): ViewFilter =>
-  ViewFilter.parse(
-    filterKeys
+  ViewFilter.parse([
+    ...filterKeys
       .filter((field) => filters[field].length > 0)
       .map((field) => ({
         field,
         operator: filters.not.includes(field) ? "isNot" : "is",
         values: filters[field],
       })),
-  );
+    ...(filters.q
+      ? [{ field: "text", operator: "is", values: [filters.q] }]
+      : []),
+  ]);
 
 export function filtersOfView(
   conditions: readonly ViewCondition[],
@@ -31,10 +34,11 @@ export function filtersOfView(
   if (!known.success) return null;
   return filtersFromSearch(
     Object.fromEntries(
-      known.data.map(({ field, operator, values }) => [
-        field,
-        `${operator === "isNot" ? "!" : ""}${values.join(",")}`,
-      ]),
+      known.data.map(({ field, operator, values }) =>
+        field === "text"
+          ? ["q", values[0]]
+          : [field, `${operator === "isNot" ? "!" : ""}${values.join(",")}`],
+      ),
     ),
   );
 }
@@ -74,7 +78,13 @@ const shownDisplay = (view: SavedView) => {
 };
 
 const comparable = (filter: readonly ViewCondition[]) =>
-  `${filter.map((c) => [c.field, c.operator, c.values.toSorted()].join()).toSorted()}`;
+  filter
+    .map((c) => JSON.stringify([c.field, c.operator, c.values.toSorted()]))
+    .sort()
+    .join("\n");
+
+export const viewTextOf = ({ filter }: SavedView) =>
+  filter.find(({ field }) => field === "text")?.values[0];
 
 export const sameFilter = (a: SavedView, b: SavedView | ViewDraft) =>
   comparable(a.filter) === comparable(b.filter);

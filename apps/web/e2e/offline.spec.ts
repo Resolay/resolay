@@ -18,7 +18,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
-import { signedInApi } from "./api.ts";
+import { signedInApi, stopFollowingChanges } from "./api.ts";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -756,6 +756,7 @@ test("a team list that the server gives in three pages opens whole in a new tab 
   const project = await hullTeam();
   const { reader } = await readerOf([project]);
   await signInWithTheWorker(page, reader.credentials);
+  await stopFollowingChanges(page);
   const pagesAskedFor: (string | null)[] = [];
   await context.route(
     ({ pathname, searchParams }) =>
@@ -826,6 +827,7 @@ test("a list that was first read for the suggestions of an editor is stored when
   const project = await hullTeam("private", ["Sand"]);
   const { reader } = await readerOf([project]);
   await signInWithTheWorker(page, reader.credentials);
+  await stopFollowingChanges(page);
   let lists = 0;
   page.on("request", (request) => {
     if (request.url().includes(`tasks?project=${project.key}`)) lists += 1;

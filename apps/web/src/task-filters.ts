@@ -5,6 +5,7 @@ import {
   Priority,
   type Status,
   StatusId,
+  TaskListQuery,
 } from "@resolay/schema";
 import type { ComposeDraft, ComposeStart } from "./compose-draft.ts";
 import type { Layout } from "./display-options.ts";
@@ -21,10 +22,16 @@ export const filterKeys = [
   "pullRequest",
 ] as const;
 export type FilterKey = (typeof filterKeys)[number];
-export type TaskFilters = Record<FilterKey, string[]> & { not: FilterKey[] };
+export type TextSearch = { q?: string | undefined };
+export type TaskFilters = Record<FilterKey, string[]> & {
+  not: FilterKey[];
+} & TextSearch;
 export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
   view?: Layout;
-};
+} & TextSearch;
+
+export const textOf = (value: unknown) =>
+  TaskListQuery.shape.q.safeParse(value).data;
 
 const valid: Record<FilterKey, (t: string) => boolean> = {
   status: (t) => StatusId.safeParse(t).success,
@@ -51,16 +58,18 @@ export const filtersFromSearch = (s: Record<string, unknown>) => {
           : [],
       ];
     }),
-  ) as TaskFilters;
-  f.not = filterKeys.filter(
+  ) as Record<FilterKey, string[]>;
+  const not = filterKeys.filter(
     (k) => f[k].length > 0 && typeof s[k] === "string" && s[k].startsWith("!"),
   );
-  return f;
+  const q = textOf(s.q);
+  return { ...f, not, ...(q && { q }) };
 };
 
 export const searchWithFilters = (f: TaskFilters, view?: Layout): TeamSearch =>
   Object.fromEntries([
     ...(view ? [["view", view]] : []),
+    ...(f.q ? [["q", f.q]] : []),
     ...filterKeys
       .filter((k) => f[k].length)
       .map((k) => [
@@ -78,7 +87,7 @@ export const teamSearchOf = (s: Record<string, unknown>): TeamSearch =>
   );
 
 export const hasFilters = (f: TaskFilters) =>
-  filterKeys.some((k) => f[k].length > 0);
+  !!f.q || filterKeys.some((k) => f[k].length > 0);
 export const clearFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   ...f,
   [k]: [],

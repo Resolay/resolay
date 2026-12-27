@@ -1983,6 +1983,8 @@ function meets(
   today: string,
 ): SQL {
   switch (condition.field) {
+    case "text":
+      return searchCondition(condition.values[0]) ?? sql`false`;
     case "status":
       return inArray(task.statusId, condition.values);
     case "assignee":
