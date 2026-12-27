@@ -54,6 +54,7 @@ const writtenTables = [
   "task_subscriber",
   "view_preferences",
   "saved_view",
+  "favorite",
   "webhook_subscription",
   "webhook_delivery",
   "event",
@@ -116,6 +117,12 @@ async function setup() {
         name: "Bugs",
         teamId: team.id,
         shared: true,
+      })) as { id: string }
+    ).id,
+    favorite: (
+      (await created("/api/v1/favorites", {
+        type: "task",
+        id: spare.id,
       })) as { id: string }
     ).id,
     view: (
@@ -360,6 +367,20 @@ const writes: Write[] = [
     404,
     "DELETE",
     ({ savedView }) => `views/${savedView}`,
+  ],
+  [
+    "adding a favorite",
+    404,
+    "POST",
+    () => "favorites",
+    ({ team }) => ({ type: "team", id: team }),
+  ],
+  [
+    "moving a favorite",
+    404,
+    "PATCH",
+    ({ favorite }) => `favorites/${favorite}`,
+    ({ favorite }) => ({ before: favorite }),
   ],
   [
     "changing shared view preferences of a Team",
