@@ -247,7 +247,12 @@ export const apiFetch: typeof fetch = async (input, init) => {
   return apiFetch(input, init);
 };
 
-export const api = createClient({ fetch: apiFetch });
+export function onMismatch(response: Response) {
+  if (globalThis.document && savedAnswerReasonOf(response) === null)
+    document.getElementById("server-update")?.removeAttribute("hidden");
+}
+
+export const api = createClient({ fetch: apiFetch, onMismatch });
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -288,6 +293,7 @@ function clientNotingSavedAnswers(
 ) {
   const answers = { saved: false };
   const client = createClient({
+    onMismatch,
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (savedAnswerReasonOf(response) === null) return response;
@@ -305,7 +311,7 @@ async function savedTeamsPage(saved: Response) {
       ...page,
       data: page.data.map((team) => ({ visibility: "private", ...team })),
     },
-    { status: saved.status },
+    saved,
   );
 }
 
@@ -472,15 +478,15 @@ export class ReloadNeeded extends Error {
 
 const clientFor = (understands: (answer: unknown) => boolean) =>
   createClient({
+    onMismatch,
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (!response.ok) return response;
-      const answer = await response
-        .clone()
-        .json()
-        .catch(() => null);
-      if (savedAnswerReasonOf(response) !== null || !understands(answer))
+      const answer = await response.clone().json();
+      if (savedAnswerReasonOf(response) !== null || !understands(answer)) {
+        onMismatch(response);
         throw new ReloadNeeded();
+      }
       return response;
     },
   });
