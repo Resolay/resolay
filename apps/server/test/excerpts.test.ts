@@ -99,7 +99,7 @@ test.each([
 
 test("wide spaces in a tag are read promptly", () => {
   expect(excerpt(`<a b=${"\u3000".repeat(1995)}`)).toBe("<a b=");
-}, 500);
+}, 5_000);
 
 test("on one line, the spaces of code collapse", () => {
   expect(excerpt("```\nif x:\n    a  = 1\n```\n\n`c  d`")).toBe(

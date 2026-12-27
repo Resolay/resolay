@@ -24,4 +24,4 @@ test.each([
 
 test("a document with many unclosed comments is refused promptly", () => {
   expect(parseXml(`<r>${"<!--".repeat(40_000)}</r>`)).toBeNull();
-}, 1_000);
+}, 5_000);

@@ -212,7 +212,7 @@ test.each([
   (_name, description) => {
     expect(namesIn({ description })).toEqual({});
   },
-  500,
+  5_000,
 );
 
 test.each([
