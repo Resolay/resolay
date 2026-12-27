@@ -41,7 +41,9 @@ Pass `"rowContext": true` in `list_tasks` to add `parentIdentifier` to full and 
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
-When a person must act on a task, hand it over with `save_task` and say in `handoffNote` what you need: set `delegateId` to `null` when that person is the assignee, and otherwise to that person. A review status alone names nobody. `list_tasks` with `{ "holder": "<person ID>", "waiting": true, "sort": "holderSince" }` lists what [waits for that person](api.md#since-when-and-for-whom-a-task-waits), the longest first. With `compact`, each task keeps `holderSince` and `isWaiting`.
+When you stop and a person must act on a task, hand it over with `save_task`: set `delegateId` to `null` when that person is the assignee, and otherwise to that person, and start `handoffNote` with the reason and what you need. To ask while you keep working, mention the person in a `save_comment` of type `comment`, which may stay unanswered. Report progress with type `agent_progress` and no mention. An agent without a webhook [finds the answer in three steps](agents.md#find-an-answer-without-a-webhook).
+
+`list_tasks` with `{ "holder": "<person ID>", "waiting": true, "sort": "holderSince" }` lists what [waits for that person](api.md#since-when-and-for-whom-a-task-waits), the longest first. With `compact`, each task keeps `holderSince` and `isWaiting`.
 
 ### Safe task updates and retries
 
