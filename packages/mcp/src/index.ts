@@ -62,6 +62,11 @@ import {
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
+import {
+  scopesOfTaskUpdates,
+  TaskUpdates,
+  updateTasks,
+} from "./update-tasks.ts";
 
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -171,6 +176,15 @@ function withReadWarning(
 
 const McpBoolean = z.union([z.boolean(), BooleanQuery]);
 
+const handOverExample = JSON.stringify({
+  id: "ENG-41",
+  ifMatch: 7,
+  statusId: "<ID of In Review>",
+  delegateId: "<ID of the reviewer>",
+  handoffNote: "Round 1. The export is built at a12. Check empty files.",
+  idempotencyKey: "<new key>",
+});
+
 const noMatchingStatus: CallToolResult = {
   content: [{ type: "text", text: "No status of the project matches." }],
   isError: true,
@@ -194,6 +208,7 @@ const toolScopes = {
   get_task: "read",
   list_tasks: "read",
   save_task: "tasks:write",
+  update_tasks: "tasks:write",
   list_comments: "read",
   save_comment: "comments:write",
   delete_comment: "comments:write",
@@ -223,9 +238,15 @@ const toolScopes = {
 
 type ToolName = keyof typeof toolScopes;
 
-export const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
+const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
   Object.entries(toolScopes).filter(([, scope]) => scope !== "read"),
 );
+
+export function writeScopesOf(tool: string, input: unknown): Scope[] {
+  if (tool === "update_tasks") return scopesOfTaskUpdates(input);
+  const scope = writeToolScopes.get(tool);
+  return scope ? [scope] : [];
+}
 
 type ToolDefinition<Input extends z.ZodObject | undefined> = {
   description: string;
@@ -234,7 +255,10 @@ type ToolDefinition<Input extends z.ZodObject | undefined> = {
 
 export function createMcpServer(
   client: Client,
-  { readOnly = false }: { readOnly?: boolean } = {},
+  {
+    readOnly = false,
+    signal = AbortSignal.any([]),
+  }: { readOnly?: boolean; signal?: AbortSignal } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
 
@@ -384,7 +408,9 @@ export function createMcpServer(
     "save_task",
     {
       description:
-        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels. When you stop to ask, have failed, or want your work checked, hand the task to a person: set `delegateId` to null if they are the assignee, otherwise to them, and start `handoffNote` with the reason and what you need.",
+        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels. When you stop to ask, have failed, or want your work checked, hand the task to a person: set `delegateId` to null if they are the assignee, otherwise to them, and start `handoffNote` with the reason and what you need. To pass work on, for example to a reviewer, set the status and the next holder in one call: `" +
+        handOverExample +
+        "`.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
@@ -428,6 +454,19 @@ export function createMcpServer(
         return { ...result, task: withTeamId(result.task) };
       });
     },
+  );
+
+  register(
+    "update_tasks",
+    {
+      description:
+        'Set the status of up to 50 tasks, post a short comment on them, or both, also across teams: `{"idempotencyKey":"<new key>","items":[{"identifier":"ENG-41","statusId":"<ID of Done>","ifMatch":7,"comment":"Export checked in web 42."}]}`. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each `status` and `comment`, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. Send only the steps that are skipped or unknown again, with the same `idempotencyKey` and `identifier`: nothing is written twice within 24 hours. A comment may go alone once its status is done or unchanged. For a refused status, read the task, decide again, and send it with the new version as `ifMatch`. `ifMatch` is optional.',
+      inputSchema: TaskUpdates,
+    },
+    (updates, call) =>
+      answer(() =>
+        updateTasks(client, updates, AbortSignal.any([signal, call.signal])),
+      ),
   );
 
   register(

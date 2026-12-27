@@ -265,6 +265,19 @@ export const inventory = {
       "titlesAreSavedInTheOrderTyped",
     ],
   },
+  "task-updates": {
+    actions: [
+      "leaveStatusOut",
+      "leaveCommentOut",
+      "leaveVersionOut",
+      "callTool",
+      "editElsewhere",
+      "reachServer",
+      "receiveAnswer",
+      "loseAnswer",
+    ],
+    invariants: ["noStepIsSavedTwice", "commentFollowsStatus"],
+  },
   "task-moves": {
     actions: ["reserve", "commit", "rollback"],
     invariants: ["aliasesFollowCommitOrder"],
@@ -768,6 +781,11 @@ export const checks = {
   "formal/sub-task-queue.tla.ts": {
     inventory: inventory["sub-task-queue"],
     minimumStates: 400,
+    singleWorker: true,
+  },
+  "formal/task-updates.tla.ts": {
+    inventory: inventory["task-updates"],
+    minimumStates: 100,
     singleWorker: true,
   },
   "formal/task-moves.tla.ts": {
@@ -1548,6 +1566,19 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/task-updates-new-key.tla.ts": mutant(
+    "task-updates",
+    "noStepIsSavedTwice",
+    "leaveStatusOut callTool(*) callTool(*) reachServer(*) reachServer(*)",
+    valueIs("saved", "comment", 0, "step"),
+    valueIs("saved", "comment", 1, "step"),
+  ),
+  "formal/mutants/task-updates-comment-after-loss.tla.ts": mutant(
+    "task-updates",
+    "commentFollowsStatus",
+    "callTool(*) loseAnswer(0) reachServer(1)",
+    valueIs("saved", "comment", 0, "step"),
   ),
   "formal/mutants/archive-undo-no-version.tla.ts": mutant(
     "archive-undo",
