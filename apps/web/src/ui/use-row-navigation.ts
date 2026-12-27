@@ -1,9 +1,10 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   composing,
   insideKeyOwner,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import type { TaskGroup } from "../task-list.ts";
 
 export const rowSteps: Partial<Record<string, 1 | -1>> = {
   j: 1,
@@ -37,6 +38,41 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
   const away = (card: Element) =>
     Math.abs(card.getBoundingClientRect().top - top);
   return cards.reduce((near, card) => (away(card) < away(near) ? card : near));
+}
+
+type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
+
+export function useRowOrder<G extends Group>(groups: G[]) {
+  const [held, setHeld] = useState<G[]>();
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const release = () => setHeld(undefined);
+  function hold(e: React.SyntheticEvent) {
+    clearTimeout(timer.current);
+    if (!rowLinkAt(e.target)) return release();
+    setHeld((previous) => previous ?? groups);
+    if (!("pointerType" in e && e.pointerType === "touch"))
+      timer.current = window.setTimeout(release, 3000);
+  }
+  const events: React.HTMLAttributes<HTMLElement> = {
+    onPointerDown: hold,
+    onPointerMove: hold,
+    onPointerUp: (e) => e.pointerType === "touch" && release(),
+    onPointerCancel: release,
+    onPointerLeave: release,
+    onFocus: (e) => e.target.matches(":focus-visible") && hold(e),
+    onBlur: release,
+  };
+  if (!held) return [events, groups] as const;
+  const rows = groups.flatMap((g) => g.rows);
+  const latest = new Map(rows.map((r) => [r.task.id, r]));
+  const ordered = held.map((g) => {
+    const current = groups.find((each) => each.key === g.key);
+    const count = current?.count ?? current?.rows.length ?? 0;
+    const rows = g.rows.flatMap((r) => latest.get(r.task.id) ?? []);
+    return { ...g, ...current, count, rows };
+  });
+  return [events, ordered] as const;
 }
 
 export function useRowNavigation<List extends HTMLElement>(

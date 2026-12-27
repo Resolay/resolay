@@ -33,8 +33,11 @@ export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
   const opener = useRef<HTMLElement>(null);
   const listRows = () => groups.flatMap(({ rows }) => rows);
   const rows = id === null ? [] : listRows();
-  const row = rows.find(({ task }) => task.id === id);
-  if (id !== null && !row) setId(null);
+  const last = useRef<TaskRowData>(null);
+  const current = rows.find(({ task }) => task.id === id);
+  if (current) last.current = current;
+  const row = id ? (current ?? last.current) : null;
+  const left = !current;
   const open = (taskId: string, event: SyntheticEvent<HTMLElement>) => {
     opener.current = event.currentTarget;
     openingOrder.current = listRows().map(({ task }) => task.id);
@@ -42,6 +45,7 @@ export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
   };
   const move = (step: number) => {
     const remaining = new Set<string>(rows.map(({ task }) => task.id));
+    if (id) remaining.add(id);
     const order = openingOrder.current.filter((id) => remaining.has(id));
     const next = id && order[order.indexOf(id) + step];
     if (!next) return false;
@@ -58,7 +62,7 @@ export function useTaskPeek(groups: TaskGroup<TaskRowData>[]) {
       event.preventDefault();
       open(taskId, event);
     };
-  return { row, opener, open, move, onRowKey, close: () => setId(null) };
+  return { row, left, opener, open, move, onRowKey, close: () => setId(null) };
 }
 
 export function PeekButton({
@@ -147,16 +151,27 @@ function LatestComment({ identifier }: { identifier: string }) {
 }
 
 export function TaskPeek({
-  peek: { row, opener, move, close },
+  peek: { row, left, opener, move, close },
+  follow,
   onOpen,
 }: {
   peek: Peek;
+  follow: (task: TaskRowData["task"]) => void;
   onOpen: ReturnType<typeof useReturnFocus>;
 }) {
   const actorText = useActorText();
   const saved = useConnectivity() !== "online";
+  const { data } = useQuery({
+    ...peekQuery(row?.task.identifier ?? ""),
+    enabled: !!row && left,
+  });
   if (!row) return null;
-  const { task, status } = row;
+  const task = left && data ? data : row.task;
+  const status = row.statusChoices.find((s) => s.id === task.statusId);
+  let reason = task.archivedAt ? "Archived" : "Left this list";
+  if (task.isWaiting && task.holderId)
+    reason = `Handed back to ${actorText(task.holderId)}`;
+  if (task.completedAt) reason = "Completed";
   const characters = Array.from(task.description.trim());
   return (
     <Dialog open onOpenChange={close}>
@@ -187,6 +202,7 @@ export function TaskPeek({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          if (left) return follow(task);
           const link = `main a[data-row][href="/tasks/${task.identifier}"]`;
           const moved = document.querySelector<HTMLElement>(link);
           const back = opener.current?.isConnected ? opener.current : moved;
@@ -200,6 +216,7 @@ export function TaskPeek({
       >
         <p data-peek aria-live="polite" className="wrap-anywhere font-medium">
           <bdi>{task.title}</bdi>
+          {left && <span className="block text-sm">{reason}</span>}
         </p>
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">
           <dt>Status</dt>

@@ -89,7 +89,7 @@ import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
-import { useRowNavigation } from "./use-row-navigation.ts";
+import { useRowNavigation, useRowOrder } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 import { everyTenSeconds, ShortWhen, SnoozedUntil } from "./when.tsx";
 
@@ -208,7 +208,8 @@ async function send(
   return { ...(await saveChange(seen, body, changeOf)), changed: true };
 }
 
-function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
+type Region = RefObject<HTMLElement | null>;
+function useTaskWrite(region: Region, peek?: ListedTask): TaskWrite {
   const available = useOnline();
   const offline = useWriteTrigger();
   const notice = useContext(UndoNotice);
@@ -245,6 +246,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     if (order.length) lastOrder.current = order;
     return lastOrder.current[0] === path ? lastOrder.current : [path];
   };
+  if (peek) orderOf(peek);
   const followFocus = (task: ListedTask) => restoreFocus(orderOf(task));
   const change: TaskWrite["change"] = async (tasks, body, ownerFor) => {
     const session = captureSession(queryClient);
@@ -1149,7 +1151,7 @@ function useProgressiveLimit(
 }
 
 export function TaskList({
-  groups,
+  groups: latest,
   presentation,
   empty,
   selected,
@@ -1157,6 +1159,7 @@ export function TaskList({
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   selected?: Parameters<typeof useTaskSelection>[2];
 }) {
+  const [events, groups] = useRowOrder(latest);
   const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
@@ -1170,7 +1173,7 @@ export function TaskList({
   const peek = useTaskPeek(groups);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
-  const write = useTaskWrite(listRef);
+  const write = useTaskWrite(listRef, peek.row?.task);
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
@@ -1210,6 +1213,7 @@ export function TaskList({
   return (
     <div
       ref={listRef}
+      {...events}
       data-task-rows
       data-selecting={selection.rows.length > 0 || undefined}
       className="mt-4 grid grid-cols-1 gap-6"
@@ -1241,19 +1245,20 @@ export function TaskList({
         ),
       )}
       <TaskKeyMenu groups={groups} write={write} selection={selection} />
-      <TaskPeek peek={peek} onOpen={onOpen} />
+      <TaskPeek peek={peek} onOpen={onOpen} follow={write.followFocus} />
     </div>
   );
 }
 
 export function TaskBoard({
-  groups,
+  groups: latest,
   presentation,
   empty,
   onNewTaskIn,
 }: ViewProps & {
   onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
 }) {
+  const [events, groups] = useRowOrder(latest);
   const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
@@ -1265,7 +1270,7 @@ export function TaskBoard({
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
-  const write = useTaskWrite(boardRef);
+  const write = useTaskWrite(boardRef, peek.row?.task);
   useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
@@ -1334,6 +1339,7 @@ export function TaskBoard({
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
           ref={boardRef}
+          {...events}
           data-task-rows
           aria-label="Board"
           data-scroll-restoration-id="task-board"
@@ -1392,7 +1398,7 @@ export function TaskBoard({
                     <div className="flex items-center justify-between gap-2">
                       <GroupTitle
                         heading={group.heading}
-                        count={group.rows.length}
+                        count={group.count ?? group.rows.length}
                       />
                       {start && onNewTaskIn ? (
                         <NewTaskIn
@@ -1445,7 +1451,7 @@ export function TaskBoard({
         </div>
       </div>
       <TaskKeyMenu groups={groups} write={write} selection={selection} />
-      <TaskPeek peek={peek} onOpen={onOpen} />
+      <TaskPeek peek={peek} onOpen={onOpen} follow={write.followFocus} />
     </div>
   );
 }
