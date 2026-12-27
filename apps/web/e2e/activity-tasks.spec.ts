@@ -85,6 +85,8 @@ test("By task keeps one question first, restores the row and advances to the new
   );
   await expect(status(page)).toContainText("3 changed");
   await expect(button(page)).toBeVisible();
+  const assigned = page.getByRole("link", { name: "Waiting for you" });
+  await expect(assigned).toHaveAttribute("href", "/my-tasks/assigned");
   await page.emulateMedia({ colorScheme: "light" });
   for (const width of [1280, 390, 640]) {
     await page.setViewportSize({ width, height: 850 });
@@ -149,6 +151,12 @@ test("By task keeps one question first, restores the row and advances to the new
   await expect(status(page)).toContainText("3 changed");
   await refresh(page).click();
   await expect(status(page)).toContainText("No changes");
+  await assigned.click();
+  await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
+  await expect(
+    page.getByRole("link", { name: first.identifier }),
+  ).toBeVisible();
+  await page.goBack();
   await expect(button(page)).toBeVisible();
   await page.getByRole("button", { name: "By day", exact: true }).click();
   await expect(
