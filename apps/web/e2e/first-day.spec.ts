@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createTaskRoute,
@@ -9,7 +8,7 @@ import {
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
@@ -30,7 +29,7 @@ test.afterEach(async () => {
   }
 });
 
-const suffix = () => randomBytes(4).toString("hex");
+const suffix = () => uniqueSuffix(8);
 const teamInput = (prefix: string) => {
   const code = suffix();
   return { key: `${prefix}${code.toUpperCase()}`, name: `Garden ${code}` };

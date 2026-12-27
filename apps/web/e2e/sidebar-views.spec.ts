@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -9,7 +8,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { workspaceName } from "./instance.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
@@ -19,7 +18,7 @@ import { expect, type Locator, type Page, test } from "./test.ts";
 test.use({ serviceWorkers: "block" });
 
 function suffix() {
-  return randomBytes(3).toString("hex").toUpperCase();
+  return uniqueSuffix().toUpperCase();
 }
 
 function viewsLinkOf(container: Page | Locator, teamName: string) {

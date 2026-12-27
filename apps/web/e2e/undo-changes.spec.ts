@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createLabelGroupRoute,
   createLabelRoute,
@@ -13,6 +12,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn, signInElsewhere } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -21,7 +21,7 @@ test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `U${suffix}`, name: `Inlet ${suffix}`, visibility: "private" },
   });

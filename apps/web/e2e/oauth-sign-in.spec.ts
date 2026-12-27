@@ -9,7 +9,7 @@ import {
   setProjectMemberRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { serverUrl } from "./instance.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import {
   callMcp,
@@ -172,7 +172,7 @@ test("a workspace admin must choose who a client acts as before Approve works, a
 }) => {
   const { api, project } = await workspace();
   const approver = await newReader(api, project);
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const agent = await api.request(createAgentRoute, {
     body: { handle: `coder-${suffix}`, displayName: `Coder ${suffix}` },
   });

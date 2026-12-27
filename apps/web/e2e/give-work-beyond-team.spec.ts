@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createCommentRoute,
   createTaskRoute,
@@ -11,6 +10,7 @@ import {
   type TeamVisibility,
   updateTeamRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
@@ -34,7 +34,7 @@ test.afterEach(async () => {
 
 async function setupTeam(visibility: TeamVisibility) {
   const { api, project } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const owner = await newReader(api, project);
   const outsider = await newReader(api, project);
   const colleague = await newReader(api, project);
@@ -433,7 +433,7 @@ test("Delegate resets to the placeholder when the chosen person disappears from 
 }) => {
   const { api, team, owner, outsider, task, stored } =
     await setupTeam("private");
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const twin = await joinByInvite(api, {
     displayName: outsider.user.displayName,
     handle: `twin-${suffix}`,

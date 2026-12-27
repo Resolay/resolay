@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectChatIntegrationRoute,
   createProjectRoute,
@@ -13,14 +12,14 @@ import {
   type WorkspaceRoleWithOwner,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 function suffix() {
-  return randomBytes(4).toString("hex").toUpperCase();
+  return uniqueSuffix(8).toUpperCase();
 }
 
 async function personWithRole(

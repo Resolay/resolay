@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   type CommentId,
   createCommentRoute,
@@ -9,6 +8,7 @@ import {
   removeProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -26,7 +26,7 @@ const wide = [
 
 async function newDiscussion(writerName?: string) {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: {
       key: `R${suffix}`,

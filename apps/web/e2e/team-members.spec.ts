@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   createAgentRoute,
@@ -8,7 +7,7 @@ import {
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -22,7 +21,7 @@ async function teamWithAgent(
   names: { member?: string; agent?: string } = {},
 ) {
   const { api, project } = await workspace();
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const team = await api.request(createTeamRoute, {
     body: {
       key: `P${suffix.toUpperCase()}`,
