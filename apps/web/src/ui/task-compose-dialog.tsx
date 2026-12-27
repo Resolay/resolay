@@ -62,7 +62,7 @@ import {
   refusedFields,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
-import { useTeamActors } from "../team-actors.ts";
+import { duplicateNames, useTeamActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
@@ -164,6 +164,7 @@ export function TaskComposeDialog({
   const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
+  const hidden = context?.hidden;
   if (context?.projectId !== ownDraft.projectId) context = null;
   const [column, setColumn] = useState(context?.column);
   const given = Object.entries({ ...ownDraft.start, ...column });
@@ -232,16 +233,22 @@ export function TaskComposeDialog({
     (assigneeOutsideMembers && (actors.isPending || actors.isFetching));
   const actorsFailed = assigneeOutsideMembers && actors.isError;
   const checkingAssignee =
-    chosenAssigneeId !== null &&
+    (chosenAssigneeId !== null || !!draft.delegateId) &&
     (members?.isPending || members?.isFetching || checkingActors);
   const assigneeId =
     members?.isSuccess &&
-    !checkingAssignee &&
     [...assigneeGroups.members, ...assigneeGroups.others].some(
       ({ id }) => id === chosenAssigneeId,
     )
       ? chosenAssigneeId
       : null;
+  if (teamLabels?.data) draft.labelIds = chosenLabels.map((label) => label.id);
+  const agents = assigneeGroups.members.filter(
+    (a) => a.kind === "agent" && a.id !== assigneeId,
+  );
+  const dupes = duplicateNames(agents);
+  const delegateId = agents.find((a) => a.id === draft.delegateId)?.id ?? null;
+  const resolved = { ...draft, assigneeId, statusId, delegateId };
   const outcomes = useQuery({
     ...outcomesQuery(me.id, project?.key),
     enabled: project !== null && sessionIsCurrent,
@@ -340,6 +347,8 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
+    if (patch.delegateId && !assigneeId) patch.assigneeId = me.id;
+    if (patch.assigneeId === draft.delegateId) patch.delegateId = null;
     setDraft(({ chosen = [], retry: _, ...current }) => {
       const fields = new Set([...chosen, ...Object.keys(patch)]);
       return { ...current, ...patch, chosen: [...fields] };
@@ -400,7 +409,7 @@ export function TaskComposeDialog({
         ? Promise.all([
             tasks,
             refreshTeams(),
-            task.assigneeId && members?.refetch(),
+            (task.assigneeId || task.delegateId) && members?.refetch(),
             task.assigneeId && actors.refetch(),
           ])
         : tasks;
@@ -415,6 +424,7 @@ export function TaskComposeDialog({
       setColumn(undefined);
       const { assigneeId: _, ...start } = context?.start ?? {};
       const { projectId, assigneeId } = task;
+      start.delegateId = task.delegateId;
       setDraft({ ...emptyDraft, projectId, assigneeId, start });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
@@ -497,15 +507,7 @@ export function TaskComposeDialog({
     create.mutate({
       more: sent.submitter === moreButton.current,
       body: createBody(
-        {
-          ...draft,
-          projectId: project.id,
-          statusId,
-          assigneeId,
-          labelIds: teamLabels?.isSuccess
-            ? chosenLabels.map(({ id }) => id)
-            : draft.labelIds,
-        },
+        { ...resolved, projectId: project.id },
         eligibleOutcomes ?? [],
       ),
     });
@@ -635,11 +637,20 @@ export function TaskComposeDialog({
             </Suspense>
           </div>
           <DraftWarning saved={draftSaved} />
+          {!submissionPending && hidden?.(resolved) && (
+            <p className="text-sm">This task will not appear in this list.</p>
+          )}
           <div className="flex flex-wrap items-start gap-2">
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
-              draft={{ ...draft, statusId, assigneeId: chosenAssigneeId }}
+              draft={{
+                ...resolved,
+                assigneeId:
+                  members?.isSuccess && !checkingAssignee && !actorsFailed
+                    ? assigneeId
+                    : chosenAssigneeId,
+              }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
@@ -651,6 +662,23 @@ export function TaskComposeDialog({
                 if (actors.isError) void actors.refetch();
               }}
             />
+            <div data-field="delegateId" className="max-w-68 [&_label]:sr-only">
+              <SelectField
+                label="Delegate"
+                value={delegateId ?? ""}
+                error={problems.delegateId}
+                onChange={(e) =>
+                  edit({ delegateId: (e.target.value as ActorId) || null })
+                }
+              >
+                <option value="">Delegate to…</option>
+                {agents.map(({ id, displayName: name, handle }) => (
+                  <option key={id} value={id}>
+                    Delegate: {dupes.has(name) ? `${name} (@${handle})` : name}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
             <PropertyChip
               field="labelIds"
               label="Labels"
