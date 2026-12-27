@@ -76,13 +76,23 @@ test("task searches explain their scope and point to comment search", async ({
   await expect(page.getByText("No tasks match these filters")).toBeVisible();
   await expect(page.getByText(commentHint)).toBeVisible();
   await openCommand(page, "heliotrope");
-  await expect(command(page).getByRole("combobox")).toHaveAccessibleDescription(
-    scope,
+  const combobox = command(page).getByRole("combobox");
+  await expect(combobox).toHaveAttribute(
+    "placeholder",
+    "Commands or tasks by title, ID, or description",
   );
+  await expect(combobox).toHaveAccessibleDescription(scope);
   await expect(command(page).getByText(commentHint)).toBeVisible();
   await page.keyboard.press("Escape");
 
   await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Add blocker", exact: true }).click();
+  const taskPicker = page
+    .getByRole("dialog", { name: "Add blocker" })
+    .getByRole("combobox");
+  await expect(taskPicker).toHaveAttribute("placeholder", scope);
+  await expect(taskPicker).toHaveAccessibleDescription(scope);
+  await page.keyboard.press("Escape");
   await openCommand(page, "heliotrope");
   await command(page).getByRole("button", { name: find }).click();
   await expect(searchComments(page)).toBeFocused();

@@ -276,7 +276,11 @@ export function CommandPalette({
         aria-activedescendant={activeId}
         autoComplete="off"
         spellCheck={false}
-        placeholder={taskSearchScope}
+        placeholder={
+          onlyTasks
+            ? taskSearchScope
+            : "Commands or tasks by title, ID, or description"
+        }
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
