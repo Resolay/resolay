@@ -25,9 +25,9 @@ export const optionalDefaults = {
   showTimeline: false,
 } as const;
 
-const personalDisplay = viewPreferencesOf.allTasks
-  .omit({ viewOrderingDirection: true })
-  .optional();
+const personalDisplay = viewPreferencesOf.allTasks.omit({
+  viewOrderingDirection: true,
+});
 
 const options = viewPreferencesOf.allTasks.shape;
 const display = {
@@ -120,7 +120,7 @@ export const SavedView = z
     }),
     filter: z.array(ViewCondition),
     display: ViewDisplay,
-    personalDisplay,
+    personalDisplay: personalDisplay.strip().optional(),
     timeZone: z.string().openapi({
       description: "The time zone whose days `due` is compared with.",
     }),
@@ -172,15 +172,10 @@ export type CreateView = z.infer<typeof CreateView>;
 
 export const UpdateView = writable
   .partial()
-  .extend({
-    personalDisplay: personalDisplay.openapi({
-      description:
-        "Send alone to change only these options for yourself. Send {} to reset them. People only.",
-    }),
-  })
+  .extend({ personalDisplay: personalDisplay.optional() })
   .openapi("UpdateView", {
     description:
-      "Send personalDisplay alone or replace any of the other fields in full.",
+      "Send personalDisplay alone to change your choices ({} resets them), or replace any other fields in full.",
   });
 export type UpdateView = z.infer<typeof UpdateView>;
 

@@ -216,7 +216,7 @@ function withOrdering(options: Partial<Display>) {
     : options;
 }
 
-export function optionsOf(record: Pick<ViewPreferences, "preferences"> | null) {
+function optionsOf(record: ViewPreferences | null): Partial<Display> {
   if (record === null) return {};
   const { viewOrderingDirection: _, ...options } = record.preferences;
   return withOrdering({

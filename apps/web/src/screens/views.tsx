@@ -1,4 +1,5 @@
 import {
+  type CreateView,
   deleteViewRoute,
   type Project,
   type ProjectId,
@@ -33,7 +34,6 @@ import {
 } from "../api.ts";
 import {
   type Display,
-  optionsOf,
   showsHandoffLine,
   sortOf,
   viewDisplay,
@@ -194,6 +194,8 @@ function useViewChange(id?: ViewId) {
     ...(id && { scope: { id } }),
     mutationFn: ({ view, body }: { view: SavedView; body?: UpdateView }) => {
       const params = { id: view.id };
+      if (body?.personalDisplay)
+        return api.request(updateViewRoute, { params, body });
       const headers = { "if-match": `"${view.version}"` };
       return body
         ? api.request(updateViewRoute, { params, headers, body })
@@ -202,11 +204,13 @@ function useViewChange(id?: ViewId) {
     onSuccess: (view) =>
       view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
     onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
-    onSettled: () =>
-      queryClient.invalidateQueries({
+    onSettled: (_, error, { body }) => {
+      if (body?.personalDisplay && !error) return;
+      return queryClient.invalidateQueries({
         predicate: ({ queryKey: [subject] }) =>
           subject === "views" || subject === "favorites",
-      }),
+      });
+    },
   });
 }
 
@@ -380,41 +384,35 @@ function ViewTasks({ project, view, draft }: At) {
   const wordsOf = useViewWords(project);
   const { copyLink, said } = useLinkCopy(project);
   const save = useViewChange(view.id);
-  const queryClient = useQueryClient();
-  const [local, setLocal] = useState<ViewDisplay>();
-  const personal = useMutation({
-    scope: { id: view.id },
-    mutationFn: (personalDisplay: ViewDisplay) =>
-      api.request(updateViewRoute, {
-        params: { id: view.id },
-        body: { personalDisplay },
-      }),
-    onSuccess: (answer) => {
-      queryClient.setQueryData(viewQuery(view.id).queryKey, answer);
-    },
-    onError: () => queryClient.invalidateQueries(viewQuery(view.id)),
-  });
-  const preferences = local ?? view.personalDisplay;
-  function remember(changes: ViewDisplay) {
-    setLocal(Object.keys(changes).length ? { ...preferences, ...changes } : {});
-    personal.mutate(changes, { onSuccess: () => setLocal(undefined) });
+  const personal = useViewChange(view.id);
+  const local = personal.isSuccess
+    ? undefined
+    : personal.variables?.body?.personalDisplay;
+  function remember(changes?: Partial<Display>) {
+    const personalDisplay = {
+      ...(changes && local),
+      ...changes,
+    } as ViewDisplay;
+    personal.mutate({ view, body: { personalDisplay } });
   }
   const isSaved = (at: unknown) =>
     !save.isPending &&
     isKnownDraft(at) &&
     [view, save.data ?? view].some((now) => at && !isChanged(now, at));
   const isLeft = isSaved(draft);
-  const edited = isLeft ? undefined : draft;
-  const overrides = preferences ? optionsOf({ preferences }) : {};
-  const mine = {
-    version: view.version,
-    filter: view.filter as ViewDraft["filter"],
-    display: { ...view.display, ...overrides } as ViewDraft["display"],
-  };
-  const change = edited ?? (isChanged(view, mine) ? mine : undefined);
+  const change = isLeft ? undefined : draft;
+  const legacy = !!change?.display || !view.personalDisplay;
+  const preferences =
+    local && !Object.keys(local).length
+      ? {}
+      : { ...view.personalDisplay, ...local };
   const sent = isProblem(save.error, "precondition-failed") && save.variables;
   const asks = !!change && !!sent && sent.view.version !== view.version;
-  const own = change ? { ...view, ...change, version: view.version } : view;
+  const own = {
+    ...view,
+    filter: change?.filter ?? view.filter,
+    display: change?.display ?? { ...view.display, ...preferences },
+  };
   const shown = asks ? view : own;
   const display = displayOf(shown);
   const refiltered = !sameFilter(view, shown);
@@ -438,7 +436,7 @@ function ViewTasks({ project, view, draft }: At) {
   const isHeld = mayHold && !!other.data?.length;
   const tasks = isHeld ? other : wanted;
   const copy = { id: "copy-view-link", label: "Copy view link" };
-  const link = () => copyLink(view.id, edited && location.search);
+  const link = () => copyLink(view.id, change && location.search);
   usePageCommands("View", () => [{ ...copy, run: link }]);
   const settle = useEffectEvent((isLeft: boolean) => {
     if (!isLeft) return;
@@ -456,16 +454,30 @@ function ViewTasks({ project, view, draft }: At) {
     return <NotShown project={project} query={wanted} />;
   const show = (search: { draft?: ViewDraft }) =>
     void navigate({ to: ".", search, resetScroll: false });
+  const asDisplay = (d: Display) =>
+    viewDisplay(view.viewType, d) as CreateView["display"];
   const edit = (filters: TaskFilters, display: Display) => {
     const next = {
       version: (change ?? view).version,
       filter: viewFilterOf(filters),
-      display: viewDisplay(view.viewType, display) as ViewDraft["display"],
+      ...(legacy && { display: asDisplay(display) }),
     };
     if (!save.isPending) save.reset();
     show(save.isPending || isChanged(view, next) ? { draft: next } : {});
   };
   const onChange = (next: TaskFilters) => edit(next, display);
+  const options: DisplayOptions = {
+    view: { viewType: view.viewType, project: project.key },
+    display,
+    saved: legacy || !personal.isError,
+    change: legacy
+      ? (changes) => edit(filters, { ...display, ...changes })
+      : remember,
+    ...(!legacy && {
+      hasPersonal: !!Object.keys(preferences).length,
+      resetToDefault: () => remember(),
+    }),
+  };
   const send = ({ version, ...body }: ViewDraft) =>
     save.mutate({ view: { ...view, version }, body });
   const gone = change && !sameFilter(view, change) ? goneIn(ownFilters) : [];
@@ -474,31 +486,24 @@ function ViewTasks({ project, view, draft }: At) {
   const failed = asks ? null : save.error;
   const alert = isGone ? goneText(gone) : failed && problemMessage(failed);
   const joined = project.myRole !== null || me.workspaceRole === "owner";
-  const canShare = joined && view.shared && !edited && !stopped;
-  const reset = () => {
-    if (preferences) remember({});
-    show({});
-  };
-  const options: DisplayOptions = {
-    view: { viewType: view.viewType, project: project.key },
-    display,
-    saved: !personal.isError,
-    change(changes) {
-      if (preferences) remember(changes as ViewDisplay);
-      if (edited || !preferences) edit(filters, { ...display, ...changes });
-    },
-    ...(preferences && {
-      hasPersonal: isChanged(view, {
-        ...mine,
-        display: shown.display as ViewDraft["display"],
-      }),
-      resetToDefault() {
-        remember({});
-        if (edited) edit(filters, displayOf(view));
+  function publish() {
+    const body = { display: asDisplay(display) };
+    personal.mutate(
+      { view, body },
+      {
+        onSuccess(saved) {
+          if (!saved || !change) return;
+          const search = (at: { draft?: unknown }) =>
+            isKnownDraft(at.draft) && at.draft?.version === view.version
+              ? { draft: { ...at.draft, version: saved.version } }
+              : at;
+          void navigate({ to: ".", search, replace: true, resetScroll: false });
+        },
       },
-    }),
-    ...(canShare && change && { saveForEveryone: () => send(change) }),
-  };
+    );
+  }
+  if (joined && view.shared && options.hasPersonal && !save.isPending)
+    options.saveForEveryone = publish;
   const small = "h-7 px-2 text-xs aria-disabled:opacity-50";
   const saveAsNew = (
     <SaveView
@@ -511,7 +516,7 @@ function ViewTasks({ project, view, draft }: At) {
   );
   const bar = change && (
     <>
-      {edited ? "Changed, not saved" : "Your display"}
+      Changed, not saved
       {(joined || !view.shared) && (
         <Button
           data-save
@@ -523,7 +528,7 @@ function ViewTasks({ project, view, draft }: At) {
         </Button>
       )}
       {!asks && saveAsNew}
-      <Button variant="ghost" className={small} onClick={reset}>
+      <Button variant="ghost" className={small} onClick={() => show({})}>
         Reset
       </Button>
     </>

@@ -8100,8 +8100,7 @@
               "fieldSubTasks": {
                 "type": "boolean"
               }
-            },
-            "additionalProperties": false
+            }
           },
           "timeZone": {
             "type": "string",
@@ -8557,12 +8556,11 @@
                 "type": "boolean"
               }
             },
-            "additionalProperties": false,
-            "description": "Send alone to change only these options for yourself. Send {} to reset them. People only."
+            "additionalProperties": false
           }
         },
         "additionalProperties": false,
-        "description": "Send personalDisplay alone or replace any of the other fields in full."
+        "description": "Send personalDisplay alone to change your choices ({} resets them), or replace any other fields in full."
       },
       "Favorite": {
         "type": "object",

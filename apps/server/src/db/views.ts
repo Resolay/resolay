@@ -167,41 +167,40 @@ async function forReader(db: Queryable, caller: Caller, view: SavedView) {
   return SavedView.parse({ ...view, personalDisplay });
 }
 
-async function changeDisplay(
-  tx: Transaction,
-  viewId: ViewId,
-  userId: ActorId,
-  display: SavedView["display"],
-  changes?: SavedView["personalDisplay"],
-) {
-  const own = ownDisplay(viewId, userId);
-  if (changes && Object.keys(changes).length) {
-    await tx
-      .insert(viewDisplay)
-      .values({ viewId, userId, preferences: changes })
-      .onConflictDoUpdate({
-        target: [viewDisplay.viewId, viewDisplay.userId],
-        set: {
-          preferences: sql`${viewDisplay.preferences} || excluded.preferences`,
-        },
-      });
-  } else {
-    await tx.delete(viewDisplay).where(own);
-    if (changes) return;
+type Display = SavedView["display"];
+const orderOf = (d: Display) =>
+  d.orderByRecentlyFinished
+    ? "finished"
+    : d.orderByTimeInStatus || d.viewOrdering;
+
+function choices(view: SavedView, changes: Display): Display {
+  if (!Object.keys(changes).length) return {};
+  const base = { ...optionalDefaults, ...view.display };
+  const next = { ...view.personalDisplay };
+  function apply(choice: Display, same: boolean) {
+    const keys = Object.keys(choice) as (keyof Display)[];
+    if (!keys.some((key) => key in changes)) return;
+    if (same) for (const key of keys) delete next[key];
+    else Object.assign(next, choice);
   }
-  const scope = changes ? own : eq(viewDisplay.viewId, viewId);
-  const defaults = JSON.stringify({ ...optionalDefaults, ...display });
-  await tx
-    .update(viewDisplay)
-    .set({
-      preferences: sql`(select coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
-      from jsonb_each(${viewDisplay.preferences})
-      where (${defaults}::jsonb -> key) is distinct from value)`,
-    })
-    .where(scope);
-  await tx
-    .delete(viewDisplay)
-    .where(and(scope, sql`${viewDisplay.preferences} = '{}'::jsonb`));
+  const {
+    layout,
+    showTimeline,
+    viewOrdering,
+    orderByTimeInStatus,
+    orderByRecentlyFinished,
+    ...fields
+  } = { ...view.display, ...optionalDefaults, ...changes };
+  const order = { viewOrdering, orderByTimeInStatus, orderByRecentlyFinished };
+  apply(order, orderOf(order) === orderOf(base));
+  apply(
+    { layout, showTimeline },
+    showTimeline === base.showTimeline &&
+      (showTimeline || layout === base.layout),
+  );
+  for (const [key, value] of Object.entries(fields))
+    apply({ [key]: value }, value === base[key as keyof Display]);
+  return next;
 }
 
 export function findView(db: Database, authenticated: Caller, id: ViewId) {
@@ -316,13 +315,18 @@ export async function updateView(
     return { refusal: { problem: "precondition-failed", version } };
   if (unknown.length)
     return { refusal: { problem: "validation", errors: unknown } };
-  const before = one(await shown(tx, [row]));
-  if (personalDisplay || patch.display) {
-    const display = patch.display ?? before.display;
-    await changeDisplay(tx, id, caller.actor.id, display, personalDisplay);
+  const before = await forReader(tx, caller, one(await shown(tx, [row])));
+  if (
+    personalDisplay ||
+    (patch.display && !isDeepStrictEqual(patch.display, before.display))
+  ) {
+    const userId = caller.actor.id;
+    const preferences = choices(before, personalDisplay ?? {});
+    await tx.delete(viewDisplay).where(ownDisplay(id, userId));
+    if (Object.keys(preferences).length)
+      await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });
+    if (personalDisplay) before.personalDisplay = preferences;
   }
-  if (personalDisplay)
-    return { result: await forReader(tx, caller, before), events: [] };
   const changed = Object.entries(patch).some(
     ([key, value]) => !isDeepStrictEqual(value, before[key as keyof SavedView]),
   );

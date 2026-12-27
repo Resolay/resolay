@@ -644,7 +644,10 @@ test("If-Match refuses an older version, a write that changes nothing keeps the 
   const body = { teamId: eng.id, shared: true };
   const made = result(await mia.create(body), 201);
   const { id, name, filter, display } = made;
-  expect(result(await lead.edit(id, { name, filter, display }))).toEqual(made);
+  expect(result(await lead.edit(id, { name, filter, display }))).toEqual({
+    ...made,
+    personalDisplay: {},
+  });
   const renamed = result(await lead.edit(id, { name: "New" }, '"1"'));
   expect(renamed).toMatchObject({ version: 2, updatedById: lead.id });
   expect(
@@ -787,8 +790,10 @@ test.each(merges)(
     const { lead, mia, eng, ops, label, old, wide, inOps, run } =
       await mergeable(merge);
     const other = await label("api", eng.id);
-    const make = async (api: typeof mia, teamId: string, body: Body) =>
-      result(await api.create({ teamId, ...body }), 201);
+    const make = async (api: typeof mia, teamId: string, body: Body) => {
+      const { id } = result(await api.create({ teamId, ...body }), 201);
+      return result(await api.get(id));
+    };
     const before = [
       await make(mia, eng.id, labels(old, other, ...(wide ? [wide] : []))),
       await make(lead, eng.id, { shared: true, ...labels(old) }),
@@ -863,7 +868,7 @@ test("personal displays merge across tabs, follow view access and disappear with
   await open("public");
   const made = result(await lead.create({ teamId: eng.id, shared: true }), 201);
   const { id } = made;
-  const board = { personalDisplay: { layout: "board" } };
+  const board = { personalDisplay: { layout: "board", showTimeline: false } };
   const group = { personalDisplay: { taskGrouping: "priority" } };
   const reset = { personalDisplay: {} };
   const rows = async () =>
@@ -886,7 +891,7 @@ test("personal displays merge across tabs, follow view access and disappear with
   const tabs = await Promise.all([mia.edit(id, board), mia.edit(id, group)]);
   for (const sent of tabs) expect(result(sent).version).toBe(made.version);
   expect(await rows()).toEqual([
-    { preferences: { layout: "board", taskGrouping: "priority" } },
+    { preferences: { ...board.personalDisplay, taskGrouping: "priority" } },
   ]);
   expect(result(await vera.get(id)).personalDisplay).toEqual({});
   expect(result(await vera.edit(id, board))).toMatchObject(board);
@@ -905,9 +910,11 @@ test("personal displays merge across tabs, follow view access and disappear with
     ...board,
     display: { fieldLabels: false },
   });
-  expect(await rows()).toEqual(
-    Array(2).fill({ preferences: board.personalDisplay }),
-  );
+  expect(await rows()).toHaveLength(2);
+  expect(result(await mia.get(id)).personalDisplay).toEqual({
+    ...board.personalDisplay,
+    ...group.personalDisplay,
+  });
   result(await lead.edit(id, { shared: false }));
   await hidden(mia);
   result(await lead.edit(id, { shared: true }));
@@ -932,3 +939,78 @@ test("personal displays merge across tabs, follow view access and disappear with
   await hidden(mia);
   expect(await rows()).toEqual([]);
 }, 30_000);
+
+test("a personal display stores layout and ordering whole and drops equivalent choices", async () => {
+  const { lead, mia, eng } = await world();
+  const display = { showTimeline: true, orderByTimeInStatus: true };
+  const { id } = result(
+    await lead.create({ teamId: eng.id, shared: true, display }),
+    201,
+  );
+  const choices = {
+    layout: "list",
+    showTimeline: false,
+    viewOrdering: "priority",
+    orderByTimeInStatus: false,
+    orderByRecentlyFinished: false,
+  };
+  const choose = async (personalDisplay: object) =>
+    result(await mia.edit(id, { personalDisplay })).personalDisplay;
+  expect(await choose(choices)).toEqual(choices);
+  expect(await choose({ fieldLabels: false })).toEqual({
+    ...choices,
+    fieldLabels: false,
+  });
+  expect(
+    await choose({
+      ...choices,
+      ...display,
+      layout: "board",
+      viewOrdering: "dateCreated",
+    }),
+  ).toEqual({ fieldLabels: false });
+  expect(await choose({ fieldLabels: true })).toEqual({});
+  expect(
+    SavedView.parse({
+      ...result(await mia.get(id)),
+      personalDisplay: { density: 1 },
+    }).personalDisplay,
+  ).toEqual({});
+  expect((await mia.edit(id, { personalDisplay: { density: 1 } })).status).toBe(
+    400,
+  );
+});
+
+test("a personal display survives a matching team choice and another team change", async () => {
+  const { lead, mia, eng } = await world();
+  const { id } = result(
+    await lead.create({ teamId: eng.id, shared: true }),
+    201,
+  );
+  const personalDisplay = { taskGrouping: "priority" };
+  result(await mia.edit(id, { personalDisplay }));
+  result(await lead.edit(id, { display: personalDisplay }));
+  result(await lead.edit(id, { display: { taskGrouping: "assignee" } }));
+  expect(result(await mia.get(id)).personalDisplay).toEqual(personalDisplay);
+  expect(result(await mia.edit(id, { name: "Bugs" })).personalDisplay).toEqual(
+    personalDisplay,
+  );
+});
+
+test("a personal display survives a filter save from an older page until the writer changes the display", async () => {
+  const { lead, mia, eng } = await world();
+  const { id, display } = result(
+    await lead.create({ teamId: eng.id, shared: true }),
+    201,
+  );
+  const personalDisplay = { fieldLabels: false };
+  result(await mia.edit(id, { personalDisplay }));
+  const filter = [{ field: "priority", operator: "is", values: ["2"] }];
+  expect(
+    result(await mia.edit(id, { filter, display })).personalDisplay,
+  ).toEqual(personalDisplay);
+  expect(
+    result(await mia.edit(id, { display: { layout: "board" } }))
+      .personalDisplay,
+  ).toEqual({});
+});

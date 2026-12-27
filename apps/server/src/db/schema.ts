@@ -1748,7 +1748,10 @@ export const viewDisplay = pgTable(
       .$type<ActorId>(),
     preferences: jsonb().notNull().$type<ViewDisplay>(),
   },
-  (table) => [primaryKey({ columns: [table.viewId, table.userId] })],
+  (table) => [
+    primaryKey({ columns: [table.viewId, table.userId] }),
+    index("view_display_user").on(table.userId),
+  ],
 );
 
 export const favorite = pgTable(
