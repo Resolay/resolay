@@ -1,7 +1,12 @@
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { useSuspenseQueries, useSuspenseQuery } from "@tanstack/react-query";
 import {
+  useQueryErrorResetBoundary,
+  useSuspenseQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import {
+  CatchBoundary,
   type ErrorComponentProps,
   Link,
   Outlet,
@@ -9,9 +14,16 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { createContext, Suspense, useContext, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
+  everyActorQuery,
   meQuery,
   myTasksQuery,
   projectsQuery,
@@ -39,6 +51,7 @@ import {
   waitingFirst,
   withoutEmptyGroups,
 } from "../task-list.ts";
+import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -75,12 +88,34 @@ export async function loadMyTasks(
   );
 }
 
-const Header = createContext<HTMLElement | null>(null);
+const DisplayContext = createContext<Display | null>(null);
+
+function MyTasksDisplay({
+  viewType,
+  controls,
+  children,
+}: {
+  viewType: (typeof myTasksViews)[MyTasksView]["viewType"];
+  controls: HTMLElement | null;
+  children: ReactNode;
+}) {
+  const options = useDisplayOptions({ viewType });
+  return (
+    <>
+      {controls && createPortal(<DisplayMenu options={options} />, controls)}
+      <DisplayContext value={options.display}>{children}</DisplayContext>
+    </>
+  );
+}
 
 export function MyTasksLayout() {
   const { pathname } = useLocation();
-  const current = myTasksTabs.find((tab) => tab.path === pathname);
+  const normalized = pathname.replace(/\/+$/, "");
+  const current = myTasksTabs.find((tab) => tab.path === normalized);
   const [controls, setControls] = useState<HTMLElement | null>(null);
+  const view =
+    !current || current.tab === "assigned" ? "assigneeOrDelegate" : current.tab;
+  const { viewType } = myTasksViews[view];
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -106,9 +141,17 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
-      <Header value={controls}>
-        <Outlet />
-      </Header>
+      <CatchBoundary getResetKey={() => viewType} errorComponent={MyTasksError}>
+        <Suspense fallback={<LoadingRows />}>
+          <MyTasksDisplay
+            key={viewType}
+            viewType={viewType}
+            controls={controls}
+          >
+            <Outlet />
+          </MyTasksDisplay>
+        </Suspense>
+      </CatchBoundary>
     </div>
   );
 }
@@ -130,35 +173,40 @@ function OnlyWhatIHold({ on }: { on: boolean }) {
   );
 }
 
-export function MyTasksError({ error }: ErrorComponentProps) {
+export function MyTasksError({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
+  const { reset: resetQueries } = useQueryErrorResetBoundary();
   const online = useOnline();
+  const retry = () => {
+    resetQueries();
+    reset();
+    void router.invalidate();
+  };
   if (!online) {
     return (
       <div className="grid justify-items-center">
         <EmptyState title="Not available offline">
           Only the tasks in Assigned are saved for offline use.
         </EmptyState>
-        <Button className="mt-4" onClick={() => router.invalidate()}>
+        <Button className="mt-4" onClick={retry}>
           Try again
         </Button>
       </div>
     );
   }
   if (isProblem(error, "not-found")) return <NotFound />;
-  return <LoadError error={error} onRetry={() => router.invalidate()} />;
+  return <LoadError error={error} onRetry={retry} />;
 }
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
   const { viewType } = myTasksViews[view];
-  const options = useDisplayOptions({ viewType });
-  const controls = useContext(Header);
+  const display = useContext(DisplayContext);
+  if (display === null) return null;
   return (
     <>
-      {controls && createPortal(<DisplayMenu options={options} />, controls)}
       {viewType === "myTasks" && <OnlyWhatIHold on={view === "holder"} />}
       <Suspense fallback={<LoadingRows />}>
-        <MyTasksResults view={view} display={options.display} />
+        <MyTasksResults view={view} display={display} />
       </Suspense>
     </>
   );
@@ -172,34 +220,78 @@ function MyTasksResults({
   display: Display;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
+  const queries = display.taskGrouping === "holder" ? [everyActorQuery] : [];
+  const [actors] = useSuspenseQueries({ queries });
   const { data: tasks } = useSuspenseQuery(myTasksQuery(view, display));
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useSuspenseQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
+  const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
-  const rows = taskRows(shown, statuses, me.id);
+  const rows = taskRows(shown, statuses, me.id).filter(
+    (row) =>
+      display.showCompletedTasks !== "none" ||
+      (row.status?.type !== "completed" && row.status?.type !== "canceled"),
+  );
   const grouped = (some: typeof rows) =>
     groupRows(some, display.taskGrouping, {
       statuses,
       activityDate: localActivityDate,
+      assignee: { me: me.id, actors: actors?.data ?? [] },
     });
+  const mentionsFirst = (others: typeof rows) => [
+    {
+      key: "mentions",
+      heading: { kind: "text", label: "Mentions from agents" } as const,
+      rows: [...byTask].flatMap(([id, mention]) =>
+        others
+          .filter(({ task }) => task.id === id)
+          .map((row) => ({ ...row, mention })),
+      ),
+    },
+    ...grouped(others.filter(({ task }) => !byTask.has(task.id))),
+  ];
+  const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"
-      ? waitingFirst(rows, me.id, grouped)
+      ? waitingFirst(rows, me.id, mentionsFirst, atWaiting)
       : grouped(rows),
+    atWaiting ? "waiting" : undefined,
   );
-  if (groups.length === 0) {
-    const { empty } = myTasksViews[view];
-    return <EmptyState title={empty.title}>{empty.body}</EmptyState>;
-  }
+  const elsewhere = [...byTask.keys()].filter((id) =>
+    shown.every((task) => task.id !== id),
+  ).length;
+  const more = elsewhere > 0 && (
+    <Link to="/inbox" className="mx-2 mt-2 inline-block text-sm underline">
+      {elsewhere} more in the Inbox
+    </Link>
+  );
+  const named = groups.some(({ key }) => key === "mentions");
+  const { empty } = myTasksViews[view];
   return (
-    <TaskList
-      groups={groups}
-      presentation={{ fields: display, statusInHeading: false, holder: "role" }}
-    />
+    <>
+      {problem}
+      {!named && more && (
+        <p className="px-2 text-sm">Mentions from agents:{more}</p>
+      )}
+      {groups.length === 0 ? (
+        <EmptyState title={empty.title}>{empty.body}</EmptyState>
+      ) : (
+        <TaskList
+          groups={groups.map((group) =>
+            group.key === "mentions" ? { ...group, footer: more } : group,
+          )}
+          presentation={{
+            fields: display,
+            statusInHeading: false,
+            holder: "role",
+          }}
+        />
+      )}
+    </>
   );
 }

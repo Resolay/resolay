@@ -1,9 +1,15 @@
-import type { ActorId, StatusType, TimelineItem } from "@resolay/schema";
+import type {
+  ActorId,
+  StatusId,
+  StatusType,
+  TimelineItem,
+} from "@resolay/schema";
 import { useState, useSyncExternalStore } from "react";
 import type { Names } from "../changes.ts";
 import {
   duration,
   elapsed,
+  lastUpdate,
   millisecondsSince,
   type StatusTotal,
   statusTotals,
@@ -88,6 +94,24 @@ export function HolderTime({
   return <Since {...place} {...{ at, who, spoken, waits }} />;
 }
 
+export function LastUpdate({ row, id, className = "" }: Place & { row: Row }) {
+  const { holderId, holderActedAt } = row.task;
+  const { name } = useActorLookup()(holderId, "a former member");
+  const at = holderActedAt ?? heldSince(row);
+  const words = useSyncExternalStore(everyTenSeconds, () =>
+    at ? lastUpdate(at, holderActedAt ? null : name) : "",
+  );
+  return (
+    <span
+      id={id}
+      title={at ? startFormat.format(new Date(at)) : undefined}
+      className={`relative z-10 min-w-0 pointer-coarse:pointer-events-none truncate text-xs text-ink-muted ${className}`}
+    >
+      {words}
+    </span>
+  );
+}
+
 export function StatusTime({ row, ...place }: Place & { row: Row }) {
   const { task, status } = row;
   if (!task.statusSince) return null;
@@ -103,12 +127,17 @@ export function Total({ past, since }: Omit<StatusTotal, "statusId">) {
   return <span className="shrink-0 text-ink-muted">{shown}</span>;
 }
 
+export type StatusNames = Names & {
+  knownStatus: (id: StatusId) => string | undefined;
+};
+
 export function TimeInStatus(props: {
   timeline: readonly TimelineItem[];
-  names: Names;
+  names: StatusNames;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const totals = statusTotals(props.timeline);
+  const { status, knownStatus } = props.names;
+  const totals = statusTotals(props.timeline, (id) => knownStatus(id) ?? id);
   return (
     <DetailDisclosure
       label="Time in status"
@@ -119,7 +148,7 @@ export function TimeInStatus(props: {
         {totals.map((total) => (
           <li key={total.statusId} className="flex justify-between gap-2">
             <span className="min-w-0 wrap-anywhere first-letter:uppercase">
-              {props.names.status(total.statusId)}
+              {status(total.statusId)}
             </span>
             <Total {...total} />
           </li>

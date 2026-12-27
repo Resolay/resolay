@@ -194,7 +194,11 @@ function useViewChange() {
     onSuccess: (view) =>
       view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
     onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["views"] }),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        predicate: ({ queryKey: [subject] }) =>
+          subject === "views" || subject === "favorites",
+      }),
   });
 }
 
@@ -476,7 +480,7 @@ function ViewTasks({ project, view, draft }: At) {
     <TeamTasks
       project={project}
       viewType={view.viewType}
-      title={view.name}
+      savedView={view}
       tasks={tasks}
       filters={filters}
       shownFilters={(isHeld && filtersOfView(view.filter)) || filters}

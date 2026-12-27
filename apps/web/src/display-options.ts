@@ -60,6 +60,7 @@ export const emptyGroupsKey = {
 
 const statusTypeGrouping = { value: "statusType", label: "Status" } as const;
 const priorityGrouping = { value: "priority", label: "Priority" } as const;
+const holder = { value: "holder", label: "Holder" } as const;
 const noGrouping = { value: "none", label: "No grouping" } as const;
 
 const orderings = [
@@ -93,7 +94,7 @@ export const layoutChange = (
 
 const myTasksChoices: DisplayChoices = {
   layout: null,
-  taskGrouping: [statusTypeGrouping, priorityGrouping, noGrouping],
+  taskGrouping: [statusTypeGrouping, priorityGrouping, holder, noGrouping],
   viewOrdering: orderings,
   showCompletedTasks: [
     { value: "all", label: "All" },
@@ -125,6 +126,7 @@ const teamView: ViewDisplay = {
       { value: "status", label: "Status" },
       priorityGrouping,
       { value: "assignee", label: "Assignee" },
+      holder,
       noGrouping,
     ],
     viewOrdering: orderings,
@@ -167,6 +169,7 @@ export const displayViews: Record<ViewType, ViewDisplay> = {
       taskGrouping: [
         statusTypeGrouping,
         priorityGrouping,
+        holder,
         { value: "activityDate", label: "Activity date" },
         noGrouping,
       ],

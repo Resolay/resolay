@@ -607,6 +607,9 @@
           "rowContext": {
             "type": "boolean"
           },
+          "holderActivity": {
+            "type": "boolean"
+          },
           "sort": {
             "default": "-updatedAt",
             "type": "string",
@@ -669,6 +672,23 @@
         },
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": {}
+      }
+    },
+    {
+      "name": "list_templates",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          }
+        },
+        "required": [
+          "team"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
       }
     },
     {

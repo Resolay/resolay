@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { DropdownMenu } from "radix-ui";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import {
   type ActivitySearch,
   activitySentence,
@@ -36,7 +36,7 @@ import {
   menuItem,
 } from "../ui/menu.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
-import { ShortWhen } from "../ui/when.tsx";
+import { everyTenSeconds, ShortWhen } from "../ui/when.tsx";
 
 const taskLinkId = (entryId: string) => `activity-task-${entryId}`;
 
@@ -53,7 +53,11 @@ export function ActivityScreen({ search }: { search: ActivitySearch }) {
   const nameOf = useLoadedActorNames();
   const feed = useInfiniteQuery(options);
   const entries = feed.data?.pages.flatMap((page) => page.data) ?? [];
-  const now = new Date();
+  const now = new Date(
+    useSyncExternalStore(everyTenSeconds, () =>
+      new Date().setHours(0, 0, 0, 0),
+    ),
+  );
   const key = JSON.stringify(options.queryKey);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const focusAfterLoad = useRef<{ key: string; index: number } | null>(null);

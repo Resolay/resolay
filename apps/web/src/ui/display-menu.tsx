@@ -197,7 +197,7 @@ export function DisplayMenu({
         taskGrouping: [
           { value: "statusType" as const, label: "Status type" },
           ...displayViews.allTasks.choices.taskGrouping.filter(
-            (choice) => choice.value !== "assignee",
+            ({ value }) => value !== "assignee" && value !== "holder",
           ),
         ],
       }
