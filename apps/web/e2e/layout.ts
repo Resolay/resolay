@@ -23,3 +23,37 @@ export async function expectEllipsis(text: Locator) {
     )
     .toBe(true);
 }
+
+type Box = Pick<DOMRect, "x" | "y" | "width" | "height">;
+
+export async function boxesOf<T extends [Locator, ...Locator[]]>(
+  ...targets: T
+) {
+  const handles = await Promise.all(
+    targets.map((target) => target.elementHandle()),
+  );
+  try {
+    const boxes = await targets[0].page().evaluate(
+      (elements) =>
+        elements.map((element) => {
+          if (!element.isConnected || !element.getClientRects().length)
+            throw new Error("Expected a laid out element");
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      handles,
+    );
+    return boxes as { [K in keyof T]: Box };
+  } finally {
+    await Promise.all(handles.map((handle) => handle.dispose()));
+  }
+}
+
+export async function resizeApp(
+  page: Page,
+  size: { width: number; height: number },
+) {
+  await page.setViewportSize(size);
+  const navigation = size.width < 768 ? "header" : "aside";
+  await expect(page.locator(`${navigation} + div > main#main`)).toBeVisible();
+}
