@@ -162,7 +162,7 @@ test("Assignee puts people before a separate group of agents and keeps every cho
   await expect(menu.getByText("Agents", { exact: true })).toBeVisible();
   await expect(
     menu.getByText("Assignee owns the task. Delegate to… hands it off."),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(menu.getByRole("menuitem")).toHaveText([
     /Unassigned/,
     owner.user.displayName,
@@ -226,6 +226,12 @@ test("agent settings names its teams and opens Members for a team manager", asyn
   const team = await manager.api.request(createTeamRoute, {
     body: { ...teamInput("S"), visibility: "private" },
   });
+  const another = await manager.api.request(createTeamRoute, {
+    body: { ...teamInput("T"), visibility: "private" },
+  });
+  const unavailable = await manager.api.request(createTeamRoute, {
+    body: { ...teamInput("U"), visibility: "private" },
+  });
   const agent = await api.request(createAgentRoute, {
     body: { displayName: "Planter", handle: `planter-${suffix()}` },
   });
@@ -234,10 +240,44 @@ test("agent settings names its teams and opens Members for a team manager", asyn
     body: { role: "member" },
   });
   await signIn(page, manager.credentials);
+  const memberPath = `/api/v1/projects/${unavailable.key}/members`;
+  await page.route(
+    (url) => url.pathname === memberPath,
+    (route) =>
+      route.fulfill({
+        status: 404,
+        json: { slug: "not-found", title: "Not found", status: 404 },
+      }),
+  );
+  const browseRead = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === memberPath,
+  );
+  await page.goto("/teams");
+  expect((await browseRead).status()).toBe(404);
+  const row = page
+    .getByRole("region", { name: "Your teams" })
+    .getByRole("listitem")
+    .filter({ hasText: unavailable.name });
+  await expect(
+    row.getByRole("link", { name: unavailable.name, exact: true }),
+  ).toBeVisible();
+  await expect(row.getByText(/\d+ (person|people)|Led by/)).toHaveCount(0);
+  const settingsRead = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === memberPath,
+  );
   await page.goto(`/settings/admin/agents/${agent.id}`);
+  expect((await settingsRead).status()).toBe(404);
   const teams = page.getByRole("region", { name: "Teams" });
-  await expect(teams.getByText(project.name, { exact: true })).toBeVisible();
-  await teams.getByRole("link", { name: `Add to ${team.name}` }).click();
+  const joined = teams.getByRole("link", { name: project.name, exact: true });
+  await expect(joined).toHaveAttribute("href", `/teams/${project.key}`);
+  const choices = teams.getByText("Add to:", { exact: false });
+  await expect(
+    choices.getByRole("link", { name: another.name }),
+  ).toHaveAttribute("href", `/teams/${another.key}/settings#members`);
+  await expect(teams.getByRole("link", { name: unavailable.name })).toHaveCount(
+    0,
+  );
+  await choices.getByRole("link", { name: team.name }).click();
   await expect(page).toHaveURL(`/teams/${team.key}/settings#members`);
   const members = page.getByRole("region", { name: "Members", exact: true });
   await expect(

@@ -344,6 +344,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           />
         ) : key === "assignee" && peopleReady ? (
           <ActorChoices
+            groupAgents
             actors={eligible[0]?.members.filter(fits) ?? []}
             others={eligible[0]?.others.filter(fits) ?? []}
             {...(same("assigneeId")

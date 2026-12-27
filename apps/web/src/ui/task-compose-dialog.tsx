@@ -1001,6 +1001,7 @@ function PropertyRow({
         retry={membersError || actorsError ? retryMembers : undefined}
       >
         <ActorChoices
+          groupAgents
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
           current={draft.assigneeId}

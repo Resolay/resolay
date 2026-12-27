@@ -797,6 +797,7 @@ function Properties({
             className="max-w-[min(22rem,calc(100vw-2rem))]"
           >
             <ActorChoices
+              groupAgents
               actors={assigneeGroups.members}
               others={assigneeGroups.others}
               current={task.assigneeId}

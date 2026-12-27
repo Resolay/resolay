@@ -93,35 +93,27 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
 }
 
 function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
-  const { data } = useQuery({ ...membersQuery(team.key), enabled: opens });
-  const people = data?.filter(
+  const q = useQuery({ ...membersQuery(team.key), enabled: opens });
+  const people = q.data?.filter(
     ({ actor }) => actor.kind === "human" && !actor.deactivatedAt,
   );
-  const owners = people
-    ?.filter(({ role }) => role === "admin")
-    .map(({ actor }) => actor.displayName);
-  const count = opens ? people?.length : undefined;
-  const lead = owners?.length ? ` · Led by ${owners.join(", ")}` : "";
-  const info = `${count} ${count === 1 ? "person" : "people"}${lead}`;
+  const owners = people?.filter((m) => m.role === "admin");
+  const names = owners?.map((m) => m.actor.displayName).join(", ");
+  const count = opens && q.isSuccess ? people?.length : undefined;
+  const info = `${count} ${count === 1 ? "person" : "people"}${names ? ` · Led by ${names}` : ""}`;
+  const link = {
+    to: "/teams/$key" as const,
+    params: team,
+    "data-team": team.key,
+  };
   return (
     <>
       <TeamTile name={team.name} />
-      {opens ? (
-        <Link
-          to="/teams/$key"
-          params={{ key: team.key }}
-          data-team={team.key}
-          className="min-w-0 wrap-anywhere font-medium hover:underline"
-        >
-          {team.name}
-        </Link>
-      ) : (
-        <span className="min-w-0 wrap-anywhere font-medium">{team.name}</span>
-      )}
+      <span className="min-w-0 wrap-anywhere font-medium [&_a:hover]:underline">
+        {opens ? <Link {...link}>{team.name}</Link> : team.name}
+      </span>
       <span className="font-mono text-xs text-ink-muted">{team.key}</span>
-      {team.visibility === "private" ? (
-        <PrivateTeamIcon label="Private" />
-      ) : null}
+      {team.visibility === "private" && <PrivateTeamIcon label="Private" />}
       {count !== undefined && <span className="order-last w-full">{info}</span>}
     </>
   );
@@ -131,6 +123,7 @@ export function TeamsScreen() {
   const { data: teams } = useSuspenseQuery(projectsQuery);
   const { data: joinable } = useSuspenseQuery(joinableTeamsQuery);
   const joined = teams.filter((team) => team.myRole !== null);
+  const hint = "Ask a team owner to add you to their private team.";
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <h1 className="text-xl font-semibold tracking-tight">Teams</h1>
@@ -154,7 +147,7 @@ export function TeamsScreen() {
         )}
       </Section>
       <Section title="Teams you can join">
-        <p>Ask a team owner to add you to their private team.</p>
+        <p className="text-ink-muted">{hint}</p>
         {joinable.length === 0 ? (
           <p className="text-ink-muted">There is no other team to join.</p>
         ) : (

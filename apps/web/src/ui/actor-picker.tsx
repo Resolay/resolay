@@ -15,6 +15,7 @@ export function ActorChoices({
   emptyMessage,
   onChoose,
   showHandles = false,
+  groupAgents,
 }: {
   actors: readonly EligibleActor[];
   others?: readonly EligibleActor[];
@@ -23,6 +24,7 @@ export function ActorChoices({
   emptyMessage?: string;
   onChoose: (id: ActorId | null) => void;
   showHandles?: boolean;
+  groupAgents?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -39,11 +41,12 @@ export function ActorChoices({
   const shown = (
     q ? hits(all, q, (a) => `${a.displayName} ${a.handle}`) : actors
   ).slice(0, limit);
-  const extra = q ? [] : others.slice(0, limit - shown.length);
-  const assignee = emptyLabel === undefined;
-  const isAgent = (actor: EligibleActor) => assignee && actor.kind === "agent";
+  const outside = q ? [] : others.slice(0, limit - shown.length);
+  const isAgent = (actor: EligibleActor) =>
+    groupAgents && actor.kind === "agent";
   const people = shown.filter((actor) => !isAgent(actor));
-  const agents = shown.filter(isAgent);
+  const extra = outside.filter((actor) => !isAgent(actor));
+  const agents = [...shown, ...outside].filter(isAgent);
   const firstId = q ? (people[0]?.id ?? agents[0]?.id) : undefined;
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
@@ -76,7 +79,6 @@ export function ActorChoices({
         )}
       </MenuItem>
     ));
-  const hint = "Assignee owns the task. Delegate to… hands it off.";
   const note = q ? "No matching people." : emptyMessage;
   return (
     <>
@@ -111,7 +113,6 @@ export function ActorChoices({
           {emptyLabel ?? "Unassigned"}
         </MenuItem>
       )}
-      {assignee && <MenuLabel>{hint}</MenuLabel>}
       {render(people)}
       {extra.length > 0 && (
         <>
@@ -122,7 +123,7 @@ export function ActorChoices({
       )}
       {agents.length > 0 && <MenuLabel>Agents</MenuLabel>}
       {render(agents)}
-      {shown.length + extra.length === 0 && note && (
+      {shown.length + outside.length === 0 && note && (
         <p className="px-2 py-1.5 text-xs text-ink-muted">{note}</p>
       )}
     </>

@@ -16,11 +16,11 @@ import {
 } from "@resolay/schema";
 import {
   type QueryClient,
-  useSuspenseQueries,
+  useQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { createElement, type ReactNode, useState } from "react";
 import {
   actorsQuery,
   agentOAuthGrantsQuery,
@@ -214,18 +214,21 @@ function NewAgent() {
 function AgentDetail({ agent }: { agent: Agent }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
-  const members = useSuspenseQueries({
-    queries: teams.map(({ key }) => membersQuery(key)),
-  });
-  const joined = teams.filter((_, index) =>
-    members[index]?.data.some(({ actor }) => actor.id === agent.id),
-  );
-  const manage = teams.find(
-    (team) => managesProject(team, me) && !joined.includes(team),
-  );
-  const names = joined.map(({ name }) => name).join(", ");
-  const add =
-    !agent.deactivatedAt && manage && `/teams/${manage.key}/settings#members`;
+  const queries = teams.map((t) => membersQuery(t.key));
+  const members = useQueries({ queries });
+  const [joined, add]: [ReactNode[], ReactNode[]] = [[], []];
+  for (const [i, team] of teams.entries()) {
+    const roster = members[i];
+    if (!roster?.isSuccess) continue;
+    const member = roster.data.some(({ actor }) => actor.id === agent.id);
+    if (!member && (agent.deactivatedAt || !managesProject(team, me))) continue;
+    const items = member ? joined : add;
+    const href = `/teams/${team.key}${member ? "" : "/settings#members"}`;
+    if (items.length) items.push(", ");
+    const link = { key: href, href, className: "text-ink underline" };
+    items.push(createElement("a", link, team.name));
+  }
+  const empty = "This agent belongs to no teams you can see.";
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header className="grid gap-3">
@@ -256,8 +259,8 @@ function AgentDetail({ agent }: { agent: Agent }) {
         </div>
       </header>
       <Section title="Teams">
-        <p>{names || "This agent belongs to no teams you can see."}</p>
-        {add && <a href={add}>Add to {manage.name}</a>}
+        <p className="text-ink-muted">{joined.length ? joined : empty}</p>
+        {add.length > 0 && <p>Add to: {add}</p>}
       </Section>
       <ClientId agent={agent} />
       <Tokens agent={agent} />
