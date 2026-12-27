@@ -125,6 +125,7 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
     pending: change.isPending,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
+      void queryClient.cancelQueries(inboxQuery);
       queryClient.setQueryData(inboxQuery.queryKey, (items) =>
         items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
       );
