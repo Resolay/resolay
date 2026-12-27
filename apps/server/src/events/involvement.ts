@@ -204,7 +204,13 @@ export function notificationsPerEvent(
   });
   const perEvent = events.map((): NotificationRecipient[] => []);
   for (const { index, userId, type } of chosen.values()) {
-    perEvent[index]?.push({ userId, type });
+    const event = events[index];
+    const handoff = event?.type === "task.delegated" && event.data.handoff;
+    perEvent[index]?.push({
+      userId,
+      type,
+      ...(handoff && { commentId: handoff.id }),
+    });
   }
   return perEvent;
 }
