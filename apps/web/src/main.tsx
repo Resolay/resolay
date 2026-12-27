@@ -24,13 +24,19 @@ import { serviceWorkerOn } from "./browser-push.ts";
 import { forgetCommentDrafts } from "./comment-draft.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity } from "./connectivity.ts";
+import { rememberRead } from "./follow-changes.ts";
 import { createAppRouter } from "./router.tsx";
 import { startOverWhenTold } from "./session-tabs.ts";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, retry: shouldRetry, networkMode: "always" },
+    queries: {
+      staleTime: 30_000,
+      retry: shouldRetry,
+      networkMode: "always",
+      persister: rememberRead,
+    },
     mutations: { networkMode: "always" },
   },
   queryCache: new QueryCache({
