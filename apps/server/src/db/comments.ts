@@ -124,7 +124,7 @@ export async function addComment(
     createdAt: new Date(created.createdAt),
   });
   await readAnsweredMentions(tx, [
-    { id: created.id, beforeSeq: Number.MAX_SAFE_INTEGER },
+    { id: created.id, beforeSeq: Number.MAX_SAFE_INTEGER, resolver: null },
   ]);
   return { result: written, events: written.events };
 }
@@ -235,6 +235,10 @@ export async function changeCommentResolution(
         resolvedAt: resolvedAt ? new Date(resolvedAt) : null,
       })
       .where(eq(comment.id, id));
+    if (resolvedById)
+      await readAnsweredMentions(tx, [
+        { id, beforeSeq: Number.MAX_SAFE_INTEGER, resolver: resolvedById },
+      ]);
   }
   return { result: written, events: written.events };
 }

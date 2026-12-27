@@ -210,11 +210,11 @@ Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `c
 
 Every task answer carries these fields:
 
-| Field         | Value                                                                                                                                                                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `statusSince` | Since when the task has its status. A move to another team starts it again.                                                                                                                                                                                                     |
-| `holderSince` | Since when the task is with `holderId`, or since it was reopened when that was later. `null` without a holder.                                                                                                                                                                  |
-| `isWaiting`   | `true` while the task waits for its holder: its status is `unstarted` or `started`, it is neither blocked nor archived, and somebody else or the server gave it to the holder or reopened it. It ends when the holder changes the status. A comment or an edit does not end it. |
+| Field         | Value                                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `statusSince` | Since when the task has its status. A move to another team starts it again.                                                                                                                                                                                                                                                                                  |
+| `holderSince` | Since when the task is with `holderId`, or since it was reopened when that was later. `null` without a holder.                                                                                                                                                                                                                                               |
+| `isWaiting`   | `true` while the task waits for its holder: its status is `unstarted` or `started`, it is neither blocked nor archived, and somebody else or the server gave it to the holder or reopened it. A task that an agent held and gave to the holder waits in every open status. It ends when the holder changes the status. A comment or an edit does not end it. |
 
 `GET /tasks?waiting=true` keeps the tasks that wait. `sort=statusSince` and `sort=holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `GET /tasks?holder={id}&waiting=true&sort=holderSince` lists what waits for one person or agent. An older server ignores `waiting` but answers `400` to the new sorts, so send both. Everybody who can read a task gets these fields. Events leave them out.
 
@@ -343,6 +343,8 @@ The limit of 50 holds when you add a favorite, and only those that you can read 
 `GET /api/v1/tasks/{ref}/timeline` returns `lastSeq`, the newest event sequence number read before the entries, so every event up to `lastSeq` is in `data`.
 
 `POST /api/v1/tasks/{ref}/notifications/read` (for people, requiring `tasks:write`) takes `{ "upToEventSeq": <number> }` and marks the caller's unread, unarchived, awake notifications on that task with an event sequence number up to `upToEventSeq` as read, except mentions by the agent currently holding the task. Snoozed notifications stay snoozed. Repeating the call with the same `upToEventSeq` changes nothing.
+
+Resolving a thread marks the mentions of the caller in that thread as read, and nobody else's. Reopening it changes no notification.
 
 In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
 

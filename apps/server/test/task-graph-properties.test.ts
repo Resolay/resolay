@@ -344,6 +344,7 @@ function write(model: Model, id: TaskId, patch: TaskPatch): Step {
         statusSince: before.createdAt,
         holderSince: null,
         awaitsHolder: false,
+        handedBack: false,
       },
     },
     patch,

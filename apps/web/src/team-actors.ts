@@ -3,6 +3,7 @@ import type {
   ActorSummary,
   Project,
   ProjectMember,
+  Task,
   TeamVisibility,
 } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -49,6 +50,16 @@ export function eligibleActors<A extends EligibleActor>(
     others: visibility === "public" ? unique(actors.filter(other)) : [],
   };
 }
+
+export const mayOwn = (team?: Project) =>
+  team?.visibility === "public" || Boolean(team?.myRole);
+
+export const becomesOwner = (
+  task: Pick<Task, "assigneeId" | "delegateId">,
+  team: Project | undefined,
+  me: ActorId,
+  to: string,
+) => !task.assigneeId && to !== me && to !== task.delegateId && mayOwn(team);
 
 export function useTeamActors(
   project: Project | null,

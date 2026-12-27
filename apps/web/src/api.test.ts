@@ -14,6 +14,7 @@ import {
   apiFetch,
   holderMentionsQuery,
   inboxQuery,
+  myTasksQuery,
   offlineMessage,
   outcomeQuery,
   saveChange,
@@ -25,6 +26,7 @@ import {
   viewsQuery,
 } from "./api.ts";
 import { connectivity } from "./connectivity.ts";
+import { resolveDisplay, storedDisplay, untouched } from "./display-options.ts";
 import { savedAnswerHeader } from "./offline.ts";
 
 afterEach(() => {
@@ -439,6 +441,80 @@ test("the mentions ask only for the groups that have one, on every page", async 
   expect(requested).toEqual([path, `${path}&cursor=next`]);
 });
 
+const id = (last: number) =>
+  `01960000-0000-7000-8000-${String(last).padStart(12, "0")}`;
+const seen = TaskDetail.parse({
+  id: id(1),
+  identifier: "ENG-16",
+  projectId: id(2),
+  number: 16,
+  title: "Mend the fence",
+  description: "",
+  statusId: id(3),
+  priority: 0,
+  assigneeId: id(4),
+  delegateId: null,
+  holderId: id(4),
+  parentId: null,
+  labelIds: [id(5)],
+  dueOn: null,
+  outcomeId: null,
+  creatorId: id(4),
+  isBlocked: false,
+  childCounts: {
+    triage: 0,
+    backlog: 0,
+    unstarted: 0,
+    started: 0,
+    completed: 0,
+    canceled: 0,
+  },
+  version: 7,
+  createdAt: "2026-12-25T10:00:00.000Z",
+  updatedAt: "2026-12-25T10:00:00.000Z",
+  completedAt: null,
+  canceledAt: null,
+  archivedAt: null,
+  graph: {
+    nodes: [],
+    edges: [{ kind: "blocks", from: id(6), to: id(1) }],
+    truncated: false,
+  },
+});
+
+test("My tasks still lists every task when the hand-off notes cannot be read", async () => {
+  const listed = (number: number) => ({
+    ...seen,
+    id: id(number),
+    identifier: `ENG-${number}`,
+    number,
+    updatedAt: `2026-01-0${number}T00:00:00.000Z`,
+  });
+  const [held, lent] = [listed(2), listed(1)];
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
+  const requested: string[] = [];
+  vi.stubGlobal("fetch", async ({ url }: Request) => {
+    const { searchParams } = new URL(url);
+    requested.push(searchParams.get("handoffLine") ?? "none");
+    if (searchParams.has("handoffLine")) throw new TypeError("Failed to fetch");
+    const only = searchParams.has("assignee") ? held : lent;
+    return Response.json({ data: [only], nextCursor: null });
+  });
+  const display = resolveDisplay("myTasks", storedDisplay([]), untouched);
+  const tasks = await new QueryClient().fetchQuery({
+    ...myTasksQuery("assigneeOrDelegate", display),
+    retry: false,
+  });
+  expect(tasks.map(({ identifier }) => identifier).sort()).toEqual([
+    "ENG-1",
+    "ENG-2",
+  ]);
+  expect(requested.sort()).toEqual(["none", "none", "true"]);
+});
+
 test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes, and never the mentions", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
@@ -496,46 +572,6 @@ test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread
 });
 
 describe("saveChange", () => {
-  const id = (last: number) =>
-    `01960000-0000-7000-8000-${String(last).padStart(12, "0")}`;
-  const seen = TaskDetail.parse({
-    id: id(1),
-    identifier: "ENG-16",
-    projectId: id(2),
-    number: 16,
-    title: "Mend the fence",
-    description: "",
-    statusId: id(3),
-    priority: 0,
-    assigneeId: id(4),
-    delegateId: null,
-    holderId: id(4),
-    parentId: null,
-    labelIds: [id(5)],
-    dueOn: null,
-    outcomeId: null,
-    creatorId: id(4),
-    isBlocked: false,
-    childCounts: {
-      triage: 0,
-      backlog: 0,
-      unstarted: 0,
-      started: 0,
-      completed: 0,
-      canceled: 0,
-    },
-    version: 7,
-    createdAt: "2026-12-25T10:00:00.000Z",
-    updatedAt: "2026-12-25T10:00:00.000Z",
-    completedAt: null,
-    canceledAt: null,
-    archivedAt: null,
-    graph: {
-      nodes: [],
-      edges: [{ kind: "blocks", from: id(6), to: id(1) }],
-      truncated: false,
-    },
-  });
   const graphWith = (...edges: object[]) => ({
     graph: { ...seen.graph, edges: [...(seen.graph?.edges ?? []), ...edges] },
   });
