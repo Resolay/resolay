@@ -177,6 +177,20 @@ test("a deleted status keeps its span without waiting, its unknown type counts a
     [closed.id, false],
     [ids.todo, true],
   ]);
+  const before = (await spans(left.id))?.at(-1);
+  await taskAction(workspace, ada.credentials, left.id, "archive");
+  const restored = Task.parse(
+    (await taskAction(workspace, ada.credentials, left.id, "restore")).body,
+  );
+  expect((await spans(left.id))?.slice(-2)).toMatchObject([
+    {
+      statusId: ids.todo,
+      from: before?.from,
+      to: restored.updatedAt,
+      waiting: false,
+    },
+    { statusId: ids.todo, from: restored.updatedAt, to: null, waiting: true },
+  ]);
 });
 
 test("a departure hands the task back, and it waits for its assignee from then on", async () => {
