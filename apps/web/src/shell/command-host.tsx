@@ -399,6 +399,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         commands: [
           goTo("inbox", "Inbox", "/inbox"),
           goTo("my-tasks", "My tasks", "/my-tasks/assigned"),
+          goTo("agents", "Agents", "/agents"),
           goTo("activity", "Activity", "/activity"),
           ...projects.map((project) => ({
             id: `project-${project.id}`,
