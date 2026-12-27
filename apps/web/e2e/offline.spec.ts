@@ -757,7 +757,7 @@ test("after a second person's session replaced the first person's, the first per
   await expect(page.getByRole("link", { name: secondTitle })).toBeVisible();
   await page.goto(firstTaskPath);
   await expect(
-    page.getByRole("heading", { name: "Something went wrong" }),
+    page.getByText("This task isn't available offline"),
   ).toBeVisible();
   await expect(page.getByText(firstTitle)).toHaveCount(0);
 });
