@@ -28,22 +28,27 @@ markdown.block.ruler.push(
 );
 type Token = ReturnType<typeof markdown.parse>[number];
 
-function inlineText(tokens: Token[]): string {
+function inlineText(tokens: Token[], breaks: " " | "\n"): string {
   let line = "";
   for (const { type, content, children } of tokens) {
     if (type === "code_inline") line += content;
     else if (type === "image") {
-      const alt = inlineText(children ?? []);
+      const alt = inlineText(children ?? [], breaks);
       line += alt.trim() ? alt : `${alt}Image${alt}`;
-    } else if (type === "text" || type.endsWith("break")) {
-      const text = type === "text" ? content.replace(/\s+/gu, " ") : " ";
+    } else if (type === "text") {
+      const text = content.replace(/\s+/gu, " ");
       line += line.endsWith(" ") ? text.trimStart() : text;
+    } else if (
+      type.endsWith("break") &&
+      (breaks === "\n" || !line.endsWith(" "))
+    ) {
+      line += breaks;
     }
   }
   return line;
 }
 
-function blockText(tokens: Token[]): string {
+function blockText(tokens: Token[], breaks: " " | "\n"): string {
   const blocks: string[] = [];
   let target = blocks;
   for (const { type, content, children } of tokens) {
@@ -52,7 +57,7 @@ function blockText(tokens: Token[]): string {
       blocks.push(target.filter(Boolean).join(" "));
       target = blocks;
     } else if (type === "inline") {
-      target.push(inlineText(children ?? []).trim());
+      target.push(inlineText(children ?? [], breaks).trim());
     } else if (type === "fence" || type === "code_block") {
       target.push(content.trim() && content.replace(/\n$/, ""));
     }
@@ -62,23 +67,39 @@ function blockText(tokens: Token[]): string {
 
 export function excerpt(
   body: string,
-  { length, separator }: { length: number; separator: " " | "\n" },
+  {
+    length,
+    separator,
+    firstLine,
+  }: {
+    length: number;
+    separator: " " | "\n";
+    firstLine?: boolean;
+  },
 ): { text: string; cut: boolean } {
   const start = [...body.slice(0, 2 * parsedLength)]
     .slice(0, parsedLength)
     .join("");
-  const lines = blockText(markdown.parse(start, {}));
-  const text = separator === " " ? lines.replace(/\s+/gu, " ").trim() : lines;
+  const lines = blockText(markdown.parse(start, {}), firstLine ? "\n" : " ");
+  const shown = firstLine
+    ? (lines.split("\n").find((line) => line.trim()) ?? "")
+    : lines;
+  const text = separator === " " ? shown.replace(/\s+/gu, " ").trim() : shown;
   const points = [...text];
-  return start.length === body.length && points.length <= length
+  return (start.length === body.length || (firstLine && shown !== lines)) &&
+    points.length <= length
     ? { text, cut: false }
     : { text: points.slice(0, length - 1).join(""), cut: true };
 }
 
-export function lineExcerpt(body: string): string {
+export function lineExcerpt(
+  body: string,
+  options?: { length: number; firstLine: true },
+): string {
   const { text, cut } = excerpt(body, {
     length: activityExcerptLength,
     separator: " ",
+    ...options,
   });
-  return cut ? `${text}…` : text;
+  return cut && (text || !options) ? `${text}…` : text;
 }

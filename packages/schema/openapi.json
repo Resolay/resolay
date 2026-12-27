@@ -6934,6 +6934,9 @@
           "fieldLabels": {
             "type": "boolean"
           },
+          "fieldLastHandoff": {
+            "type": "boolean"
+          },
           "showEmptyGroupsList": {
             "type": "boolean"
           },
@@ -7019,6 +7022,9 @@
                     "type": "boolean"
                   },
                   "fieldLabels": {
+                    "type": "boolean"
+                  },
+                  "fieldLastHandoff": {
                     "type": "boolean"
                   },
                   "showEmptyGroupsList": {
@@ -7125,6 +7131,9 @@
                   "fieldLabels": {
                     "type": "boolean"
                   },
+                  "fieldLastHandoff": {
+                    "type": "boolean"
+                  },
                   "showEmptyGroupsList": {
                     "type": "boolean"
                   },
@@ -7227,6 +7236,9 @@
                     "type": "boolean"
                   },
                   "fieldLabels": {
+                    "type": "boolean"
+                  },
+                  "fieldLastHandoff": {
                     "type": "boolean"
                   },
                   "showEmptyGroupsList": {
@@ -7667,6 +7679,9 @@
               "fieldLabels": {
                 "type": "boolean"
               },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
               "showEmptyGroupsList": {
                 "type": "boolean"
               },
@@ -7918,6 +7933,9 @@
           },
           "fieldSubTasks": {
             "type": "boolean"
+          },
+          "fieldLastHandoff": {
+            "type": "boolean"
           }
         },
         "description": "How the view shows its tasks. A later version can leave out an option."
@@ -8013,6 +8031,9 @@
                 "type": "boolean"
               },
               "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
                 "type": "boolean"
               }
             },
@@ -8136,6 +8157,9 @@
                 "type": "boolean"
               },
               "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
                 "type": "boolean"
               }
             },
@@ -24409,6 +24433,20 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, include lastHandoff, statusName, and statusType."
+            },
+            "required": false,
+            "description": "With true, include lastHandoff, statusName, and statusType.",
+            "name": "handoffLine",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
@@ -24444,6 +24482,38 @@
                           {
                             "type": "object",
                             "properties": {
+                              "lastHandoff": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "actorId": {
+                                    "$ref": "#/components/schemas/ActorId"
+                                  },
+                                  "text": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "at",
+                                  "actorId",
+                                  "text"
+                                ]
+                              },
+                              "statusName": {
+                                "type": "string"
+                              },
+                              "statusType": {
+                                "$ref": "#/components/schemas/StatusType"
+                              },
                               "parentIdentifier": {
                                 "anyOf": [
                                   {

@@ -98,7 +98,12 @@ import {
   evidenceOf,
   workerSavesTheRequest,
 } from "./connectivity.ts";
-import { type Display, type DisplayView, sortOf } from "./display-options.ts";
+import {
+  type Display,
+  type DisplayView,
+  showsHandoffLine,
+  sortOf,
+} from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import {
@@ -377,13 +382,19 @@ export function myTasksQuery(view: MyTasksView, display: Display) {
   });
 }
 
-export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
+export function projectTasksQuery(
+  key: ProjectKey,
+  sort: TaskSort,
+  withHandoff = false,
+) {
+  const handoffLine = withHandoff ? "true" : undefined;
   return queryOptions({
-    queryKey: ["tasks", "project", key, sort],
+    queryKey: ["tasks", "project", key, sort, handoffLine],
+    ...(withHandoff && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal }) =>
       uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200, rowContext },
+          query: { project: key, sort, limit: 200, rowContext, handoffLine },
           signal,
         }),
       ),
@@ -508,10 +519,13 @@ export function viewQuery(id: string) {
 
 export function viewTasksQuery(view: SavedView, day: string) {
   const { id, version } = view;
-  const sort = sortOf[displayOf(view).viewOrdering];
+  const display = displayOf(view);
+  const sort = sortOf[display.viewOrdering];
+  const handoffLine = showsHandoffLine(display) ? "true" : undefined;
   const byDay = view.filter.some(({ field }) => field === "due");
   return queryOptions({
-    queryKey: ["tasks", "view", id, version, sort, byDay && day],
+    queryKey: ["tasks", "view", id, version, sort, byDay && day, handoffLine],
+    ...(handoffLine && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
       const tasks = clientFor((answer) => {
         const named = (answer as { view?: Partial<SavedView> } | null)?.view;
@@ -520,9 +534,11 @@ export function viewTasksQuery(view: SavedView, day: string) {
           void client.invalidateQueries(viewQuery(id));
         return true;
       });
-      const query = { view: id, sort, limit: 200, rowContext } as const;
       return uniqueById(
-        await tasks.requestAll(listTasksRoute, { query, signal }),
+        await tasks.requestAll(listTasksRoute, {
+          query: { view: id, sort, limit: 200, rowContext, handoffLine },
+          signal,
+        }),
       );
     }),
     select: withoutArchived,

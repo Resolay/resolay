@@ -1,0 +1,149 @@
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import {
+  createProjectRoute,
+  createTaskRoute,
+  createViewRoute,
+  listViewPreferencesRoute,
+  updateCommentRoute,
+} from "@resolay/schema";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block" });
+
+test("a team can retain hand-off lines in lists and saved views", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: {
+      key: `R${randomBytes(3).toString("hex").toUpperCase()}`,
+      name: "Release team",
+      visibility: "private",
+    },
+  });
+  const writer = await newReader(api, team, "Release reviewer");
+  const holder = await newReader(api, team, "Release coordinator");
+  const note =
+    "Review the release checklist and confirm the browser checks before moving this task to Done.";
+  const add = (title: string, fields: object = {}) =>
+    writer.api.request(createTaskRoute, {
+      body: { projectId: team.id, title, ...fields },
+    });
+  const { task, change } = await add("Review the release", {
+    assigneeId: holder.user.id,
+    handoffNote: `**${note}**\nAdditional context for the task page.`,
+  });
+  if (!change?.handoff) throw new Error("Expected a hand-off note");
+  const withoutNote = await add("Check the release notes", {
+    assigneeId: holder.user.id,
+  });
+  const withoutRelay = await add("Prepare the next release");
+  const view = await holder.api.request(createViewRoute, {
+    body: {
+      teamId: team.id,
+      name: "Release checklist",
+      display: { fieldLastHandoff: true },
+    },
+  });
+
+  const teamPath = `/teams/${team.key}`;
+  const linkOf = (identifier: string) =>
+    page.getByRole("main").getByRole("link", { name: identifier });
+  const link = linkOf(task.identifier);
+  const annotation = page.getByText(note, { exact: true }).locator("..");
+  await page.clock.install({ time: Date.now() + 2 * 60 * 60_000 });
+  await signIn(page, holder.credentials);
+  await page.goto(teamPath);
+  await expect(link).toBeVisible();
+  await expect(link).not.toHaveAccessibleDescription(/Last hand-off/);
+  await page.getByRole("button", { name: "Display" }).click();
+  const field = page.getByRole("menuitemcheckbox", { name: "Last hand-off" });
+  await expect(field).not.toBeChecked();
+  await field.click();
+  await page.keyboard.press("Escape");
+  await expect(link).toHaveAccessibleDescription(
+    /Status: .*Release coordinator.*Last hand-off by Release reviewer, 2 h ago/,
+  );
+  await expect(link).toHaveAccessibleDescription(new RegExp(note));
+  await expect(linkOf(withoutNote.task.identifier)).toHaveAccessibleDescription(
+    /Last hand-off.*No note/,
+  );
+  await expect(
+    linkOf(withoutRelay.task.identifier),
+  ).not.toHaveAccessibleDescription(/Last hand-off/);
+  await expect(annotation.locator("a, button, [tabindex]")).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const { data } = await holder.api.request(listViewPreferencesRoute, {
+        query: { project: team.key, viewType: "allTasks" },
+      });
+      return data.find(({ type }) => type === "user")?.preferences;
+    })
+    .toMatchObject({ fieldLastHandoff: true });
+
+  const captures = process.env.RESOLAY_HANDOFF_CAPTURE_DIR;
+  for (const width of [1280, 390, 640]) {
+    await page.setViewportSize({ width, height: width === 640 ? 400 : 844 });
+    await expectNoHorizontalScroll(page);
+    const titleBox = await link.boundingBox();
+    const lineBox = await annotation.boundingBox();
+    expect(lineBox?.y).toBeGreaterThanOrEqual(
+      (titleBox?.y ?? Infinity) + (titleBox?.height ?? 0),
+    );
+    expect(lineBox?.height).toBeLessThanOrEqual(32);
+    const byline = annotation.getByText("Last hand-off by Release reviewer,", {
+      exact: true,
+    });
+    expect(
+      await byline.evaluate((part) => part.scrollWidth <= part.clientWidth),
+    ).toBe(true);
+    if (captures && width !== 640) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({
+          path: join(captures, `team-${width}-${colorScheme}.png`),
+        });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+    }
+  }
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.reload();
+  await expect(link).toHaveAccessibleDescription(new RegExp(note));
+  await link.focus();
+  await page.keyboard.press("j");
+  await expect(linkOf(withoutNote.task.identifier)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(
+    page.getByRole("dialog", { name: `Peek at ${task.identifier}` }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/tasks/${task.identifier}`);
+  await writer.api.request(updateCommentRoute, {
+    params: { id: change.handoff.id },
+    body: { body: "The checklist is ready." },
+  });
+  await page.goBack();
+  await expect(link).toHaveAccessibleDescription(/The checklist is ready\./);
+  await page.goto(`${teamPath}/views/${view.id}`);
+  await expect(link).toHaveAccessibleDescription(/The checklist is ready\./);
+
+  const list = (url: URL) => url.pathname === "/api/v1/tasks";
+  await page.route(list, async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.delete("handoffLine");
+    await route.fulfill({ response: await route.fetch({ url: url.href }) });
+  });
+  await page.reload();
+  await expect(link).toBeVisible();
+  await expect(link).not.toHaveAccessibleDescription(/Last hand-off/);
+});

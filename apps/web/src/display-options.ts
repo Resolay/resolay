@@ -36,6 +36,7 @@ export type DisplayChoices = {
 const optionalDefaults = {
   fieldParent: true,
   fieldSubTasks: true,
+  fieldLastHandoff: false,
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
@@ -82,6 +83,9 @@ type LayoutKeys = Pick<Display, "layout" | "showTimeline">;
 
 export const shownLayout = (display: LayoutKeys): ShownLayout =>
   display.showTimeline ? "timeline" : display.layout;
+
+export const showsHandoffLine = (display: Display) =>
+  display.fieldLastHandoff && shownLayout(display) === "list";
 
 export const layoutChange = (
   chosen: ShownLayout,

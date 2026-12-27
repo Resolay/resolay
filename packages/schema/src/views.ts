@@ -30,6 +30,7 @@ const display = {
   showTimeline: options.showTimeline,
   fieldParent: options.fieldParent,
   fieldSubTasks: options.fieldSubTasks,
+  fieldLastHandoff: options.fieldLastHandoff,
 };
 
 export const ViewDisplay = z.object(display).partial().openapi("ViewDisplay", {

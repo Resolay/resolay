@@ -69,6 +69,7 @@ const preferenceValues = {
   fieldPriority: z.boolean(),
   fieldAssignee: z.boolean(),
   fieldLabels: z.boolean(),
+  fieldLastHandoff: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
   showTimeline: z.boolean().openapi({
@@ -87,6 +88,7 @@ const {
   fieldPriority,
   fieldAssignee,
   fieldLabels,
+  fieldLastHandoff,
   showEmptyGroupsList,
   showEmptyGroupsBoard,
   showTimeline,
@@ -132,6 +134,7 @@ const teamView = z
     fieldPriority,
     fieldAssignee,
     fieldLabels,
+    fieldLastHandoff,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
     showTimeline,

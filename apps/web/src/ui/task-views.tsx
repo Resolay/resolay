@@ -23,6 +23,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   captureSession,
@@ -32,6 +33,8 @@ import {
 } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
+import { elapsed, millisecondsSince } from "../elapsed.ts";
+import { serverName } from "../inbox.ts";
 import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
@@ -69,6 +72,7 @@ import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
+import { everyTenSeconds } from "./when.tsx";
 
 export type TaskPresentation = {
   fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
@@ -364,6 +368,7 @@ function useRowIds() {
     status: `${base}status`,
     summary: `${base}summary`,
     context: `${base}context`,
+    handoff: `${base}handoff`,
     holder: `${base}holder`,
     held: `${base}held`,
     since: `${base}since`,
@@ -669,6 +674,43 @@ const axisRow =
 const rowPadding =
   "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
+function HandoffLine({
+  id,
+  handoff,
+  holderId,
+  priority,
+}: {
+  id: string;
+  handoff: NonNullable<ListedTask["lastHandoff"]>;
+  holderId: ActorId | null | undefined;
+  priority: boolean;
+}) {
+  const names = useActorNames();
+  const name = names(handoff.actorId, serverName);
+  const age = useSyncExternalStore(everyTenSeconds, () =>
+    elapsed(millisecondsSince(handoff.at)),
+  );
+  return (
+    <span
+      id={id}
+      className={`flex min-w-0 basis-full flex-col text-xs text-ink-muted md:order-2 md:flex-row md:gap-1 ${priority ? "md:pl-[calc(var(--identifier-width)+73px)]" : "md:pl-[calc(var(--identifier-width)+41px)]"}`}
+    >
+      {holderId !== undefined && (
+        <span className="sr-only">
+          Holder: {holderId ? names(holderId) : "Unassigned"}.
+        </span>
+      )}
+      <span className="flex min-w-0 gap-1 md:max-w-[65%] md:shrink-0">
+        <span className="truncate">Last hand-off by {name},</span>
+        <time dateTime={handoff.at} className="shrink-0">
+          {age === "now" ? "just now" : `${age} ago`}.
+        </time>
+      </span>
+      <span className="truncate">{handoff.text ?? "No note"}</span>
+    </span>
+  );
+}
+
 function TaskRow(item: ItemProps) {
   const { row, presentation, write, selection } = item;
   const { axis } = presentation;
@@ -676,12 +718,15 @@ function TaskRow(item: ItemProps) {
   const { task } = row;
   const ids = useRowIds();
   const context = rowContext(ids.context, item, true);
+  const handoff =
+    !axis && presentation.fields.fieldLastHandoff && task.lastHandoff;
+  const description = describedBy(ids, row, presentation);
   const titleWidth =
     presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? "md:py-1.5" : "md:flex-nowrap md:py-0"} ${axis ? axisRow : handoff ? "" : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -718,7 +763,9 @@ function TaskRow(item: ItemProps) {
         data-row={task.id}
         data-moved-by-key={write.movedByKey(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
-        aria-describedby={describedBy(ids, row, presentation)}
+        aria-describedby={
+          handoff ? `${description} ${ids.handoff}` : description
+        }
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
         className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
@@ -755,6 +802,16 @@ function TaskRow(item: ItemProps) {
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
       </div>
+      {handoff && (
+        <HandoffLine
+          id={ids.handoff}
+          handoff={handoff}
+          holderId={
+            presentation.fields.fieldAssignee ? undefined : task.holderId
+          }
+          priority={presentation.fields.fieldPriority}
+        />
+      )}
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}

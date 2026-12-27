@@ -357,6 +357,10 @@ export const inventory = {
     ],
     invariants: ["contentOnlyReadWithAccess"],
   },
+  "handoff-list": {
+    actions: ["selectPage", "handOff", "editNote", "deleteNote", "answerPage"],
+    invariants: ["noteMatchesPageSnapshot"],
+  },
 } satisfies Record<string, Inventory>;
 
 type Model = keyof typeof inventory;
@@ -798,6 +802,11 @@ export const checks = {
   },
   "formal/content-read.tla.ts": {
     inventory: inventory["content-read"],
+    minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/handoff-list.tla.ts": {
+    inventory: inventory["handoff-list"],
     minimumStates: 20,
     singleWorker: true,
   },
@@ -1651,6 +1660,13 @@ export const checks = {
     valueIs("team", "b"),
     valueIs("delivered", true),
     valueIs("deliveredWithAccess", false),
+  ),
+  "formal/mutants/handoff-list-reread-note.tla.ts": mutant(
+    "handoff-list",
+    "noteMatchesPageSnapshot",
+    "selectPage handOff answerPage",
+    valueIs("selected", 1, "version"),
+    valueIs("returned", 2),
   ),
 
   "formal/coverage/event-log-poll-full-page.tla.ts": cover(

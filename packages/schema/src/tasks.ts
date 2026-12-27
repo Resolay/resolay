@@ -719,12 +719,23 @@ export const TaskListQuery = PageQuery.extend({
     description:
       "With true, add `holderActedAt` to the open tasks that an agent holds. Needs a `limit` of at most 50. An older server ignores this parameter.",
   }),
+  handoffLine: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "With true, include lastHandoff, statusName, and statusType.",
+  }),
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
 export const TaskListInput = TaskListQuery.extend({
   team: ProjectKey.optional(),
+  handoffLine: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include the latest hand-off and current status name and type in each row.",
+    ),
   rowContext: z
     .boolean()
     .optional()
@@ -738,6 +749,16 @@ export const TaskListInput = TaskListQuery.extend({
 });
 
 export const ListedTask = Task.extend({
+  lastHandoff: z
+    .object({
+      at: z.iso.datetime(),
+      actorId: ActorId,
+      text: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  statusName: z.string().optional(),
+  statusType: StatusType.optional(),
   parentIdentifier: z.union([TaskIdentifier, z.null()]).optional(),
   myActivityAt: z.iso.datetime().optional().openapi({
     description:
@@ -999,6 +1020,7 @@ const maxSpannedTasks = 50;
 export const TaskSpansQuery = TaskListQuery.omit({
   rowContext: true,
   holderActivity: true,
+  handoffLine: true,
 }).extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z

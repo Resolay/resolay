@@ -52,6 +52,7 @@ const savedRoutes: readonly SavedRoute[] = [
     path: /^\/api\/v1\/tasks$/,
     ruleOf: (_, query) =>
       !query.has("view") &&
+      query.get("handoffLine") !== "true" &&
       [query.get("assignee"), query.get("delegate")].includes("me")
         ? personal
         : null,

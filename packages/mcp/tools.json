@@ -610,6 +610,9 @@
           "holderActivity": {
             "type": "boolean"
           },
+          "handoffLine": {
+            "type": "boolean"
+          },
           "sort": {
             "default": "-updatedAt",
             "type": "string",

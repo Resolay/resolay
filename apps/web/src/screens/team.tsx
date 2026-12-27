@@ -30,6 +30,7 @@ import {
   layoutChange,
   resolveDisplay,
   shownLayout,
+  showsHandoffLine,
   sortOf,
   storedDisplay,
   untouched,
@@ -73,6 +74,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { useOnline } from "../ui/use-online.ts";
 import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -159,7 +161,11 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
     },
   };
   const tasks = useQuery(
-    projectTasksQuery(project.key, sortOf[options.display.viewOrdering]),
+    projectTasksQuery(
+      project.key,
+      sortOf[options.display.viewOrdering],
+      showsHandoffLine(options.display),
+    ),
   );
   return (
     <TeamTasks
@@ -404,6 +410,7 @@ function ProjectTaskResults({
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
+  const online = useOnline();
   const layout = shownLayout(display);
   const onBoard = layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[layout]];
@@ -442,7 +449,10 @@ function ProjectTaskResults({
       ? allGroups
       : withoutEmptyGroups(allGroups);
   const presentation = {
-    fields: display,
+    fields: {
+      ...display,
+      fieldLastHandoff: online && display.fieldLastHandoff,
+    },
     statusInHeading: grouping === "status",
     holder: "name" as const,
     timeZone,

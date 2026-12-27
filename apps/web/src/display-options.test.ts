@@ -28,7 +28,7 @@ const optional = {
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
 };
-const ofTeam = { ...optional, showTimeline: false };
+const ofTeam = { ...optional, showTimeline: false, fieldLastHandoff: false };
 
 function record(
   type: "user" | "workspace",

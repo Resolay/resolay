@@ -30,7 +30,12 @@ import {
   viewsQuery,
   viewTasksQuery,
 } from "../api.ts";
-import { type Display, sortOf, viewDisplay } from "../display-options.ts";
+import {
+  type Display,
+  showsHandoffLine,
+  sortOf,
+  viewDisplay,
+} from "../display-options.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -391,7 +396,11 @@ function ViewTasks({ project, view, draft }: At) {
   const ofView = useQuery({ ...viewTasks, enabled: !refiltered });
   const ofDay = useQuery({ ...viewTasksQuery(saved, day), enabled: false });
   if (ofView.data && day !== today) setDay(today);
-  const list = projectTasksQuery(project.key, sortOf[display.viewOrdering]);
+  const list = projectTasksQuery(
+    project.key,
+    sortOf[display.viewOrdering],
+    showsHandoffLine(display),
+  );
   const ofTeam = useQuery({ ...list, enabled: refiltered });
   const [wanted, other] = refiltered
     ? [ofTeam, ofDay]
