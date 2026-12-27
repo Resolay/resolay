@@ -318,7 +318,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
 }
 
 const pickerTrigger =
-  "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
+  "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50 aria-disabled:opacity-50";
 
 const ifLost = (go: () => void) => (e: Event) => e.defaultPrevented || go();
 function StatusPicker({
@@ -333,7 +333,7 @@ function StatusPicker({
   const { task, status, statusChoices } = row;
   return (
     <span id={id} className="contents">
-      <Menu>
+      <Menu write>
         <MenuTrigger
           disabled={!write.available || !statusChoices.length}
           aria-label={`Status: ${status?.name ?? "Unknown"}`}
@@ -371,7 +371,7 @@ function PriorityPicker({
 }) {
   return (
     <span id={id} className="contents">
-      <Menu>
+      <Menu write>
         <MenuTrigger
           disabled={!write.available}
           aria-label={`Priority: ${priorityOf(task.priority).label}`}

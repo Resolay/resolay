@@ -1,7 +1,13 @@
 import { isProblem } from "@resolay/sdk";
-import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
+import {
+  type ErrorComponentProps,
+  Link,
+  useRouter,
+} from "@tanstack/react-router";
 import { problemMessage } from "../problem-message.ts";
 import { Button } from "../ui/button.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { useOnline } from "../ui/use-online.ts";
 import { NotFound } from "./not-found.tsx";
 
 export function RouteError({ error }: ErrorComponentProps) {
@@ -22,6 +28,17 @@ export function RouteError({ error }: ErrorComponentProps) {
         Try again
       </Button>
     </div>
+  );
+}
+
+export function TaskRouteError(props: ErrorComponentProps) {
+  if (useOnline()) return <RouteError {...props} />;
+  return (
+    <EmptyState title="This task isn't available offline">
+      <Link to="/my-tasks/assigned" className="underline">
+        Back to My tasks
+      </Link>
+    </EmptyState>
   );
 }
 
