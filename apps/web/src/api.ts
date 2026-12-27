@@ -822,27 +822,30 @@ export function timelineQuery(identifier: string) {
   });
 }
 
-export function latestCommentQuery(identifier: string) {
+export function peekQuery(identifier: string) {
   return queryOptions({
-    queryKey: ["tasks", identifier, "latest-comment"],
-    queryFn: async ({ signal, client }) => {
-      const live = ({ deletedAt }: DiscussionComment) => deletedAt === null;
-      const { comments = [], hasOlderComments } = await api.request(
-        getTaskRoute,
-        {
-          params: { ref: identifier },
-          query: { include: "comments" },
-          signal,
-        },
-      );
-      const latest = comments.findLast(live);
-      if (latest || !hasOlderComments) return latest ?? null;
+    queryKey: ["tasks", identifier, "peek"],
+    queryFn: ({ signal }) =>
+      api.request(getTaskRoute, {
+        params: { ref: identifier },
+        query: { include: "comments" },
+        signal,
+      }),
+  });
+}
+
+export const isLive = ({ deletedAt }: DiscussionComment) => deletedAt === null;
+
+export function olderCommentQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "older-comment"],
+    queryFn: async ({ client }) => {
       const fresh = { ...timelineQuery(identifier), staleTime: 0 };
       const { data } = await client.fetchQuery(fresh);
       return (
         data
           .flatMap((item) => (item.kind === "comment" ? [item.comment] : []))
-          .findLast(live) ?? null
+          .findLast(isLive) ?? null
       );
     },
   });
