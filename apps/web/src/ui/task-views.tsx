@@ -698,6 +698,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
             key={id}
+            dir="auto"
             title={name}
             className={`h-4 max-w-28 truncate rounded border-l-4 pl-1 ${names} ${inRow && index ? "max-lg:hidden" : ""}`}
             style={{ borderColor: color }}
@@ -868,6 +869,7 @@ function TaskRow(item: ItemProps) {
           }
         >
           <span
+            dir="auto"
             id={ids.title}
             className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
           >
@@ -988,7 +990,7 @@ function TaskCard(
         onKeyDown={peek.onRowKey(task.id)}
         className={stretchedLink}
       >
-        <span id={ids.title} className="line-clamp-2">
+        <span dir="auto" id={ids.title} className="line-clamp-2">
           {task.title}
         </span>
         {context}

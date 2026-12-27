@@ -54,9 +54,12 @@ export function ActorName({ id }: { id: ActorId }) {
   const { name, agentOf } = named(useActorLookup(), id);
   return (
     <>
-      {name}
+      <bdi>{name}</bdi>
       {agentOf === null ? null : (
-        <span className="text-ink-muted"> · agent of {agentOf}</span>
+        <span className="text-ink-muted">
+          {" "}
+          · agent of <bdi>{agentOf}</bdi>
+        </span>
       )}
     </>
   );
@@ -71,7 +74,7 @@ export function ClippedName({ label }: { label: string }) {
     >
       {[...parts].map(({ index, 1: name, 2: word }) => (
         <Fragment key={index}>
-          <span className="overflow-hidden text-ellipsis">{name}</span>
+          <bdi className="overflow-hidden text-ellipsis">{name}</bdi>
           <span className="shrink-0">{word}</span>
         </Fragment>
       ))}

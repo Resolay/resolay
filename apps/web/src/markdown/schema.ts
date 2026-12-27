@@ -34,9 +34,14 @@ const linkToDOM = (href: string): DOMOutputSpec => [
 
 export const schema: Schema = new Schema({
   nodes: commonMark.spec.nodes
+    .update("paragraph", {
+      ...commonMark.spec.nodes.get("paragraph"),
+      toDOM: () => ["p", { dir: "auto" }, 0],
+    })
     .update("heading", {
       ...commonMark.spec.nodes.get("heading"),
       content: "inline*",
+      toDOM: (node) => [`h${node.attrs.level}`, { dir: "auto" }, 0],
     })
     .update("bullet_list", {
       ...commonMark.spec.nodes.get("bullet_list"),

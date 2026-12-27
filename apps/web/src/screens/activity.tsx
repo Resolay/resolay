@@ -361,7 +361,7 @@ function ActivityRow({ entry, nameOf }: Names & { entry: ActivityEntry }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="min-w-0 flex-1 basis-52 wrap-anywhere">
-            <span className="font-semibold">{actorName}</span>{" "}
+            <bdi className="font-semibold">{actorName}</bdi>{" "}
             {actor.kind === "agent" && (
               <>
                 <span className="rounded bg-hover px-1 py-0.5 text-ink-muted text-xs">
@@ -392,12 +392,12 @@ function ActivityRow({ entry, nameOf }: Names & { entry: ActivityEntry }) {
           title={`${task.identifier} ${task.title}`}
           className="inline-block max-w-full wrap-anywhere rounded-sm font-medium hover:underline"
         >
-          <span className="font-mono text-ink-muted">{task.identifier}</span>{" "}
-          {task.title}
+          <bdi className="font-mono text-ink-muted">{task.identifier}</bdi>{" "}
+          <bdi>{task.title}</bdi>
         </Link>
         {entry.kind === "comment" && (
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <p className="min-w-0 wrap-anywhere text-ink-muted">
+            <p dir="auto" className="min-w-0 wrap-anywhere text-ink-muted">
               {entry.excerpt}
             </p>
             <Link
@@ -411,7 +411,11 @@ function ActivityRow({ entry, nameOf }: Names & { entry: ActivityEntry }) {
             </Link>
           </div>
         )}
-        {note && <p className="mt-1 wrap-anywhere text-ink-muted">{note}</p>}
+        {note && (
+          <p className="mt-1 text-ink-muted wrap-anywhere" dir="auto">
+            {note}
+          </p>
+        )}
       </div>
     </li>
   );

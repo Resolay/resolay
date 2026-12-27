@@ -19,7 +19,7 @@ export function MarkdownView({ source }: { source: string }) {
 }
 
 export function MarkdownExcerpt({ source }: { source: string }) {
-  return excerptOf(source, usePersonNames());
+  return <bdi>{excerptOf(source, usePersonNames())}</bdi>;
 }
 
 function TaskLink({ identifier }: { identifier: string }) {
@@ -27,7 +27,7 @@ function TaskLink({ identifier }: { identifier: string }) {
   return (
     <Link to="/tasks/$identifier" params={{ identifier }} className="md-task">
       <span className="font-mono text-xs text-ink-muted">{identifier}</span>
-      {title === undefined ? null : ` ${title}`}
+      {title === undefined ? null : [" ", <bdi key={title}>{title}</bdi>]}
     </Link>
   );
 }
