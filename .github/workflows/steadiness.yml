@@ -29,11 +29,11 @@ jobs:
       expected: ${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc }
       - if: startsWith(matrix.suite, 'vitest')
-        run: npm install --global pnpm@12.26.0 && pnpm install --frozen-lockfile
+        run: npm install --global pnpm@12.26.0 && pnpm install --frozen-lockfile && pnpm typecheck
       - name: Run tests
         timeout-minutes: 110
         env:
@@ -67,8 +67,8 @@ jobs:
           for ((i=1; i<=loops; i++)); do
             code=0
             if [[ $SUITE == vitest* ]]; then
-              "${limit[@]}" pnpm test --maxWorkers=3 --retry=0 --sequence.shuffle.files --sequence.seed="$((offset+i))" \
-                --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/steadiness/$i.json" "${args[@]}" ${FILTER:+"$FILTER"} || code=$?
+              "${limit[@]}" pnpm test ${FILTER:+"$FILTER"} --maxWorkers=3 --retry=0 --sequence.shuffle.files --sequence.seed="$((offset+i))" \
+                --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/steadiness/$i.json" "${args[@]}" || code=$?
             else
               pattern=$(node -p 'RegExp.escape(process.argv[1])' -- "$FILTER")
               output="$RUNNER_TEMP/e2e-output-$i"
