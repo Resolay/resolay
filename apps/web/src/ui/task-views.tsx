@@ -151,6 +151,8 @@ function rowsNear(container: HTMLElement | null, path: string) {
 function focusTheTask(root: HTMLElement, order: string[], reveal = true) {
   const links = new Map(taskLinks(root).map((row) => [row.pathname, row]));
   const path = order.find((each) => links.has(each));
+  if (!links.size && root.closest("[data-filtered=true]"))
+    return focusPageHeading();
   const tab = document.querySelector<HTMLElement>('main [aria-current="page"]');
   const target = (path && links.get(path)) || tab || pageHeading();
   if (!target) return;
