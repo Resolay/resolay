@@ -1142,7 +1142,7 @@ for (const width of widths)
     await expect(taskLink(page, adas)).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Board", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(width === 1280 ? 1 : 0);
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({
       name: "Late",
@@ -1848,6 +1848,7 @@ for (const width of widths)
     await expect(taskLink(page, low)).toHaveCount(0);
     await expect(taskLink(page, urgent)).toBeVisible();
     await expect(bar(page)).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 800 });
     await button(page, "Board").focus();
     await page.keyboard.press("Enter");
     await expect(board).toBeVisible();
@@ -1861,6 +1862,7 @@ for (const width of widths)
       ],
       display: { ...display, layout: "board", taskGrouping: "priority" },
     });
+    await page.setViewportSize(viewport);
     await expectWholeText(page);
     await page.screenshot({ path: testInfo.outputPath("changed.png") });
 
@@ -2596,11 +2598,11 @@ for (const width of widths)
     await expect(heading(other)).toHaveText(first.name);
     const mine = async () => (await storedView(ben, first.id)).personalDisplay;
     await button(initial, "Board").click();
-    await expect.poll(mine).toEqual({ layout: "board", showTimeline: false });
+    if (width === 1280)
+      await expect.poll(mine).toEqual({ layout: "board", showTimeline: false });
     await displayBy(other, "Grouping", "Priority");
     await expect.poll(mine).toEqual({
-      layout: "board",
-      showTimeline: false,
+      ...(width === 1280 && { layout: "board", showTimeline: false }),
       taskGrouping: "priority",
     });
     const defaults = {
@@ -2614,13 +2616,17 @@ for (const width of widths)
     });
     await initial.context().close();
     const page = await openAs(browser, ben, path, device);
-    await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+    const currentLayout = width === 1280 ? "Board" : "List";
+    await expect(button(page, currentLayout)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     const menu = () => button(page, "Display options").click();
     await menu();
     const reset = page.getByRole("menuitem", { name: "Reset to the view" });
     await expect(reset).toBeEnabled();
     for (const [group, name] of [
-      ["Layout", "Board"],
+      ["Layout", currentLayout],
       ["Grouping", "Priority"],
       ["Ordering", "Newest created"],
     ] as const)
@@ -2648,10 +2654,10 @@ for (const width of widths)
     await reset.click();
     await expect.poll(mine).toEqual({});
     expect((await storedView(ada, first.id)).display).toEqual(defaults);
-    await expect(button(page, "Timeline")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(
+      button(page, width === 1280 ? "Timeline" : "List"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.setViewportSize({ width: 1280, height: 1050 });
     await button(page, "Board").click();
     await menu();
     await page.getByRole("menuitem", { name: "Save for everyone" }).click();

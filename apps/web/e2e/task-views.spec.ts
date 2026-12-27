@@ -905,8 +905,6 @@ test("Show empty groups is off for the list and on for the board, each layout ke
   await expect
     .poll(() => personalOptions(reader, "allTasks", project))
     .toEqual({
-      layout: "list",
-      showTimeline: false,
       taskGrouping: "status",
       showEmptyGroupsList: true,
       showEmptyGroupsBoard: false,
@@ -1128,7 +1126,9 @@ for (const width of [1280, 390]) {
     await expect(menu).toHaveCount(0);
     await expect
       .poll(() => personalOptions(reader, "activeTasks", project))
-      .toEqual({ layout: "board", showTimeline: false });
+      .toEqual(
+        width === 1280 ? { layout: "board", showTimeline: false } : null,
+      );
     const faults = await page.evaluate(reflowFaults);
     expect(
       faults["sideways overflow stays inside a region that scrolls"],
@@ -1150,7 +1150,7 @@ for (const width of [1280, 390]) {
 
     await page.goto(`/teams/${project.key}/active`);
     await page.reload();
-    await expect(board(page).locator("h2")).toHaveCount(2);
+    await expect(board(page).locator("h2")).toHaveCount(width === 1280 ? 2 : 0);
     for (const person of [reader, second]) {
       const elsewhere = await browser.newContext({
         baseURL: serverUrl.origin,
@@ -1158,7 +1158,9 @@ for (const width of [1280, 390]) {
       const other = await elsewhere.newPage();
       await signIn(other, person.credentials);
       await other.goto(`/teams/${project.key}/active`);
-      await expect(board(other).locator("h2")).toHaveCount(2);
+      await expect(board(other).locator("h2")).toHaveCount(
+        width === 1280 ? 2 : 0,
+      );
       await teamTab(other, "All").click();
       await expect(rows(main(other))).toHaveCount(4);
       await expect(board(other)).toHaveCount(0);
@@ -1817,7 +1819,7 @@ test("a Display change made offline applies to the open page only, and the menu 
   await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
 });
 
-test("at 390 pixels a layout chosen offline says Not saved next to the switch while the Display menu is closed, a later save clears it, and long labels wrap inside the buttons", async ({
+test("at 390 pixels a layout chosen offline stays in the tab without a save message, and long labels wrap inside the buttons", async ({
   page,
   context,
 }) => {
@@ -1835,15 +1837,13 @@ test("at 390 pixels a layout chosen offline says Not saved next to the switch wh
   await context.setOffline(true);
   await layoutButton(page, "Board").click();
   await expect(board(page)).toBeVisible();
-  await expect(notSaved).toBeVisible();
+  await expect(notSaved).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 
   await context.setOffline(false);
   await layoutButton(page, "List").click();
   await expect(notSaved).toHaveCount(0);
-  await expect
-    .poll(() => personalOptions(reader, "backlog", project))
-    .toEqual({ layout: "list", showTimeline: false });
+  expect(await personalOptions(reader, "backlog", project)).toBeNull();
 
   const faults = await page
     .getByRole("group", { name: "Layout" })
