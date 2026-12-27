@@ -76,6 +76,8 @@ window.addEventListener("online", () =>
 
 if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 
+const reload = document.getElementById("reload");
+if (reload) reload.onclick = () => location.reload();
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 
