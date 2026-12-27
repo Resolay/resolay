@@ -18,6 +18,15 @@ export function duration(milliseconds: number): string {
 export const millisecondsSince = (at: string) =>
   Math.max(Date.now() - Date.parse(at), 0);
 
+export function lastUpdate(at: string, holder: string | null): string {
+  const age = millisecondsSince(at);
+  const quiet = age >= 24 * 60 * 60_000;
+  if (holder !== null)
+    return `no update ${quiet ? "in 24 h" : "yet"}, ${duration(age)} with ${holder}`;
+  if (quiet) return `no update in 24 h, last ${elapsed(age)} ago`;
+  return `last update ${age < 60_000 ? "just now" : `${elapsed(age)} ago`}`;
+}
+
 export type StatusTotal = {
   statusId: StatusId;
   past: number;
