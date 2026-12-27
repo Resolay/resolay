@@ -23,6 +23,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
+import { useSnoozed } from "./inbox.tsx";
 
 async function heldTasks(
   holder: ActorId,
@@ -117,8 +118,9 @@ function AgentGroups() {
         query: { holder: "me", waiting: "true", open: "true", limit: 200 },
         signal,
       }),
-    select: (tasks) => tasks.length,
   });
+  const snoozed = useSnoozed(true);
+  const awake = waiting.data?.filter(({ id }) => !snoozed.get(id)).length;
   const shown = results.flatMap(({ data }) => data?.tasks ?? []);
   const statusQueries = useQueries({
     queries: projectKeysOf(shown, projects).map(queries.statusesQuery),
@@ -178,7 +180,7 @@ function AgentGroups() {
   });
   return (
     <>
-      {waiting.isSuccess && waiting.data === 0 ? (
+      {waiting.isSuccess && waiting.data.length === 0 ? (
         <p className="mx-2 mt-2 text-sm text-ink-muted">
           Nothing is waiting for you
         </p>
@@ -190,7 +192,7 @@ function AgentGroups() {
           className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
         >
           Waiting for you
-          {waiting.isSuccess ? ` (${waiting.data})` : ""}
+          {waiting.isSuccess ? ` (${awake})` : ""}
         </Link>
       )}
       {problem}

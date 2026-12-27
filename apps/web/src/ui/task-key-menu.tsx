@@ -16,7 +16,7 @@ import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { eligibleActors } from "../team-actors.ts";
+import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog } from "./dialog.tsx";
@@ -118,12 +118,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   }, []);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const canTake = ({ projectId }: TaskRowData["task"]) => {
-    const team = projectById(projects, projectId);
-    return team?.visibility === "public" || Boolean(team?.myRole);
-  };
   const ownerFor: Parameters<TaskWrite["change"]>[2] = (task, to) =>
-    !task.assigneeId && to !== me.id && to !== task.delegateId && canTake(task)
+    becomesOwner(task, projectById(projects, task.projectId), me.id, to)
       ? { assigneeId: me.id }
       : null;
   const count = selection.rows.length;
@@ -191,7 +187,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
       return setOpened({ key, row, anchor: link.closest("li"), from: link });
     }
-    if (canTake(row.task) && row.task.assigneeId !== me.id)
+    if (mayOwn(team) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
   const assignable = key === "assignee" || key === "delegate" ? teams : [];
@@ -218,16 +214,17 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     actors.data ?? [],
     me.id,
   );
-  const canDelegate = ({ id }: { id: ActorId }) =>
+  const accepts = ({ projectId }: TaskRowData["task"], to: string) =>
+    !to ||
     eligible.some(
       ({ members, others }, index) =>
-        [...members, ...others].some((actor) => actor.id === id) &&
-        rows.some(
-          ({ task: t }) =>
-            t.projectId === assignable[index]?.id &&
-            id !== t.assigneeId &&
-            id !== t.delegateId,
-        ),
+        assignable[index]?.id === projectId &&
+        [...members, ...others].some((actor) => actor.id === to),
+    );
+  const canDelegate = ({ id }: { id: ActorId }) =>
+    rows.some(
+      ({ task: t }) =>
+        id !== t.assigneeId && id !== t.delegateId && accepts(t, id),
     );
   const peopleReady = Boolean(actors.data && members.every(({ data }) => data));
   const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
@@ -250,10 +247,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       one && task
         ? (await write.change([task], body)).size === 0
         : await selection.change(
-            {
-              ...write,
-              change: (tasks) => write.change(tasks, body, ownerFor),
-            },
+            { ...write, change: (some) => write.change(some, body, ownerFor) },
             body,
           );
     if (refused) close();
@@ -384,13 +378,16 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             }
             initialDraft={opened?.draft}
             many={rows.length > 1}
+            total={rows.length}
+            owned={(to) =>
+              rows.filter(({ task: t }) => ownerFor(t, to) && accepts(t, to))
+                .length
+            }
             candidates={{
               members: delegable.members.filter(canDelegate),
               others: delegable.others.filter(canDelegate),
             }}
             isPublic={isPublic}
-            owned={(to) => rows.filter((row) => ownerFor(row.task, to)).length}
-            total={rows.length}
             mentions={{
               people: [...delegable.members, ...delegable.others].map((a) => ({
                 handle: a.handle,

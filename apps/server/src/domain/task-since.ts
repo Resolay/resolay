@@ -1,4 +1,4 @@
-import type { StatusType, Task, TaskChanges } from "@resolay/schema";
+import type { StatusType, Task } from "@resolay/schema";
 import { isResolved } from "./graph.ts";
 import type { Writer } from "./tasks.ts";
 
@@ -10,15 +10,13 @@ export type Standing = {
   handedBack: boolean;
 };
 
-export type Write = { by: Writer; at: string; changes: TaskChanges };
-
 export type Place = Pick<Task, "statusId" | "holderId"> &
   Pick<Standing, "statusType">;
 
 export function standingAfter(
   before: (Place & Standing) | null,
   { statusId, statusType, holderId }: Place,
-  { by, at, changes }: Write,
+  { by, at }: { by: Writer; at: string },
   pickedStatus = true,
 ): Standing {
   const entered = before?.statusId !== statusId;
@@ -30,8 +28,7 @@ export function standingAfter(
   const reopened =
     before && isResolved(before.statusType) && !isResolved(statusType);
   if (before?.holderId !== holderId || reopened) {
-    const gaveUp = [changes.assigneeId?.from, changes.delegateId?.from];
-    const handedBack = by.kind === "agent" && gaveUp.includes(by.id);
+    const handedBack = by.kind === "agent" && by.id === before?.holderId;
     const given = { awaitsHolder: by.id !== holderId, handedBack };
     return { statusType, statusSince, holderSince: at, ...given };
   }

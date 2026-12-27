@@ -1,7 +1,6 @@
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
-  useQuery,
   useQueryErrorResetBoundary,
   useSuspenseQueries,
   useSuspenseQuery,
@@ -25,7 +24,6 @@ import {
 import { createPortal } from "react-dom";
 import {
   everyActorQuery,
-  inboxQuery,
   meQuery,
   myTasksQuery,
   projectsQuery,
@@ -38,7 +36,6 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
-import { firstWakeAt } from "../inbox.ts";
 import {
   type MyTasksView,
   myTasksTabs,
@@ -64,7 +61,7 @@ import { SwitchTrack } from "../ui/switch-track.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
-import { useReloadWhenASnoozeEnds } from "./inbox.tsx";
+import { useSnoozed } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMyTasks(
@@ -233,11 +230,8 @@ function MyTasksResults({
     combine: (results) => results.flatMap((result) => result.data),
   });
   const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
-  const { data: inbox = [] } = useQuery(inboxQuery);
-  useReloadWhenASnoozeEnds(firstWakeAt(inbox));
-  const snoozed = new Map(
-    inbox.map(({ task, snoozedUntilAt }) => [task.id, snoozedUntilAt ?? ""]),
-  );
+  const waits = myTasksViews[view].viewType === "myTasks";
+  const snoozed = useSnoozed(waits);
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
@@ -266,7 +260,7 @@ function MyTasksResults({
   ];
   const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
-    myTasksViews[view].viewType === "myTasks"
+    waits
       ? waitingFirst(rows, me.id, mentionsFirst, atWaiting, snoozed)
       : grouped(rows),
     atWaiting ? "waiting" : undefined,

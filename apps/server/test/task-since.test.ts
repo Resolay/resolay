@@ -14,6 +14,7 @@ import {
   storeRead,
 } from "../src/db/pull-requests.ts";
 import { type Standing, standingAfter } from "../src/domain/task-since.ts";
+import type { Writer } from "../src/domain/tasks.ts";
 import { systemActor } from "../src/events/log.ts";
 import { githubLink } from "../src/github/client.ts";
 import { repositoryLister } from "../src/http/routes/github.ts";
@@ -329,6 +330,14 @@ test("a task that an agent hands back waits in every open status, and one that i
   });
   await by(coder).write(owned, { assigneeId: ada.id });
   returned.push(owned.id);
+  for (const statusId of [triage, ids.backlog]) {
+    const kept = await by(ada).create({ assigneeId: coder.id, statusId });
+    const asked = { delegateId: ada.id };
+    const sent = await patchTask(workspace, coder.credentials, kept.id, asked);
+    expect(written(sent).task).toMatchObject({ statusId, isWaiting: true });
+    await by(bo).write(kept, { assigneeId: bo.id });
+    returned.push(kept.id);
+  }
 
   const filed = { statusId: ids.backlog };
   await by(bo).create({ ...filed, assigneeId: ada.id });
@@ -337,6 +346,12 @@ test("a task that an agent hands back waits in every open status, and one that i
   await by(coder).write(passedOn, { assigneeId: ada.id });
   const takenBack = await by(ada).create({ ...withCoder, ...filed });
   await by(bo).write(takenBack, { delegateId: null });
+  const notHeld = await by(ada).create({
+    ...filed,
+    assigneeId: coder.id,
+    delegateId: bo.id,
+  });
+  await by(coder).write(notHeld, { assigneeId: null, delegateId: ada.id });
   const byPerson = await by(ada).create({
     ...filed,
     assigneeId: ada.id,
@@ -358,7 +373,7 @@ test("a task that an agent hands back waits in every open status, and one that i
   expect(listed.map(({ id }) => id)).toEqual(returned);
   expect(listed.every(({ isWaiting }) => isWaiting)).toBe(true);
   const others = await waiting(false);
-  expect(others).toHaveLength(6);
+  expect(others).toHaveLength(7);
   expect(others.some(({ isWaiting }) => isWaiting)).toBe(false);
 });
 
@@ -605,7 +620,7 @@ test("an answer without the times is still a valid task and page", async () => {
   expect(TaskListPage.parse(page).data).toHaveLength(1);
 });
 
-type Entry = Pick<TaskChange, "actorId" | "changes"> & { at: string };
+type Entry = { by: Writer; at: string } & Pick<TaskChange, "changes">;
 type Place = Parameters<typeof standingAfter>[1];
 
 const eitherType = ["backlog", "completed"] as const;
@@ -620,7 +635,7 @@ function replay(
     "assigneeId" | "delegateId"
   >;
   let last = null as (Place & Standing) | null;
-  for (const { actorId: by, at, changes } of entries) {
+  for (const { by, at, changes } of entries) {
     held = {
       assigneeId: changes.assigneeId ? changes.assigneeId.to : held.assigneeId,
       delegateId: changes.delegateId ? changes.delegateId.to : held.delegateId,
@@ -636,7 +651,7 @@ function replay(
     const possible = typesOf(statusId).flatMap((statusType): Standing[] => {
       const after = { statusId, statusType, holderId };
       const picked = !mapped.has(at);
-      const write = { by: { id: by, kind: "human" as const }, at, changes };
+      const write = { by, at };
       if (!before) return [standingAfter(null, after, write, picked)];
       if (before.statusId === statusId)
         return [standingAfter({ ...before, statusType }, after, write, picked)];
@@ -656,11 +671,31 @@ function replay(
           .sort()
           .at(-1) ?? null,
       awaitsHolder: possible.every(({ awaitsHolder }) => awaitsHolder),
+      handedBack: possible.every(({ handedBack }) => handedBack),
     };
   }
   if (!last) throw new Error("A task has a history");
-  const { statusSince, holderSince, awaitsHolder } = last;
-  return { statusSince, holderSince, awaitsHolder };
+  return last;
+}
+
+function returnedByAgent(
+  entries: readonly Entry[],
+  types: ReadonlyMap<string, StatusType>,
+) {
+  const closed = (id = "") =>
+    ["completed", "canceled"].includes(types.get(id) ?? "");
+  const now: Record<string, string | null | undefined> = {};
+  let returned = false;
+  for (const { by, changes } of entries) {
+    const holder = now.delegateId ?? now.assigneeId;
+    const wasClosed = closed(now.statusId ?? "");
+    for (const field of ["assigneeId", "delegateId", "statusId"] as const)
+      if (changes[field]) now[field] = changes[field].to;
+    const next = now.delegateId ?? now.assigneeId;
+    if (next !== holder || (wasClosed && !closed(now.statusId ?? "")))
+      returned = !!next && by.kind === "agent" && by.id === holder;
+  }
+  return returned;
 }
 
 const values: ReadValues = {
@@ -714,6 +749,10 @@ const step = fc.oneof(
   },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant("leave" as const) }) },
   {
+    weight: 2,
+    arbitrary: fc.record({ kind: fc.constant("agentGives" as const) }),
+  },
+  {
     weight: 3,
     arbitrary: fc.record({ kind: fc.constant("pullRequest" as const) }),
   },
@@ -748,7 +787,8 @@ test("over generated histories the stored times are those that the history repla
   const historyOf = async (id: string) =>
     (
       await pool.query<Omit<Entry, "at"> & { at: Date }>(
-        `SELECT actor_id AS "actorId", changes, created_at AS at FROM task_change WHERE task_id = $1 ORDER BY id`,
+        `SELECT json_build_object('id', actor.id, 'kind', actor.kind) AS by, changes, task_change.created_at AS at
+         FROM task_change JOIN actor ON actor.id = actor_id WHERE task_id = $1 ORDER BY task_change.id`,
         [id],
       )
     ).rows.map((row) => ({ ...row, at: row.at.toISOString() }));
@@ -802,6 +842,28 @@ test("over generated histories the stored times are those that the history repla
         tasks.push(task.id);
         const mapped = new Set<string>();
         let reads = 0;
+        const compare = async () => {
+          await statusesOf();
+          const history = await historyOf(task.id);
+          const kept = (await stored()).get(task.id);
+          const replayed = replay(history, (id) => types.get(id), mapped);
+          expect(replayed).toMatchObject(kept ?? {});
+          const handed = returnedByAgent(history, types);
+          expect(replayed.handedBack).toBe(handed);
+          const read = await readTask(workspace, workspace.admin, task.id);
+          const type = types.get(read.statusId) ?? "completed";
+          const isDue = handed
+            ? type !== "completed" && type !== "canceled"
+            : type === "unstarted" || type === "started";
+          expect(read.isWaiting).toBe(Boolean(kept?.awaitsHolder && isDue));
+          const { data } = await listTasks(
+            workspace,
+            workspace.admin,
+            "waiting=true&limit=200",
+          );
+          expect(data.some(({ id }) => id === task.id)).toBe(read.isWaiting);
+          return { history, kept };
+        };
         for (const next of steps) {
           if (next.kind === "write" || next.kind === "move") {
             const { status, assignee, delegate } = {
@@ -855,6 +917,11 @@ test("over generated histories the stored times are those that the history repla
             const path = `/api/v1/projects/${key}/members/${delegateId}`;
             await act(workspace, workspace.admin, "DELETE", path);
             await setMember(workspace, key, delegateId, role);
+          } else if (next.kind === "agentGives") {
+            const mine = { assigneeId: coder.id, delegateId: null };
+            await patchTask(workspace, as(0), task.id, mine);
+            await patchTask(workspace, as(2), task.id, { delegateId: ada.id });
+            await compare();
           } else if (next.kind === "pullRequest") {
             const read = pullRequestReads[reads];
             if (!read) continue;
@@ -873,6 +940,7 @@ test("over generated histories the stored times are those that the history repla
           }
           count(next.kind);
         }
+        await compare();
         const backlog = (await statusesOf()).find(
           ({ type }) => type === "backlog",
         );
@@ -886,17 +954,15 @@ test("over generated histories the stored times are those that the history repla
         );
         const read = await readTask(workspace, workspace.admin, task.id);
         expect([returned.isWaiting, read.isWaiting]).toEqual([true, true]);
-        const history = await historyOf(task.id);
-        for (const { actorId, changes } of history) {
+        const { history, kept } = await compare();
+        for (const { by, changes } of history) {
           const { from, to } = changes.statusId ?? {};
-          if (actorId === server.id)
+          if (by.id === server.id)
             count(changes.pullRequest ? "by a pull request" : "by the server");
           if (from && to && /completed|canceled/.test(types.get(from) ?? ""))
             if (!/completed|canceled/.test(types.get(to) ?? ""))
               count("reopened");
         }
-        const kept = (await stored()).get(task.id);
-        expect(kept).toEqual(replay(history, (id) => types.get(id), mapped));
         if (kept?.awaitsHolder) count("awaits its holder");
       },
     ),
@@ -911,6 +977,7 @@ test("over generated histories the stored times are those that the history repla
     "by the server",
     "reopened",
     "awaits its holder",
+    "agentGives",
   ])
     expect([what, (seen.get(what) ?? 0) > 2]).toEqual([what, true]);
 
@@ -928,7 +995,7 @@ test("over generated histories the stored times are those that the history repla
     .filter(({ changes: { statusId } }) => statusId && !known.has(statusId.to));
   expect(hidden.length).toBeGreaterThan(2);
   for (const id of tasks)
-    expect(filled.get(id)).toEqual(
-      replay(await historyOf(id), (status) => known.get(status)),
-    );
+    expect(
+      replay(await historyOf(id), (type) => known.get(type)),
+    ).toMatchObject(filled.get(id) ?? {});
 });

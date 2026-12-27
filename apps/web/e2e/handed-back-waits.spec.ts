@@ -158,10 +158,13 @@ for (const width of [1280, 390])
       ),
     ).toBe(true);
 
+    const counted = (count: number) =>
+      page.getByRole("link", { name: `Waiting for you (${count})` });
     await page.goto("/agents");
-    await expect(
-      page.getByRole("link", { name: "Waiting for you (3)" }),
-    ).toBeVisible();
+    await expect(counted(0)).toBeVisible();
+    await handBack("Tar the ropes", "backlog", "Black or brown?");
+    await page.reload();
+    await expect(counted(1)).toBeVisible();
   });
 
 test("resolving a thread takes its mention from the task page, the start page and the Inbox count", async ({
@@ -183,10 +186,13 @@ test("resolving a thread takes its mention from the task page, the start page an
   await page.goto(`/tasks/${task.identifier}`);
   const box = page.getByRole("region", { name: "Mention from an agent" });
   await expect(box).toBeVisible();
+  const inbox = page.getByRole("link", { name: /^Inbox/ });
+  await expect(inbox).toHaveAccessibleName("Inbox 1 unread");
   await page
     .getByRole("button", { name: "Resolve thread", exact: true })
     .click();
   await expect(box).toHaveCount(0);
+  await expect(inbox).toHaveAccessibleName("Inbox");
   await page.goto("/my-tasks/assigned");
   await expect(rowOf(page, task)).toBeVisible();
   await expect(mentions).toHaveCount(0);
@@ -257,6 +263,80 @@ test("a person who delegates tasks that nobody has becomes their assignee in the
   await send();
   await expect.poll(() => stored(first)).toEqual(both);
   expect(bodies.at(-1)).toEqual(both);
+  await undoIn(page).click();
+  await expect.poll(() => stored(first)).toEqual(free);
+});
+
+test("Give back to an agent on a task that nobody has makes the person its assignee, and Undo takes both back", async ({
+  page,
+}) => {
+  const { reader, agent, juniper, give, stored } = await setUp();
+  const task = await give("Check radar", "unstarted", { delegateId: agent.id });
+  await juniper.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { delegateId: reader.user.id, handoffNote: "Which band?" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Give back to Juniper…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Give back to Juniper…" });
+  await expect(dialog.getByText(`${becomes}.`, { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Hand-off note")).toBeVisible();
+  await dialog.getByRole("button", { name: "Give back" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => stored(task))
+    .toEqual({ assigneeId: reader.user.id, delegateId: agent.id });
+  await undoIn(page).click();
+  await expect
+    .poll(() => stored(task))
+    .toEqual({ assigneeId: null, delegateId: reader.user.id });
+});
+
+test("the dialog for several tasks counts only those of teams that accept the agent, and the tabs without the group do not read the Inbox", async ({
+  page,
+}) => {
+  const { api, project, reader, agent, stored } = await setUp();
+  const key = `Z${project.key}`;
+  const other = await api.request(createProjectRoute, {
+    body: { key, name: `Lagoon ${key}`, visibility: "private" },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: other.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  const create = async (projectId: typeof project.id) =>
+    (
+      await reader.api.request(createTaskRoute, {
+        body: { projectId, title: "Check radar" },
+      })
+    ).task;
+  const accepted = await create(project.id);
+  const refused = await create(other.id);
+  await signIn(page, reader.credentials);
+  const read: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("includeSnoozed")) read.push(request.url());
+  });
+  await page.goto("/my-tasks/created");
+  await expect(page.locator("main a[data-row]")).toHaveCount(2);
+  await rowOf(page, accepted).focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("d");
+  const dialog = dialogOf(page);
+  await expect(dialog.getByLabel("Hand-off note")).toBeVisible();
+  expect(read).toEqual([]);
+  await dialog.getByLabel("Delegate").selectOption(agent.id);
+  await expect(dialog.getByText(`${becomes} of 1 task.`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+  await expect
+    .poll(() => stored(accepted))
+    .toEqual({ assigneeId: reader.user.id, delegateId: agent.id });
+  const unchanged = await reader.api.request(getTaskRoute, {
+    params: { ref: refused.identifier },
+    query: {},
+  });
+  expect(unchanged).toMatchObject({ assigneeId: null, delegateId: null });
 });
 
 test("a person who may not be the assignee in a team delegates without becoming it", async ({

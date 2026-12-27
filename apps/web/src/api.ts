@@ -369,12 +369,12 @@ const withoutArchived = (rows: ListedTask[]) =>
 const handed = { holder: "me", waiting: "true", handoffLine: "true" } as const;
 const handedToMe = (signal: AbortSignal) =>
   api
-    .requestAll(listTasksRoute, {
-      query: { ...handed, limit: 200, rowContext },
+    .request(listTasksRoute, {
+      query: { ...handed, sort: "holderSince", limit: 200, rowContext },
       signal,
     })
-    .then((rows) =>
-      rows.filter(
+    .then(({ data }) =>
+      data.filter(
         ({ lastHandoff, holderSince }) =>
           lastHandoff?.text && lastHandoff.at === holderSince,
       ),

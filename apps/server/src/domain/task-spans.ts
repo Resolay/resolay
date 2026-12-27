@@ -1,10 +1,6 @@
-import type { StatusType, Task, TaskSpan } from "@resolay/schema";
-import {
-  type Place,
-  standingAfter,
-  type Write,
-  withTimes,
-} from "./task-since.ts";
+import type { StatusType, Task, TaskChanges, TaskSpan } from "@resolay/schema";
+import { type Place, standingAfter, withTimes } from "./task-since.ts";
+import type { Writer } from "./tasks.ts";
 
 const neverReopens = { entered: "canceled", left: "backlog" } as const;
 
@@ -12,7 +8,7 @@ type Kept = Pick<Task, "assigneeId" | "delegateId" | "archivedAt">;
 
 export function spansOf(
   task: Task,
-  entries: readonly Write[],
+  entries: readonly { by: Writer; at: string; changes: TaskChanges }[],
   types: ReadonlyMap<string, StatusType>,
   since: Date,
 ): TaskSpan[] {
@@ -21,8 +17,7 @@ export function spansOf(
   })[] = [];
   let last = null as (Place & ReturnType<typeof standingAfter>) | null;
   const kept = { assigneeId: null, delegateId: null, archivedAt: null } as Kept;
-  for (const write of entries) {
-    const { at, changes } = write;
+  for (const { by, at, changes } of entries) {
     if (changes.assigneeId) kept.assigneeId = changes.assigneeId.to;
     if (changes.delegateId) kept.delegateId = changes.delegateId.to;
     if (changes.archivedAt) kept.archivedAt = changes.archivedAt.to;
@@ -33,7 +28,7 @@ export function spansOf(
     const standing = standingAfter(
       last,
       { ...place, statusType: type ?? neverReopens.entered },
-      write,
+      { by, at },
     );
     last = { ...standing, ...place, statusType: type ?? neverReopens.left };
     const unblocked = { isBlocked: false, archivedAt: kept.archivedAt };

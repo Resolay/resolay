@@ -484,7 +484,7 @@ export function applyTaskPatch(
   const standing = standingAfter(
     target.kind === "update" ? { ...target.task, ...target.standing } : null,
     { ...task, statusType: statusTypeOf(context.statuses, task.statusId) },
-    { by, at, changes },
+    { by, at },
     requestedStatus !== undefined,
   );
 

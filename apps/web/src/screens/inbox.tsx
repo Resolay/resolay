@@ -178,7 +178,7 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
 
 const longestTimeoutMs = 2_147_483_647;
 
-export function useReloadWhenASnoozeEnds(wakeAt: number | null) {
+function useReloadWhenASnoozeEnds(wakeAt: number | null) {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (wakeAt === null) return;
@@ -188,6 +188,14 @@ export function useReloadWhenASnoozeEnds(wakeAt: number | null) {
     );
     return () => clearTimeout(timer);
   }, [wakeAt, queryClient]);
+}
+
+export function useSnoozed(enabled: boolean) {
+  const { data = [] } = useQuery({ ...inboxQuery, enabled });
+  useReloadWhenASnoozeEnds(enabled ? firstWakeAt(data) : null);
+  return new Map(
+    data.map(({ task, snoozedUntilAt }) => [task.id, snoozedUntilAt ?? ""]),
+  );
 }
 
 function useKeyDown(handle: (event: KeyboardEvent) => void) {
