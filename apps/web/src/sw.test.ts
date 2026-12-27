@@ -9,6 +9,7 @@ import {
   test,
   vi,
 } from "vitest";
+import type { TeamHandover } from "./offline.ts";
 
 const origin = "https://resolay.example.test";
 const firstKey = "AQEB";
@@ -79,6 +80,10 @@ const waysIn = [
 ];
 
 const held: (() => void)[] = [];
+
+const expecting = (person: string) => ({
+  headers: { "Resolay-Expected-User": person },
+});
 
 function holdNext<Args extends unknown[], T>(
   call: Mock<(...args: Args) => Promise<T>>,
@@ -321,10 +326,12 @@ async function browser(
   vi.stubEnv("PROD", true);
   const { pushManagerOn, removeDevice, renewPushAtStart, turnOnPush } =
     await import("./browser-push.ts");
-  const shownOffline = async (path: string) => {
+  const shownOffline = async (path: string, init?: RequestInit) => {
     server.shownOffline = path;
+    const headers = { "Resolay-Expected-User": server.signedIn ?? "ada" };
+    const asPerson = path === "/api/v1/me" ? {} : { headers };
     try {
-      return await (await send(path)).json();
+      return await (await send(path, init ?? asPerson)).json();
     } catch (error) {
       expect(error).toBe(offline);
       return null;
@@ -1452,6 +1459,519 @@ test("a team list that no longer has a next page deletes the other saved answers
     "/api/v1/me",
     "/api/v1/projects",
   ]);
+});
+
+const listOf = (team: string, sort = "priority") =>
+  `/api/v1/tasks?project=${team}&sort=${sort}&limit=200&rowContext=true`;
+const displayOf = (team: string) =>
+  `/api/v1/view-preferences?viewType=allTasks&project=${team}`;
+const statusesOf = (team: string) => `/api/v1/projects/${team}/statuses`;
+const myTasks = "/api/v1/tasks?assignee=me&limit=200";
+const teamList = "/api/v1/projects?limit=200";
+const stored = (data: unknown) => ({ data, nextCursor: null });
+
+function handOver(
+  device: Device,
+  team: string,
+  title: string,
+  {
+    began = Date.now() + 1,
+    person = "ada",
+    sort,
+  }: { began?: number; person?: string; sort?: string } = {},
+) {
+  const message: TeamHandover = {
+    team,
+    person,
+    began,
+    shown: [
+      [listOf(team, sort), [{ title }]],
+      [displayOf(team), []],
+    ],
+    needed: [[statusesOf(team), [{ name: "Handed over" }]]],
+  };
+  device.postMessage(message);
+}
+
+async function titleOffline(device: Device, team: string) {
+  const list = await device.shownOffline(listOf(team));
+  return list === null ? null : list.data[0].title;
+}
+
+async function answered(device: Device, path: string, body: object) {
+  device.answer.mockResolvedValueOnce(Response.json(body));
+  await device.open(path);
+}
+
+describe("the list of a team", () => {
+  test("that a page hands over opens offline after the worker restarted, with the display options and what was missing", async () => {
+    const device = await adaSignedIn();
+    handOver(device, "GAR", "Dig");
+    expect(await device.failures()).toEqual([]);
+
+    const restarted = await restartTheWorker(device);
+
+    expect(await titleOffline(restarted, "GAR")).toBe("Dig");
+    expect(await restarted.shownOffline(displayOf("GAR"))).toEqual(stored([]));
+    expect(await restarted.shownOffline(statusesOf("GAR"))).toEqual(
+      stored([{ name: "Handed over" }]),
+    );
+  });
+
+  test("leaves the other answers that are stored already as they are", async () => {
+    const device = await adaSignedIn();
+    const statuses = { data: [{ name: "From the server" }] };
+    await answered(device, statusesOf("GAR"), statuses);
+    await device.failures();
+
+    handOver(device, "GAR", "Dig");
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.shownOffline(statusesOf("GAR"))).toEqual(statuses);
+  });
+
+  test("is stored without the values that GitHub reported", async () => {
+    const device = await adaSignedIn();
+    const pullRequests = [{ url: "https://example.test", details: "secret" }];
+    const row = { title: "Dig", pullRequestState: "open", pullRequests };
+    device.postMessage({
+      team: "GAR",
+      person: "ada",
+      began: Date.now(),
+      shown: [[listOf("GAR"), [row]]],
+      needed: [],
+    } satisfies TeamHandover);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.shownOffline(listOf("GAR"))).toEqual(
+      stored([
+        {
+          title: "Dig",
+          pullRequestState: null,
+          pullRequests: [{ url: "https://example.test", details: null }],
+        },
+      ]),
+    );
+  });
+
+  test("is not stored from the answers to requests, and requests do not count as visits", async () => {
+    const device = await adaSignedIn();
+    const teams = ["ONE", "TWO", "THREE", "FOUR", "FIVE"];
+    for (const team of teams) handOver(device, team, team);
+
+    await answered(device, displayOf("SIX"), stored([]));
+    await answered(device, listOf("SIX"), stored([{ title: "SIX" }]));
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "SIX")).toBeNull();
+    for (const team of teams)
+      expect(await titleOffline(device, team)).toBe(team);
+  });
+
+  test("goes away when the person visits a sixth team, unless they visited it again", async () => {
+    const device = await adaSignedIn();
+    await answered(device, myTasks, { data: [] });
+    for (const team of ["ONE", "TWO", "THREE", "FOUR", "FIVE", "ONE", "SIX"])
+      handOver(device, team, team);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "TWO")).toBeNull();
+    expect(await device.shownOffline(displayOf("TWO"))).toBeNull();
+    expect(await device.shownOffline(statusesOf("TWO"))).not.toBeNull();
+    for (const team of ["ONE", "THREE", "FOUR", "FIVE", "SIX"])
+      expect(await titleOffline(device, team)).toBe(team);
+    expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+  });
+
+  test("of more than 2,000 tasks is forgotten in every order, and the opened tasks of the team and My tasks stay", async () => {
+    const device = await adaSignedIn();
+    await answered(device, "/api/v1/tasks/GAR-1", { title: "Dig" });
+    await answered(device, myTasks, { data: [] });
+    await device.failures();
+    handOver(device, "GAR", "Dig");
+    handOver(device, "ORC", "Prune");
+
+    const recent = listOf("GAR", "-updatedAt");
+    handOver(device, "GAR", "Weed", { sort: "-updatedAt" });
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "GAR")).toBe("Dig");
+    expect(await device.shownOffline(recent)).toEqual(
+      stored([{ title: "Weed" }]),
+    );
+
+    device.postMessage({ forget: "GAR" });
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "GAR")).toBeNull();
+    expect(await device.shownOffline(recent)).toBeNull();
+    expect(await titleOffline(device, "ORC")).toBe("Prune");
+    expect(await device.shownOffline("/api/v1/tasks/GAR-1")).toEqual({
+      title: "Dig",
+    });
+    expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+  });
+
+  test("is not stored for another person than the one whose answers are stored", async () => {
+    const device = await adaSignedIn();
+    handOver(device, "GAR", "Of Grace", { person: "grace" });
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "GAR")).toBeNull();
+  });
+
+  test.each(sessionEnds)(
+    "is gone, also when its write was under way, when $how",
+    async ({ endSession }) => {
+      const device = await adaSignedIn();
+      handOver(device, "GAR", "Dig");
+      await device.failures();
+      const write = holdNext(device.cache.put);
+      handOver(device, "GAR", "Weed");
+      await write.reached;
+      handOver(device, "ORC", "Prune");
+
+      await endSession(device);
+      write.release();
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.cache.savedOfThePerson()).toEqual([]);
+    },
+  );
+
+  test("handed over in a session that ended before its turn is not written", async () => {
+    const device = await adaSignedIn();
+    const write = holdNext(device.cache.put);
+    handOver(device, "GAR", "Dig");
+    await write.reached;
+    handOver(device, "ORC", "Prune");
+
+    await device.signIn("ada");
+    write.release();
+
+    expect(await device.failures()).toEqual([]);
+    const written = device.cache.put.mock.calls.map(([key]) => key);
+    expect(written).toContain(listOf("GAR"));
+    expect(written).not.toContain(listOf("ORC"));
+  });
+
+  test.each([
+    { asked: "for another person", init: expecting("grace") },
+    { asked: "for no person", init: {} },
+    {
+      asked: "without credentials",
+      init: { ...expecting("ada"), credentials: "omit" as const },
+    },
+  ])(
+    "is not given to a request $asked, and neither is a personal answer",
+    async ({ init }) => {
+      const device = await adaSignedIn();
+      await answered(device, myTasks, { data: [] });
+      handOver(device, "GAR", "Dig");
+      await device.failures();
+
+      for (const path of [listOf("GAR"), displayOf("GAR"), myTasks]) {
+        expect(await device.shownOffline(path, init)).toBeNull();
+        expect(await device.shownOffline(path)).not.toBeNull();
+      }
+    },
+  );
+
+  test("the start of the app names no person and gets the stored one, but not without credentials or for another person", async () => {
+    const device = await adaSignedIn();
+    const me = "/api/v1/me";
+
+    expect(await device.personShownOffline()).toBe("ada");
+    expect(await device.shownOffline(me, { credentials: "omit" })).toBeNull();
+    expect(await device.shownOffline(me, expecting("grace"))).toBeNull();
+  });
+
+  test("does not answer in place of an error of the server, while a personal answer does", async () => {
+    const device = await adaSignedIn();
+    await answered(device, myTasks, { data: [] });
+    handOver(device, "GAR", "Dig");
+    await device.failures();
+    const failing = async (path: string) => {
+      device.answer.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      return (await device.open(path, expecting("ada"))).status;
+    };
+
+    expect(await failing(listOf("GAR"))).toBe(503);
+    expect(await failing(displayOf("GAR"))).toBe(503);
+    expect(await failing(myTasks)).toBe(200);
+  });
+
+  test("goes away at once when the person leaves the team, with everything that can hold its tasks and nothing else", async () => {
+    const device = await adaSignedIn();
+    const [garden, orchard] = [
+      { id: "garden", key: "GAR", myRole: "member" },
+      { id: "orchard", key: "ORC", myRole: "member" },
+    ];
+    await answered(device, teamList, { data: [garden, orchard] });
+    const rows = { data: [{ identifier: "GAR-1" }, { identifier: "ORC-1" }] };
+    const acrossTeams = [
+      myTasks,
+      "/api/v1/tasks?delegate=me&limit=200",
+      "/api/v1/notifications?includeSnoozed=true&limit=200",
+      "/api/v1/favorites",
+    ];
+    for (const path of acrossTeams) await answered(device, path, rows);
+    await answered(device, "/api/v1/tasks/GAR-1", {});
+    await answered(device, "/api/v1/tasks/GARDEN-1", {});
+    await answered(device, "/api/v1/labels?project=GAR&limit=200", {});
+    await device.failures();
+    const read = Date.now();
+    handOver(device, "GAR", "Dig");
+    handOver(device, "ORC", "Prune");
+    await device.failures();
+    for (const path of acrossTeams)
+      expect(await device.shownOffline(path)).toEqual(rows);
+
+    device.postMessage({ forget: "GAR-" });
+    handOver(device, "GAR", "Read before leaving", { began: read });
+
+    expect(await device.failures()).toEqual([]);
+    const paths = (await device.cache.keys()).map(({ url }) =>
+      url.replace(origin, ""),
+    );
+    expect(paths.toSorted()).toEqual(
+      [
+        "/api/v1/me",
+        "/api/v1/tasks/GARDEN-1",
+        "/offline/opened-tasks",
+        "/offline/opened-teams",
+        displayOf("ORC"),
+        listOf("ORC"),
+        statusesOf("ORC"),
+        teamList,
+      ].toSorted(),
+    );
+    expect(await device.projectsShownOffline()).toEqual({ data: [orchard] });
+
+    await answered(device, teamList, { data: [orchard] });
+    await answered(device, myTasks, { data: [{ identifier: "ORC-1" }] });
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "ORC")).toBe("Prune");
+    expect(await device.shownOffline(myTasks)).toEqual({
+      data: [{ identifier: "ORC-1" }],
+    });
+  });
+
+  test.each([
+    { reason: "the person leaves", forget: "THREE-" },
+    { reason: "the list grows too long", forget: "THREE" },
+  ])("leaves its place among the five when $reason", async ({ forget }) => {
+    const device = await adaSignedIn();
+    for (const team of ["ONE", "TWO", "THREE", "FOUR", "FIVE"])
+      handOver(device, team, team);
+
+    device.postMessage({ forget });
+    handOver(device, "SIX", "SIX");
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "THREE")).toBeNull();
+    for (const team of ["ONE", "TWO", "FOUR", "FIVE", "SIX"])
+      expect(await titleOffline(device, team)).toBe(team);
+  });
+
+  test("goes away with the opened tasks under the earlier key when the team has another key", async () => {
+    const device = await adaSignedIn();
+    const garden = { id: "garden", key: "GAR", myRole: "member" };
+    const orchard = { id: "orchard", key: "ORC", myRole: "member" };
+    await answered(device, teamList, { data: [garden, orchard] });
+    await answered(device, "/api/v1/tasks/GAR-1", {});
+    await device.failures();
+    handOver(device, "GAR", "Dig");
+    handOver(device, "ORC", "Prune");
+    await device.failures();
+
+    const renamed = { data: [{ ...garden, key: "YARD" }, orchard] };
+    await answered(device, teamList, renamed);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "GAR")).toBeNull();
+    expect(await device.shownOffline("/api/v1/tasks/GAR-1")).toBeNull();
+    expect(await titleOffline(device, "ORC")).toBe("Prune");
+  });
+
+  test.each([
+    { teams: "all teams", nextCursor: null, title: null },
+    { teams: "the first page of teams", nextCursor: "next", title: "Dig" },
+  ])(
+    "of a team that is missing from the stored list of $teams gives $title after the worker restarted",
+    async ({ nextCursor, title }) => {
+      const device = await adaSignedIn();
+      const data = [{ id: "orchard", key: "ORC" }];
+      await answered(device, teamList, { data, nextCursor });
+      await device.failures();
+      const restarted = await restartTheWorker(device);
+
+      handOver(restarted, "GAR", "Dig");
+      handOver(restarted, "ORC", "Prune");
+
+      expect(await restarted.failures()).toEqual([]);
+      expect(await titleOffline(restarted, "GAR")).toBe(title);
+      expect(await titleOffline(restarted, "ORC")).toBe("Prune");
+    },
+  );
+
+  test("goes away alone when the list of teams says that the person left a team that they can still read", async () => {
+    const device = await adaSignedIn();
+    const garden = { id: "garden", key: "GAR", myRole: "member" };
+    const orchard = { id: "orchard", key: "ORC", myRole: "member" };
+    await answered(device, teamList, { data: [garden, orchard] });
+    await answered(device, myTasks, { data: [] });
+    await device.failures();
+    handOver(device, "GAR", "Dig");
+    handOver(device, "ORC", "Prune");
+    await device.failures();
+
+    const left = { data: [{ ...garden, myRole: null }, orchard] };
+    await answered(device, teamList, left);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "GAR")).toBeNull();
+    expect(await titleOffline(device, "ORC")).toBe("Prune");
+    expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+    expect(await device.projectsShownOffline()).toEqual(left);
+  });
+
+  test("read before a team was gone from the list of teams is not stored after it", async () => {
+    const device = await adaSignedIn();
+    await answered(device, teamList, { data: [{ id: "garden", key: "GAR" }] });
+    await device.failures();
+    const began = Date.now();
+    handOver(device, "GAR", "Dig", { began });
+    await device.failures();
+
+    await answered(device, teamList, { data: [] });
+    await device.failures();
+    handOver(device, "GAR", "Dig", { began });
+
+    expect(await device.failures()).toEqual([]);
+    expect(await titleOffline(device, "GAR")).toBeNull();
+  });
+
+  test.each([
+    { refused: "its display options", path: displayOf("GAR"), status: 404 },
+    { refused: "its list", path: listOf("GAR"), status: 403 },
+    {
+      refused: "a later page",
+      path: `${listOf("GAR")}&cursor=z`,
+      status: 404,
+    },
+  ])(
+    "goes away alone when the server refuses $refused with $status, also when a page still holds it",
+    async ({ path, status }) => {
+      const device = await adaSignedIn();
+      await answered(device, myTasks, { data: [] });
+      const began = Date.now();
+      handOver(device, "GAR", "Dig", { began });
+      handOver(device, "ORC", "Prune");
+      await device.failures();
+
+      device.answer.mockResolvedValueOnce(new Response(null, { status }));
+      await device.open(path);
+      handOver(device, "GAR", "Dig", { began });
+
+      expect(await device.failures()).toEqual([]);
+      expect(await titleOffline(device, "GAR")).toBeNull();
+      expect(await device.shownOffline(displayOf("GAR"))).toBeNull();
+      expect(await titleOffline(device, "ORC")).toBe("Prune");
+      expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+    },
+  );
+
+  test.each([
+    { refused: "it", path: listOf("GAR") },
+    { refused: "My tasks", path: myTasks },
+  ])(
+    "takes every answer of the person with it, as signing out does, when the browser refuses to delete $refused",
+    async ({ path }) => {
+      const device = await adaSignedIn();
+      await answered(device, myTasks, { data: [{ identifier: "GAR-1" }] });
+      handOver(device, "GAR", "Dig");
+      await device.failures();
+      const remove = device.cache.delete.bind(device.cache);
+      vi.spyOn(device.cache, "delete").mockImplementation(async (key) => {
+        if (typeof key !== "string" && "url" in key && key.url.endsWith(path))
+          throw cacheUndeletable;
+        return remove(key);
+      });
+
+      device.postMessage({ forget: "GAR-" });
+
+      expect(await device.failures()).toEqual([]);
+      expect(device.caches.delete).toHaveBeenCalled();
+      const restarted = await restartTheWorker(device);
+      expect(await titleOffline(restarted, "GAR")).toBeNull();
+      expect(await restarted.shownOffline(myTasks)).toBeNull();
+      expect(await restarted.personShownOffline()).toBeNull();
+    },
+  );
+
+  test("leaves the saved answers as they are when the storage refuses it", async () => {
+    const device = await adaSignedIn();
+    await answered(device, myTasks, { data: [] });
+    handOver(device, "GAR", "Dig");
+    await device.failures();
+    const full = new DOMException("The storage is full", "QuotaExceededError");
+    device.cache.put.mockRejectedValueOnce(full);
+
+    handOver(device, "GAR", "Weed");
+
+    expect(await device.failures()).toEqual([full]);
+    expect(await titleOffline(device, "GAR")).toBe("Dig");
+    expect(await device.shownOffline(myTasks)).toEqual({ data: [] });
+  });
+
+  test.each([listOf("SIX"), "/offline/opened-teams"])(
+    "of a sixth team leaves only the other five when storage refuses %s",
+    async (refused) => {
+      const device = await adaSignedIn();
+      const five = ["ONE", "TWO", "THREE", "FOUR", "FIVE"];
+      for (const team of five) handOver(device, team, team);
+      await device.failures();
+      const full = new DOMException(
+        "The storage is full",
+        "QuotaExceededError",
+      );
+      const { put } = device.cache;
+      const write = put.getMockImplementation();
+      put.mockImplementation(async (key, answer) => {
+        if (key === refused) throw full;
+        return write?.(key, answer);
+      });
+
+      handOver(device, "SIX", "SIX");
+
+      expect(await device.failures()).toEqual([full]);
+      expect(await titleOffline(device, "SIX")).toBeNull();
+      expect(await device.shownOffline(displayOf("SIX"))).toBeNull();
+      for (const team of five)
+        expect(await titleOffline(device, team)).toBe(team);
+    },
+  );
+
+  test("ends offline access when it is refused beside a worker that does not know it", async () => {
+    const device = await adaSignedIn();
+    const { apiFetch } = await import("./api.ts");
+    const { confirmThePerson } = await import("./session-tabs.ts");
+    confirmThePerson("ada");
+    vi.stubGlobal("fetch", (request: Request) =>
+      request.url.endsWith(listOf("GAR"))
+        ? device.answer(request)
+        : device.open(request),
+    );
+    device.server.signedIn = null;
+    device.server.shownOffline = "/api/v1/me";
+    device.answer.mockResolvedValueOnce(problem("unauthenticated"));
+
+    void apiFetch(listOf("GAR")).catch(() => {});
+
+    await vi.waitFor(() => expect(device.postMessage).toHaveBeenCalledOnce());
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBeNull();
+  });
 });
 
 describe.each([
