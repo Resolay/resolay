@@ -12,15 +12,17 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { Suspense, useId } from "react";
+import { Suspense, useId, useState } from "react";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { taskRows } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
+import { Chevron } from "../ui/chevron.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { RecentClosures } from "../ui/recent-closures.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 
@@ -79,20 +81,35 @@ export function AgentWorkScreen() {
   const { data } = useQuery(queries.everyActorQuery);
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
+  const [showClosed, setShowClosed] = useState(false);
+  const closedId = useId();
   const offline = <EmptyState title="Not available offline" />;
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 [&>a]:underline">
         <h1 className="text-base font-semibold">{title}</h1>
         {agent && <Link to="/agents">All agents</Link>}
-        <Link
-          to="/activity"
-          search={{ teams: "all", kind: "status" }}
-          className="text-sm text-ink-muted underline"
-        >
-          Status changes across teams
-        </Link>
+        {agent ? (
+          <Link
+            to="/activity"
+            search={{ teams: "all", kind: "status" }}
+            className="text-sm text-ink-muted underline"
+          >
+            Status changes across teams
+          </Link>
+        ) : (
+          <Button
+            variant="ghost"
+            aria-expanded={showClosed}
+            aria-controls={closedId}
+            onClick={() => setShowClosed((was) => !was)}
+          >
+            Closed in the last 24 hours
+            <Chevron className={showClosed ? "rotate-180" : ""} />
+          </Button>
+        )}
       </header>
+      {!agent && showClosed && <RecentClosures id={closedId} />}
       <Suspense fallback={<LoadingRows />}>
         {online ? <AgentGroups only={agent} /> : offline}
       </Suspense>
