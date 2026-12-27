@@ -69,7 +69,9 @@ export function useRowOrder<G extends Group>(groups: G[], display?: object) {
     onPointerCancel: release,
     onPointerLeave: release,
     onFocus: (e) => e.target.matches(":focus-visible") && hold(e),
-    onBlur: release,
+    onBlur: (e) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) release();
+    },
   };
   const snapshot = held.current;
   if (!snapshot) return [events, groups, release] as const;

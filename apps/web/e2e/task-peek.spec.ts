@@ -313,6 +313,54 @@ for (const [layout, input] of [
     await expect(links.first()).toContainText(second.title);
   });
 
+for (const input of ["pointer", "keyboard"] as const)
+  test(`a live update keeps the next timeline row in place for the ${input} below expanded words`, async ({
+    page,
+  }) => {
+    const { api, project, me, newTask } = await team();
+    const first = await newTask("Sort the tiles", { priority: 1 });
+    const second = await newTask("Polish the tiles", { priority: 2 });
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}`);
+    await page.getByRole("button", { name: "Timeline", exact: true }).click();
+    const rows = page.locator("main a[data-row]");
+    const words = page.locator("main [id$=spans]");
+    await expect(words).toHaveCount(2);
+    const refresh = await holdRefresh(page, "/api/v1/tasks");
+    await api.request(updateTaskRoute, {
+      params: { ref: first.identifier },
+      body: { title: "Sort by size", priority: 4 },
+    });
+    const release = await refresh();
+    await page.keyboard.press("j");
+    await expect(linkOf(page, first)).toBeFocused();
+    await expect(words.first()).toBeVisible();
+    const target = linkOf(page, second);
+    if (input === "pointer") await target.hover();
+    release();
+    await expect(linkOf(page, first)).toContainText("Sort by size");
+    await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
+    if (input === "pointer") {
+      expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
+      await page.mouse.down();
+      await expect(target).toBeFocused();
+      await page.mouse.up();
+      await expect(
+        page.getByRole("heading", { name: second.title }),
+      ).toBeVisible();
+    } else {
+      await page.keyboard.press("j");
+      await expect(target).toBeFocused();
+      await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
+      await expect(words.first()).toBeHidden();
+      await expect(words.nth(1)).toBeVisible();
+      await page.clock.fastForward(5000);
+      await expect(rows.first()).toContainText(second.title);
+      await expect(target).toBeFocused();
+    }
+  });
+
 test("an incoming assignment keeps the pointer on the same Inbox task", async ({
   page,
 }) => {
