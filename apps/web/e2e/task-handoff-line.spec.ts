@@ -54,7 +54,8 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   const linkOf = (identifier: string) =>
     page.getByRole("main").getByRole("link", { name: identifier });
   const link = linkOf(task.identifier);
-  const annotation = page.getByText(note, { exact: true }).locator("..");
+  const annotation = link.locator("[id$=handoff]");
+  const preview = annotation.locator(":scope > [aria-hidden=true]");
   await page.clock.install({ time: Date.now() + 2 * 60 * 60_000 });
   await signIn(page, holder.credentials);
   await page.goto(teamPath);
@@ -69,6 +70,11 @@ test("a team can retain hand-off lines in lists and saved views", async ({
     /Status: .*Release coordinator.*Last hand-off by Release reviewer, 2 h ago/,
   );
   await expect(link).toHaveAccessibleDescription(new RegExp(note));
+  await expect(annotation).toHaveAttribute(
+    "title",
+    `Last hand-off by Release reviewer, 2 h ago. ${note}`,
+  );
+  await expect(preview).toHaveText(`Release reviewer · 2 h ago · ${note}`);
   await expect(linkOf(withoutNote.task.identifier)).toHaveAccessibleDescription(
     /Last hand-off.*No note/,
   );
@@ -89,18 +95,30 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   for (const width of [1280, 390, 640]) {
     await page.setViewportSize({ width, height: width === 640 ? 400 : 844 });
     await expectNoHorizontalScroll(page);
-    const titleBox = await link.boundingBox();
+    await expect(preview).toHaveCSS(
+      "-webkit-line-clamp",
+      width === 1280 ? "1" : "2",
+    );
+    const titleBox = await link.locator("[id$=title]").boundingBox();
     const lineBox = await annotation.boundingBox();
+    expect(lineBox?.x).toBe(titleBox?.x);
     expect(lineBox?.y).toBeGreaterThanOrEqual(
       (titleBox?.y ?? Infinity) + (titleBox?.height ?? 0),
     );
-    expect(lineBox?.height).toBeLessThanOrEqual(32);
-    const byline = annotation.getByText("Last hand-off by Release reviewer,", {
-      exact: true,
-    });
-    expect(
-      await byline.evaluate((part) => part.scrollWidth <= part.clientWidth),
-    ).toBe(true);
+    if (width === 390) {
+      const holderBox = await link
+        .locator("..")
+        .locator("[id$=holder]")
+        .boundingBox();
+      expect(lineBox?.y).toBeGreaterThanOrEqual(
+        (holderBox?.y ?? Infinity) + (holderBox?.height ?? 0),
+      );
+      const lineHeight = await preview.evaluate((part) =>
+        Number.parseFloat(getComputedStyle(part).lineHeight),
+      );
+      expect(lineBox?.height).toBeGreaterThan(lineHeight);
+      expect(lineBox?.height).toBeLessThanOrEqual(2 * lineHeight + 1);
+    }
     if (captures && width !== 640) {
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme });

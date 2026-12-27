@@ -60,7 +60,13 @@ import {
   Total,
 } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
-import { BlockedIcon, DueIcon, MenuIcon, PullRequestIcon } from "./icons.tsx";
+import {
+  BlockedIcon,
+  DueIcon,
+  HandoffIcon,
+  MenuIcon,
+  PullRequestIcon,
+} from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { AxisMarks, RowSpans } from "./row-spans.tsx";
@@ -678,35 +684,38 @@ function HandoffLine({
   id,
   handoff,
   holderId,
-  priority,
 }: {
   id: string;
   handoff: NonNullable<ListedTask["lastHandoff"]>;
   holderId: ActorId | null | undefined;
-  priority: boolean;
 }) {
   const names = useActorNames();
   const name = names(handoff.actorId, serverName);
   const age = useSyncExternalStore(everyTenSeconds, () =>
     elapsed(millisecondsSince(handoff.at)),
   );
+  const when = age === "now" ? "just now" : `${age} ago`;
+  const note = handoff.text ?? "No note";
+  const description = `Last hand-off by ${name}, ${when}. ${note}`;
   return (
     <span
       id={id}
-      className={`flex min-w-0 basis-full flex-col text-xs text-ink-muted md:order-2 md:flex-row md:gap-1 ${priority ? "md:pl-[calc(var(--identifier-width)+73px)]" : "md:pl-[calc(var(--identifier-width)+41px)]"}`}
+      title={description}
+      className="relative z-1 col-span-full row-start-3 min-w-0 text-xs text-ink-muted md:row-start-2"
     >
-      {holderId !== undefined && (
-        <span className="sr-only">
-          Holder: {holderId ? names(holderId) : "Unassigned"}.
-        </span>
-      )}
-      <span className="flex min-w-0 gap-1 md:max-w-[65%] md:shrink-0">
-        <span className="truncate">Last hand-off by {name},</span>
-        <time dateTime={handoff.at} className="shrink-0">
-          {age === "now" ? "just now" : `${age} ago`}.
-        </time>
+      <span className="sr-only">
+        {holderId !== undefined &&
+          `Holder: ${holderId ? names(holderId) : "Unassigned"}. `}
+        {description}
       </span>
-      <span className="truncate">{handoff.text ?? "No note"}</span>
+      <span aria-hidden className="line-clamp-2 wrap-anywhere md:line-clamp-1">
+        <HandoffIcon />
+        {name} ·{" "}
+        <time dateTime={handoff.at} className="whitespace-nowrap">
+          {when}
+        </time>{" "}
+        · {note}
+      </span>
     </span>
   );
 }
@@ -723,10 +732,16 @@ function TaskRow(item: ItemProps) {
   const description = describedBy(ids, row, presentation);
   const titleWidth =
     presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
+  const handoffColumns = presentation.fields.fieldPriority
+    ? "grid-cols-[auto_auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_auto_[title]_minmax(0,1fr)_[properties]_minmax(0,auto)]"
+    : "grid-cols-[auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_[title]_minmax(0,1fr)_[properties]_minmax(0,auto)]";
+  const titleContext = context
+    ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2"
+    : "";
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? "md:py-1.5" : "md:flex-nowrap md:py-0"} ${axis ? axisRow : handoff ? "" : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : "md:h-10"}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -768,15 +783,30 @@ function TaskRow(item: ItemProps) {
         }
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4 ${stretchedLink}`}
+        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
-          id={ids.title}
-          className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+          className={
+            handoff ? `flex min-w-0 items-center ${titleContext}` : "contents"
+          }
         >
-          {task.title}
+          <span
+            id={ids.title}
+            className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+          >
+            {task.title}
+          </span>
+          {context}
         </span>
-        {context}
+        {handoff && (
+          <HandoffLine
+            id={ids.handoff}
+            handoff={handoff}
+            holderId={
+              presentation.fields.fieldAssignee ? undefined : task.holderId
+            }
+          />
+        )}
       </Link>
       <PeekButton
         task={task}
@@ -784,7 +814,7 @@ function TaskRow(item: ItemProps) {
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
       <div
-        className={`flex w-full min-w-0 items-center gap-2 md:contents ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
+        className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
         <span
           className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : ""}`}
@@ -802,16 +832,6 @@ function TaskRow(item: ItemProps) {
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
       </div>
-      {handoff && (
-        <HandoffLine
-          id={ids.handoff}
-          handoff={handoff}
-          holderId={
-            presentation.fields.fieldAssignee ? undefined : task.holderId
-          }
-          priority={presentation.fields.fieldPriority}
-        />
-      )}
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}
