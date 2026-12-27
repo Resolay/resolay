@@ -17,7 +17,7 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -623,6 +623,7 @@ test("server and offline refusals show beside the control that was used, send no
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page, reader.credentials);
+  const followAgain = await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
 
   const longRow = threadRows(page).nth(0);
@@ -650,6 +651,7 @@ test("server and offline refusals show beside the control that was used, send no
     return { alertTop, firstReplyTop };
   });
   expect(menuPlacement.alertTop).toBeLessThan(menuPlacement.firstReplyTop);
+  await followAgain();
 
   const summary = resolvedLine(closedRow);
   await expect(threadDetails(closedRow)).not.toHaveAttribute("open", "");
