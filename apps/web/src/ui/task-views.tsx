@@ -91,7 +91,11 @@ import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
-import { useRowNavigation, useRowOrder } from "./use-row-navigation.ts";
+import {
+  rowLinkAt,
+  useRowNavigation,
+  useRowOrder,
+} from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 import { everyTenSeconds, ShortWhen, SnoozedUntil } from "./when.tsx";
 
@@ -1162,7 +1166,12 @@ function useProgressiveLimit(
     const flush = () => flushSync(() => setLimit(Number.POSITIVE_INFINITY));
     const onKey = (e: KeyboardEvent) => {
       const nav = /^(j|k|Arrow|Home|End|Page)/i.test(e.key);
-      if (nav || ((e.ctrlKey || e.metaKey) && /^[af]$/i.test(e.key))) flush();
+      if (
+        nav ||
+        rowLinkAt(e.target) ||
+        ((e.ctrlKey || e.metaKey) && /^[af]$/i.test(e.key))
+      )
+        flush();
     };
     document.addEventListener("keydown", onKey, {
       capture: true,

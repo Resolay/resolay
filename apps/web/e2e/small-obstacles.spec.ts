@@ -11,7 +11,7 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInElsewhere } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", viewport: { width: 1280, height: 600 } });
@@ -422,17 +422,37 @@ for (const layout of ["list", "board"] as const)
     const { api, project, me, status, newTask, newTasks } = await team();
     await newTasks(24, { statusId: status("Todo").id });
     const [first, second, third] = [
-      await newTask("Prune the apple"),
-      await newTask("Prune the pear"),
-      await newTask("Prune the plum"),
+      await newTask("Prune the apple", { priority: 1 }),
+      await newTask("Prune the pear", { priority: 1 }),
+      await newTask("Prune the plum", { priority: 1 }),
     ];
-    for (const task of [first, second, third])
-      await api.request(updateTaskRoute, {
-        params: { ref: task.id },
-        body: { priority: 1 },
-      });
-    await signIn(page, me.credentials);
+    await page.clock.install();
+    await signInElsewhere(page, me.credentials);
+    const load = Promise.withResolvers<void>();
+    await page.route("**/api/v1/tasks?*", async (route) => {
+      await load.promise;
+      await route.fallback();
+    });
     await page.goto(`/teams/${project.key}?view=${layout}`);
+    const releaseFrames = await page.evaluateHandle(() => {
+      const frame = window.requestAnimationFrame;
+      const cancel = window.cancelAnimationFrame;
+      const pending = new Map<number, FrameRequestCallback>();
+      let next = 0;
+      window.requestAnimationFrame = (callback) => {
+        pending.set(--next, callback);
+        return next;
+      };
+      window.cancelAnimationFrame = (id) => {
+        if (!pending.delete(id)) cancel(id);
+      };
+      return () => {
+        window.requestAnimationFrame = frame;
+        window.cancelAnimationFrame = cancel;
+        for (const callback of pending.values()) frame(callback);
+      };
+    });
+    load.resolve();
     const section = (name: string) =>
       page.getByRole("region", { name, exact: true });
     const inGroup = (task: Task, name: string) =>
@@ -444,6 +464,8 @@ for (const layout of ["list", "board"] as const)
     await page.keyboard.type("Done");
     await expect(page.locator('[role="menuitem"]:focus')).toHaveText("Done");
     await page.keyboard.press("Enter");
+    await expect(inGroup(first, "Backlog")).toHaveCount(0);
+    await releaseFrames.evaluate((release) => release());
     await expect(inGroup(first, "Done")).toBeFocused();
     await expect(itemOf(page, first)).toBeInViewport({ ratio: 0.99 });
 
@@ -468,11 +490,13 @@ for (const layout of ["list", "board"] as const)
     await linkOf(page, third).focus();
     await page.keyboard.press("p");
     await page.keyboard.press("Escape");
+    await expect(linkOf(page, third)).toBeFocused();
     await top();
     await api.request(updateTaskRoute, {
       params: { ref: third.id },
       body: { statusId: status("Done").id },
     });
+    await page.clock.fastForward(5_000);
     await expect(inGroup(third, "Done")).toBeFocused();
     expect(await place()).toEqual([0, 0]);
   });

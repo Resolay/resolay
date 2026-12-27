@@ -67,6 +67,8 @@ test("dismissing an edited template asks before discarding and an untouched temp
   await expect(template).toHaveCount(0);
   await expect(add).toBeFocused();
   await add.click();
+  await expect(template).toBeVisible();
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await page.mouse.click(5, 5);
   await expect(template).toHaveCount(0);
   await add.click();
