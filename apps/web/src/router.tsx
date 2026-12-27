@@ -4,6 +4,7 @@ import {
   oauthConsentPagePath,
   SsoDenyReason,
   type TeamViewType,
+  ViewId,
 } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -313,12 +314,23 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
 const agentWorkRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/agents",
-  validateSearch: (s): { agent?: string; closed?: true; blocked?: true } => ({
+  validateSearch: (
+    s,
+  ): {
+    agent?: string;
+    closed?: true;
+    blocked?: true;
+    view?: string;
+    timeline?: 7 | 30;
+  } => ({
+    ...(s.view !== undefined && { view: ViewId.safeParse(s.view).data ?? "" }),
     ...(typeof s.agent === "string" && { agent: s.agent }),
     ...(!s.agent &&
+      s.view === undefined &&
       (s.closed === true || s.closed === "true") && { closed: true }),
     ...(!s.agent &&
       (s.blocked === true || s.blocked === "true") && { blocked: true }),
+    ...((s.timeline === 7 || s.timeline === 30) && { timeline: s.timeline }),
   }),
   beforeLoad: ({ search }) => {
     if (search.closed)
