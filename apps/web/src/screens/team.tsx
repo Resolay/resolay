@@ -75,6 +75,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { useOfflineTeam } from "../ui/use-offline-team.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
@@ -159,13 +160,11 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       saved.change(changes);
     },
   };
-  const tasks = useQuery(
-    projectTasksQuery(
-      project.key,
-      sortOf[options.display.viewOrdering],
-      showsHandoffLine(options.display),
-    ),
-  );
+  const sort = sortOf[options.display.viewOrdering];
+  const live = showsHandoffLine(options.display);
+  const tasks = useQuery(projectTasksQuery(project.key, sort, live));
+  const whole = !live && tasks.isSuccess && !tasks.isPlaceholderData;
+  useOfflineTeam({ viewType, project: project.key }, sort, whole);
   return (
     <TeamTasks
       {...view}

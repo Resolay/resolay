@@ -35,12 +35,6 @@ describe("offlineRuleFor", () => {
 
   test.each([
     "/api/v1/projects?limit=200",
-    "/api/v1/favorites",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
-    "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
-    "/api/v1/notifications?includeSnoozed=true&limit=200",
-    "/api/v1/notifications?unreadOnly=true&limit=200",
     "/api/v1/actors?limit=200&includeDeactivated=true",
     "/api/v1/projects/ENG/members?limit=200",
     "/api/v1/projects/ENG/statuses",
@@ -50,10 +44,23 @@ describe("offlineRuleFor", () => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
 
+  test.each([
+    "/api/v1/favorites",
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
+    "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
+    "/api/v1/notifications?includeSnoozed=true&limit=200",
+    "/api/v1/notifications?unreadOnly=true&limit=200",
+  ])("GET %s is saved as rows from all teams of the person", (path) => {
+    expect(offlineRuleFor(get(path))).toEqual({ kind: "acrossTeams" });
+  });
+
   test("task pages with hand-off lines stay out of the offline cache", () => {
     const list = "/api/v1/tasks?assignee=me&handoffLine=";
     expect(offlineRuleFor(get(`${list}true`))).toBeNull();
-    expect(offlineRuleFor(get(`${list}false`))).toEqual({ kind: "personal" });
+    expect(offlineRuleFor(get(`${list}false`))).toEqual({
+      kind: "acrossTeams",
+    });
   });
 
   test.each([
@@ -135,7 +142,7 @@ describe("offlineRuleFor", () => {
   );
 
   test.each([
-    "/api/v1/tasks?project=ENG&sort=priority&limit=200",
+    "/api/v1/tasks?project=ENG&limit=200&rowContext=true&handoffLine=true",
     "/api/v1/tasks?subscriber=me",
     "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
@@ -151,15 +158,17 @@ describe("offlineRuleFor", () => {
     },
   );
 
+  test("the display options of a My tasks tab that is not offline are not saved", () => {
+    const path = "/api/v1/view-preferences?viewType=myTasksCreatedByMe";
+    expect(offlineRuleFor(get(path))).toBeNull();
+  });
+
   test.each([
     "/api/v1/view-preferences?viewType=allTasks&project=ENG",
-    "/api/v1/view-preferences?viewType=myTasksCreatedByMe",
-  ])(
-    "the display options %s are not saved, because only the Assigned list of My tasks is offline",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
+    "/api/v1/tasks?project=ENG&sort=priority&limit=200&rowContext=true",
+  ])("GET %s belongs to the team", (path) => {
+    expect(offlineRuleFor(get(path))).toEqual({ kind: "team", ref: "ENG" });
+  });
 
   test.each([
     "/api/v1/agents?limit=200",

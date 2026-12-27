@@ -68,6 +68,7 @@ import {
   previewInviteRoute,
   previewSignInLinkRoute,
   problemType,
+  removeProjectMemberRoute,
   type SavedView,
   setTaskArchiveStateRoute,
   type Task,
@@ -113,9 +114,11 @@ import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import {
   changesSession,
   liveOnlyHeader,
+  offlineRuleFor,
   readJson,
   savedAnswerReasonOf,
   sessionRefused,
+  type TeamHandover,
 } from "./offline.ts";
 import {
   outcomeDetailKey,
@@ -239,7 +242,8 @@ export const apiFetch: typeof fetch = async (input, init) => {
   )
     return response;
   if (session === currentSession() && !session.ended) {
-    if (!workerSaves && !changesSession(request))
+    const newlySaved = offlineRuleFor(request)?.kind === "team";
+    if ((!workerSaves || newlySaved) && !changesSession(request))
       workerWhenSent?.postMessage(type);
     void checkTheSession().catch(() => {});
   }
@@ -359,6 +363,12 @@ export function readTeamsAgainWhenNotFound(
   });
 }
 
+export async function removeMember(key: ProjectKey, actorId: ActorId) {
+  await api.request(removeProjectMemberRoute, { params: { key, actorId } });
+  if (actorId === confirmedPerson())
+    controllingWorker()?.postMessage({ forget: `${key}-` });
+}
+
 export const joinableTeamsQuery = queryOptions({
   queryKey: ["joinable-teams"],
   queryFn: ({ signal }) =>
@@ -427,6 +437,8 @@ function taskListKey(queryKey: QueryKey) {
   return { queryKey, placeholderData };
 }
 
+const listReadings = new Map<string, { began: number; session: object }>();
+
 export function projectTasksQuery(
   key: ProjectKey,
   sort: TaskSort,
@@ -436,16 +448,53 @@ export function projectTasksQuery(
   return queryOptions({
     ...taskListKey(["tasks", "project", key, sort, handoffLine]),
     ...(withHandoff && { staleTime: 0 }),
-    queryFn: keepingNewerShownTasks(async ({ signal }) =>
-      uniqueById(
+    queryFn: keepingNewerShownTasks(async ({ signal, queryKey }) => {
+      const reading = { began: Date.now(), session: currentSession() };
+      const rows = uniqueById(
         await api.requestAll(listTasksRoute, {
           query: { project: key, sort, limit: 200, rowContext, handoffLine },
           signal,
         }),
-      ),
-    ),
+      );
+      listReadings.set(hashKey(queryKey), reading);
+      return rows;
+    }),
     select: withoutArchived,
   });
+}
+
+export function handOverTeam(
+  client: QueryClient,
+  view: Extract<DisplayView, { project: ProjectKey }>,
+  sort: TaskSort,
+): void {
+  const { project: team, viewType } = view;
+  const { queryKey } = projectTasksQuery(team, sort);
+  const rows = client.getQueryData(queryKey);
+  const reading = listReadings.get(hashKey(queryKey));
+  const person = confirmedPerson();
+  if (!rows || !person || reading?.session !== currentSession()) return;
+  const read = (query: { queryKey: QueryKey }): unknown =>
+    client.getQueryData(query.queryKey);
+  const ofTeam = `project=${team}`;
+  const display = `/api/v1/view-preferences?viewType=${viewType}&${ofTeam}`;
+  const message: TeamHandover = {
+    team,
+    person,
+    began: reading.began,
+    shown: [
+      [`/api/v1/tasks?${ofTeam}&sort=${sort}&limit=200&rowContext=true`, rows],
+      [display, read(viewPreferencesQuery(view))],
+    ],
+    needed: [
+      [`/api/v1/projects/${team}/statuses`, read(statusesQuery(team))],
+      [`/api/v1/projects/${team}/members?limit=200`, read(membersQuery(team))],
+      ["/api/v1/actors?limit=200&includeDeactivated=true", read(actorsQuery)],
+      [`/api/v1/labels?${ofTeam}&limit=200`, read(labelsQuery(team))],
+    ],
+  };
+  const tooLong = rows.length > 2000;
+  controllingWorker()?.postMessage(tooLong ? { forget: team } : message);
 }
 
 export function subTasksQuery(parent: TaskDetail["identifier"]) {

@@ -79,6 +79,17 @@ A visible page shows what other people and agents change within 10 seconds, with
 - **Activity**, **Projects**, all settings pages, and the list of changes through an app connection on a task page do not follow changes. They load again when you open them, or when you return to the window after more than 30 seconds.
 - A task that moves to a team you cannot read, and a team that you can no longer read because it became private, also stay on the page until then.
 
+## Without a connection
+
+Without a connection, the app opens with the data that this browser stored last, also in a new tab. A line at the top says so. You can confirm a title, a description, a comment, a reply or an answer to a hand-back. The tab sends them when the connection returns. Other changes need a connection. In a browser that you use for the first time, this works from the second visit on. These pages open:
+
+- **Assigned** in My tasks, the Inbox, and the 50 tasks you opened last.
+- The lists and boards of the five teams you opened last, with working filters. Each of **All**, **Active** and **Backlog** opens if you opened it with a connection and all its tasks had loaded. The browser stores the list at that moment and again when you hide or leave the page. The list of a team with more than 2,000 tasks is not stored.
+
+Saved views, the timeline, and lists that show **Last hand-off** need a connection. A page that is not stored says **Not available offline**.
+
+Signing out deletes the stored data, and so does another person signing in. When you leave a team, the browser deletes its list and tasks at once, and also My tasks, the Inbox and your favorites, which it stores again when you open them with a connection. When someone else removes you from a team that you can then no longer read, the browser deletes the stored data of your teams and tasks the next time the app is open with a connection.
+
 ## Activity
 
 Open **Activity** in the sidebar to see who created, changed, or commented on tasks of the teams you have joined. The feed shows the newest entries first, grouped by day, and marks activity from agents. Select a task to open it, or **Open comment** to go to the discussion entry.

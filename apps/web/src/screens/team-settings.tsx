@@ -12,7 +12,6 @@ import {
   type Project,
   type ProjectId,
   type ProjectRole,
-  removeProjectMemberRoute,
   type Status,
   StatusType,
   setProjectMemberRoute,
@@ -45,6 +44,7 @@ import {
   projectById,
   projectChatIntegrationsQuery,
   projectsQuery,
+  removeMember,
   statusesQuery,
   templatesQuery,
   webhooksQuery,
@@ -361,11 +361,7 @@ function Members({ project }: { project: Project }) {
               actionLabel={`Remove ${actor.displayName}`}
               title={`Remove ${actor.displayName} from ${project.name}?`}
               description={`Tasks delegated to them in this team return to their assignees, and tasks assigned to them stay assigned.${project.visibility === "private" && workspaceRole !== "owner" ? " They can no longer see its tasks." : ""}`}
-              write={() =>
-                api.request(removeProjectMemberRoute, {
-                  params: { key, actorId: actor.id },
-                })
-              }
+              write={() => removeMember(key, actor.id)}
             >
               {project.visibility === "private" ? (
                 <AssignedOpenTasks project={project} assignee={actor} />

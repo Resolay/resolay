@@ -8,11 +8,14 @@ import { useEffect, useState } from "react";
 import { problemMessage } from "../problem-message.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { LoadError } from "../ui/load-error.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { NotFound } from "./not-found.tsx";
 
 export function RouteError({ error }: ErrorComponentProps) {
   const router = useRouter();
+  if (!useOnline() && location.pathname.startsWith("/teams/"))
+    return <LoadError error={error} onRetry={() => void router.invalidate()} />;
   if (isProblem(error, "not-found")) return <NotFound />;
   return (
     <div
