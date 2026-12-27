@@ -74,6 +74,7 @@ import {
   usersQuery,
 } from "../api.ts";
 import { describeChange, moveReason, type Names } from "../changes.ts";
+import { findComments } from "../commands.ts";
 import {
   type DraftSlot,
   keepCommentDraft,
@@ -475,7 +476,7 @@ function TaskDetailView({
   const notification = useOpenedNotification(task.id, task.identifier);
   useComposeProject(project.id);
   const unsent = useUnsent().filter(
-    ({ taskId, state, over }) => taskId === task.id && state && !over,
+    ({ taskId, state }) => taskId === task.id && state,
   );
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
@@ -559,7 +560,7 @@ function TaskHeader({
   actionsRef: (element: HTMLDivElement | null) => void;
   notificationActions: ReactNode;
 }) {
-  usePageCommands(task.identifier, () => [archive]);
+  usePageCommands(task.identifier, () => [archive, findComments]);
   return (
     <header className="@container grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -1201,11 +1202,15 @@ function TaskActions({
     : task.archivedAt
       ? "This task is archived"
       : undefined;
-  const moveSelected = useRef(false);
+  const afterMenu = useRef<(() => void) | null>(null);
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   const { copied, copies } = branchCopy;
+  const { label, run } = findComments;
+  const defer = (run: () => void) => () => {
+    afterMenu.current = run;
+  };
   const items = [...relations.commands, ...copies, archive];
   const move = { id: "move", label: "Move to team…", run: () => setOpen(true) };
   usePageCommands(task.identifier, () => (targets.length ? [move] : []));
@@ -1226,21 +1231,16 @@ function TaskActions({
         <MenuContent
           align="end"
           onCloseAutoFocus={(event) => {
-            if (!moveSelected.current) return;
+            if (!afterMenu.current) return;
             event.preventDefault();
-            moveSelected.current = false;
-            setOpen(true);
+            afterMenu.current();
+            afterMenu.current = null;
           }}
         >
-          {targets.length === 0 ? null : (
-            <MenuItem
-              onSelect={() => {
-                moveSelected.current = true;
-              }}
-            >
-              Move to team…
-            </MenuItem>
+          {targets.length > 0 && (
+            <MenuItem onSelect={defer(move.run)}>{move.label}</MenuItem>
           )}
+          <MenuItem onSelect={defer(run)}>{label}</MenuItem>
           {handoffs.map(({ label, run }) => (
             <MenuItem
               key={label}

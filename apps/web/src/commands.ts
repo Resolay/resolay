@@ -1,3 +1,4 @@
+import type { Task } from "@resolay/schema";
 import type { ReactNode } from "react";
 
 export type Command = {
@@ -16,6 +17,14 @@ export type CommandGroup = {
   commands: Command[];
   afterTasks?: boolean;
   searchOnly?: boolean;
+};
+
+export const taskSearchScope = "Search titles, identifiers, and descriptions.";
+export const commentSearchHint = "Search comments on the task page.";
+export const findComments = {
+  id: "find-comments",
+  label: "Find in comments",
+  run: () => void document.dispatchEvent(new Event("find-comments")),
 };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -118,6 +127,11 @@ export function matchExcerpt(
         );
   const end = Math.min(units.length, start + limit);
   return `${win.cutStart || start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${win.cutEnd || end < units.length ? "…" : ""}`;
+}
+
+export function taskExcerpt(task: Task, q?: string) {
+  if (!q || excerptWindow(task.title, q)) return null;
+  return matchExcerpt(task.description, q);
 }
 
 export function matchingCommands(
