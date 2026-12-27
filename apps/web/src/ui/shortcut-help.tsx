@@ -81,6 +81,8 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["Alt+U", "Mark all in tab as read", "Inbox"],
       ["H", "Snooze notification", inboxItem],
       ["H", "Snooze notification", inboxTask, true],
+      ["J", "Next notification", inboxTask, true],
+      ["K", "Previous notification", inboxTask, true],
       ["Backspace / Delete", "Archive notification", inboxItem],
       ["Backspace / Delete", "Archive notification", inboxTask, true],
       ["Shift+Backspace / Shift+Delete", "Archive read notifications", "Inbox"],

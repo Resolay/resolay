@@ -651,6 +651,7 @@ test("C on a focused row opens New task, Tab reaches the properties, and creatin
     propertyChip(composer, "Status"),
     propertyChip(composer, "Priority"),
     propertyChip(composer, "Assignee"),
+    composer.getByLabel("Delegate"),
     labels,
     ...Array<Locator>(dateFieldStops).fill(due),
   ]);

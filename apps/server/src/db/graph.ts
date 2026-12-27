@@ -16,7 +16,12 @@ import type { Queryable } from "./client.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
 import { dependency, project, status, task } from "./schema.ts";
-import { isBlockedColumn, readableBy, visibleTo } from "./tasks.ts";
+import {
+  isBlockedColumn,
+  isWaitingColumn,
+  readableBy,
+  visibleTo,
+} from "./tasks.ts";
 
 type Way = "up" | "down";
 
@@ -116,7 +121,8 @@ export async function summaries(
   db: Queryable,
   ids: readonly TaskId[],
   reader?: TeamReader,
-): Promise<Map<TaskId, TaskSummary>> {
+  withWaiting = false,
+): Promise<Map<TaskId, TaskSummary & { isWaiting?: boolean }>> {
   if (ids.length === 0) return new Map();
   const rows = await db
     .select({
@@ -131,6 +137,7 @@ export async function summaries(
       delegateId: task.delegateId,
       holderId: task.holderId,
       isBlocked: isBlockedColumn,
+      ...(withWaiting && { isWaiting: isWaitingColumn }),
       parentId: task.parentId,
     })
     .from(task)

@@ -413,7 +413,10 @@ export function registerIdentityProviderRoutes(
     const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
-        if (passwordSignIn !== undefined) await lockPasswordSignIn(tx);
+        const change =
+          passwordSignIn === undefined
+            ? null
+            : { from: await lockPasswordSignIn(tx), to: passwordSignIn };
         await holdOwner(tx, auth.caller);
         const row = one(
           await tx
@@ -439,8 +442,8 @@ export function registerIdentityProviderRoutes(
           client: clientInfo(c),
           detail: { change: "create", slug: row.slug },
         });
-        if (passwordSignIn !== undefined) {
-          const applied = await applyPasswordSignIn(tx, passwordSignIn, {
+        if (change !== null) {
+          const applied = await applyPasswordSignIn(tx, change, {
             userId: auth.user.id,
             client: clientInfo(c),
           });

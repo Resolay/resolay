@@ -25,12 +25,13 @@ import {
 } from "../api.ts";
 import { setAppearance } from "../appearance.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
-import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
+import type { ComposeContext } from "../compose-draft.ts";
 import {
   type CommandNotice,
   UndoNotice,
   useInboxUndo,
 } from "../screens/inbox.tsx";
+import { currentSession, onSessionChange } from "../session-tabs.ts";
 import {
   setSingleKeyShortcuts,
   shellKeyOf,
@@ -78,9 +79,12 @@ type Host = {
   openComposer: (context?: ComposeContext) => void;
   addPageCommands: (entry: PageCommands) => () => void;
   addComposeProject: (context: () => ComposeContext) => () => void;
+  reportRefusal: (text: string | null) => void;
 };
 
 const HostContext = createContext<Host | null>(null);
+const noticeStyle =
+  "fixed left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg";
 
 export function useCommandHost(): Host {
   const host = useContext(HostContext);
@@ -100,15 +104,14 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
   );
 }
 
-export function useComposeProject(id?: ProjectId, start?: ComposeStart) {
+export function useComposeProject(id?: ProjectId, start?: ComposeContext) {
   const { addComposeProject } = useCommandHost();
   const latest = useRef(start);
   useLayoutEffect(() => {
     latest.current = start;
   });
   useEffect(
-    () =>
-      id && addComposeProject(() => ({ projectId: id, start: latest.current })),
+    () => id && addComposeProject(() => latest.current ?? { projectId: id }),
     [addComposeProject, id],
   );
 }
@@ -165,8 +168,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const href = useLocation({ select: (location) => location.href });
   const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
+  const [refusal, reportRefusal] = useState<string | null>(null);
+  const dismissRefusal = () => reportRefusal(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
+  useEffect(
+    () =>
+      onSessionChange(() => {
+        if (!currentSession().ended) reportRefusal(null);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (!refusal) return;
+    const timer = setTimeout(reportRefusal, 8000, null);
+    return () => clearTimeout(timer);
+  }, [refusal]);
   useEffect(() => {
     if (!message) return;
     const timer = setInterval(() => {
@@ -262,6 +279,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
+    reportRefusal,
     openCommandMenu: () => show({ kind: "commandMenu" }),
     openShortcutHelp: (opener) => show({ kind: "shortcutHelp" }, opener),
     openOutcomeCreate: (teamId) =>
@@ -489,11 +507,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     <HostContext value={value}>
       <UndoNotice value={undo.context}>
         {children}
-        <div
-          ref={notice}
-          role="status"
-          className="fixed top-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg"
-        >
+        <div ref={notice} role="status" className={`${noticeStyle} top-4`}>
           {message &&
             (typeof message === "string"
               ? `${message} created`
@@ -520,9 +534,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
               disabled={message.step.sent}
               onClick={() => undo.takeBack(message.step)}
             >
-              Undo
+              {message.step.undoLabel ?? "Undo"}
             </Button>
           ) : null}
+        </div>
+        <div role="alert" className={`${noticeStyle} bottom-4 empty:hidden`}>
+          {refusal}
+          {refusal && <Button onClick={dismissRefusal}>Dismiss</Button>}
         </div>
       </UndoNotice>
       <Dialog

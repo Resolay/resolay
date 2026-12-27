@@ -414,9 +414,12 @@ export function registerUserRoutes(
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
     const settings = await db.transaction(async (tx) => {
-      await lockPasswordSignIn(tx);
+      const change = {
+        from: await lockPasswordSignIn(tx),
+        to: passwordSignIn,
+      };
       await holdOwner(tx, auth.caller);
-      const sessionsEnded = await applyPasswordSignIn(tx, passwordSignIn, {
+      const sessionsEnded = await applyPasswordSignIn(tx, change, {
         userId: auth.user.id,
         client: clientInfo(c),
       });

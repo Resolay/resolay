@@ -12,6 +12,7 @@ import {
   api,
   apiFetch,
   meQuery,
+  onMismatch,
   projectsQuery,
   statusesQuery,
 } from "../api.ts";
@@ -26,11 +27,13 @@ import { liveOnlyHeader } from "../offline.ts";
 import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
+import { pageOption } from "./menu.tsx";
 import { StatusDot } from "./status-dot.tsx";
 
 export const taskSearchLimit = 10;
 
 const liveTasks = createClient({
+  onMismatch,
   fetch: apiFetch,
   headers: { [liveOnlyHeader]: "true" },
 });
@@ -262,6 +265,13 @@ export function CommandPalette({
           } else if (event.key === "Enter") {
             event.preventDefault();
             options[activeIndex]?.run();
+          } else if (!event.shiftKey && /^Page(Up|Down)$/.test(event.key)) {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            const list = document.getElementById(listId);
+            const next = pageOption(list, activeIndex, event.key);
+            if (next === undefined) return;
+            event.preventDefault();
+            setChosen(options[next]?.key ?? null);
           }
         }}
         className="h-12 shrink-0 rounded-t-xl border-line border-b bg-transparent px-4 text-sm text-ink placeholder:text-ink-muted focus-visible:-outline-offset-2"

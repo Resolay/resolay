@@ -15,6 +15,7 @@ import {
   linkOwner,
   passwordSignInNow,
   setUpWorkspace,
+  turnPasswordSignInOff,
   type Workspace,
   withSessionsThatStay,
 } from "./fixtures.ts";
@@ -890,6 +891,21 @@ describe("sign-in lockout", () => {
       "SELECT settings->'passwordSignIn' AS on FROM workspace",
     );
     expect(stored).toEqual([{ on: false }]);
+  });
+
+  test("adding a provider with password sign-in off while it is already off asks for no linked owner and ends no session", async () => {
+    const workspace = await setUpWorkspace();
+    await turnPasswordSignInOff(workspace);
+    await workspace.pool.query("DELETE FROM user_identity");
+    await workspace.pool.query(
+      "UPDATE web_session SET opened_with = 'password'",
+    );
+    const sent = await addProviderWithPasswordSignIn(workspace, {
+      enabled: true,
+      passwordSignIn: false,
+    });
+    expect(sent.status).toBe(201);
+    expect(await sessionCount(workspace)).toBe(1);
   });
 
   test("adding a disabled provider with password sign-in off is refused, and neither the provider nor the switch changes", async () => {

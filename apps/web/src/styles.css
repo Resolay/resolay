@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+html:has([data-task-context]) {
+  @apply scroll-pt-20 md:scroll-pt-8;
+}
+
 @custom-variant dark {
   @media (prefers-color-scheme: dark) {
     &:not(:where([data-appearance="light"], [data-appearance="light"] *)) {

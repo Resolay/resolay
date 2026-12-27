@@ -2,6 +2,7 @@ import type { ActorId, CommentId, TaskChangeId, TaskId } from "@resolay/schema";
 import { createTabDraftStore } from "./tab-draft.ts";
 
 export type DraftSlot =
+  | `sub-task/${TaskId}`
   | TaskId
   | `${TaskId}/${CommentId | `${CommentId}/edit` | `${TaskChangeId}/give` | "to" | "back"}`;
 
@@ -31,7 +32,8 @@ export function keepCommentDraft(user: ActorId, slot: DraftSlot, draft: Draft) {
   else delete drafts[`recipient/${slot}`];
   if (text.trim() === "") delete drafts[slot];
   else drafts[slot] = text;
-  store.write(user, Object.keys(drafts).length === 0 ? undefined : drafts);
+  const value = Object.keys(drafts).length === 0 ? undefined : drafts;
+  return store.write(user, value);
 }
 
 export function restoreCommentDraft(
@@ -39,7 +41,9 @@ export function restoreCommentDraft(
   slot: DraftSlot,
   text: string,
 ) {
-  if (keptCommentDraft(user, slot) === "") keepCommentDraft(user, slot, text);
+  return (
+    keptCommentDraft(user, slot) !== "" || keepCommentDraft(user, slot, text)
+  );
 }
 
 export function forgetCommentDrafts(keepForUserId?: string): void {

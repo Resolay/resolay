@@ -22,6 +22,11 @@
     <title>Resolay</title>
   </head>
   <body>
+    <div role="status">
+      <p id="server-update" class="bg-hover p-2 text-center in-[:has([data-reload])]:hidden" hidden>
+        The server was updated. <button id="reload" type="button" class="underline">Reload</button> this page.
+      </p>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

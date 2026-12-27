@@ -22,6 +22,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { answered, stopFollowingChanges } from "./api.ts";
+import { expectFocusOn } from "./focus.ts";
 import { confirmConversion } from "./input-method.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -2043,9 +2044,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   await pressInTheMenu(page, "priority", "Change priority…");
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("button", { name: "Priority: High" }),
-  ).toBeFocused();
+  await expectFocusOn(page.getByRole("button", { name: "Priority: High" }));
   await expect(
     page.getByRole("button", { name: "Properties" }),
   ).toHaveAttribute("aria-expanded", "false");
