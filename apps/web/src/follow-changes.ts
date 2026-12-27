@@ -23,7 +23,9 @@ const isBusy = (client: QueryClient) =>
 
 const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
   (subject === "actors" && /^\/agents\/?$/.test(location.pathname)) ||
-  (/^(tasks|projects|joinable-teams|notifications|views)$/.test(`${subject}`) &&
+  (/^(tasks|projects|favorites|joinable-teams|notifications|views)$/.test(
+    `${subject}`,
+  ) &&
     part !== "connection-events");
 
 const readAssignedAgain = (client: QueryClient) =>

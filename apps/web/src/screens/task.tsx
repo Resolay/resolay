@@ -1,6 +1,5 @@
 import {
   type ActorId,
-  archiveTaskRoute,
   type ChangeTimelineItem,
   type CommentId,
   createCommentRoute,
@@ -62,6 +61,7 @@ import {
   outcomesQuery,
   projectById,
   projectsQuery,
+  saveArchived,
   saveChange,
   showSavedTask,
   statusesQuery,
@@ -104,7 +104,12 @@ import {
   pickerTrigger,
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
-import { HolderTime, StatusTime, TimeInStatus } from "../ui/elapsed.tsx";
+import {
+  HolderTime,
+  type StatusNames,
+  StatusTime,
+  TimeInStatus,
+} from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
@@ -112,6 +117,7 @@ import {
   AfterMarkdown,
   Markdown,
   type MarkdownEditorHandle,
+  MarkdownExcerpt,
   type MentionSource,
   useMentionSource,
 } from "../ui/markdown.tsx";
@@ -131,6 +137,7 @@ import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import {
   BlockerOpener,
+  DelegatedTo,
   ParentLink,
   TaskRelations,
   useRelations,
@@ -192,7 +199,7 @@ function projectsOfHistory(
   return projects.filter((project) => ids.has(project.id));
 }
 
-function useNames(task: TaskDetail): Names {
+function useNames(task: TaskDetail): StatusNames {
   const actor = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -240,11 +247,17 @@ function useNames(task: TaskDetail): Names {
   return {
     actor,
     status: (id) => statusNames.get(id) ?? "a deleted status",
+    knownStatus: (id) => statusNames.get(id),
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
     outcome: (id) => outcomeNames.get(id),
   };
 }
+
+const changedSince = ({ identifier }: TaskDetail) =>
+  new Error(
+    `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
+  );
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
@@ -294,11 +307,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
         setError(caught);
         return;
       }
-      setError(
-        new Error(
-          `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
-        ),
-      );
+      setError(changedSince(task));
       return queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
@@ -464,7 +473,7 @@ function TaskHeader({
 }) {
   const archive = useArchive(task);
   return (
-    <header className="grid min-w-0 grid-cols-1 gap-2 lg:col-start-1 lg:row-start-1">
+    <header className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
@@ -733,7 +742,17 @@ function Properties({
         </Menu>
       </Property>
       {underTitle &&
-        createPortal(<ErrorAlert error={above.error} />, underTitle)}
+        createPortal(
+          <>
+            {task.delegateId !== null && (
+              <span className="flex min-h-8 min-w-0 items-center px-2">
+                <DelegatedTo id={task.delegateId} />
+              </span>
+            )}
+            <ErrorAlert error={above.error} />
+          </>,
+          underTitle,
+        )}
       <Property label="Delegate">
         <div className="flex flex-wrap items-center gap-1">
           <span className="min-w-0 grow px-2 text-[13px] [overflow-wrap:anywhere]">
@@ -993,26 +1012,44 @@ function useBranchCopy(task: TaskDetail) {
 
 type BranchCopy = ReturnType<typeof useBranchCopy>;
 
-function useArchive({ id, identifier, archivedAt }: TaskDetail) {
+function useArchive(task: TaskDetail) {
+  const { id, identifier, archivedAt } = task;
   const queryClient = useQueryClient();
-  const { mutate, error } = useMutation({
+  const notice = useContext(UndoNotice);
+  const { mutateAsync, error } = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: () =>
-      inTurn(id, () =>
-        api.request(archivedAt ? restoreTaskRoute : archiveTaskRoute, {
-          params: { ref: identifier },
-        }),
-      ),
-    onSuccess: async (saved, _, session) => {
+      inTurn(id, async () => {
+        const params = { ref: identifier };
+        const key = taskQuery(identifier).queryKey;
+        const before = queryClient.getQueryData(key) ?? task;
+        if (!archivedAt)
+          return { before, ...(await saveArchived(before, true)) };
+        const restored = await api.request(restoreTaskRoute, { params });
+        return { before, task: restored, changed: true };
+      }),
+    onSuccess: ({ task: saved }, _, session) => {
       showSavedTask(queryClient, saved, session);
+      if (archivedAt) notice?.forgetArchive(id);
+    },
+    onSettled: (_saved, _error, _, session) => {
       if (session?.isCurrent())
-        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
   const label = archivedAt ? "Restore task" : "Archive task";
-  const command = { id: "archive", label, run: () => mutate() };
+  const run = () => {
+    const sent = mutateAsync().then(
+      ({ before, task: saved, changed }) =>
+        changed ? [{ before, saved }] : [],
+      () => [],
+    );
+    if (!archivedAt) void notice?.record("archivedAt", sent);
+  };
+  const command = { id: "archive", label, run };
   usePageCommands(identifier, () => [command]);
-  return { ...command, error };
+  const stale = isProblem(error, "precondition-failed");
+  return { ...command, error: stale ? changedSince(task) : error };
 }
 
 function TaskActions({
@@ -1948,26 +1985,36 @@ function ProgressRun({
     ...new Set(comments.map((comment) => names.actor(comment.authorId))),
   ];
   const latest = comments[comments.length - 1] ?? comments[0];
+  const newest = comments.findLast(({ body }) => body.trim() !== "");
   return (
-    <details className="group rounded-lg border border-line border-dashed px-3 py-2">
-      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
-        <span>
-          <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
-          posted{" "}
-          {comments.length === 1
-            ? "a progress update"
-            : `${comments.length} progress updates`}
-        </span>
-        <ShortWhen at={latest.createdAt} />
-      </summary>
-      <ol className="mt-2 grid gap-2">
-        {comments.map((comment) => (
-          <li key={comment.id}>
-            <CommentCard comment={comment} names={names} />
-          </li>
-        ))}
-      </ol>
-    </details>
+    <div className="rounded-lg border border-line border-dashed px-3 py-2">
+      <details className="peer">
+        <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
+          <span>
+            <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
+            posted{" "}
+            {comments.length === 1
+              ? "a progress update"
+              : `${comments.length} progress updates`}
+          </span>
+          <ShortWhen at={latest.createdAt} />
+        </summary>
+        <ol className="mt-2 grid gap-2">
+          {comments.map((comment) => (
+            <li key={comment.id}>
+              <CommentCard comment={comment} names={names} />
+            </li>
+          ))}
+        </ol>
+      </details>
+      {newest && (
+        <p className="w-0 min-w-full truncate text-ink-muted peer-open:hidden">
+          <Suspense fallback={null}>
+            <MarkdownExcerpt source={newest.body} />
+          </Suspense>
+        </p>
+      )}
+    </div>
   );
 }
 

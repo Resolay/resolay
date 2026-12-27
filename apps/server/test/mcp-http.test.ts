@@ -64,6 +64,7 @@ const readTools = [
   "get_team",
   "list_outcomes",
   "get_outcome",
+  "list_templates",
   "list_views",
 ];
 

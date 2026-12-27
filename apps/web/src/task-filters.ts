@@ -14,6 +14,7 @@ import { composing, insideKeyOwner, type KeyPress } from "./shell-keys.ts";
 export const filterKeys = [
   "status",
   "assignee",
+  "holder",
   "priority",
   "label",
   "due",
@@ -27,6 +28,7 @@ export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
 const valid: Record<FilterKey, (t: string) => boolean> = {
   status: (t) => StatusId.safeParse(t).success,
   assignee: (t) => t === "me" || t === "none" || ActorId.safeParse(t).success,
+  holder: (t) => valid.assignee(t),
   priority: (t) => /^[0-4]$/.test(t) && Priority.safeParse(Number(t)).success,
   label: (t) => t === "none" || LabelId.safeParse(t).success,
   due: (t) => t === "overdue" || t === "soon" || t === "none",
@@ -92,6 +94,7 @@ export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
 export const forReader = (f: TaskFilters, me: ActorId): TaskFilters => ({
   ...f,
   assignee: [...new Set(f.assignee.map((v) => (v === "me" ? me : v)))],
+  holder: [...new Set(f.holder.map((v) => (v === "me" ? me : v)))],
 });
 
 export const startOf = (f: TaskFilters): ComposeStart => {
@@ -122,6 +125,7 @@ export function filterTasks(
     const ok =
       pass(f, "status", f.status.includes(t.statusId)) &&
       pass(f, "assignee", f.assignee.includes(t.assigneeId ?? "none")) &&
+      pass(f, "holder", f.holder.includes(t.holderId ?? "none")) &&
       pass(f, "priority", f.priority.includes(String(t.priority))) &&
       pass(
         f,
