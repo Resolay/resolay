@@ -22,6 +22,7 @@ const dayChoices = [
 export function TaskAxis({
   groups,
   presentation,
+  empty,
   onList,
 }: Parameters<typeof TaskList>[0] & { onList: () => void }) {
   const [days, setDays] = useState<AxisDays>(7);
@@ -65,8 +66,8 @@ export function TaskAxis({
   const hidden = { fieldLabels: false, fieldTimeInStatus: false };
   const fields = { ...presentation.fields, ...hidden };
   return (
-    <div ref={region}>
-      <div className="mt-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+    <div ref={region} className="group/axis">
+      <div className="mt-4 hidden flex-wrap items-center justify-end gap-x-4 gap-y-2 group-has-[[data-task-rows]_li]/axis:flex">
         <Legend />
         <Segments
           label="Time shown"
@@ -87,6 +88,7 @@ export function TaskAxis({
       )}
       <TaskList
         groups={shown}
+        empty={empty}
         presentation={{ ...presentation, fields, axis: { days, spans } }}
         selected={selected}
       />
