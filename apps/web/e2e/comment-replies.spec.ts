@@ -14,8 +14,6 @@ import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
-const offline =
-  "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.";
 const lost =
   "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
@@ -199,7 +197,7 @@ test.describe("at 390 px by touch", () => {
   });
 });
 
-test("a reply whose answer was lost says so, keeps its text, and is posted once when sent again", async ({
+test("a reply whose answer was lost is posted once without sending it again", async ({
   page,
   context,
 }) => {
@@ -218,14 +216,11 @@ test("a reply whose answer was lost says so, keeps its text, and is posted once 
     { times: 1 },
   );
   await send(page).click();
-  await expect(page.getByRole("alert")).toHaveText(offline);
-  await expect(replyBox(page)).toHaveText(text);
-  await context.setOffline(true);
-  await context.setOffline(false);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await send(page).click();
   await expect(replyBox(page)).toHaveCount(0);
   await expect(replies(page)).toContainText([text]);
+  await expect(page.getByRole("region", { name: "Unsent reply" })).toHaveCount(
+    0,
+  );
   expect(await posted(discussion, text)).toHaveLength(1);
 });
 

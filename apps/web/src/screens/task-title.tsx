@@ -1,23 +1,19 @@
 import type { TaskDetail, TaskId } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
-import { notifyManager, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
-import { taskQuery } from "../api.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { useFavorite } from "../ui/favorite-button.tsx";
-import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
-import { resendWhenConnected } from "../ui/use-online.ts";
-import { useTaskWrite } from "./task.tsx";
+import { FormAlert } from "../ui/form-alert.tsx";
+import { forgetText, sendText, useUnsent } from "../unsent.ts";
 
-type Confirmation = { confirmed?: string | undefined; busy?: true };
-type Draft = { text: string; base: string; error?: Error } & Confirmation;
+type Draft = { text: string; over: string[] };
 
 const drafts = new Map<TaskId, Draft>();
 function warnAboutTitles(event: BeforeUnloadEvent) {
-  for (const { text, base, confirmed } of drafts.values())
-    if (confirmed != null || text.trim() !== base) event.preventDefault();
+  for (const { text, over } of drafts.values())
+    if (!over.includes(text.trim())) event.preventDefault();
 }
 const watchers = new Set<() => void>();
 const watch = (changed: () => void) => {
@@ -26,69 +22,41 @@ const watch = (changed: () => void) => {
   return () => watchers.delete(changed);
 };
 function keep(id: TaskId, draft: Draft | null) {
-  if (
-    draft &&
-    (draft.confirmed != null || draft.error || draft.text !== draft.base)
-  )
-    drafts.set(id, draft);
+  if (draft) drafts.set(id, draft);
   else drafts.delete(id);
   for (const changed of watchers) changed();
 }
 
 export function TaskTitle({ task }: { task: TaskDetail }) {
-  const { id, title } = task;
+  const { id, title, identifier } = task;
   const { star, alert } = useFavorite("task", id);
   const queryClient = useQueryClient();
   const field = useRef<HTMLTextAreaElement>(null);
-  const { mutateAsync } = useTaskWrite(task, undefined, false);
+  const slot = `${id}/title`;
+  const unsent = useUnsent().find((each) => each.slot === slot);
+  const stopped = unsent?.state === "stopped";
   const draft = useSyncExternalStore(watch, () => drafts.get(id));
-  const shown = draft?.text ?? title;
+  const shown = draft?.text ?? unsent?.text ?? title;
+  const over =
+    draft?.over ?? (stopped ? unsent.over : [unsent?.text ?? title]) ?? [];
   const conflict =
-    draft && !draft.busy && ![draft.base, draft.text.trim()].includes(title);
-  usePageCommands(task.identifier, () => [
+    (unsent ? stopped : draft) && ![...over, shown.trim()].includes(title);
+  usePageCommands(identifier, () => [
     { id: "rename", label: "Rename task", run: () => field.current?.focus() },
   ]);
-  const save = async (base: string, retry?: string) => {
-    const current = drafts.get(id);
-    const text = retry ?? (current?.text ?? shown).trim();
-    const latest = retry == null ? text : (current?.text ?? text);
-    const next = { ...current, base, text: latest, confirmed: text };
-    if (current?.busy) return keep(id, next);
-    if (!text || text === base) return keep(id, { base, text: latest || base });
-    keep(id, { ...next, busy: true });
-    const send = () =>
-      mutateAsync((seen) => {
-        if (![base, text].includes(seen.title))
-          throw new Error("The title changed while you were editing.");
-        return { title: text };
-      });
-    try {
-      await send().catch(async (error) => {
-        if (!isProblem(error, "precondition-failed")) throw error;
-        await queryClient.fetchQuery(taskQuery(task.identifier));
-        await send();
-      });
-      notifyManager.schedule(() => {
-        const { text: latest, confirmed } = drafts.get(id) ?? next;
-        const ahead = confirmed === text ? undefined : confirmed;
-        keep(id, { text: latest, base: text, confirmed: ahead });
-        if (ahead != null) void save(text, ahead);
-      });
-    } catch (caught) {
-      const error = resendWhenConnected(caught as Error, () => {
-        const waiting = drafts.get(id);
-        if (waiting?.error === error) void save(base, waiting.confirmed);
-      });
-      const { busy: _busy, ...pending } = drafts.get(id) ?? next;
-      const ahead = pending.confirmed;
-      if (error === caught) delete pending.confirmed;
-      keep(id, { ...pending, error });
-      if (error === caught && ahead && ahead !== text) void save(base, ahead);
-    }
+  const save = (over: string[]) => {
+    const text = shown.trim();
+    keep(id, null);
+    if (!text || (!unsent && text === title)) return;
+    const confirmed = { slot, taskId: id, identifier, text, over };
+    void sendText(queryClient, { kind: "title", ...confirmed });
+  };
+  const giveUp = () => {
+    keep(id, null);
+    forgetText(slot);
   };
   const leave = () => {
-    if (draft && !conflict && (draft.confirmed != null || !draft.error))
-      void save(draft.base);
+    if (draft && !conflict) save(over);
   };
   const leaveThePage = useEffectEvent(leave);
   useEffect(() => () => leaveThePage(), []);
@@ -107,20 +75,17 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           value={shown}
           onChange={({ target }) => {
             const text = target.value.replace(/\s*\n\s*/g, " ");
-            const current =
-              draft?.confirmed != null ? draft : { base: draft?.base ?? title };
-            keep(id, { ...current, text });
+            keep(id, { text, over });
           }}
           onBlur={leave}
           onKeyDown={(event) => {
             if (composing(event.nativeEvent)) return;
-            if (event.key === "Escape") {
-              const text = draft?.confirmed ?? "";
-              keep(id, draft?.busy ? { ...draft, text } : null);
-            }
+            if (event.key === "Escape")
+              if (unsent?.state && !draft) giveUp();
+              else keep(id, null);
             if (event.key !== "Enter") return;
             event.preventDefault();
-            if (draft?.error && !conflict) void save(draft.base);
+            if (stopped && !draft && !conflict) save(over);
             event.currentTarget.blur();
           }}
         />
@@ -131,14 +96,15 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           The title changed while you were editing. Your text is still in the
           title. The newer title: {title}
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button onClick={() => keep(id, null)}>Use the newer title</Button>
-            <Button variant="primary" onClick={() => save(title)}>
+            <Button onClick={giveUp}>Use the newer title</Button>
+            <Button variant="primary" onClick={() => save([title])}>
               Keep my title
             </Button>
           </div>
         </FormAlert>
       ) : (
-        <ErrorAlert error={draft?.error ?? null} />
+        unsent?.problem &&
+        !(stopped && draft) && <FormAlert>{unsent.problem}</FormAlert>
       )}
       {alert}
     </>

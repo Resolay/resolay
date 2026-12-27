@@ -30,9 +30,6 @@ import {
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
-const commentNotSent =
-  "You're offline. Your comment may not have been sent. Your text is kept, and sending it again does not post it twice.";
-
 function skipWhereTheWorkerCannotGoOffline(browserName: string) {
   test.skip(
     browserName === "firefox",
@@ -566,7 +563,7 @@ test("a recently opened task page opens offline with its comments", async ({
   await expect(page.getByText("The map is in the car.")).toBeVisible();
 });
 
-test("a comment written offline fails with the offline message, and nothing is sent once back online", async ({
+test("a comment written offline waits through a reload and is sent once back online", async ({
   page,
   context,
 }) => {
@@ -581,23 +578,25 @@ test("a comment written offline fails with the offline message, and nothing is s
   await page.getByLabel("Comment", { exact: true }).click();
   await page.keyboard.type("Written without a network");
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(page.getByRole("alert")).toHaveText(commentNotSent);
+  const waiting = page.getByRole("region", { name: "Unsent comment" });
+  await expect(waiting).toContainText("Written without a network");
+  await expect(offlineBanner(page)).toContainText(
+    "1 change is waiting for the connection.",
+  );
+  await page.reload();
+  await expect(waiting).toContainText("Written without a network");
 
   await context.setOffline(false);
+  await expect(waiting).toHaveCount(0);
   await expect(offlineBanner(page)).toBeHidden();
-  await page.reload();
-  await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Activity" }),
-  ).not.toContainText("Written without a network");
-  await expect(
-    page.getByRole("textbox", { name: "Comment", exact: true }),
-  ).toHaveText("Written without a network");
+  await expect(page.getByRole("region", { name: "Activity" })).toContainText(
+    "Written without a network",
+  );
   const { data: timeline } = await (await signedInApi(admin)).request(
     getTaskTimelineRoute,
     { params: { ref: task.identifier } },
   );
-  expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+  expect(timeline.filter((item) => item.kind === "comment")).toHaveLength(1);
 });
 
 test("offline, a favorite opens its task from the saved list, and signing out removes the list", async ({
@@ -1142,7 +1141,7 @@ test.describe("when the worker's own requests fail", () => {
     ).toEqual({ data: [] });
   });
 
-  test("when the network drops while navigator.onLine stays true, the offline banner shows and a comment fails with the offline message and is not sent", async ({
+  test("when the network drops while navigator.onLine stays true, the offline banner shows and a comment waits, and is sent when the network is back", async ({
     page,
     context,
   }) => {
@@ -1210,7 +1209,9 @@ test.describe("when the worker's own requests fail", () => {
     await page.getByLabel("Comment", { exact: true }).click();
     await page.keyboard.type("Written through a dead network");
     await page.keyboard.press("ControlOrMeta+Enter");
-    await expect(page.getByRole("alert")).toHaveText(commentNotSent);
+    await expect(
+      page.getByRole("region", { name: "Unsent comment" }),
+    ).toContainText("Written through a dead network");
     expect(writesThatLeftThePage).toEqual([]);
     await page.evaluate(
       `fetch(${JSON.stringify(createTaskRoute.path)}, { method: "POST" }).catch(() => {})`,
@@ -1227,10 +1228,14 @@ test.describe("when the worker's own requests fail", () => {
         .getByRole("link", { name: title }),
     ).toBeVisible();
     await expect(offlineBanner(page)).toBeHidden();
-    const { data: timeline } = await reader.api.request(getTaskTimelineRoute, {
-      params: { ref: taskAnswer.replace("/api/v1/tasks/", "") },
-    });
-    expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+    await expect
+      .poll(async () => {
+        const { data } = await reader.api.request(getTaskTimelineRoute, {
+          params: { ref: taskAnswer.replace("/api/v1/tasks/", "") },
+        });
+        return data.filter((item) => item.kind === "comment").length;
+      })
+      .toBe(1);
   });
 
   test("a 5xx without a saved answer passes through without the saved answer header, and a 5xx on /me answers the saved person and keeps what is saved", async ({

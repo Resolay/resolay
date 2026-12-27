@@ -1,8 +1,7 @@
-import { type TaskDetail, updateTaskRoute } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
+import type { Task, TaskDetail } from "@resolay/schema";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { api, captureSession, showSavedTask, taskQuery } from "../api.ts";
+import { taskQuery } from "../api.ts";
 import {
   type DescriptionDraft,
   isNewerThanTheRefusedSave,
@@ -10,22 +9,26 @@ import {
   preconditionFailed,
   receiveSnapshot,
   resolveConflict,
-  type Save,
   type Snapshot,
   savedAs,
   startDraft,
 } from "../description-draft.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
 import { sessionEnded } from "../session-tabs.ts";
-import { inTurn } from "../task-writes.ts";
-import { ErrorAlert } from "../ui/form-alert.tsx";
+import { FormAlert } from "../ui/form-alert.tsx";
 import {
   MarkdownEditor,
   type MarkdownEditorHandle,
   type MentionSource,
 } from "../ui/markdown.tsx";
 import { NewerVersion } from "../ui/newer-version.tsx";
-import { resendWhenConnected } from "../ui/use-online.ts";
+import {
+  answerTo,
+  forgetText,
+  sendText,
+  unsentTexts,
+  useUnsent,
+} from "../unsent.ts";
 
 const normalize = (markdown: string) =>
   serializeMarkdown(parseMarkdown(markdown));
@@ -37,11 +40,9 @@ const snapshotOf = ({ version, description }: Snapshot): Snapshot => ({
 
 const idleBeforeSave = 1000;
 
-type Shown = { conflict: Snapshot | null; error: Error | null };
-
 type Screen = {
   editor: RefObject<MarkdownEditorHandle | null>;
-  show: (shown: Shown) => void;
+  show: (conflict: Snapshot | null) => void;
 };
 
 type DescriptionSync = ReturnType<typeof descriptionSync>;
@@ -69,26 +70,30 @@ function descriptionSync({
   initial,
   queryClient,
 }: {
-  taskId: string;
+  taskId: TaskDetail["id"];
   identifier: string;
   initial: Snapshot;
   queryClient: QueryClient;
 }) {
-  let draft = startDraft(initial, normalize);
-  let text = normalize(initial.description);
+  const slot = `${taskId}/description`;
+  const unsent = unsentTexts().find((each) => each.slot === slot);
+  const before = unsent?.over?.[0] ?? initial.description;
+  const version = unsent ? 0 : initial.version;
+  let draft = startDraft({ version, description: before }, normalize);
+  let text = unsent?.text ?? normalize(initial.description);
   let latest = initial;
   let saving = false;
   let screen: Screen | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let error: Error | null = null;
 
   const hasUnsaved = () =>
     saving || draft.conflict !== null || pendingSave(draft, text) !== null;
-  const shown = (): Shown => ({ conflict: draft.conflict, error });
   const settle = (next: DescriptionDraft) => {
     draft = next;
-    screen?.show(shown());
-    if (screen === null && !hasUnsaved()) syncByTask.delete(taskId);
+    screen?.show(draft.conflict);
+    if (hasUnsaved()) return;
+    forgetText(slot);
+    if (screen === null) syncByTask.delete(taskId);
   };
   const replaceEditor = (markdown: string) => {
     screen?.editor.current?.setMarkdown(markdown);
@@ -104,53 +109,30 @@ function descriptionSync({
     }
     settle(outcome.draft);
   };
-  const send = async (save: Save): Promise<DescriptionDraft> => {
-    try {
-      const session = captureSession(queryClient);
-      const { task } = await inTurn(taskId, async () => {
-        const written = await api.request(updateTaskRoute, {
-          params: { ref: identifier },
-          headers: { "if-match": save.ifMatch },
-          body: { description: save.description },
-        });
-        showSavedTask(queryClient, written.task, session);
-        return written;
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["tasks", task.identifier],
-      });
-      return savedAs(snapshotOf(task), save.description);
-    } catch (caught) {
-      if (!isProblem(caught, "precondition-failed")) throw caught;
-      const fresh = await queryClient.fetchQuery({
-        ...taskQuery(identifier),
-        staleTime: 0,
-      });
-      const latest = snapshotOf(fresh);
-      if (!isNewerThanTheRefusedSave(draft, latest)) throw caught;
-      return preconditionFailed(draft, latest, text, normalize);
-    }
-  };
-  const flush = async (): Promise<void> => {
-    clearTimeout(timer);
-    const save = saving ? null : pendingSave(draft, text);
-    if (save === null) return;
+  const follow = async (answer: Promise<Task | null>) => {
     saving = true;
-    try {
-      const next = await send(save);
-      error = null;
-      settle(next);
-    } catch (caught) {
-      error = caught instanceof Error ? caught : new Error(String(caught));
-      error = resendWhenConnected(error, () => void flush());
-      settle(draft);
+    const saved = await answer.catch(() => null);
+    saving = false;
+    if (!saved) {
+      const cached = queryClient.getQueryData(taskQuery(identifier).queryKey);
+      const known = cached ? snapshotOf(cached) : latest;
+      const newer = isNewerThanTheRefusedSave(draft, known);
+      settle(newer ? preconditionFailed(draft, known, text, normalize) : draft);
       return;
-    } finally {
-      saving = false;
     }
+    settle(savedAs(snapshotOf(saved), saved.description));
     receive(latest);
     await flush();
   };
+  const flush = async (): Promise<void> => {
+    clearTimeout(timer);
+    if (!saving && pendingSave(draft, text) === null) return;
+    const over = [draft.base.description];
+    const confirmed = { slot, taskId, identifier, text, over };
+    const answer = sendText(queryClient, { kind: "description", ...confirmed });
+    if (!saving) await follow(answer);
+  };
+  if (unsent?.state === "waiting") void follow(answerTo(unsent.id));
   const sync = {
     receive,
     flush,
@@ -159,7 +141,7 @@ function descriptionSync({
     attach: (next: Screen) => {
       screen = next;
       syncByTask.set(taskId, sync);
-      next.show(shown());
+      next.show(draft.conflict);
     },
     detach: () => {
       screen = null;
@@ -193,7 +175,10 @@ export function TaskDescription({
 }) {
   const queryClient = useQueryClient();
   const editor = useRef<MarkdownEditorHandle>(null);
-  const [shown, show] = useState<Shown>({ conflict: null, error: null });
+  const [conflict, show] = useState<Snapshot | null>(null);
+  const problem = useUnsent().find(
+    ({ slot }) => slot === `${task.id}/description`,
+  )?.problem;
   const [sync] = useState(
     () =>
       syncByTask.get(task.id) ??
@@ -228,16 +213,17 @@ export function TaskDescription({
         onChange={sync.edited}
         onBlur={() => void sync.flush()}
       />
-      {shown.conflict === null ? null : (
+      {conflict ? (
         <NewerVersion
-          key={shown.conflict.version}
+          key={conflict.version}
           of="description"
-          source={shown.conflict.description}
+          source={conflict.description}
           onUse={sync.takeNewer}
           onKeep={sync.keepMine}
         />
+      ) : (
+        problem && <FormAlert>{problem}</FormAlert>
       )}
-      <ErrorAlert error={shown.error} />
     </section>
   );
 }

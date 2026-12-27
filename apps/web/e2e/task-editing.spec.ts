@@ -272,8 +272,10 @@ test("three spaces submitted during a title save restore the saved title", async
   } finally {
     first.release();
   }
+  await expect
+    .poll(async () => (await storedTask(reader, task)).title)
+    .toBe("Check delivery");
   await expect(title).toHaveValue("Check delivery");
-  expect((await storedTask(reader, task)).title).toBe("Check delivery");
 });
 
 test("Escape discards typing during a title save", async ({ page }) => {

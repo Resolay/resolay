@@ -77,6 +77,7 @@ import {
 } from "../ui/menu.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
+import { followUnsent } from "../unsent.ts";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 const skipProps = {
@@ -100,6 +101,7 @@ export function AppShell() {
   const workspaceName = instance.workspaceName ?? "Resolay";
   const queryClient = useQueryClient();
   useEffect(() => followOtherTabs(queryClient), [queryClient]);
+  useEffect(() => followUnsent(queryClient), [queryClient]);
   useEffect(() => {
     void renewPushAtStart(queryClient);
     return new QueryObserver(queryClient, changesQuery).subscribe(() => {});

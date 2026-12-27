@@ -687,7 +687,7 @@ export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
   changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
-  onAttempt?: (seen: TaskDetail) => void,
+  onAttempt?: (seen: TaskDetail) => string | undefined,
 ) {
   const params = { ref: seen.identifier };
   const send = async (from: TaskDetail, body: UpdateTask) => {
@@ -695,9 +695,9 @@ export async function saveChange(
     const headers = { "if-match": `"${version}"` };
     if (!("delegateId" in body))
       return api.request(updateTaskRoute, { params, headers, body });
-    onAttempt?.(from);
+    const ownKey = onAttempt?.(from);
     const slot = `${id}:${version}:${JSON.stringify(body)}`;
-    const key = changeKeys.get(slot) ?? idempotencyKey();
+    const key = ownKey ?? changeKeys.get(slot) ?? idempotencyKey();
     changeKeys.set(slot, key);
     try {
       const headers = { "idempotency-key": key, "if-match": `"${version}"` };

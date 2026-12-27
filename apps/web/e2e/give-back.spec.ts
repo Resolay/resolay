@@ -23,9 +23,6 @@ import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
 
-const lostNote =
-  "You're offline. Your note may not have been sent. Your text is kept, and sending it again does not post it twice.";
-
 async function seed() {
   const { api } = await workspace();
   const key = `A${randomBytes(3).toString("hex").toUpperCase()}`;
@@ -266,12 +263,13 @@ test("Give back is in the command menu, goes on after someone changed the title,
   await page.getByRole("option", { name: "Give back to Cobalt…" }).click();
   await note(page).fill("Oak.");
   await task.change(api, { title: "Repair the south pier" });
-  const sent: (string | undefined)[] = [];
+  const sent: { key: string | undefined; version: string | undefined }[] = [];
   let lost = false;
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
     const request = route.request();
     if (request.method() !== "PATCH") return route.fallback();
-    sent.push(request.headers()["idempotency-key"]);
+    const { "idempotency-key": key, "if-match": version } = request.headers();
+    sent.push({ key, version });
     const answer = await fetchFromItsOwnAddress(route, context);
     if (answer.status() !== 200 || lost)
       return route.fulfill({ response: answer });
@@ -279,15 +277,13 @@ test("Give back is in the command menu, goes on after someone changed the title,
     return route.abort();
   });
   await giveBack(page).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(lostNote);
-  await expect(note(page)).toHaveText("Oak.");
-  await context.setOffline(true);
-  await context.setOffline(false);
-  await giveBack(page).click();
   await expect(dialog(page)).toHaveCount(0);
-  expect(sent).toHaveLength(3);
-  expect(sent[1]).not.toBe(sent[0]);
-  expect(sent[2]).toBe(sent[1]);
+  await expect.poll(() => sent).toHaveLength(3);
+  expect(sent[1]?.version).not.toBe(sent[0]?.version);
+  expect(sent[2]).toEqual(sent[1]);
+  await expect(page.getByRole("region", { name: "Unsent note" })).toHaveCount(
+    0,
+  );
   const notes = (await task.timeline()).filter(
     (item) => item.kind === "change" && item.handoff?.body === "Oak.",
   );
