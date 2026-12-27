@@ -102,8 +102,11 @@ const shot = async (page: Page, name: string) => {
 test("a blocked hand-back has its note and blocker beside it in Peek and on the task", async ({
   page,
 }) => {
-  const { reader, create, handBack } = await pressroom();
-  const blocker = await create("Approve the front cover", "backlog");
+  const { reader, agent, create, handBack } = await pressroom();
+  const blocker = await create("Approve the front cover", "backlog", {
+    delegateId: agent.id,
+  });
+  const blockerName = `Open ${blocker.identifier} ${blocker.title} Delegated to ${agent.displayName}`;
   const question = "Which paper should we use?";
   const task = await handBack("Order paper for the covers", question, [
     blocker.id,
@@ -123,18 +126,28 @@ test("a blocked hand-back has its note and blocker beside it in Peek and on the 
     });
     const note = peek.getByRole("region", { name: "Handed to you" });
     await expect(note).toContainText(question);
-    await expect(
-      note.getByRole("link", { name: new RegExp(blocker.title) }),
-    ).toHaveAttribute("href", `/tasks/${blocker.identifier}`);
+    const peekBlocker = note.getByRole("link", {
+      name: new RegExp(blocker.title),
+    });
+    await expect(peekBlocker).toHaveAttribute(
+      "href",
+      `/tasks/${blocker.identifier}`,
+    );
+    await expect(peekBlocker).toHaveAccessibleName(blockerName);
     await shot(page, "peek");
     await page.goto(`/tasks/${task.identifier}`);
     const taskNote = page.getByRole("region", {
       name: /Alder handed this to you/,
     });
     await expect(taskNote).toContainText(question);
-    await expect(
-      taskNote.getByRole("link", { name: new RegExp(blocker.title) }),
-    ).toHaveAttribute("href", `/tasks/${blocker.identifier}`);
+    const taskBlocker = taskNote.getByRole("link", {
+      name: new RegExp(blocker.title),
+    });
+    await expect(taskBlocker).toHaveAttribute(
+      "href",
+      `/tasks/${blocker.identifier}`,
+    );
+    await expect(taskBlocker).toHaveAccessibleName(blockerName);
     await shot(page, "task");
   }
 });

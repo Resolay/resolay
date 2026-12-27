@@ -84,6 +84,21 @@ function related({ task: { id, graph }, label }: Listed): GraphNode[] {
   return graph?.nodes.filter((node) => ids?.includes(node.id)) ?? [];
 }
 
+function TaskHolder({ node }: { node: GraphNode }) {
+  if (isHiddenTask(node)) return null;
+  return (
+    <span className="min-w-0 truncate text-xs max-md:min-w-16 max-md:shrink-[9999]">
+      {node.delegateId ? (
+        <DelegatedTo id={node.delegateId} words="max-md:sr-only" />
+      ) : node.holderId ? (
+        <ActorName id={node.holderId} />
+      ) : (
+        "Unassigned"
+      )}
+    </span>
+  );
+}
+
 export function BlockingTasks({ task }: { task: TaskDetail }) {
   if (!task.isBlocked) return null;
   return (
@@ -92,7 +107,9 @@ export function BlockingTasks({ task }: { task: TaskDetail }) {
       {related({ task, label: "Blocked by" })
         .filter((node) => isHiddenTask(node) || !isClosed(node.statusType))
         .map((node) => (
-          <TaskLink key={node.id} node={node} />
+          <TaskLink key={node.id} node={node} hideStatus>
+            <TaskHolder node={node} />
+          </TaskLink>
         ))}
     </div>
   );
@@ -250,18 +267,7 @@ function RelatedTasks({ task, label }: Listed) {
               {isHiddenTask(node) ? null : (
                 <>
                   {!removal && node.isBlocked && <BlockedSign />}
-                  <span className="min-w-0 truncate text-xs max-md:min-w-16 max-md:shrink-[9999]">
-                    {node.delegateId ? (
-                      <DelegatedTo
-                        id={node.delegateId}
-                        words="max-md:sr-only"
-                      />
-                    ) : node.holderId ? (
-                      <ActorName id={node.holderId} />
-                    ) : (
-                      "Unassigned"
-                    )}
-                  </span>
+                  <TaskHolder node={node} />
                 </>
               )}
             </TaskLink>
