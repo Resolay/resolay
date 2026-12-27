@@ -319,7 +319,7 @@ export function createMcpServer(
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return only identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting for each task, plus myActivityAt when activity is set and parentIdentifier when rowContext is true and holderActedAt when holderActivity is true.",
+          "When true, return identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting. Adds myActivityAt with activity, parentIdentifier with rowContext, holderActedAt with holderActivity, and id, version, holderId, assigneeId, lastHandoff, statusName, and statusType with handoffLine.",
         ),
       }),
     },
@@ -331,6 +331,7 @@ export function createMcpServer(
       compact,
       rowContext,
       holderActivity,
+      handoffLine,
       ...query
     }) =>
       answer(async () => {
@@ -343,12 +344,37 @@ export function createMcpServer(
             archived: flag(archived),
             rowContext: flag(rowContext),
             holderActivity: flag(holderActivity),
+            handoffLine: flag(handoffLine),
           },
         });
         return {
           ...page,
           data: compact
-            ? page.data.map(compactTask)
+            ? page.data.map((task) => {
+                const row = compactTask(task);
+                if (!handoffLine) return row;
+                const {
+                  id,
+                  version,
+                  holderId,
+                  assigneeId,
+                  lastHandoff,
+                  statusName,
+                  statusType,
+                } = task;
+                return {
+                  ...row,
+                  id,
+                  version,
+                  holderId,
+                  assigneeId,
+                  ...(lastHandoff !== undefined && {
+                    lastHandoff,
+                    statusName,
+                    statusType,
+                  }),
+                };
+              })
             : page.data.map(withTeamId),
         };
       }),
