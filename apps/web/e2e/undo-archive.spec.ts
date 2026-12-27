@@ -76,6 +76,11 @@ test("with the keyboard alone, tasks that someone else archived or changed are c
   await expect(page.getByRole("alert")).toContainText(
     /^2 of 5 tasks not changed \(/,
   );
+  await page
+    .getByRole("alert")
+    .getByRole("button", { name: "Dismiss" })
+    .click();
+  await expect(notice(page)).toContainText("Archived 3 of 5 tasks");
   await expect(links(page)).toHaveCount(1);
   await expect(
     page.getByRole("checkbox", { name: `Select ${raised.identifier}` }),

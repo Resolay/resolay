@@ -167,7 +167,9 @@ export function DelegatedTo({
   return (
     <span className="flex min-w-0 gap-1 text-xs text-ink-muted">
       <span className={`shrink-0 ${words}`}>Delegated to</span>{" "}
-      <span className="truncate">{id === me.id ? "you" : other}</span>
+      <span className="truncate" title={other}>
+        {id === me.id ? "you" : other}
+      </span>
     </span>
   );
 }
