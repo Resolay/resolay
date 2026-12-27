@@ -644,7 +644,13 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
-              draft={resolved}
+              draft={{
+                ...resolved,
+                assigneeId:
+                  members?.isSuccess && !checkingAssignee && !actorsFailed
+                    ? assigneeId
+                    : chosenAssigneeId,
+              }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}

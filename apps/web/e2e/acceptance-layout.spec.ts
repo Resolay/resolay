@@ -946,6 +946,7 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
         propertyChip(dialog, "Status"),
         propertyChip(dialog, "Priority"),
         propertyChip(dialog, "Assignee"),
+        dialog.getByLabel("Delegate"),
         labels,
         ...Array<Locator>(dateFieldStops).fill(dialog.getByLabel("Due date")),
         projectField,
