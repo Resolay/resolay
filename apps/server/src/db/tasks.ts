@@ -2324,3 +2324,5 @@ export async function taskPage(
     ...(view && { view: view.shown }),
   };
 }
+
+export { isWaitingColumn };

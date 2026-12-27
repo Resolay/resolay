@@ -13,7 +13,7 @@ export function handedBack(
   timeline: readonly TimelineItem[],
   task: TaskDetail,
   me: ActorId,
-): ChangeTimelineItem | null {
+): { item: ChangeTimelineItem; canReturn: boolean } | null {
   if (isFinished(task) || task.holderId !== me) return null;
   let assignee: ActorId | null = null;
   let delegate: ActorId | null = null;
@@ -23,9 +23,15 @@ export function handedBack(
     const before = delegate ?? assignee;
     if (changes.assigneeId) assignee = changes.assigneeId.to;
     if (changes.delegateId) delegate = changes.delegateId.to;
-    const toMe = before !== me && (delegate ?? assignee) === me;
-    if (toMe && actorId === before && createdAt === task.holderSince)
-      return item;
+    if (
+      before === me ||
+      (delegate ?? assignee) !== me ||
+      createdAt !== task.holderSince
+    )
+      continue;
+    const canReturn = actorId === before && changes.delegateId !== undefined;
+    if (actorId !== me && (canReturn || item.handoff))
+      return { item, canReturn };
   }
   return null;
 }
