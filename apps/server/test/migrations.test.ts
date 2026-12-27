@@ -2655,7 +2655,7 @@ test("migration 0061 fills since when each existing task has its status and its 
     (await pool.query("SELECT * FROM task ORDER BY number")).rows;
   const before = await stored();
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0061_task_since") });
 
   const at = (iso: string) => new Date(iso);
   expect(await stored()).toEqual([
@@ -2672,12 +2672,23 @@ test("migration 0061 fills since when each existing task has its status and its 
       awaits_holder: false,
     },
   ]);
+
+  await pool.query(
+    "UPDATE task SET status_since = '2026-12-03T00:00:00.123999Z' WHERE number = 2",
+  );
+  await migrate(db, { migrationsFolder });
+  const { rows } = await pool.query(
+    "SELECT to_char(status_since AT TIME ZONE 'UTC', 'SS.US') AS since FROM task ORDER BY number",
+  );
+  expect(rows).toEqual([{ since: "00.000000" }, { since: "00.123000" }]);
 });
 
-test("migration 0062 adds the favorites, whose rows go with their person and their target, and rewrites no existing table or index", async () => {
+test("migration 0063 adds the favorites, whose rows go with their person and their target, and rewrites no existing table or index", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
-  await migrate(db, { migrationsFolder: migrationsUpTo("0061_task_since") });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0062_task_status_milliseconds"),
+  });
   const added = async (text: string, values: unknown[] = []) =>
     (await pool.query<{ id: string }>(text, values)).rows[0]?.id;
   const ada = await added(
@@ -2706,7 +2717,7 @@ test("migration 0062 adds the favorites, whose rows go with their person and the
     ).rows;
   const before = await files();
 
-  await migrate(db, { migrationsFolder: migrationsUpTo("0062_favorite") });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0063_favorite") });
 
   expect(await files()).toEqual(before);
   const add = (columns: string, ...values: unknown[]) =>

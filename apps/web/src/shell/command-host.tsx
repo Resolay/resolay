@@ -16,7 +16,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { meQuery, projectsQuery, viewsQuery, workspaceQuery } from "../api.ts";
+import {
+  actorsQuery,
+  meQuery,
+  projectsQuery,
+  viewsQuery,
+  workspaceQuery,
+} from "../api.ts";
+import { setAppearance } from "../appearance.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
 import {
@@ -29,6 +36,7 @@ import {
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
@@ -172,6 +180,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
     ...viewsQuery(),
     enabled: overlay.kind === "commandMenu",
   });
+  const { data: actors = [] } = useQuery({
+    ...actorsQuery,
+    enabled: overlay.kind === "commandMenu",
+  });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing | null>(null);
@@ -238,7 +250,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       ({ id, key }) => key === routeKey || id === projectId,
     );
     const joined = projects.filter(({ myRole }) => myRole !== null);
-    return pageTeam?.key ?? (joined.length === 1 ? joined[0]?.key : undefined);
+    return pageTeam ?? (joined.length === 1 ? joined[0] : undefined);
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -289,6 +301,23 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
+
+  const jump = (id: string, label: string, href: string): Command => ({
+    id,
+    label,
+    icon: <Chevron className="-rotate-90" />,
+    run: () => closeAndNavigate(() => navigate({ href })),
+  });
+  const team = searchTeam();
+  const duplicates = duplicateNames(actors);
+  const people = team
+    ? actors.map(({ id, displayName, handle }) => {
+        const alias = duplicates.has(displayName) ? ` @${handle}` : "";
+        const label = `Tasks of ${displayName}${alias} in ${team.name}`;
+        const href = `/teams/${team.key}?holder=${id}&view=list`;
+        return jump(id, label, href);
+      })
+    : [];
 
   const viewCommands = projects
     .filter(({ myRole }) => myRole !== null)
@@ -373,7 +402,24 @@ export function CommandHost({ children }: { children: ReactNode }) {
               ),
           })),
           goTo("settings", "Settings", "/settings/account/notifications"),
+          ...projects.map(({ id, key, name }) =>
+            jump(`views-${id}`, `Views of ${name}`, `/teams/${key}/views`),
+          ),
         ],
+      },
+      {
+        label: "Appearance",
+        commands: ["System", "Light", "Dark"].map((mode) => ({
+          id: mode,
+          label: `${mode} appearance`,
+          keywords: "theme",
+          icon: <MenuIcon />,
+          run: () =>
+            close({
+              kind: "ranPageCommand",
+              run: () => void setAppearance(mode.toLowerCase()),
+            }),
+        })),
       },
       {
         label: "Shortcuts",
@@ -468,7 +514,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             views={viewCommands}
-            teamKey={searchTeam()}
+            people={people}
+            teamKey={team?.key}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),

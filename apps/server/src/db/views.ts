@@ -76,7 +76,7 @@ async function loadReferences(
 ) {
   const conditions = views.flatMap(({ filter }) => filter);
   const teams = new Map<string, Map<string, ProjectId | null>>();
-  const tables = { label, status, assignee: actor };
+  const tables = { label, status, assignee: actor, holder: actor };
   for (const [field, table] of Object.entries(tables)) {
     const named = conditions.filter((condition) => condition.field === field);
     const values = new Set(named.flatMap((condition) => condition.values));

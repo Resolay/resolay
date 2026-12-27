@@ -217,9 +217,9 @@ For a task from before the upgrade that added these fields, the server takes the
 
 ### Where a task stood
 
-`GET /tasks` says how a task stands now, and `GET /task-spans?since={time}` how it stood since that time. It answers `{ taskId, spans }` for each task, with each span as `{ from, to, statusId, holderId, waiting }`. A new span starts when the status or the holder changes, and when archiving or restoring the task ends or resumes the waiting. The spans follow each other without a gap, from `since`, or from the creation of a younger task, until now. The last one still runs, so its `to` is `null`, and its `waiting` is the task's `isWaiting`.
+`GET /tasks` says how a task stands now, and `GET /task-spans?since={time}` how it stood since that time. It answers `{ taskId, spans }` for each task, with each span as `{ from, to, statusId, statusType, holderId, waiting }`. A new span starts when the status or the holder changes, and when archiving or restoring the task ends or resumes the waiting. The spans follow each other without a gap, from `since`, or from the creation of a younger task, until now. The last one still runs, so its `to` is `null`, and its `waiting` is the task's `isWaiting`.
 
-The filters, `sort`, `cursor`, access and errors are those of `GET /tasks`, with 50 tasks at most on a page. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since, or that belongs to a team you cannot read, keeps its ID in `statusId`, and its spans have `waiting: false`, because its type is not known to the answer. When the holder moved the task to another team, the waiting ends there in the earlier spans, because the history does not say whether the holder picked the status.
+The filters, `sort`, `cursor`, access and errors are those of `GET /tasks`, with 50 tasks at most on a page. `GET /task-spans?since={time}&ids={id},{id}` answers up to 50 tasks that you name, archived ones too, on one page and in no fixed order. It takes no other filter, `sort`, `limit` or `cursor`, and leaves out every ID that is not a task you can read. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since, or that belongs to a team you cannot read, keeps its ID in `statusId`, and its spans have `statusType: null` and `waiting: false`. When the holder moved the task to another team, the waiting ends there in the earlier spans, because the history does not say whether the holder picked the status.
 
 ## Projects (outcomes)
 
@@ -286,6 +286,7 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | ---------- | ------------------------------------------------------------------------------------ |
 | `status`   | IDs of the team's statuses                                                           |
 | `assignee` | IDs of people and agents, `me` for whoever reads the view, `none`                    |
+| `holder`   | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
 | `priority` | `"0"` to `"4"`                                                                       |
 | `label`    | IDs of labels of the team or the workspace, `none`                                   |
 | `due`      | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |

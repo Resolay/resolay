@@ -80,8 +80,10 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         if (waiting?.error === error) void save(base, waiting.confirmed);
       });
       const { busy: _busy, ...pending } = drafts.get(id) ?? next;
+      const ahead = pending.confirmed;
       if (error === caught) delete pending.confirmed;
       keep(id, { ...pending, error });
+      if (error === caught && ahead && ahead !== text) void save(base, ahead);
     }
   };
   const leave = () => {

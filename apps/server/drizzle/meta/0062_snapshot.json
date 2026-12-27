@@ -1,5 +1,5 @@
 {
-  "id": "cdd49ca0-66a0-4be7-aa38-a6b842c1a38a",
+  "id": "c0d33e14-e45c-4876-b5bf-0cedf79e26c5",
   "prevId": "f264966b-bd7e-41ff-aedc-9b91dea0140d",
   "version": "7",
   "dialect": "postgresql",
@@ -1859,161 +1859,6 @@
         "event_log_head_singleton": {
           "name": "event_log_head_singleton",
           "value": "\"event_log_head\".\"id\" = 1"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.favorite": {
-      "name": "favorite",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "uuidv7()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "view_id": {
-          "name": "view_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "outcome_id": {
-          "name": "outcome_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "favorite_view": {
-          "name": "favorite_view",
-          "columns": [
-            {
-              "expression": "view_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "favorite_user_id_app_user_actor_id_fk": {
-          "name": "favorite_user_id_app_user_actor_id_fk",
-          "tableFrom": "favorite",
-          "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "favorite_team_id_project_id_fk": {
-          "name": "favorite_team_id_project_id_fk",
-          "tableFrom": "favorite",
-          "tableTo": "project",
-          "columnsFrom": [
-            "team_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "favorite_view_id_saved_view_id_fk": {
-          "name": "favorite_view_id_saved_view_id_fk",
-          "tableFrom": "favorite",
-          "tableTo": "saved_view",
-          "columnsFrom": [
-            "view_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "favorite_outcome_id_outcome_id_fk": {
-          "name": "favorite_outcome_id_outcome_id_fk",
-          "tableFrom": "favorite",
-          "tableTo": "outcome",
-          "columnsFrom": [
-            "outcome_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "favorite_task_id_task_id_fk": {
-          "name": "favorite_task_id_task_id_fk",
-          "tableFrom": "favorite",
-          "tableTo": "task",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "favorite_once": {
-          "name": "favorite_once",
-          "nullsNotDistinct": true,
-          "columns": [
-            "user_id",
-            "team_id",
-            "view_id",
-            "outcome_id",
-            "task_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "favorite_one_target": {
-          "name": "favorite_one_target",
-          "value": "num_nonnulls(\"favorite\".\"team_id\", \"favorite\".\"view_id\", \"favorite\".\"outcome_id\", \"favorite\".\"task_id\") = 1"
         }
       },
       "isRLSEnabled": false
@@ -5721,7 +5566,7 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
-          "default": "now()"
+          "default": "date_trunc('ms', now())"
         },
         "holder_since": {
           "name": "holder_since",

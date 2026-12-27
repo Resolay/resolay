@@ -17,6 +17,7 @@ const other = "0190f6a0-0000-7000-8000-0000000000a2";
 const none = {
   status: [],
   assignee: [],
+  holder: [],
   priority: [],
   label: [],
   due: [],
@@ -25,6 +26,7 @@ const none = {
 const fields = [
   ["status", [id, other]],
   ["assignee", ["me", "none", id]],
+  ["holder", [other]],
   ["priority", ["0", "1", "2", "3", "4"]],
   ["label", ["none", id]],
   ["due", ["overdue", "soon", "none"]],
@@ -61,6 +63,7 @@ describe("the filter of a view", () => {
       "isNot",
       "is",
       "is",
+      "is",
       "isNot",
     ]);
     expect(filtersOfView(viewFilterOf(filters))).toEqual(filters);
@@ -75,7 +78,7 @@ describe("the filter of a view", () => {
     }));
     expect(filtersOfView(filter)).toEqual({
       ...Object.fromEntries(fields),
-      not: ["assignee", "label"],
+      not: ["assignee", "priority", "due"],
     });
     expect(filtersOfView([])).toEqual(none);
   });
@@ -199,6 +202,15 @@ describe("a change of an open view", () => {
     }
     const plain = { ...draft.display, fieldLabels: false };
     expect(isChanged(saved, { ...draft, display: plain })).toBe(true);
+  });
+
+  test("is none when the timeline is chosen again after another layout, and one with that layout", () => {
+    const own = { ...draft.display, showTimeline: true };
+    const again = { ...own, layout: "list" } as typeof own;
+    const timeline = { ...saved, display: own } as typeof saved;
+    expect(isChanged(timeline, { ...draft, display: again })).toBe(false);
+    const other = { ...again, showTimeline: false };
+    expect(isChanged(timeline, { ...draft, display: other })).toBe(true);
   });
 
   test("is none when Time in status is chosen again after another ordering", () => {

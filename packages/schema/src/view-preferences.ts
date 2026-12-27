@@ -54,6 +54,7 @@ const preferenceValues = {
     "statusType",
     "priority",
     "assignee",
+    "holder",
     "activityDate",
     "none",
   ]),
@@ -70,6 +71,9 @@ const preferenceValues = {
   fieldLabels: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
+  showTimeline: z.boolean().openapi({
+    description: "`true` shows the timeline instead of `layout`.",
+  }),
   ...times,
   ...rowFields,
 };
@@ -85,6 +89,7 @@ const {
   fieldLabels,
   showEmptyGroupsList,
   showEmptyGroupsBoard,
+  showTimeline,
 } = preferenceValues;
 
 const taskViewOrdering = viewOrdering.extract([
@@ -94,7 +99,12 @@ const taskViewOrdering = viewOrdering.extract([
 ]);
 
 const myTasksPreferences = {
-  taskGrouping: taskGrouping.extract(["statusType", "priority", "none"]),
+  taskGrouping: taskGrouping.extract([
+    "statusType",
+    "priority",
+    "holder",
+    "none",
+  ]),
   viewOrdering: taskViewOrdering,
   viewOrderingDirection,
   showCompletedTasks,
@@ -114,6 +124,7 @@ const teamView = z
       "status",
       "priority",
       "assignee",
+      "holder",
       "none",
     ]),
     viewOrdering: taskViewOrdering,
@@ -123,6 +134,7 @@ const teamView = z
     fieldLabels,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
+    showTimeline,
     ...times,
     ...rowFields,
   })
@@ -142,6 +154,7 @@ export const viewPreferencesOf = {
         "statusType",
         "priority",
         "activityDate",
+        "holder",
         "none",
       ]),
       viewOrdering,

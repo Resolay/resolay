@@ -1766,6 +1766,7 @@ function requestFixtures(
     },
     archiveReadNotifications: {
       body: { upToId: r.archiveReadNotification.notification.id },
+      query: {},
     },
     getNotificationSettings: {},
     updateNotificationSettings: {

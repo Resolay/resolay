@@ -126,6 +126,9 @@ export const cases: Case[] = [
   ...both("assignee", ["none"], ["triaged", "canceled"]),
   ...both("assignee", ["other"], ["seventh day", "done undated"]),
   ...both("assignee", ["leaver"], ["eighth day"]),
+  ...both("holder", ["me"], ["yesterday", "seventh day", "done late"]),
+  ...both("holder", ["none"], ["triaged", "canceled"]),
+  ...both("holder", ["other"], ["today", "done undated"]),
   ...both(
     "assignee",
     ["me", "none"],

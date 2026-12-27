@@ -344,6 +344,49 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "holder"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "priority"
                   ]
                 },
@@ -4350,6 +4393,20 @@
           "statusId": {
             "$ref": "#/components/schemas/StatusId"
           },
+          "statusType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null when the status was deleted or belongs to a team that the caller cannot read."
+              }
+            ]
+          },
           "holderId": {
             "allOf": [
               {
@@ -4372,6 +4429,7 @@
           "from",
           "to",
           "statusId",
+          "statusType",
           "holderId",
           "waiting"
         ]
@@ -6821,6 +6879,7 @@
               "statusType",
               "priority",
               "assignee",
+              "holder",
               "activityDate",
               "none"
             ]
@@ -6862,6 +6921,10 @@
           },
           "showEmptyGroupsBoard": {
             "type": "boolean"
+          },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
           },
           "fieldTimeInStatus": {
             "type": "boolean"
@@ -6912,6 +6975,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -6944,6 +7008,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7011,6 +7079,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7043,6 +7112,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7110,6 +7183,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7142,6 +7216,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7201,6 +7279,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7282,6 +7361,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7363,6 +7443,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7445,6 +7526,7 @@
                       "statusType",
                       "priority",
                       "activityDate",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7530,6 +7612,7 @@
                   "statusType",
                   "priority",
                   "assignee",
+                  "holder",
                   "activityDate",
                   "none"
                 ]
@@ -7571,6 +7654,10 @@
               },
               "showEmptyGroupsBoard": {
                 "type": "boolean"
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldTimeInStatus": {
                 "type": "boolean"
@@ -7720,6 +7807,7 @@
               "status",
               "priority",
               "assignee",
+              "holder",
               "none"
             ],
             "default": "status"
@@ -7762,6 +7850,10 @@
           "orderByTimeInStatus": {
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+          },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
           },
           "fieldParent": {
             "type": "boolean"
@@ -7811,6 +7903,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -7853,6 +7946,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -7929,6 +8026,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -7971,6 +8069,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -24894,25 +24996,21 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
-            },
-            "required": false,
-            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
-            "name": "rowContext",
-            "in": "query"
-          },
-          {
-            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
             "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
             "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated task IDs, at most 50, to answer these tasks, archived ones too, on one page. Only `since` goes with it. The answer leaves out every ID that is not a task the caller can read."
+            },
+            "required": false,
+            "description": "Comma-separated task IDs, at most 50, to answer these tasks, archived ones too, on one page. Only `since` goes with it. The answer leaves out every ID that is not a task the caller can read.",
+            "name": "ids",
             "in": "query"
           },
           {
@@ -24938,7 +25036,7 @@
         ],
         "responses": {
           "200": {
-            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, or that `ids` names, which status and holder it had since `since`, oldest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27516,6 +27614,19 @@
             "sessionCookie": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            },
+            "required": false,
+            "name": "returnId",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -27527,6 +27638,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "An ID from this archive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationId"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab."
           },
