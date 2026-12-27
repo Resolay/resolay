@@ -392,6 +392,8 @@ export const HandoffComment = z
     ...commentFields,
     type: z.literal("handoff"),
     changeId: TaskChangeId,
+    resolvedById: z.null().default(null),
+    resolvedAt: z.null().default(null),
   })
   .openapi("HandoffComment", {
     description: "The note on one hand-off, linked to its change.",
@@ -402,12 +404,16 @@ const PlainComment = z.object({
   ...commentFields,
   type: z.literal("comment"),
   changeId: z.null(),
+  resolvedById: z.union([ActorId, z.null()]).default(null),
+  resolvedAt: z.iso.datetime().nullable().default(null),
 });
 
 const AgentProgressComment = z.object({
   ...commentFields,
   type: z.literal("agent_progress"),
   changeId: z.null(),
+  resolvedById: z.union([ActorId, z.null()]).default(null),
+  resolvedAt: z.iso.datetime().nullable().default(null),
 });
 
 export const Comment = z
@@ -612,11 +618,13 @@ export const taskSorts = [
   "-statusSince",
   "holderSince",
   "-holderSince",
+  "finishedAt",
+  "-finishedAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 

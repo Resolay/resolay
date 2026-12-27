@@ -16,10 +16,8 @@ import {
   type MarkdownSerializerState,
 } from "prosemirror-markdown";
 import { Fragment, Mark, type Node } from "prosemirror-model";
-import { safeHref } from "./links.ts";
+import { mentionPattern, safeHref } from "./links.ts";
 import { type CellAlignment, marks, nodes, schema } from "./schema.ts";
-
-const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
 const endsInHandle = /(?<![\w@.-])@[a-z0-9][a-z0-9_-]{0,37}$/i;
 
@@ -473,7 +471,7 @@ export function excerptOf(
 ): string {
   const doc = parseMarkdown(markdown);
   const text = doc.textBetween(0, doc.content.size, " ", ({ type, attrs }) => {
-    if (type.name === "image") return attrs.alt || attrs.src;
+    if (type.name === "image") return attrs.alt?.trim() || "Image";
     if (type.name !== "mention") return " ";
     return personName(attrs.handle.toLowerCase()) ?? `@${attrs.handle}`;
   });

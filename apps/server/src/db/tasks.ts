@@ -1759,6 +1759,7 @@ type SortName = Exclude<TaskSort, `-${string}`>;
 
 function sortKeyOf(
   name: SortName,
+  descending: boolean,
   activity: MyActivity | null,
   held: boolean,
 ): SortKey | null {
@@ -1787,13 +1788,21 @@ function sortKeyOf(
       return held
         ? instantKey(sql`coalesce(${task.holderSince}, ${task.statusSince})`)
         : null;
+    case "finishedAt": {
+      const none = descending ? "-infinity" : "infinity";
+      const expression = sql`coalesce(${task.completedAt}, ${task.canceledAt}, ${sql.raw(`'${none}'::timestamptz`)})`;
+      return {
+        ...instantKey(expression),
+        cursorKey: z.union([z.iso.datetime(), z.literal(none)]),
+      };
+    }
   }
 }
 
 function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
   const descending = sort.startsWith("-");
   const name = (descending ? sort.slice(1) : sort) as SortName;
-  const key = sortKeyOf(name, activity, held);
+  const key = sortKeyOf(name, descending, activity, held);
   return key && { descending, key };
 }
 
@@ -2241,7 +2250,7 @@ export async function taskPage(
       }),
       pullRequestState,
       cursorValue: key.instant
-        ? sql<string>`to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+        ? sql<string>`coalesce(to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${page.sortKey}::text)`
         : sql<string | number>`${page.sortKey}`,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
         task.updatedAt,
