@@ -426,7 +426,7 @@ function TaskRow({
         onClick={(e) => remember(identifier, e)}
         aria-label={`${identifier} ${title}`}
         aria-describedby={`${id}-status ${id}-facts`}
-        className="grid w-full min-w-0 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
+        className="grid w-full min-w-0 grid-cols-1 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
       >
         <span className="flex items-center gap-2">
           <span className="font-mono text-ink-muted text-xs">{identifier}</span>

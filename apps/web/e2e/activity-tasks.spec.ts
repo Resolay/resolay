@@ -164,6 +164,48 @@ test("By task keeps one question first, restores the row and advances to the new
   ).toBeVisible();
 });
 
+test("a long right-to-left task leaves its whole age inside the row", async ({
+  page,
+}) => {
+  const { reader, first } = await prepare(page);
+  const title = "مراجعة الغلاف وإرسال النسخة للطباعة ".repeat(7).trim();
+  const data = await reader.api.request(listActivityTasksRoute, {
+    query: {
+      mode: "changes",
+      since: new Date(Date.now() - 86400000).toISOString(),
+    },
+  });
+  const sample = ChangedTasks.parse(data).rows.find(
+    (row) => row.task.id === first.id,
+  );
+  if (!sample?.request) throw new Error("Expected a hand-off");
+  await page.route(route, (r) =>
+    r.fulfill({
+      json: {
+        ...data,
+        rows: [
+          {
+            ...sample,
+            task: { ...sample.task, title },
+            holder: { ...sample.holder, name: "مراجعةالغلاف".repeat(10) },
+            at: new Date(Date.parse(data.asOf) - 6 * 60000).toISOString(),
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(tasks);
+  const row = page.getByRole("link", { name: `${first.identifier} ${title}` });
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(row.locator("time")).toContainText("6 min");
+    const age = await row.locator("time").boundingBox();
+    const area = await row.boundingBox();
+    if (!age || !area) throw new Error("Expected both the row and its age");
+    expect(age.x + age.width).toBeLessThanOrEqual(area.x + area.width);
+  }
+});
+
 test("a partial, failed, dated or offline read cannot mark a review and the day feed remains available", async ({
   page,
   context,
