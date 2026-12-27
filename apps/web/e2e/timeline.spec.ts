@@ -17,6 +17,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
+import { stopFollowingChanges } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -686,6 +687,7 @@ test("the last span grows without a request, and a task handed over while the ti
   const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
   await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
   const requests = spanRequests(page);
+  const followAgain = await stopFollowingChanges(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   const described = (words: RegExp) =>
@@ -698,11 +700,10 @@ test("the last span grows without a request, and a task handed over while the ti
   await page.clock.fastForward(day);
   await described(/ Waits for Mira Vane 3 days$/);
   expect(requests).toHaveLength(before);
+  await followAgain();
   await change(row, { delegateId: agent.id });
-  await expect(async () => {
-    await page.clock.fastForward(5_000);
-    await described(/ Waits for Mira Vane .*, then with Pruner 3 days$/);
-  }).toPass();
+  await page.clock.fastForward(60_000);
+  await described(/ Waits for Mira Vane .*, then with Pruner 3 days$/);
   await expect(bars(page, row).last()).toHaveAttribute("data-span", "agent");
 });
 
@@ -822,6 +823,7 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   });
   if (!other) throw new Error("No browser");
   const theirs = await other.newPage();
+  await stopFollowingChanges(theirs);
   await signIn(theirs, reader.credentials);
   const requests = spanRequests(theirs);
   await theirs.goto(path);
@@ -901,6 +903,7 @@ test("50 of 120 rows ask once for their spans, also with a filter on due dates, 
     expect(
       main(page).getByRole("region", { name }).getByRole("heading"),
     ).toHaveText(`${name}${count}`);
+  await stopFollowingChanges(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   await group("Todo", "50 of 119");
@@ -952,6 +955,7 @@ test("30 days asks for 30 days on the clock of the bars, so that a span cut at t
     await route.fulfill({ response, json: answer });
   });
   const requests = spanRequests(page);
+  await stopFollowingChanges(page);
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   const titles = (expected: (string | RegExp)[]) =>
@@ -1020,9 +1024,10 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
   const { key, mira, task, change } = await seed();
   const row = await task("Prune the pear trees");
   await task("Order grafting knives");
-  let fails = true;
+  let refusedUntil = 1;
   await page.route("**/api/v1/task-spans?*", async (route) => {
-    if (!fails) return route.fallback();
+    const retried = await page.locator("body").getAttribute("data-span-retry");
+    if (retried === String(refusedUntil)) return route.fallback();
     await route.fulfill({
       status: 400,
       contentType: problemMediaType,
@@ -1045,16 +1050,26 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
   await expect(rows).toHaveCount(2);
   await expect(barsShown).toHaveCount(0);
   const again = main(page).getByRole("button", { name: "Try again" });
-  fails = false;
-  await again.click();
+  const retry = async () => {
+    await page.evaluate((attempt) => {
+      document.addEventListener(
+        "click",
+        () => {
+          document.body.dataset.spanRetry = String(attempt);
+        },
+        { capture: true, once: true },
+      );
+    }, refusedUntil);
+    await again.click();
+  };
+  await retry();
   await expect(barsShown).toHaveCount(2);
   await expect(alert).toHaveCount(0);
-  fails = true;
+  refusedUntil += 1;
   await change(row, { assigneeId: mira.user.id });
   await expect(alert).toBeVisible({ timeout: 20_000 });
   await expect(barsShown).toHaveCount(2);
-  fails = false;
-  await again.click();
+  await retry();
   await expect(bars(page, row).last()).toHaveAttribute("data-span", "waits");
   await expect(alert).toHaveCount(0);
 });

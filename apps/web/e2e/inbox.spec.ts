@@ -2598,6 +2598,7 @@ test("reopening a cached task after a new comment shows the comment and marks it
     { title: "Review billing export", type: "taskAssignedToYou" },
   ]);
 
+  const followAgain = await stopFollowingChanges(page);
   const row = await openInbox(page, reader);
   let timelineGets = 0;
   page.on("request", (request) => {
@@ -2634,6 +2635,10 @@ test("reopening a cached task after a new comment shows the comment and marks it
   await untilInbox(reader, [
     { title: "Review billing export", type: "taskNewComment" },
   ]);
+  await followAgain();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
   await expect(row("Review billing export")).toContainText(
     "Updated totals are ready.",
   );

@@ -278,7 +278,7 @@ test("a dropped change check recovers on the next look while a server error wait
 
   const asked = questionsOf(page);
   await page.route(changes, (route) =>
-    route.fulfill({ status: 503, json: {} }),
+    route.fulfill({ status: 503, headers: { "Retry-After": "30" }, json: {} }),
   );
   const serverError = page.waitForResponse(
     (response) => changes(new URL(response.url())) && response.status() === 503,

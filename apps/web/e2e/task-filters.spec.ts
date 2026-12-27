@@ -116,8 +116,8 @@ test("menu filters by status, assignee, priority, labels, and due date without e
   page,
 }) => {
   const { project, reader, colleague } = await seedTeam();
-  await signIn(page, reader.credentials);
   await stopFollowingChanges(page);
+  await signIn(page, reader.credentials);
   await open(page, `/teams/${project.key}`);
   await expect(rowsOf(page)).toHaveCount(4);
 
