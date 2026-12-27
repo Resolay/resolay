@@ -298,6 +298,8 @@ test("a click opens the same row after a teammate archives the row above it", as
   await expect
     .soft(page.getByText("No longer in view"))
     .toBeVisible({ timeout: 1000 });
+  await page.clock.fastForward(10_000);
+  await expect(page.getByText("No longer in view")).toBeVisible();
   await page.mouse.click(box.x + box.width / 2 + 1, box.y + box.height / 2);
   await expect(page).toHaveURL(new RegExp(`/tasks/${second.identifier}$`));
 });
@@ -410,7 +412,7 @@ for (const [layout, input] of [
       await target.dispatchEvent("pointerup", { pointerType: "touch" });
     else if (input === "keyboard") {
       await expect(target).toBeFocused();
-      await page.clock.fastForward(5000);
+      await page.clock.fastForward(16_000);
     } else {
       expect(
         await target.evaluate((row) => row.closest("li")?.matches(":hover")),
@@ -467,7 +469,7 @@ for (const input of ["pointer", "keyboard"] as const)
       await expect(rows.nth(1)).toContainText(second.title, { timeout: 1000 });
       await expect(words.first()).toBeHidden();
       await expect(words.nth(1)).toBeVisible();
-      await page.clock.fastForward(5000);
+      await page.clock.fastForward(16_000);
       await expect(rows.first()).toContainText(second.title);
       await expect(target).toBeFocused();
     }
@@ -492,7 +494,7 @@ test("an incoming assignment keeps the pointer on the same Inbox task", async ({
     page.getByRole("link", { name: "Priority 2 unread" }),
   ).toBeVisible();
   expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
-  await page.clock.fastForward(5000);
+  await page.clock.fastForward(16_000);
   await expect(page.locator("main a[data-row]").first()).toContainText(
     "Print the labels",
   );

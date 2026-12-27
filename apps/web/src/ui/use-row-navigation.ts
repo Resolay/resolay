@@ -42,6 +42,7 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 }
 
 type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
+const rowHoldMs = 15_000;
 
 export function useRowOrder<G extends Group>(
   groups: G[],
@@ -67,7 +68,7 @@ export function useRowOrder<G extends Group>(
     held.current ??= { key, groups };
     if (keepPicture && "pointerType" in e) held.current.picture ??= shown;
     if (!("pointerType" in e && e.pointerType === "touch"))
-      timer.current = window.setTimeout(release, 3000);
+      timer.current = window.setTimeout(release, rowHoldMs);
   }
   const events: React.HTMLAttributes<HTMLElement> = {
     onPointerDown: hold,
