@@ -1,14 +1,14 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   deleteTemplateRoute,
   listTemplatesRoute,
   updateTemplateRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block", colorScheme: "light" });
 
@@ -18,7 +18,7 @@ test("a template copies only text and asks before replacing the draft", async ({
 }) => {
   test.slow();
   const { api, project } = await workspace();
-  const key = `W${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `W${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Willow Press" },
   });
@@ -156,9 +156,9 @@ test("a template copies only text and asks before replacing the draft", async ({
   await expect(title).toHaveValue("");
   await expect(description).toHaveText("");
   await expect(template).toBeVisible();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(template).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await template.click();
   await menuItem.click();
   await api.request(updateTemplateRoute, {

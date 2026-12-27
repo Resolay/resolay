@@ -13,7 +13,7 @@ import type {
 import { readAcmeWebFromGitHub } from "../github-details.ts";
 import { serverUrl } from "../instance.ts";
 import { propertyChip } from "../property-chips.ts";
-import { signIn } from "../sign-in.ts";
+import { clickAfterSessionEnds, signIn } from "../sign-in.ts";
 import { fetchFromItsOwnAddress, fromItsOwnAddress } from "../test.ts";
 import { frozenNow, type PersonaId, personas, type World } from "./world.ts";
 
@@ -853,8 +853,9 @@ export const screens: readonly Screen[] = [
       await composer
         .getByRole("textbox", { name: "Title" })
         .fill("Oil the hinge");
-      await page.context().clearCookies();
-      await composer.getByRole("button", { name: "Create task" }).click();
+      await clickAfterSessionEnds(
+        composer.getByRole("button", { name: "Create task" }),
+      );
       await expect(
         page
           .getByRole("dialog", { name: "Sign in again" })

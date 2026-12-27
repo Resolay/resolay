@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { admin, serverUrl } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -98,7 +98,7 @@ test("a person sees the MCP client they connected under Authorized applications 
   await expect(revoke).toHaveText("Revoke access");
   await expectNoHorizontalScroll(page);
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect(row.getByText("Test client", { exact: true })).toBeVisible();
   await revoke.scrollIntoViewIfNeeded();
   const box = await revoke.boundingBox();
@@ -395,8 +395,7 @@ test("a client name of 200 characters without a break wraps inside its row and i
   const shown = list.getByText(name, { exact: true });
   await expect(shown).toBeVisible();
   expect(await scrollsSideways(list)).toBe(false);
-  const listBox = await list.boundingBox();
-  const nameBox = await shown.boundingBox();
+  const [listBox, nameBox] = await boxesOf(list, shown);
   expect(
     listBox !== null &&
       nameBox !== null &&

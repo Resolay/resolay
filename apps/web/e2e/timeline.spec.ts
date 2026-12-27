@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createAgentRoute,
   createProjectRoute,
@@ -18,10 +18,12 @@ import {
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
 import { stopFollowingChanges } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
 
@@ -30,7 +32,7 @@ const day = 24 * hour;
 
 async function seed() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const key = `L${tag.toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Orchard ${key}` },
@@ -259,42 +261,45 @@ test("all 20 timeline stays unfold in place with keyboard focus and are always s
     "with Pruner 1 h",
   ].join(", then ");
   const sequence = item(page, row).getByText(words, { exact: true });
-  const bounds = (part: ReturnType<typeof item>) =>
-    part.evaluate((element) => {
-      const { top, bottom, height } = element.getBoundingClientRect();
-      return { top, bottom, height };
-    });
+  const height = () =>
+    sequence.evaluate((element) => element.getBoundingClientRect().height);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/teams/${key}`);
   await expect(layout(page, "List")).toHaveAttribute("aria-pressed", "true");
   await layout(page, "Timeline").click();
   await expect(sequence).toBeVisible();
-  expect((await bounds(sequence)).height).toBeGreaterThan(40);
+  await expect.poll(height).toBeGreaterThan(40);
   await expect(bars(page, row)).toHaveCount(20);
   await expect(bars(page, row).filter({ visible: true })).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 
   for (const width of [1280, 1024]) {
-    await page.setViewportSize({ width, height: 800 });
+    await resizeApp(page, { width, height: 800 });
     if (width === 1280) await layout(page, "Timeline").click();
     await layout(page, "Timeline").focus();
     await expect(sequence).toBeHidden();
-    const folded = await bounds(item(page, row));
-    const title = await bounds(link(page, row));
-    const bar = await bounds(bars(page, row).last());
+    const [folded, title, bar] = await boxesOf(
+      item(page, row),
+      link(page, row),
+      bars(page, row).last(),
+    );
     await page.keyboard.press("j");
     await expect(link(page, row)).toBeFocused();
     await expect(sequence).toBeVisible();
     await expect(link(page, row)).toHaveAccessibleDescription(
       new RegExp(`${words}$`),
     );
-    expect(await bounds(link(page, row))).toEqual(title);
-    expect(await bounds(bars(page, row).last())).toEqual(bar);
-    expect((await bounds(sequence)).top).toBeGreaterThanOrEqual(bar.bottom);
-    expect((await bounds(item(page, row))).top).toBe(folded.top);
-    expect((await bounds(item(page, row))).height).toBeGreaterThan(
-      folded.height,
+    const [expanded, shown, mark, history] = await boxesOf(
+      item(page, row),
+      link(page, row),
+      bars(page, row).last(),
+      sequence,
     );
+    expect(shown).toEqual(title);
+    expect(mark).toEqual(bar);
+    expect(history.y).toBeGreaterThanOrEqual(mark.y + mark.height);
+    expect(expanded.y).toBe(folded.y);
+    expect(expanded.height).toBeGreaterThan(folded.height);
     await expectNoHorizontalScroll(page);
     await page.keyboard.press("j");
     await expect(link(page, next)).toBeFocused();
@@ -304,10 +309,10 @@ test("all 20 timeline stays unfold in place with keyboard focus and are always s
     await expect(sequence).toBeVisible();
   }
   for (const width of [640, 195]) {
-    await page.setViewportSize({ width, height: 800 });
+    await resizeApp(page, { width, height: 800 });
     await layout(page, "Timeline").focus();
     await expect(sequence).toBeVisible();
-    expect((await bounds(sequence)).height).toBeGreaterThan(40);
+    await expect.poll(height).toBeGreaterThan(40);
     await expectNoHorizontalScroll(page);
   }
 
@@ -426,7 +431,7 @@ test("at 768 px the controls stay whole in one row with a long team name, and th
   const name = "Orchard and greenhouse care across every northern garden";
   await api.request(updateProjectRoute, { params: { key }, body: { name } });
   await signIn(page, mira.credentials);
-  await page.setViewportSize({ width: 768, height: 900 });
+  await resizeApp(page, { width: 768, height: 900 });
   await showTimeline(page, key);
   await expectNoHorizontalScroll(page);
   const heading = page.getByRole("heading", { level: 1, name, exact: true });
@@ -531,14 +536,14 @@ test("from 768 px on, the rows and the days of the timeline end inside the list"
     dueOn: "2020-12-31",
   });
   await signIn(page, mira.credentials);
-  await page.setViewportSize({ width: 768, height: 800 });
+  await resizeApp(page, { width: 768, height: 800 });
   await showTimeline(page, key);
   await expect(bars(page, row)).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   const list = item(page, row).locator("..");
   const widths = Array.from({ length: 30 }, (_, step) => 790 + step * 20);
   for (const width of [768, 785, ...widths]) {
-    await page.setViewportSize({ width, height: 800 });
+    await resizeApp(page, { width, height: 800 });
     const beyond = await list.evaluate((ul) => {
       const edge = ul.getBoundingClientRect().left + ul.clientLeft;
       const parts = ul.querySelectorAll(
@@ -589,14 +594,9 @@ test("the bars and the days of all groups stand below each other at 1280 px, als
       await page.keyboard.press("Escape");
       await expect(marks).toHaveCount(2);
     }
-    const edges = await Promise.all(
-      rows.map((row) =>
-        bars(page, row).evaluate((bar) => {
-          const { left, right } = bar.getBoundingClientRect();
-          return [Math.round(left), Math.round(right)];
-        }),
-      ),
-    );
+    const edges = (
+      await boxesOf(bars(page, blocker), bars(page, full), bars(page, bare))
+    ).map(({ x, width }) => [Math.round(x), Math.round(x + width)]);
     expect(edges[1]).toEqual(edges[0]);
     expect(edges[2]).toEqual(edges[0]);
     const days = await marks.evaluateAll((all) =>
@@ -637,7 +637,7 @@ test("Delegated to stands before the name as a whole or not at all, on the list 
   const helper = await api.request(createAgentRoute, {
     body: {
       displayName: "Orchard Harvest Helper",
-      handle: `helper-${randomBytes(3).toString("hex")}`,
+      handle: `helper-${uniqueSuffix()}`,
     },
   });
   await api.request(setProjectMemberRoute, {
@@ -657,7 +657,7 @@ test("Delegated to stands before the name as a whole or not at all, on the list 
     const holder = item(page, row).locator("[id$=holder]");
     const seen = new Set<string>();
     for (let width = name === "List" ? 320 : 768; width <= 1400; width += 6) {
-      await page.setViewportSize({ width, height: 600 });
+      await resizeApp(page, { width, height: 600 });
       seen.add(
         await holder.evaluate((box) => {
           const outer = box.getBoundingClientRect();
@@ -727,10 +727,13 @@ test("the keyboard alone opens the timeline, moves through its rows, changes a s
   await expect(bars(page, second)).toHaveCount(1);
   const days = page.getByRole("group", { name: "Time shown" });
   const month = days.getByRole("button", { name: "30 days" });
-  await expect(async () => {
+  for (
+    let tab = 0;
+    tab < 10 && !(await month.evaluate((button) => button.matches(":focus")));
+    tab++
+  )
     await page.keyboard.press("Tab");
-    await expect(month).toBeFocused({ timeout: 100 });
-  }).toPass();
+  await expect(month).toBeFocused();
   await page.keyboard.press("Space");
   await expect(month).toHaveAttribute("aria-pressed", "true");
   await expect(bars(page, first)).toHaveCount(1);
@@ -875,10 +878,8 @@ test("a saved view whose filter another person changes shows the tasks of the ne
     params: { id: made.id },
     body: { filter: filterOf("2") },
   });
-  await expect(async () => {
-    await page.clock.fastForward(31_000);
-    await expect(bars(page, high)).toHaveCount(1, { timeout: 1_000 });
-  }).toPass();
+  await page.clock.fastForward(31_000);
+  await expect(bars(page, high)).toHaveCount(1, { timeout: 1_000 });
   await expect(link(page, urgent)).toHaveCount(0);
 });
 
@@ -939,7 +940,9 @@ test("30 days asks for 30 days on the clock of the bars, so that a span cut at t
 }) => {
   const { key, mira, agent, task } = await seed();
   const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
-  const passed = new Date(Date.now() - 10 * day - hour).toISOString();
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  const passed = new Date(now - 10 * day - hour).toISOString();
   await page.route("**/api/v1/task-spans?*", async (route) => {
     const response = await route.fetch();
     const answer = await response.json();
@@ -974,7 +977,7 @@ test("30 days asks for 30 days on the clock of the bars, so that a span cut at t
   for (const [n, days] of [7, 30].entries()) {
     const since = requests[n]?.since ?? 0;
     expect(since % 10_000).toBe(0);
-    expect(Math.abs(Date.now() - days * day - since)).toBeLessThan(60_000);
+    expect(Math.abs(now - days * day - since)).toBeLessThan(60_000);
   }
 });
 
@@ -1083,16 +1086,16 @@ test("without a connection the timeline says that it needs one and offers the li
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   await expect(bars(page, row)).toHaveCount(1);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     main(page).getByText("The timeline needs a connection."),
   ).toBeVisible();
   await expect(link(page, row)).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect(bars(page, row)).toHaveCount(1);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await page.getByRole("button", { name: "Show the list" }).click();
   await expect(link(page, row)).toBeVisible();
   await expect(layout(page, "List")).toHaveAttribute("aria-pressed", "true");
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 });

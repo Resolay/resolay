@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createLabelRoute,
   createOutcomeRoute,
@@ -9,6 +9,8 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn, signInElsewhere } from "./sign-in.ts";
@@ -18,7 +20,7 @@ test.use({ serviceWorkers: "block", viewport: { width: 1280, height: 600 } });
 
 async function team() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `O${tag}`, name: `Orchard ${tag}` },
   });
@@ -698,7 +700,7 @@ test("Create more keeps an assignee chosen by hand over the filter's", async ({
 
 test("the command menu opens Move to team", async ({ page }) => {
   const { api, me, newTask } = await team();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const target = await api.request(createProjectRoute, {
     body: { key: `T${tag}`, name: `Press ${tag}` },
   });
@@ -754,10 +756,10 @@ test("a long delegate is cut on the task page and named in full by its tooltip, 
     await expect(name).toBeVisible();
     await expect(name).toHaveAttribute("title", person.user.displayName);
     await expect(name).toHaveCSS("text-overflow", "ellipsis");
-    const words = await name.boundingBox();
-    const back = await row
-      .getByRole("button", { name: "Take back" })
-      .boundingBox();
+    const [words, back] = await boxesOf(
+      name,
+      row.getByRole("button", { name: "Take back" }),
+    );
     if (!words || !back) throw new Error("The delegate is not shown");
     expect(back.x).toBeGreaterThanOrEqual(words.x + words.width);
     expect(back.y).toBeLessThan(words.y + words.height);
@@ -798,7 +800,7 @@ test("filter values that nobody edited go when the team of a new task changes, a
   page,
 }) => {
   const { api, project, me } = await team();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const target = await api.request(createProjectRoute, {
     body: { key: `T${tag}`, name: `Press ${tag}` },
   });
@@ -995,7 +997,7 @@ test("Esc after F returns to the Filter button when the row is gone", async ({
 
 async function twoTeams() {
   const first = await team();
-  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const tag = uniqueSuffix().toUpperCase();
   const second = await first.api.request(createProjectRoute, {
     body: { key: `T${tag}`, name: `Press ${tag}` },
   });

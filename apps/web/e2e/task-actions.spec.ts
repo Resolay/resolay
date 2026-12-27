@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createAgentRoute,
@@ -12,10 +11,12 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ locale: "en-US", hasTouch: true, serviceWorkers: "block" });
 
@@ -31,7 +32,7 @@ const answer = "The posts have been checked and marked.";
 
 async function fixture(delegate = false) {
   const { api } = await workspace();
-  const key = `P${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `P${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: {
       key,
@@ -68,11 +69,9 @@ async function fixture(delegate = false) {
   return { api, team, task, reader, agent, params, assign, stored };
 }
 
-async function box(locator: Locator) {
-  await expect(locator).toBeVisible();
-  const bounds = await locator.boundingBox();
-  if (!bounds) throw new Error("Expected visible bounds");
-  return bounds;
+async function visibleBoxes<T extends [Locator, ...Locator[]]>(...targets: T) {
+  for (const target of targets) await expect(target).toBeVisible();
+  return boxesOf(...targets);
 }
 
 async function scrollToEnd(page: Page) {
@@ -119,17 +118,19 @@ for (const width of [390, 1280]) {
     await page.goto(`/tasks/${task.identifier}#comment-${last}`);
     const anchor = page.locator(`#comment-${last}`);
     await expect(anchor).toBeFocused();
-    expect((await box(anchor)).y).toBeGreaterThan(
-      (await box(line(page))).y + (await box(line(page))).height,
-    );
+    const [entry, context] = await visibleBoxes(anchor, line(page));
+    expect(entry.y).toBeGreaterThan(context.y + context.height);
     const comment = page.getByRole("textbox", { name: "Comment", exact: true });
     await expect(comment).toBeVisible();
     const at = await scrollToEnd(page);
     await expect(line(page)).toHaveText(`${task.identifier} · ${title}`);
-    expect((await box(actions(page))).y).toBe((await box(line(page))).y);
-    expect((await box(comment)).y).toBeGreaterThan(
-      (await box(line(page))).y + (await box(line(page))).height,
+    const [menu, heading, editor] = await visibleBoxes(
+      actions(page),
+      line(page),
+      comment,
     );
+    expect(menu.y).toBe(heading.y);
+    expect(editor.y).toBeGreaterThan(heading.y + heading.height);
     await actions(page).tap();
     await page.getByRole("menuitem", { name: "Delegate to…" }).tap();
     await expect(dialog.getByLabel("Delegate", { exact: true })).toHaveValue(
@@ -237,12 +238,12 @@ test("the keyboard and Properties share the hand-back note and Activity keeps bo
     }),
   ).rejects.toMatchObject({ slug: "forbidden" });
   const entry = page.getByRole("menuitem", { name: "Delegate to…" });
-  await page.context().setOffline(true);
+  await setWorkerOffline(page.context(), true);
   await actions(page).click();
   await expect(entry).toBeDisabled();
   await expect(entry).toHaveAccessibleDescription("You're offline");
   await page.keyboard.press("Escape");
-  await page.context().setOffline(false);
+  await setWorkerOffline(page.context(), false);
   await api.request(archiveTaskRoute, { params });
   await open(page, task.identifier);
   await expect(activity(page)).toContainText(instruction);
@@ -308,9 +309,7 @@ test("phone row targets are separate and larger text moves titles and timestamps
   const held = row.locator('[title^="With Cove since"]');
   const since = row.locator('[title^="Backlog since"]');
   await page.goto(`/teams/${team.key}`);
-  const areas = await Promise.all(
-    [select, priority, status, held, since].map(box),
-  );
+  const areas = await visibleBoxes(select, priority, status, held, since);
   for (const [i, first] of areas.entries()) {
     expect(first.width).toBeGreaterThanOrEqual(24);
     expect(first.height).toBeGreaterThanOrEqual(24);
@@ -331,35 +330,33 @@ test("phone row targets are separate and larger text moves titles and timestamps
   });
   await open(page, task.identifier);
   const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
-  const teamLink = await box(breadcrumb.getByRole("link", { name: team.name }));
-  const write = await box(
+  const [teamLink, write, trail] = await visibleBoxes(
+    breadcrumb.getByRole("link", { name: team.name }),
     page.getByRole("button", { name: "Write a comment" }),
+    breadcrumb,
   );
   expect(teamLink.width).toBeGreaterThan(100);
-  expect(write.y).toBeGreaterThanOrEqual(
-    (await box(breadcrumb)).y + (await box(breadcrumb)).height,
-  );
+  expect(write.y).toBeGreaterThanOrEqual(trail.y + trail.height);
 
   await page.goto("/inbox");
-  const inboxAction = await box(
-    page.getByRole("button", { name: `Actions for ${title}` }),
-  );
   const inboxLink = page.getByRole("link", { name: new RegExp(title) });
-  const time = await box(inboxLink.locator("time"));
+  const [inboxAction, time] = await visibleBoxes(
+    page.getByRole("button", { name: `Actions for ${title}` }),
+    inboxLink.locator("time"),
+  );
   expect(time.x + time.width).toBeLessThan(inboxAction.x);
 
   for (const path of ["/agents", `/teams/${team.key}`]) {
     await page.goto(path);
-    const name = await box(
+    const [name, button, stamp] = await visibleBoxes(
       row.getByRole("link", { name: `${task.identifier} ${title}` }),
+      status,
+      ...(path === "/agents" ? [] : [since]),
     );
-    const button = await box(status);
     expect(name.width).toBeGreaterThan(200);
     expect(name.y).toBeGreaterThanOrEqual(button.y + button.height);
     if (path !== "/agents")
-      expect((await box(since)).y).toBeGreaterThanOrEqual(
-        button.y + button.height,
-      );
+      expect(stamp?.y).toBeGreaterThanOrEqual(button.y + button.height);
     await expectNoHorizontalScroll(page);
   }
 });

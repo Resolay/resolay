@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   type CreateFavorite,
@@ -16,8 +15,8 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
-import { workspaceName } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix, workspaceName } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -26,7 +25,7 @@ test.use({ serviceWorkers: "block" });
 
 async function seed(visibility: "public" | "private" = "public") {
   const { api } = await workspace();
-  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `F${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Harbor ${key}`, visibility },
   });
@@ -60,12 +59,6 @@ const star = (page: Page, name: "Add to favorites" | "Remove from favorites") =>
   page.getByRole("main").getByRole("button", { name, exact: true });
 
 const titleOf = (page: Page) => page.getByRole("heading", { level: 1 });
-async function placeOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) throw new Error("It has no place on the page");
-  return box;
-}
-
 async function runFromTheCommandMenu(page: Page, command: string) {
   await page.keyboard.press("Control+k");
   const menu = page.getByRole("dialog", { name: "Command menu" });
@@ -257,15 +250,17 @@ test("the 51st favorite is refused with the reason below the header, and the nam
     await page.goto(path);
     const add = star(page, "Add to favorites");
     await expect(add).toBeVisible();
-    const before = await placeOf(titleOf(page));
+    const [before] = await boxesOf(titleOf(page));
     await add.click();
     await expect(main.getByRole("alert")).toHaveText(
       "A person has at most 50 favorites. Remove one first.",
     );
-    expect(await placeOf(titleOf(page))).toEqual(before);
-    expect((await placeOf(main.getByRole("alert"))).y).toBeGreaterThanOrEqual(
-      before.y + before.height,
+    const [after, warning] = await boxesOf(
+      titleOf(page),
+      main.getByRole("alert"),
     );
+    expect(after).toEqual(before);
+    expect(warning.y).toBeGreaterThanOrEqual(before.y + before.height);
     await expect(add).toBeVisible();
   }
   expect((await reader.api.request(listFavoritesRoute)).data).toHaveLength(
@@ -391,7 +386,7 @@ test("at 390 px the star of every header stands beside the title, the buttons st
   page,
 }) => {
   const { api } = await workspace();
-  const key = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `F${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: {
       key,
@@ -427,26 +422,30 @@ test("at 390 px the star of every header stands beside the title, the buttons st
   ]) {
     await page.goto(path);
     await expect(star(page, "Add to favorites")).toBeVisible();
-    const title = await placeOf(titleOf(page));
-    const own = await placeOf(star(page, "Add to favorites"));
+    const [title, own, crumbs] = await boxesOf(
+      titleOf(page),
+      star(page, "Add to favorites"),
+      ...(path.startsWith("/tasks/")
+        ? [main.getByRole("navigation", { name: "Breadcrumb" })]
+        : []),
+    );
     expect(own.x - (title.x + title.width), path).toBeLessThanOrEqual(48);
     expect(own.x, path).toBeGreaterThanOrEqual(title.x + title.width);
     expect(own.y, path).toBeLessThan(title.y + title.height);
     expect(own.y + own.height, path).toBeGreaterThan(title.y);
     await expectNoHorizontalScroll(page);
     if (path.startsWith("/teams/")) {
-      const buttons = await Promise.all(
-        [`Join ${team.name}`, "Display options"].map((name) =>
-          placeOf(main.getByRole("button", { name, exact: true }).first()),
-        ),
+      const button = (name: string) =>
+        main.getByRole("button", { name, exact: true }).first();
+      const buttons = await boxesOf(
+        button(`Join ${team.name}`),
+        button("Display options"),
       );
       const rows = buttons.map(({ y, height }) => y + height / 2);
       expect(Math.abs((rows[0] ?? 0) - (rows[1] ?? 0)), path).toBeLessThan(8);
     }
     if (path.startsWith("/tasks/")) {
-      const crumbs = await placeOf(
-        main.getByRole("navigation", { name: "Breadcrumb" }),
-      );
+      if (!crumbs) throw new Error("The breadcrumb has no place on the page");
       expect(own.y).toBeGreaterThanOrEqual(crumbs.y + crumbs.height);
     }
   }

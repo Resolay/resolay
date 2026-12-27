@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createLabelRoute,
   createOutcomeRoute,
@@ -20,16 +19,17 @@ import type { Client } from "@resolay/sdk";
 import { contrast } from "../src/color-contrast.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { stopFollowingChanges } from "./api.ts";
-import { serverUrl } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInWithoutChanges } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function newProject(api: Client, name: string): Promise<Project> {
@@ -189,11 +189,6 @@ test("crowded rows fit their details and ordinary rows keep room for the title",
   await page.clock.setFixedTime(new Date("2026-12-26T12:00:00Z"));
   await signIn(page, reader.credentials);
   const results = [];
-  const measure = (element: Locator) =>
-    element.evaluate((node) => {
-      const { right, width } = node.getBoundingClientRect();
-      return { right, width };
-    });
   const ordinaryWidths = [768, 1024, 1280];
   const holderName = "Delegated to you";
   for (const [view, path] of [
@@ -231,32 +226,43 @@ test("crowded rows fit their details and ordinary rows keep room for the title",
         statusPicker: item.getByRole("button", { name: /^Status:/ }),
       };
       for (const viewport of widths) {
-        await page.setViewportSize({ width: viewport, height: 844 });
-        const list = await measure(item.locator(".."));
-        const boxes = await Promise.all(
-          Object.entries(parts).map(
-            async ([name, part]) =>
-              [
-                name,
-                (await part.count())
-                  ? await measure(part)
-                  : { width: 0, right: list.right },
-              ] as const,
-          ),
+        await resizeApp(page, { width: viewport, height: 844 });
+        const entries = Object.entries(parts);
+        const handles = await Promise.all(
+          entries.map(([, part]) => part.elementHandles()),
         );
-        const overflow = Math.max(
-          0,
-          ...boxes.map(([, box]) => box.right - list.right),
-        );
+        const { list, overflow, widths } = await item
+          .locator("..")
+          .evaluate((node, groups) => {
+            const list = node.getBoundingClientRect();
+            const boxes = groups.map((elements) => {
+              if (elements.length > 1)
+                throw new Error("Expected a single row detail");
+              const part = elements[0];
+              if (!part) return null;
+              if (!(part instanceof Element))
+                throw new Error("Expected an element");
+              return part.getBoundingClientRect();
+            });
+            return {
+              list: list.width,
+              overflow: Math.max(
+                0,
+                ...boxes.map((box) => (box?.right ?? list.right) - list.right),
+              ),
+              widths: boxes.map((box) => box?.width ?? 0),
+            };
+          }, handles);
+        await Promise.all(handles.flat().map((handle) => handle.dispose()));
         const partWidths = Object.fromEntries(
-          boxes.map(([name, box]) => [name, box.width]),
+          entries.map(([name], index) => [name, widths[index]]),
         ) as Record<keyof typeof parts, number>;
         results.push({
           view,
           kind,
           viewport,
           overflow,
-          list: list.width,
+          list,
           ...partWidths,
         });
         await expectNoHorizontalScroll(page);
@@ -325,8 +331,8 @@ test.describe("labels arriving after tasks", () => {
       await held.promise;
       await expect(item).toBeVisible();
       await expect(following).toBeVisible();
-      const before = await following.boundingBox();
-      expect((await item.boundingBox())?.y).toBeLessThan(before?.y ?? 0);
+      const [first, before] = await boxesOf(item, following);
+      expect(first.y).toBeLessThan(before.y);
       release.resolve();
       await expect(item.getByTitle("Sound", { exact: true })).toBeVisible();
       expect(await following.boundingBox()).toEqual(before);
@@ -482,24 +488,26 @@ async function identifiersOf(scope: Locator): Promise<string[]> {
   ).map((href) => href.replace("/tasks/", ""));
 }
 
-function textBox(element: Element) {
-  const text = document.createRange();
-  text.selectNodeContents(element);
-  const { left, top, bottom } = text.getBoundingClientRect();
-  return { left, top, bottom };
-}
-
 async function expectHolderBelowTitle(page: Page, task: Task, holder: string) {
   const item = taskItem(page, task);
   const titleText = item.getByText(task.title, { exact: true });
   const holderText = item.getByText(holder, { exact: true });
   await expect(async () => {
-    const [title, holder] = await Promise.all([
-      titleText.evaluate(textBox),
-      holderText.evaluate(textBox),
-    ]);
-    expect(holder.top).toBeGreaterThanOrEqual(title.bottom);
-    expect(Math.abs(holder.left - title.left)).toBeLessThanOrEqual(1);
+    const pieces = await titleText.or(holderText).evaluateAll((elements) =>
+      elements.map((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        const { left, top, bottom } = text.getBoundingClientRect();
+        return { left, top, bottom, label: element.textContent };
+      }),
+    );
+    const title = pieces.find((part) => part.label === task.title);
+    const holderBox = pieces.find((part) => part.label === holder);
+    expect(pieces).toHaveLength(2);
+    if (!title || !holderBox)
+      throw new Error("The task has a title and holder");
+    expect(holderBox.top).toBeGreaterThanOrEqual(title.bottom);
+    expect(Math.abs(holderBox.left - title.left)).toBeLessThanOrEqual(1);
   }).toPass();
 }
 
@@ -622,9 +630,9 @@ test("a tall board shows an overflow cue in the viewport at each edge with hidde
   });
   await expectBoardCues(region, "start");
 
-  await page.setViewportSize({ width: 1920, height: 844 });
+  await resizeApp(page, { width: 1920, height: 844 });
   await expectBoardCues(region, "");
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expectBoardCues(region, "end");
 
   await region.evaluate((element) => {
@@ -1097,11 +1105,13 @@ for (const width of [1280, 390]) {
       .locator("..");
     await expect(rows(main(page))).toHaveCount(4);
     await expect(teamTab(page, "All")).toHaveAttribute("aria-current", "page");
-    const tops = await Promise.all(
-      ["All", "Active", "Backlog"].map(
-        async (name) => (await teamTab(page, name).boundingBox())?.y,
-      ),
-    );
+    const tops = (
+      await boxesOf(
+        teamTab(page, "All"),
+        teamTab(page, "Active"),
+        teamTab(page, "Backlog"),
+      )
+    ).map((box) => box.y);
     expect(new Set(tops).size).toBe(1);
 
     await teamTab(page, "Active").click();
@@ -1550,9 +1560,12 @@ test("a project whose tasks span two pages lists each task once in priority orde
     .sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1))
     .map((task) => task.identifier);
   const newest = [...created]
-    .sort((a, b) => (a.id < b.id ? 1 : -1))
+    .sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1),
+    )
     .map((task) => task.identifier);
-  await signIn(page, reader.credentials);
+  await signInWithoutChanges(page, reader.credentials);
   await page.goto(`/projects/${project.key}`);
 
   await expect(
@@ -1562,16 +1575,23 @@ test("a project whose tasks span two pages lists each task once in priority orde
   expect(await identifiersOf(main(page))).toEqual(byPriority);
 
   const recentlyUpdated = "**/api/v1/tasks?*sort=-updatedAt*";
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   await page.context().route(recentlyUpdated, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    await route.fallback().catch(() => {});
+    held.resolve();
+    await release.promise;
+    await route.fallback();
   });
   const menu = await openDisplay(page);
+  const pending = page.waitForRequest(recentlyUpdated);
   await option(menu, "Ordering", "Recently updated").click();
+  await held.promise;
   await option(menu, "Ordering", "Newest created").click();
   await page.keyboard.press("Escape");
   await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
-  await page.waitForTimeout(2_000);
+  release.resolve();
+  const response = await (await pending).response();
+  await response?.finished();
   expect(await identifiersOf(main(page))).toEqual(newest);
   await page.context().unroute(recentlyUpdated);
 
@@ -1588,8 +1608,9 @@ test("a project whose tasks span two pages lists each task once in priority orde
     "href",
     `/tasks/${openedIdentifier}`,
   );
-  await expect.poll(scrollY).toBeGreaterThan(scrolled - 50);
-  expect(await scrollY()).toBeLessThan(scrolled + 50);
+  await expect
+    .poll(async () => Math.abs((await scrollY()) - scrolled))
+    .toBeLessThan(50);
 
   const second = await newProject(api, "Attic");
   await join(api, second, reader);
@@ -1697,7 +1718,7 @@ test("a status changes from the keyboard through its labeled picker; a change is
   ).toBeVisible();
   await followAgain();
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByRole("status").filter({ hasText: "You're offline" }),
   ).toBeVisible();
@@ -1708,7 +1729,7 @@ test("a status changes from the keyboard through its labeled picker; a change is
   await expect(
     taskItem(page, loaf).getByRole("button", { name: "Priority: Medium" }),
   ).toBeDisabled();
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 });
 
 test("a changed status moves its task and the focus before the list is read again", async ({
@@ -1805,7 +1826,7 @@ test("a Display change made offline applies to the open page only, and the menu 
   await page.goto(`/projects/${project.key}`);
   await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   const menu = await openDisplay(page);
   await option(menu, "Grouping", "Priority").click();
   await expect(page.getByRole("region", { name: "No priority" })).toBeVisible();
@@ -1813,7 +1834,7 @@ test("a Display change made offline applies to the open page only, and the menu 
     menu.getByText("Not saved. These options apply to this page only."),
   ).toBeVisible({ timeout: 5_000 });
   await page.keyboard.press("Escape");
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 
   expect(await personalOptions(reader, "allTasks", project)).toBeNull();
   await page.reload();
@@ -1835,13 +1856,13 @@ test("at 390 pixels a layout chosen offline stays in the tab without a save mess
   const notSaved = main(page).getByRole("status").getByText("Not saved");
   await expect(notSaved).toHaveCount(0);
 
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await layoutButton(page, "Board").click();
   await expect(board(page)).toBeVisible();
   await expect(notSaved).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await layoutButton(page, "List").click();
   await expect(notSaved).toHaveCount(0);
   expect(await personalOptions(reader, "backlog", project)).toBeNull();
@@ -1906,7 +1927,7 @@ test("an empty project opens New task with the project selected, an empty board 
     /^Todo\s*0$/,
   );
   await expect(rows(todo)).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect
     .poll(() =>
       board(page).evaluate(

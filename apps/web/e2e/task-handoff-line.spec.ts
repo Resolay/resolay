@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
   createOutcomeRoute,
@@ -9,8 +8,8 @@ import {
   meRoute,
   updateCommentRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -53,7 +52,7 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   const { api } = await workspace();
   const team = await api.request(createProjectRoute, {
     body: {
-      key: `R${randomBytes(3).toString("hex").toUpperCase()}`,
+      key: `R${uniqueSuffix().toUpperCase()}`,
       name: "Release team",
       visibility: "private",
     },
@@ -150,31 +149,35 @@ test("a team can retain hand-off lines in lists and saved views", async ({
 
   const captures = process.env.RESOLAY_HANDOFF_CAPTURE_DIR;
   for (const width of [1280, 390, 640]) {
-    await page.setViewportSize({ width, height: width === 640 ? 400 : 844 });
+    await resizeApp(page, { width, height: width === 640 ? 400 : 844 });
     await expectNoHorizontalScroll(page);
     await expect(preview).toHaveCSS(
       "-webkit-line-clamp",
       width === 1280 ? "1" : "2",
     );
-    const titleBox = await link.locator("[id$=title]").boundingBox();
-    const lineBox = await annotation.boundingBox();
+    const [titleBox, lineBox, holderBox] = await boxesOf(
+      link.locator("[id$=title]"),
+      annotation,
+      ...(width === 390 ? [link.locator("..").locator("[id$=holder]")] : []),
+    );
     expect(lineBox?.x).toBe(titleBox?.x);
     expect(lineBox?.y).toBeGreaterThanOrEqual(
       (titleBox?.y ?? Infinity) + (titleBox?.height ?? 0),
     );
     if (width === 390) {
-      const holderBox = await link
-        .locator("..")
-        .locator("[id$=holder]")
-        .boundingBox();
       expect(lineBox?.y).toBeGreaterThanOrEqual(
         (holderBox?.y ?? Infinity) + (holderBox?.height ?? 0),
       );
-      const lineHeight = await preview.evaluate((part) =>
-        Number.parseFloat(getComputedStyle(part).lineHeight),
-      );
-      expect(lineBox?.height).toBeGreaterThan(lineHeight);
-      expect(lineBox?.height).toBeLessThanOrEqual(2 * lineHeight + 1);
+      const { height, lineHeight } = await preview.evaluate((part) => {
+        const parent = part.parentElement;
+        if (!parent) throw new Error("The preview has a hand-off line");
+        return {
+          height: parent.getBoundingClientRect().height,
+          lineHeight: Number.parseFloat(getComputedStyle(part).lineHeight),
+        };
+      });
+      expect(height).toBeGreaterThan(lineHeight);
+      expect(height).toBeLessThanOrEqual(2 * lineHeight + 1);
     }
     if (captures && width !== 640) {
       for (const colorScheme of ["light", "dark"] as const) {

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -9,16 +8,19 @@ import {
   listActivityTasksRoute,
   TaskReport,
 } from "@resolay/schema";
+import { uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const route = "**/api/v1/activity/tasks?*";
 test.use({ serviceWorkers: "block", timezoneId: "UTC" });
 
 async function prepare() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const team = await api.request(createProjectRoute, {
     body: { key: `PR${tag.toUpperCase()}`, name: "Print studio" },
   });
@@ -185,7 +187,7 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   const captures = process.env.RESOLAY_REPORT_CAPTURES;
   if (captures) await mkdir(captures, { recursive: true });
   for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+    await resizeApp(page, { width, height: 900 });
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
@@ -250,10 +252,10 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   oldServer = true;
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("alert")).toContainText("Try By day");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(page.getByText("Connect to review")).toBeVisible();
   await expect(copy).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await page.getByRole("button", { name: "By day", exact: true }).click();
   await expect(
     page.getByRole("list", { name: "Activity entries" }),
@@ -354,7 +356,7 @@ test("quiet tasks replace the report, stay through refresh, and can return to th
   if (captures) await mkdir(captures, { recursive: true });
   const checkWidths = async (name: string) => {
     for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 900 });
+      await resizeApp(page, { width, height: 900 });
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBe(width);

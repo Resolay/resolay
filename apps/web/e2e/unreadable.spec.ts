@@ -1,7 +1,8 @@
 import { createTaskRoute } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { signInWithoutChanges } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test("My tasks asks for a reload only when a live answer is unreadable", async ({
   page,
@@ -17,7 +18,7 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
   await expect
     .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
     .toBe(true);
-  await signIn(page, reader.credentials);
+  await signInWithoutChanges(page, reader.credentials);
   const rows = page.getByRole("main").locator("[data-row]");
   const warning = page
     .getByRole("status")
@@ -83,7 +84,7 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
   })()`),
     )
     .toBe(true);
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   const saved = page.waitForResponse(tasks);
   await page.reload();
   const response = await saved;

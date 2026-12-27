@@ -3,7 +3,7 @@ import { disableTotpRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { authenticatorFor, turnOnTwoFactor } from "./authenticator.ts";
 import { admin, serverUrl } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import {
@@ -482,7 +482,7 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   await expect(page).toHaveURL("/settings/account/security");
   await expect(dialog).toBeVisible();
   const wide = page.viewportSize();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect(page.locator("header.sticky")).toBeVisible();
   await expect(dialog).toBeVisible();
   answerReleased.resolve();
@@ -491,7 +491,7 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   await expect(
     shownRecoveryCodes(page).dialog.getByRole("button", { name: "Cancel" }),
   ).toHaveCount(0);
-  if (wide) await page.setViewportSize(wide);
+  if (wide) await resizeApp(page, wide);
   await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
   await goBackAndBeReturned(page);
   await expect(page).toHaveURL("/settings/account/security");

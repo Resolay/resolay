@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
   createCommentRoute,
@@ -13,11 +12,13 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({
   ...unrecorded,
@@ -38,7 +39,7 @@ function teamOf(
   name: string,
   visibility: "public" | "private" = "private",
 ) {
-  const key = `W${randomBytes(4).toString("hex").toUpperCase()}`;
+  const key = `W${uniqueSuffix(8).toUpperCase()}`;
   return api.request(createProjectRoute, { body: { key, name, visibility } });
 }
 
@@ -289,8 +290,7 @@ for (const name of ["QA", "Harbor Maintenance Review Coordinator"]) {
     });
     await expect(delegate).toHaveAttribute("title", name);
     await expect(takeBack).toBeVisible();
-    const nameBox = await delegate.boundingBox();
-    const buttonBox = await takeBack.boundingBox();
+    const [nameBox, buttonBox] = await boxesOf(delegate, takeBack);
     if (!nameBox || !buttonBox)
       throw new Error("Expected visible delegate controls");
     expect(
@@ -385,13 +385,13 @@ for (const width of [1280, 390]) {
     await expect(command).toBeVisible();
     await field.fill("change status");
     await expect(command).toBeVisible();
-    await context.setOffline(true);
+    await setWorkerOffline(context, true);
     try {
       await expect(command).toHaveCount(0);
       await expect(field).toHaveValue("change status");
       await capture(page, `command-menu-offline-${width}`);
     } finally {
-      await context.setOffline(false);
+      await setWorkerOffline(context, false);
     }
     await expect(command).toBeVisible();
     await expect(field).toHaveValue("change status");

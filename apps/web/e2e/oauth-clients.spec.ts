@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
@@ -13,7 +12,13 @@ import {
 import { createClient } from "@resolay/sdk";
 import { loopbackTls } from "../../server/test/loopback-certificate.ts";
 import { answered } from "./api.ts";
-import { admin, serverUrl, setupToken, workspaceName } from "./instance.ts";
+import {
+  admin,
+  serverUrl,
+  setupToken,
+  uniqueSuffix,
+  workspaceName,
+} from "./instance.ts";
 import {
   callMcp,
   chooseFullAccess,
@@ -118,7 +123,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, admin);
   await page.goto("/settings/admin/oauth-clients");
-  const name = `Confidential client ${randomBytes(4).toString("hex")}`;
+  const name = `Confidential client ${uniqueSuffix(8)}`;
   const callback = await loopbackCallback();
   try {
     await page.getByRole("button", { name: "New OAuth client" }).click();
@@ -262,7 +267,7 @@ test("a public client shows a warning for each local redirect in its form and de
   await page.goto("/settings/admin/oauth-clients");
   await page.getByRole("button", { name: "New OAuth client" }).click();
   const dialog = page.getByRole("dialog", { name: "New OAuth client" });
-  const name = `Public client ${randomBytes(4).toString("hex")}`;
+  const name = `Public client ${uniqueSuffix(8)}`;
   await dialog.getByLabel("Name").fill(name);
   const redirects = dialog.getByLabel("Redirect URIs");
   await redirects.fill("http://client.example.test/callback");
@@ -615,7 +620,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
     await signIn(member, reader.credentials);
     await signIn(page, admin);
     await page.goto("/settings/admin/oauth-clients");
-    const name = `Limited client ${randomBytes(4).toString("hex")}`;
+    const name = `Limited client ${uniqueSuffix(8)}`;
     await page.getByRole("button", { name: "New OAuth client" }).click();
     const registration = page.getByRole("dialog", { name: "New OAuth client" });
     await registration.getByLabel("Name").fill(name);

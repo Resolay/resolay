@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -12,6 +11,8 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, answered, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -65,7 +66,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
 }) => {
   test.setTimeout(60_000);
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const shared = await api.request(createProjectRoute, {
     body: { name: "Shared activity", key: `A${suffix.toUpperCase()}` },
   });
@@ -301,7 +302,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(refresh).toBeFocused();
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect
     .poll(() =>
       page.evaluate(
@@ -340,7 +341,7 @@ test("an empty Activity page of the joined teams names the Teams filter", async 
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { name: "Quiet team", key: `Q${suffix}` },
   });
@@ -358,7 +359,7 @@ test("a rejected load-more cursor keeps the loaded rows and suggests Refresh", a
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { name: "Activity navigation", key: `A${suffix}` },
   });
@@ -411,7 +412,7 @@ test("opening a newly posted comment from Activity refreshes the cached task tim
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { name: "Activity deep links", key: `A${suffix}` },
   });
@@ -460,7 +461,7 @@ test("a cached Activity comment link revalidates before focus and skips a delete
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { name: "Deleted comment links", key: `A${suffix}` },
   });

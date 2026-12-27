@@ -6,10 +6,11 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -126,7 +127,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   try {
     await expect.poll(reads).toBe(1);
     narrowBefore = await rowPosition();
-    await page.setViewportSize(wide);
+    await resizeApp(page, wide);
     wideBefore = await rowPosition();
     await expect(counts).toHaveCount(0);
     await visibility("hidden");
@@ -139,7 +140,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   await expect(counts).toHaveText("All agents · 2 open");
   await expect(blockedLink).toHaveText("1 blocked");
   expect(await rowPosition()).toBe(wideBefore);
-  await page.setViewportSize(narrow);
+  await resizeApp(page, narrow);
   expect(await rowPosition()).toBeLessThanOrEqual(narrowBefore + 8);
   await expect(blockedLink).toBeInViewport();
   for (const link of [counts, blockedLink]) {
@@ -163,11 +164,11 @@ test("Assigned reads agent counts independently, only while visible and online",
   expect(await reads()).toBe(beforeHidden + 1);
 
   const beforeOffline = await reads();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(counts).toHaveCount(0);
   await page.clock.fastForward(31_000);
   expect(await reads()).toBe(beforeOffline);
-  await readAgain(() => context.setOffline(false));
+  await readAgain(() => setWorkerOffline(context, false));
   await expect(counts).toHaveAccessibleName(fullLabel);
   expect(await reads()).toBe(beforeOffline + 1);
 

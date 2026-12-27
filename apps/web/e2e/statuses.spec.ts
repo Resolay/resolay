@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -10,12 +9,13 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 async function newProject(api: Client): Promise<Project> {
-  const key = `S${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `S${uniqueSuffix().toUpperCase()}`;
   return api.request(createProjectRoute, {
     body: { key, name: `Statuses ${key}` },
   });
@@ -203,7 +203,7 @@ test.describe("default branch setting", () => {
     await page.reload();
     await expect(rule).toBeChecked();
     for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 844 });
+      await resizeApp(page, { width, height: 844 });
       await section.scrollIntoViewIfNeeded();
       expect(
         await section.evaluate((node) => node.scrollWidth <= node.clientWidth),

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createProjectRoute,
@@ -8,9 +7,11 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -18,7 +19,7 @@ const archiveState = "**/api/v1/tasks/*/archive-state";
 
 async function teamWith(page: Page, count: number) {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `U${suffix}`, name: `Inlet ${suffix}`, visibility: "private" },
   });
@@ -194,11 +195,11 @@ test("after Undo fails offline on another page, the notice keeps Undo once the c
     document.querySelector<HTMLElement>('a[href^="/my-tasks"]')?.click(),
   );
   await expect(page).toHaveURL(/\/my-tasks/);
-  await page.context().setOffline(true);
+  await setWorkerOffline(page.context(), true);
   await undoButton(page).press("Enter");
   await expect(notice(page)).toContainText("You're offline.");
   await undoButton(page).focus();
-  await page.context().setOffline(false);
+  await setWorkerOffline(page.context(), false);
   await expect(notice(page)).not.toContainText("You're offline.");
   await undoButton(page).press("Enter");
   await expect.poll(archived).toEqual([false]);

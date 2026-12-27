@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -7,19 +6,20 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { breakGlassLink } from "./break-glass.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use(unrecorded);
 
 async function openedTask(page: Page, asAdmin = false) {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const newTeam = (key: string) =>
     api.request(createProjectRoute, {
       body: { key, name: `Waiting ${key}`, visibility: "private" },
@@ -370,7 +370,7 @@ test("offline edits keep one description and warn if storage fills up", async ({
 }) => {
   const { stored, task } = await openedTask(page);
   const description = page.getByRole("textbox", { name: "Description" });
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   const edit = async (text: string) => {
     await description.fill(text);
     await titleField(page).focus();
@@ -394,7 +394,7 @@ test("offline edits keep one description and warn if storage fills up", async ({
   });
   await expect(warning).toBeVisible();
   expect(await storedTexts(page)).toBeNull();
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await expect.poll(async () => (await stored()).description).toBe("Third");
   await expect(warning).toHaveCount(0);
   const held = await holdRefusal(

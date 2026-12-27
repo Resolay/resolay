@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   type CreateView,
   createLabelRoute,
@@ -24,10 +24,12 @@ import {
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInWithoutChanges } from "./sign-in.ts";
 import {
   type Browser,
   expect,
@@ -36,6 +38,7 @@ import {
   type Route,
   test,
 } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({
   serviceWorkers: "block",
@@ -43,18 +46,27 @@ test.use({
   permissions: ["clipboard-read", "clipboard-write"],
 });
 
+async function typeViewName(page: Page, name: string) {
+  await expect(
+    page.getByRole("dialog").getByLabel("Name", { exact: true }),
+  ).toBeFocused();
+  await page.keyboard.type(name);
+}
+
 const farEast = "Pacific/Kiritimati";
 const farWest = "Pacific/Pago_Pago";
 const widths = [1280, 390];
 
-const dayIn = (timeZone: string, days = 0) =>
-  new Date(Date.now() + days * 86_400_000).toLocaleDateString("sv-SE", {
-    timeZone,
-  });
+function daysFrom(now: number) {
+  return (days = 0) =>
+    new Date(now + days * 86_400_000).toLocaleDateString("sv-SE", {
+      timeZone: farEast,
+    });
+}
 
 async function seed() {
   const { api } = await workspace();
-  const key = `V${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `V${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Harbor ${key}` },
   });
@@ -105,7 +117,7 @@ const display: CreateView["display"] = {
 };
 
 async function newVisitor(api: Reader["api"]) {
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const credentials = {
     email: `visitor-${suffix}@example.test`,
     password: passphrases.reader,
@@ -159,18 +171,19 @@ for (const width of widths)
     browser,
   }, testInfo) => {
     const { key, ada, ben, status, bug, task, view } = await seed();
+    const dayIn = daysFrom(Date.now());
     const late = await task("Rust on the crane", {
       labelIds: [bug.id],
-      dueOn: dayIn(farEast, -1),
+      dueOn: dayIn(-1),
     });
     const later = await task("Loose bollard", {
       labelIds: [bug.id],
-      dueOn: dayIn(farEast, 1),
+      dueOn: dayIn(1),
     });
     const done = await task("Old rope", {
       labelIds: [bug.id],
       statusId: status("Done"),
-      dueOn: dayIn(farEast, -3),
+      dueOn: dayIn(-3),
     });
     const overdue = await view(ada, "Overdue bugs", {
       viewType: "activeTasks",
@@ -493,23 +506,27 @@ test("Create more starts the next task with the values of the page that shows, n
     ).toBeVisible();
 });
 
-const beforeMidnight = () =>
-  new Date(Date.parse(`${dayIn(farEast)}T00:00:00+14:00`) - 30_000);
+async function beforeMidnight(page: Page, date: string) {
+  const midnight = Date.parse(`${date}T00:00:00+14:00`);
+  await page.clock.install({ time: midnight - 90_000 });
+  await page.clock.pauseAt(midnight - 30_000);
+}
 
 test("an open view with a due date reads its tasks again when the day of its time zone starts, and shows the earlier ones meanwhile", async ({
   browser,
 }) => {
   const { key, ada, task, view } = await seed();
-  const old = await task("Old rope", { dueOn: dayIn(farEast, -3) });
+  const dayIn = daysFrom(Date.now());
+  const old = await task("Old rope", { dueOn: dayIn(-3) });
   const turning = await task("Rust on the crane", {
-    dueOn: dayIn(farEast, -1),
+    dueOn: dayIn(-1),
   });
   const { id } = await view(ada, "Overdue", {
     filter: [{ field: "due", operator: "is", values: ["overdue"] }],
     timeZone: farEast,
   });
   const page = await openAs(browser, ada, "/inbox", { timezoneId: farWest });
-  await page.clock.install({ time: beforeMidnight() });
+  await beforeMidnight(page, dayIn());
   await page.route(/changesOnly=true/, (route) => route.abort());
   const newDay = Promise.withResolvers<void>();
   let isNewDay = false;
@@ -545,16 +562,17 @@ test("the tasks of the day before stay, marked as updating, until the new day is
   browser,
 }) => {
   const { api, key, ada, task, view } = await seed();
-  const leaving = await task("Old rope", { dueOn: dayIn(farEast, 1) });
+  const dayIn = daysFrom(Date.now());
+  const leaving = await task("Old rope", { dueOn: dayIn(1) });
   const entering = await task("Rust on the crane", {
-    dueOn: dayIn(farEast, 7),
+    dueOn: dayIn(7),
   });
   const { id } = await view(ada, "Next days", {
     filter: [{ field: "due", operator: "is", values: ["soon"] }],
     timeZone: farEast,
   });
   const page = await openAs(browser, ada, "/inbox", { timezoneId: farWest });
-  await page.clock.install({ time: beforeMidnight() });
+  await beforeMidnight(page, dayIn());
   await page.route(/changesOnly=true/, (route) => route.abort());
   const viewRead = /\/api\/v1\/tasks\?.*view=/;
   const dayBefore = async (route: Route) => {
@@ -562,7 +580,7 @@ test("the tasks of the day before stay, marked as updating, until the new day is
     const body = await response.json();
     const data = body.data
       .filter((each: Task) => each.id === leaving.id)
-      .map((each: Task) => ({ ...each, dueOn: dayIn(farEast, -1) }));
+      .map((each: Task) => ({ ...each, dueOn: dayIn(-1) }));
     await route.fulfill({ response, json: { ...body, data } });
   };
   await page.route(viewRead, dayBefore);
@@ -572,7 +590,7 @@ test("the tasks of the day before stay, marked as updating, until the new day is
 
   await api.request(updateTaskRoute, {
     params: { ref: leaving.identifier },
-    body: { dueOn: dayIn(farEast, -1) },
+    body: { dueOn: dayIn(-1) },
   });
   await page.unroute(viewRead, dayBefore);
   const lost = Promise.withResolvers<void>();
@@ -601,12 +619,13 @@ test("an open team list with a due date filter follows the day", async ({
   browser,
 }) => {
   const { key, ada, task } = await seed();
-  const old = await task("Old rope", { dueOn: dayIn(farEast, -3) });
+  const dayIn = daysFrom(Date.now());
+  const old = await task("Old rope", { dueOn: dayIn(-3) });
   const turning = await task("Rust on the crane", {
-    dueOn: dayIn(farEast, -1),
+    dueOn: dayIn(-1),
   });
   const page = await openAs(browser, ada, "/inbox", { timezoneId: farEast });
-  await page.clock.install({ time: beforeMidnight() });
+  await beforeMidnight(page, dayIn());
   await page.route(/changesOnly=true/, (route) => route.abort());
   await page.goto(`/teams/${key}?due=overdue`);
   await expect(taskLink(page, old)).toBeVisible();
@@ -788,13 +807,13 @@ test("the list of views and an open command menu follow changes of other people,
   page.on("request", (request) => {
     if (request.url().includes("/api/v1/views")) asked.push(request.url());
   });
-  await page.context().setOffline(true);
+  await setWorkerOffline(page.context(), true);
   await page.waitForFunction(() => !navigator.onLine);
   await page.clock.runFor(120_000);
   expect(asked).toEqual([]);
   await expect(page.getByText("No views yet.")).toBeVisible();
   await share(true);
-  await page.context().setOffline(false);
+  await setWorkerOffline(page.context(), false);
   await expect(link).toBeVisible();
   expect(asked).toHaveLength(1);
 });
@@ -1060,8 +1079,7 @@ test("more than one page of views and of tasks loads whole, also when the view c
   for (const name of names)
     tasks.push(await task(`Bolt ${name}`, { labelIds: [bug.id] }));
   const id = views[0]?.id ?? "";
-  await signIn(page, ada.credentials);
-  await page.route(/changesOnly=true/, (route) => route.abort());
+  await signInWithoutChanges(page, ada.credentials);
   let pages = 0;
   await page.route(/limit=200/, async (route) => {
     const url = route.request().url();
@@ -1121,15 +1139,16 @@ for (const width of widths)
     browser,
   }, testInfo) => {
     const { key, ada, ben, bug, status, task } = await seed();
+    const dayIn = daysFrom(Date.now());
     const shown = await task("Rust on the crane", {
       labelIds: [bug.id],
       assigneeId: ben.user.id,
-      dueOn: dayIn(farEast, -1),
+      dueOn: dayIn(-1),
     });
     const adas = await task("Loose bollard", {
       labelIds: [bug.id],
       assigneeId: ada.user.id,
-      dueOn: dayIn(farEast, -1),
+      dueOn: dayIn(-1),
     });
     const viewport = { width, height: 800 };
     const page = await openAs(
@@ -1155,8 +1174,9 @@ for (const width of widths)
     await expect(dialog).toHaveCount(0);
     await expect(taskLink(page, adas)).toBeFocused();
     await page.keyboard.press("Alt+KeyV");
-    await page.keyboard.type("Late");
+    await typeViewName(page, "Late");
     await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("combobox")).toBeFocused();
     await page.keyboard.type("Everyone");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
@@ -1361,7 +1381,7 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   page,
 }) => {
   const { key, ada } = await seed();
-  await signIn(page, ada.credentials);
+  await signInWithoutChanges(page, ada.credentials);
   const names = async () => {
     const { data } = await ada.api.request(listViewsRoute, {
       query: { team: key },
@@ -1389,7 +1409,7 @@ test("a failed save keeps the name and says why, and sending again makes one vie
     );
     await main(page).getByRole("button", { name: "Save view" }).focus();
     await page.keyboard.press("Alt+KeyV");
-    await page.keyboard.type(name);
+    await typeViewName(page, name);
     await page.keyboard.press("Enter");
     await expect(dialog.getByRole("alert")).toHaveText("Try later");
     await expect(dialog.getByLabel("Name")).toHaveValue(name);
@@ -1399,7 +1419,7 @@ test("a failed save keeps the name and says why, and sending again makes one vie
       main(page).getByRole("button", { name: "Save view" }),
     ).toBeFocused();
     await page.keyboard.press("Enter");
-    await page.keyboard.type(second);
+    await typeViewName(page, second);
     await page.keyboard.press("Enter");
     if (name === second) await expect(heading(page)).toHaveText(name);
     else
@@ -1413,7 +1433,7 @@ test("a failed save keeps the name and says why, and sending again makes one vie
     main(page).getByRole("button", { name: "Save view" }),
   ).toBeFocused();
   await page.keyboard.press("Enter");
-  await page.keyboard.type("Changed");
+  await typeViewName(page, "Changed");
   await page.keyboard.press("Enter");
   await expect(heading(page)).toHaveText("Changed");
   expect(await names()).toEqual(["Changed", "Kept", "Lost"]);
@@ -1443,7 +1463,7 @@ test("a pending view dialog prevents resubmission and closing, and a rename keep
   page,
 }) => {
   const { key, ada } = await seed();
-  await signIn(page, ada.credentials);
+  await signInWithoutChanges(page, ada.credentials);
   await page.goto(`/teams/${key}?priority=1`);
   const dialog = page.getByRole("dialog");
   const waits = async (held: Awaited<ReturnType<typeof holding>>) => {
@@ -1458,7 +1478,7 @@ test("a pending view dialog prevents resubmission and closing, and a rename keep
   const saves = await holding(page, "POST");
   await main(page).getByRole("button", { name: "Save view" }).focus();
   await page.keyboard.press("Enter");
-  await page.keyboard.type("First");
+  await typeViewName(page, "First");
   for (let step = 0; step < 3; step += 1) await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await waits(saves);
@@ -1533,7 +1553,7 @@ test("the answer to a save opens nothing once the person has left the list", asy
   await page.goBack();
   const saves = await holding(page, "POST");
   await main(page).getByRole("button", { name: "Save view" }).click();
-  await page.keyboard.type("Late");
+  await typeViewName(page, "Late");
   await page.keyboard.press("Enter");
   await saves.arrived;
   await page.goForward();
@@ -1582,13 +1602,13 @@ test("a label that is deleted while the dialog is open is named after the refuse
   page,
 }) => {
   const { api, key, ada, bug } = await seed();
-  await signIn(page, ada.credentials);
+  await signInWithoutChanges(page, ada.credentials);
   await page.goto(`/teams/${key}?label=${bug.id}`);
   await expect(main(page)).toContainText("Bug");
   await main(page).getByRole("button", { name: "Save view" }).focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Save view" });
-  await page.keyboard.type("Bugs");
+  await typeViewName(page, "Bugs");
   await api.request(deleteLabelRoute, { params: { id: bug.id } });
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("alert")).toHaveText(
@@ -1632,7 +1652,7 @@ test("a filter with a deleted label is not saved until the label is out of it, a
 }) => {
   const { api, key, ada, bug } = await seed();
   await api.request(deleteLabelRoute, { params: { id: bug.id } });
-  await signIn(page, ada.credentials);
+  await signInWithoutChanges(page, ada.credentials);
   await page.goto(`/teams/${key}?priority=1&label=none,${bug.id}`);
   await expect(main(page)).toContainText("No label, Unknown label");
   const dialog = page.getByRole("dialog", { name: "Save view" });
@@ -1876,7 +1896,7 @@ for (const width of widths)
     await expect(taskLink(page, low)).toHaveCount(0);
     await expect(taskLink(page, urgent)).toBeVisible();
     await expect(bar(page)).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await resizeApp(page, { width: 1280, height: 800 });
     await button(page, "Board").focus();
     await page.keyboard.press("Enter");
     await expect(board).toBeVisible();
@@ -1890,7 +1910,7 @@ for (const width of widths)
       ],
       display: { ...display, layout: "board", taskGrouping: "priority" },
     });
-    await page.setViewportSize(viewport);
+    await resizeApp(page, viewport);
     await expectWholeText(page);
     await page.screenshot({ path: testInfo.outputPath("changed.png") });
 
@@ -2096,7 +2116,7 @@ for (const width of widths)
     await page.keyboard.press("Enter");
     await asks.getByRole("button", { name: "Save as new view" }).focus();
     await page.keyboard.press("Enter");
-    await page.keyboard.type("Mine");
+    await typeViewName(page, "Mine");
     await page.keyboard.press("Enter");
     await expect(heading(page)).toHaveText("Mine");
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -2159,7 +2179,7 @@ test("a visitor saves a change of their own view, and a shared one only as a new
   await expect(button(page, "Reset")).toBeVisible();
   await button(page, "Save as new view").focus();
   await page.keyboard.press("Enter");
-  await page.keyboard.type("Mine");
+  await typeViewName(page, "Mine");
   await page.keyboard.press("Enter");
   await expect(heading(page)).toHaveText("Mine");
   await button(page, "Remove Labels filter").focus();

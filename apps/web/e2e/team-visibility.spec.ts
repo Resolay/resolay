@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   archiveOutcomeRoute,
@@ -22,7 +21,12 @@ import {
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { answered } from "./api.ts";
-import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import {
+  forwardedFor,
+  ownAddress,
+  serverUrl,
+  uniqueSuffix,
+} from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -50,7 +54,7 @@ test.afterEach(async () => {
 
 async function newTeam(visibility: TeamVisibility) {
   const { api, project } = await workspace();
-  const suffix = randomBytes(4).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix(8).toUpperCase();
   const owner = await newReader(api, project);
   const team = await owner.api.request(createTeamRoute, {
     body: { key: `V${suffix}`, name: `Orchard ${suffix}`, visibility },

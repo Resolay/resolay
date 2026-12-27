@@ -4,6 +4,7 @@ import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const settings = "/settings/account/preferences";
 const systems = ["light", "dark"] as const;
@@ -180,7 +181,7 @@ test("offline, the page that the service worker keeps has the chosen colors", as
     .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
     .toBe(true);
   await store(page, "dark");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await page.reload();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expectLook(page, "dark");

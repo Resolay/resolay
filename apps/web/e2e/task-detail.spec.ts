@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -16,15 +15,22 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import {
+  boxesOf,
+  expectEllipsis,
+  expectNoHorizontalScroll,
+  resizeApp,
+} from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 const offlineMessage = "You're offline. This change was not saved.";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function newProject(api: Client, name: string): Promise<Project> {
@@ -72,15 +78,6 @@ function entries(page: Page) {
 function properties(page: Page) {
   return page.getByRole("region", { name: "Properties" });
 }
-
-async function box(locator: Locator) {
-  const laidOut = await locator.boundingBox();
-  if (laidOut === null) throw new Error("The element is not laid out");
-  return laidOut;
-}
-
-const top = async (locator: Locator) => (await box(locator)).y;
-const left = async (locator: Locator) => (await box(locator)).x;
 
 test("a direct link and a previous identifier open the task under its project, identifier and title, and Back returns focus to the row it was opened from in the project list and My tasks", async ({
   page,
@@ -323,12 +320,10 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
 
   const composer = page.getByLabel("Comment", { exact: true });
   await expect(async () => {
-    expect(await left(properties(page))).toBeGreaterThan(
-      await left(activity(page)),
-    );
-    expect(await top(composer)).toBeGreaterThan(
-      await top(entries(page).last()),
-    );
+    const [panel, feed] = await boxesOf(properties(page), activity(page));
+    expect(panel.x).toBeGreaterThan(feed.x);
+    const [form, last] = await boxesOf(composer, entries(page).last());
+    expect(form.y).toBeGreaterThan(last.y);
   }).toPass();
 });
 
@@ -401,13 +396,9 @@ test("the Comment button sits below the editor inside the field at 1440 and 390 
   const submit = page.getByRole("button", { name: "Comment", exact: true });
   const field = page.locator(".border-field-boundary").filter({ has: editor });
   for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+    await resizeApp(page, { width, height: 900 });
     await expect(async () => {
-      const [frame, text, button] = await Promise.all([
-        box(field),
-        box(editor),
-        box(submit),
-      ]);
+      const [frame, text, button] = await boxesOf(field, editor, submit);
       expect(button.x).toBeGreaterThan(frame.x);
       expect(button.x + button.width).toBeLessThan(frame.x + frame.width);
       expect(button.y).toBeGreaterThanOrEqual(text.y + text.height);
@@ -617,7 +608,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   await properties(page)
     .getByRole("button", { name: "Priority: Urgent" })
     .click();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(
     page.getByText("You're offline. Showing saved data.", { exact: true }),
   ).toBeVisible();
@@ -626,7 +617,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
   await page.reload();
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
@@ -755,8 +746,13 @@ test("below 1024 pixels Properties is a collapsed keyboard disclosure before Act
   await expect(activityHeading).toBeInViewport({ ratio: 1 });
   const description = page.getByRole("region", { name: "Description" });
   await expect(async () => {
-    expect(await top(toggle)).toBeGreaterThan(await top(description));
-    expect(await top(activityHeading)).toBeGreaterThan(await top(toggle));
+    const [button, text, heading] = await boxesOf(
+      toggle,
+      description,
+      activityHeading,
+    );
+    expect(button.y).toBeGreaterThan(text.y);
+    expect(heading.y).toBeGreaterThan(button.y);
   }).toPass();
 
   await toggle.focus();
@@ -767,8 +763,11 @@ test("below 1024 pixels Properties is a collapsed keyboard disclosure before Act
   });
   await expect(firstInside).toBeVisible();
   await expect
-    .poll(() => top(activity(page)))
-    .toBeGreaterThan(await top(properties(page)));
+    .poll(async () => {
+      const [feed, panel] = await boxesOf(activity(page), properties(page));
+      return feed.y - panel.y;
+    })
+    .toBeGreaterThan(0);
   await page.keyboard.press("Tab");
   await expect(firstInside).toBeFocused();
   await expectNoHorizontalScroll(page);
@@ -778,7 +777,7 @@ test("below 1024 pixels Properties is a collapsed keyboard disclosure before Act
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(properties(page)).toBeHidden();
   await expect(activity(page)).toContainText("Start with the climbers.");
-  await page.setViewportSize({ width: 1024, height: 800 });
+  await resizeApp(page, { width: 1024, height: 800 });
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(toggle).toBeHidden();
   await expect(handoff).toBeVisible();
@@ -786,8 +785,7 @@ test("below 1024 pixels Properties is a collapsed keyboard disclosure before Act
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
   await expect(async () => {
-    expect(await left(properties(page))).toBeGreaterThan(
-      await left(activity(page)),
-    );
+    const [panel, feed] = await boxesOf(properties(page), activity(page));
+    expect(panel.x).toBeGreaterThan(feed.x);
   }).toPass();
 });

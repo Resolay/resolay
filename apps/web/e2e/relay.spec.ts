@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
 import { createInviteRoute, createProjectRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, uniqueSuffix } from "./instance.ts";
+import { boxesOf, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
@@ -15,7 +15,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
 }) => {
   test.setTimeout(90_000);
   const api = await signedInApi(admin);
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   const member = {
     displayName: "Bob Builder",
     handle: `bob${suffix}`,
@@ -98,7 +98,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   );
 
   await ada.getByRole("button", { name: "Delegate to…" }).click();
-  await ada.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(ada, { width: 390, height: 844 });
   const delegate = ada.getByRole("dialog");
   await delegate.getByLabel("Delegate").selectOption({ label: "Bob Builder" });
   await delegate.getByLabel("Hand-off note").fill("Please check the copy.");
@@ -114,14 +114,14 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await linkInput.fill("https://example.test");
   await linkInput.press("Enter");
   await note.press("ControlOrMeta+K");
-  const dialogBox = await delegate.boundingBox();
-  if (!dialogBox) throw new Error("Dialog has no bounds");
-  for (const element of [
+  const [dialogBox, ...controls] = await boxesOf(
+    delegate,
     linkInput,
     delegate.getByRole("button", { name: "Apply" }),
     delegate.getByRole("button", { name: "Remove link" }),
-  ]) {
-    const box = await element.boundingBox();
+  );
+  if (!dialogBox) throw new Error("Dialog has no bounds");
+  for (const box of controls) {
     if (!box) throw new Error("Control has no bounds");
     expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
     expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);

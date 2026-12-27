@@ -1035,8 +1035,11 @@ test("quick type toggles use the latest URL while requests are slow", async ({
   await aRoleChange();
   await signIn(page, admin);
   await openAuditLog(page);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   await page.route("**/api/v1/audit-entries**", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    held.resolve();
+    await release.promise;
     await route.fallback();
   });
   await page.getByRole("button", { name: /^Type / }).click();
@@ -1044,6 +1047,7 @@ test("quick type toggles use the latest URL while requests are slow", async ({
   await menu
     .getByRole("menuitemcheckbox", { name: "login", exact: true })
     .click();
+  await held.promise;
   await menu
     .getByRole("menuitemcheckbox", { name: "userUpdate", exact: true })
     .click();
@@ -1055,6 +1059,7 @@ test("quick type toggles use the latest URL while requests are slow", async ({
     .getByRole("menuitemcheckbox", { name: "login", exact: true })
     .click();
   await expect(page).toHaveURL(/type=login%2CuserUpdate/);
+  release.resolve();
 });
 
 for (const stage of ["initial load", "refresh", "Load more"] as const) {

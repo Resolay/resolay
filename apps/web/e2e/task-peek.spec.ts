@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
@@ -18,16 +17,17 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { serverUrl } from "./instance.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
 async function team() {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const project = await api.request(createProjectRoute, {
     body: { key: `K${suffix}`, name: `Kiln ${suffix}`, visibility: "private" },
   });
@@ -508,7 +508,7 @@ async function agentWork() {
   const agent = await api.request(createAgentRoute, {
     body: {
       displayName: "Kiln",
-      handle: `kiln-${randomBytes(4).toString("hex")}`,
+      handle: `kiln-${uniqueSuffix(8)}`,
     },
   });
   await api.request(setProjectMemberRoute, {
@@ -622,7 +622,7 @@ test("offline the dialog says that it shows a saved copy", async ({
   await signIn(page, me.credentials);
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, task).focus();
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await page.keyboard.press("Space");
   await expect(peekAt(page, task)).toHaveAccessibleDescription("Saved copy");
 });

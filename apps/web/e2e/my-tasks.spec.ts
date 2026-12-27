@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   createAgentRoute,
@@ -16,13 +15,14 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 function suffix() {
-  return randomBytes(3).toString("hex");
+  return uniqueSuffix();
 }
 
 async function statusOfType(api: Client, project: Project, type: StatusType) {
@@ -182,8 +182,7 @@ test("at 390 pixels a task that the person delegates to an agent on its page sta
     .filter({ has: row })
     .getByText("Delegated to Atlas", { exact: true });
   await expect(words).toBeInViewport({ ratio: 1 });
-  const title = await row.boundingBox();
-  const below = await words.boundingBox();
+  const [title, below] = await boxesOf(row, words);
   if (title === null || below === null) throw new Error("The row is not shown");
   expect(below.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
   const onlyHeld = page.getByRole("switch", { name: "Only what I hold" });

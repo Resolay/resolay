@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   createCommentRoute,
   createProjectRoute,
@@ -7,6 +6,8 @@ import {
   removeProjectMemberRoute,
   updateCommentRoute,
 } from "@resolay/schema";
+import { nextChangeCheck } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -26,7 +27,7 @@ const changed = "The comment changed while you were editing.";
 
 async function ownComment(page: Page, inThread = false) {
   const { api } = await workspace();
-  const key = `Q${randomBytes(3).toString("hex").toUpperCase()}`;
+  const key = `Q${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: { key, name: `Edits ${key}`, visibility: "private" },
   });
@@ -59,8 +60,6 @@ async function ownComment(page: Page, inThread = false) {
   await page.goto(path);
   return { api, team, reader, id, path, save, stored };
 }
-
-const nextQuestion = (page: Page) => page.clock.fastForward(5_000);
 
 const editor = (page: Page) =>
   page.getByRole("textbox", { name: "Edit comment" });
@@ -127,7 +126,7 @@ for (const { choice, result } of [
     await editor(other).fill(friday);
     await button(other, "Save").click();
     await expect(editor(other)).toHaveCount(0);
-    await nextQuestion(page);
+    await nextChangeCheck(page);
 
     await expect(own(page).getByRole("alert")).toContainText(changed);
     await expect(own(page).getByRole("alert")).toContainText(friday);
@@ -180,7 +179,7 @@ test("an open editor without typed text shows a newer text, and saving then keep
   const { save, stored } = await ownComment(page);
   await startEdit(page);
   await save(friday);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(editor(page)).toHaveText(friday);
   await expect(own(page).getByRole("alert")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+End");
@@ -216,7 +215,7 @@ for (const { place, inThread, width, height } of [
     await save(friday);
     await page.goBack();
     await expect(editor(page)).toHaveText(two);
-    await nextQuestion(page);
+    await nextChangeCheck(page);
     await expect(own(page).getByRole("alert")).toContainText(friday);
     await page.reload();
     await expect(editor(page)).toHaveText(two);
@@ -258,7 +257,7 @@ test("the newer text shows as plain text before its formatted view has loaded", 
   await startEdit(page);
   await editor(page).fill(two);
   await save(`${friday}\n\n**Ring** first.`);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   const alert = own(page).getByRole("alert");
   await expect(alert).toContainText(changed);
   await expect(alert).toContainText(friday);
@@ -357,7 +356,7 @@ test("Keep my version needs a text", async ({ page }) => {
   await startEdit(page);
   await editor(page).fill(two);
   await save(friday);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(alert).toContainText(friday);
   await editor(page).fill("");
   await expect(keep).toBeDisabled();
@@ -374,12 +373,12 @@ test("a press on Keep my version that began before a newer text came keeps nothi
   await startEdit(page);
   await editor(page).fill(two);
   await save(friday);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(alert).toContainText(friday);
   await keep.hover();
   await page.mouse.down();
   await save(three);
-  await nextQuestion(page);
+  await nextChangeCheck(page);
   await expect(alert).toContainText(three);
   await page.mouse.up();
   await expect(alert).toContainText(three);

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveTaskRoute,
   type CreateTask,
@@ -15,7 +14,8 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -27,7 +27,7 @@ const day = 24 * 60 * 60 * 1000;
 async function seed(name = "Beacon") {
   const { api } = await workspace();
   const newTeam = async (visibility: "public" | "private" = "public") => {
-    const key = `H${randomBytes(3).toString("hex").toUpperCase()}`;
+    const key = `H${uniqueSuffix().toUpperCase()}`;
     const team = await api.request(createProjectRoute, {
       body: { key, name: `Harbor ${key}`, visibility },
     });
@@ -43,7 +43,7 @@ async function seed(name = "Beacon") {
   const reader = await newReader(api, team, "Ben Reader");
   const agent = await api.request(createAgentRoute, {
     body: {
-      handle: `beacon-${randomBytes(3).toString("hex")}`,
+      handle: `beacon-${uniqueSuffix()}`,
       displayName: name,
     },
   });
@@ -170,7 +170,7 @@ test("an agent assigned directly shows its owner, an archived sub-task its statu
   await expect(
     subtasks.getByRole("link", { name: old.identifier }),
   ).toHaveAccessibleName(/^In Progress /);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   const words = page.getByText("Delegated to", { exact: true });
   await expect(words).toBeInViewport({ ratio: 1 });
   await expect(words.locator("+ *")).toHaveText(name);

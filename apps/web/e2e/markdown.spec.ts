@@ -10,6 +10,7 @@ import { shortcuts } from "../src/markdown/shortcuts.ts";
 import { signedInApi } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { admin, serverUrl } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
@@ -467,10 +468,7 @@ test("the suggestions of a comment at the lower edge open above the text and mov
   const commands = page.getByRole("listbox", { name: "Commands" });
   await expect(commands).toBeInViewport({ ratio: 1 });
   const distance = async () => {
-    const [list, field] = await Promise.all([
-      commands.boundingBox(),
-      comment.boundingBox(),
-    ]);
+    const [list, field] = await boxesOf(commands, comment);
     if (list === null || field === null) throw new Error("Nothing is laid out");
     return field.y - (list.y + list.height);
   };

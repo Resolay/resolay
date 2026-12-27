@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   archiveOutcomeRoute,
   type CreateTask,
@@ -15,16 +14,18 @@ import {
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 async function team() {
   const { api } = await workspace();
   const newProject = (name: string) => {
-    const key = `R${randomBytes(3).toString("hex").toUpperCase()}`;
+    const key = `R${uniqueSuffix().toUpperCase()}`;
     return api.request(createProjectRoute, {
       body: { key, name: `${name} ${key}`, visibility: "private" },
     });
@@ -584,7 +585,7 @@ test("blockers and blocked tasks name who holds them now, as sub-tasks do", asyn
   page,
 }) => {
   const { api, project, newTask, reader } = await team();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const agent = await api.request(createAgentRoute, {
     body: { displayName: `Maple ${tag}`, handle: `maple-${tag}` },
   });
@@ -784,7 +785,7 @@ test("at 390 pixels an assignee with a long unbroken name stays inside the row, 
   page,
 }) => {
   const { api, project, newTask, reader } = await team();
-  const suffix = randomBytes(4).toString("hex");
+  const suffix = uniqueSuffix(8);
   const owner = await joinByInvite(api, {
     email: `long-${suffix}@example.test`,
     password: passphrases.reader,
@@ -826,7 +827,7 @@ test("offline the lists stay and every control for them is gone, and a sub-task 
   await expect(shown.addBlocker).toBeVisible();
   await shown.add.click();
   await shown.field.fill("Count them");
-  await context.setOffline(true);
+  await setWorkerOffline(context, true);
   await expect(shown.section.getByRole("button")).toHaveCount(0);
   await expect(shown.section.getByRole("link")).toHaveCount(2);
   await shown.field.press("Enter");
@@ -839,7 +840,7 @@ test("offline the lists stay and every control for them is gone, and a sub-task 
   await expect(
     page.getByRole("menuitem", { name: /parent|block/ }),
   ).toHaveCount(0);
-  await context.setOffline(false);
+  await setWorkerOffline(context, false);
 });
 
 test("a task with more related tasks than the answer holds says so", async ({

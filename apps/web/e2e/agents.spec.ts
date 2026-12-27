@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -18,7 +18,7 @@ import {
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { withDatabase } from "./acceptance/world.ts";
 import { agentApi, answered, signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import {
   cellsOf,
   expectExplicitRoles,
@@ -29,7 +29,7 @@ import {
   showsPrefix,
   stacked,
 } from "./key-tables.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { callMcp, chooseFullAccess, testClient } from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -45,7 +45,7 @@ test.use({
 });
 
 function agentNamed(name: string) {
-  const suffix = randomBytes(3).toString("hex");
+  const suffix = uniqueSuffix();
   return {
     displayName: `${name} ${suffix}`,
     handle: `${name.toLowerCase()}-${suffix}`,
@@ -281,7 +281,7 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
       ]);
   }
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expect(
     page.getByRole("button", { name: "Settings", exact: true }),
   ).toBeVisible();
@@ -395,7 +395,7 @@ test("an admin who is not an owner opens an agent that is in a private team they
   });
   const team = await api.request(createTeamRoute, {
     body: {
-      key: `C${randomBytes(4).toString("hex").toUpperCase()}`,
+      key: `C${uniqueSuffix(8).toUpperCase()}`,
       name: agent.displayName,
       visibility: "private",
     },
@@ -739,9 +739,9 @@ test("an agent's page lists the app connections that act as the agent with their
     rowOf("Release helper"),
     { useInnerText: true },
   );
-  await page.setViewportSize({ width: 390, height: 844 });
+  await resizeApp(page, { width: 390, height: 844 });
   await expectNoHorizontalScroll(page);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await resizeApp(page, { width: 1280, height: 800 });
 
   await page
     .getByRole("navigation", { name: "Settings", exact: true })

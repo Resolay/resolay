@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   archiveTaskRoute,
@@ -11,8 +10,9 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { answered, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { signIn, signInWithoutChanges } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 function returnToWindow(page: Page) {
@@ -25,7 +25,7 @@ test("a member sees only the participating team and tasks available to them", as
   page,
 }) => {
   const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const visible = await api.request(createProjectRoute, {
     body: { key: `V${suffix}`, name: `Visible ${suffix}` },
   });
@@ -88,7 +88,7 @@ test("a member sees only the participating team and tasks available to them", as
 
 async function sharedProject() {
   const { api, project: lead } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const suffix = uniqueSuffix().toUpperCase();
   const team = await api.request(createProjectRoute, {
     body: { key: `T${suffix}`, name: `Contributors ${suffix}` },
   });
@@ -233,7 +233,7 @@ test("a project that answered Not found stays Not found when a later read fails"
   page,
 }) => {
   const { api, reader, outcome, team } = await sharedProject();
-  await signIn(page, reader.credentials);
+  await signInWithoutChanges(page, reader.credentials);
   await page.goto(`/project/${outcome.id}`);
   await expect(page.getByLabel("Project name")).toHaveValue(outcome.name);
   await api.request(removeProjectMemberRoute, {
@@ -253,10 +253,12 @@ test("a project that answered Not found stays Not found when a later read fails"
       return route.fulfill({ status: 503 });
     },
   );
-  await expect(async () => {
+  for (let visit = 0; visit < 2; visit++) {
+    const read = answered(page, "GET", exact);
     await returnToWindow(page);
-    expect(failedReads).toBeGreaterThan(1);
-  }).toPass();
+    expect((await read).status()).toBe(503);
+  }
+  expect(failedReads).toBeGreaterThan(1);
   await expect(notFound).toBeVisible();
   await expect(page.getByLabel("Project name")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(outcome.name);

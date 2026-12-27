@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
   createAgentRoute,
@@ -17,6 +16,8 @@ import {
 } from "@resolay/schema";
 import { withDatabase } from "./acceptance/world.ts";
 import { agentApi } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -29,7 +30,7 @@ test.use({
 
 async function pressroom() {
   const { api } = await workspace();
-  const tag = randomBytes(3).toString("hex");
+  const tag = uniqueSuffix();
   const project = await api.request(createProjectRoute, {
     body: {
       key: `P${tag.toUpperCase()}`,
@@ -210,7 +211,7 @@ test("Waiting for you orders by the current timeline span and shows its oldest a
   ).toContainText("7 min");
   await shot(page, "waiting");
   if (process.env.RESOLAY_TURN_CAPTURES) {
-    await page.setViewportSize({ width: 390, height: 844 });
+    await resizeApp(page, { width: 390, height: 844 });
     await shot(page, "waiting");
   }
 });
@@ -380,7 +381,7 @@ test("a read hand-back in Inbox shows the current holder in place of its old que
   await expect(notification).not.toContainText(question);
   await shot(page, "inbox");
   if (process.env.RESOLAY_TURN_CAPTURES) {
-    await page.setViewportSize({ width: 390, height: 844 });
+    await resizeApp(page, { width: 390, height: 844 });
     await shot(page, "inbox");
   }
 });
@@ -423,9 +424,9 @@ test("the delegate dialog can reopen or keep a closed task, while delegation by 
         .fill("Please use red on the front cover.");
       await shot(page, "delegate");
       if (process.env.RESOLAY_TURN_CAPTURES) {
-        await page.setViewportSize({ width: 390, height: 844 });
+        await resizeApp(page, { width: 390, height: 844 });
         await shot(page, "delegate");
-        await page.setViewportSize({ width: 1280, height: 844 });
+        await resizeApp(page, { width: 1280, height: 844 });
       }
     } else {
       await choice.selectOption({ label: "Keep current status" });

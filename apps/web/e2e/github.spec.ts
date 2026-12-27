@@ -12,7 +12,7 @@ import {
   secretKeyVariable,
   serverUrl,
 } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { signIn } from "./sign-in.ts";
 import {
   test as base,
@@ -493,8 +493,7 @@ test("the page says that it is loading, that a read failed and that GitHub did n
   await shown.readAgain.click();
   await expect(shown.repositories).toHaveCount(1000);
   await expect(shown.status).not.toContainText(late);
-  const list = await shown.list.boundingBox();
-  const key = await shown.key.boundingBox();
+  const [list, key] = await boxesOf(shown.list, shown.key);
   expect(list?.height).toBeLessThanOrEqual(320);
   expect((key?.y ?? Infinity) - (list?.y ?? 0)).toBeLessThan(600);
   await shown.repositories.last().scrollIntoViewIfNeeded();
