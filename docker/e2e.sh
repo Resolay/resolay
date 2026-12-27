@@ -21,7 +21,7 @@ total=$((BASH_REMATCH[2] * shards))
 mkdir -p "$output" || exit 1
 [ -z "${E2E_REPORTS:-}" ] || mkdir -p /home/pwuser/reports || exit 1
 
-if [ "${E2E_PART:-}" = 1/8 ]; then
+if [[ ${E2E_PART:-} = */8 ]]; then
   cat > e2e/zz-ci-failure.spec.ts <<'TEST'
 import { expect, test } from "@playwright/test";
 test("the browser reports a deliberate failure", async ({ page }) => {
