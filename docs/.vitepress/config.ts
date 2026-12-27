@@ -31,6 +31,7 @@ const sidebar = [
       { text: "Teams", link: "/guide/teams" },
       { text: "Projects", link: "/guide/projects" },
       { text: "Tasks", link: "/guide/tasks" },
+      { text: "Coordinating agents", link: "/guide/coordinating" },
     ],
   },
   {
