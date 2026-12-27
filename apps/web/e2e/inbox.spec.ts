@@ -2454,50 +2454,53 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   ).toContainText("Unread");
 });
 
-test("a comment arriving between the page timeline load and the visit read stays unread", async ({
-  page,
-}) => {
-  const { api, reader, assign } = await setUp();
-  const task = await assign("Check webhook retries");
-  await untilInbox(reader, [
-    { title: "Check webhook retries", type: "taskAssignedToYou" },
-  ]);
-
-  await signIn(page, reader.credentials);
-  const arrived = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route(
-    `**/api/v1/tasks/${task.identifier}/notifications/read`,
-    async (route) => {
-      arrived.resolve();
-      await release.promise;
-      await route.continue();
-    },
-  );
-  await page.goto(`/tasks/${task.identifier}`);
-  await arrived.promise;
-  await api.request(createCommentRoute, {
-    params: { ref: task.identifier },
-    body: { body: "New detail after page load" },
-  });
-  await untilInbox(reader, [
-    { title: "Check webhook retries", type: "taskNewComment" },
-  ]);
-  const readDone = answered(
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
+  test("a comment arriving between the page timeline load and the visit read stays unread", async ({
     page,
-    "POST",
-    new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-  );
-  release.resolve();
-  await readDone;
-  const [item] = await inboxOf(reader);
-  expect(item?.type).toBe("taskNewComment");
-  expect(item?.readAt).toBeNull();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: "Inbox 1 unread" }),
-  ).toBeVisible();
+  }) => {
+    const { api, reader, assign } = await setUp();
+    const task = await assign("Check webhook retries");
+    await untilInbox(reader, [
+      { title: "Check webhook retries", type: "taskAssignedToYou" },
+    ]);
+
+    await signIn(page, reader.credentials);
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      `**/api/v1/tasks/${task.identifier}/notifications/read`,
+      async (route) => {
+        arrived.resolve();
+        await release.promise;
+        await route.continue();
+      },
+    );
+    await page.goto(`/tasks/${task.identifier}`);
+    await arrived.promise;
+    await api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body: "New detail after page load" },
+    });
+    await untilInbox(reader, [
+      { title: "Check webhook retries", type: "taskNewComment" },
+    ]);
+    const readDone = answered(
+      page,
+      "POST",
+      new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+    );
+    release.resolve();
+    await readDone;
+    const [item] = await inboxOf(reader);
+    expect(item?.type).toBe("taskNewComment");
+    expect(item?.readAt).toBeNull();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: "Inbox 1 unread" }),
+    ).toBeVisible();
+  });
 });
 
 test("reopening a cached task after a new comment shows the comment and marks its Inbox row read", async ({

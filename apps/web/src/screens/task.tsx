@@ -80,6 +80,7 @@ import {
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
+import { readVisitKey } from "../follow-changes.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
@@ -342,6 +343,7 @@ function useReadTaskNotifications(
     () => document.visibilityState === "visible",
   );
   const { mutate } = useMutation({
+    mutationKey: readVisitKey,
     scope: { id: "notifications" },
     mutationFn: (eventSeq: number) =>
       api.request(readTaskNotificationsRoute, {

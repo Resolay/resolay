@@ -2353,6 +2353,31 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(await typesOf(workspace, ada.id)).toEqual([]);
   });
 
+  test("a hand-off stored before its note was named in the notifications of the event still makes an Inbox row, with the note while the event is kept", async () => {
+    const { workspace, bob, cal } = await team();
+    const task = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Stored earlier",
+      assigneeId: bob.id,
+    });
+    await update(workspace, bob.credentials, task.id, {
+      delegateId: cal.id,
+      handoffNote: "Over to you",
+    });
+    const { rowCount } = await workspace.pool.query(
+      `UPDATE event SET notifications = jsonb_build_array((notifications -> 0) - 'commentId')
+       WHERE type = 'task.delegated' AND notifications -> 0 ? 'commentId'`,
+    );
+    expect(rowCount).toBe(1);
+    expect(await inbox(workspace, cal.credentials)).toMatchObject([
+      { type: "taskDelegatedToYou", comment: { text: "Over to you" } },
+    ]);
+    await workspace.pool.query("DELETE FROM event");
+    expect(await inbox(workspace, cal.credentials)).toMatchObject([
+      { type: "taskDelegatedToYou", comment: null },
+    ]);
+  });
+
   test("a mention by the agent holding the task stays unread until the agent no longer holds it", async () => {
     const { workspace, ada, bob } = await team();
     const bot = await agentMember(workspace);
