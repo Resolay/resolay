@@ -299,10 +299,12 @@ function ReportList({
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
-      {groups.map(({ heading, quiet, items }) => (
+      {groups.map(({ label, heading, quiet, items }) => (
         <section key={heading}>
           <div className="mb-1 flex flex-wrap items-center gap-2">
-            <h2 className="font-semibold">{heading}</h2>
+            <h2 className="font-semibold" aria-label={heading}>
+              {shown.groups.length === 1 ? label : heading}
+            </h2>
             {quiet > 0 && (
               <Button onClick={includeQuiet}>
                 Include {quiet} quiet {quiet === 1 ? "task" : "tasks"}
