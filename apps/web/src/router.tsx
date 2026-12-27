@@ -244,7 +244,11 @@ const appRoute = createRoute({
     return Promise.all([
       queryClient.ensureQueryData(projectsQuery),
       aside && queryClient.prefetchQuery({ ...actorsQuery, retry: false }),
-      aside && queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
+      aside &&
+        Promise.race([
+          queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
+          new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+        ]),
     ]);
   },
   component: AppShell,

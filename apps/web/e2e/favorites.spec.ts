@@ -319,6 +319,9 @@ test("the app opens with the favorites in place, and opens without them when the
     await held.promise;
     await route.fallback();
   });
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
   const opening = page.goto("/inbox");
   await asked.promise;
   await expect(teamLink).toHaveCount(0);
@@ -326,6 +329,7 @@ test("the app opens with the favorites in place, and opens without them when the
   await opening;
   await expect(teamLink).toBeVisible();
   await expect(links(page)).toHaveText([title as string]);
+  await page.clock.resume();
 
   await page.unroute("**/api/v1/favorites");
   await page.route("**/api/v1/favorites", (route) =>
@@ -335,6 +339,50 @@ test("the app opens with the favorites in place, and opens without them when the
   await expect(titleOf(page)).toBeVisible();
   await expect(teamLink).toBeVisible();
   await expect(links(page)).toHaveCount(0);
+});
+
+test("a team's tasks accept focus while favorites are still loading", async ({
+  page,
+}) => {
+  const { team, reader, newTask, favor } = await seed();
+  const task = await newTask("Check the mooring");
+  await favor("task", task.id);
+  await signIn(page, reader.credentials);
+  await stopFollowingChanges(page);
+
+  const asked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/api/v1/favorites", async (route) => {
+    reads++;
+    asked.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
+  await page.goto(`/teams/${team.key}`);
+  await asked.promise;
+
+  const row = page
+    .getByRole("main")
+    .getByRole("link", { name: new RegExp(task.title) });
+  const favorite = links(page).filter({ hasText: task.title });
+  try {
+    await expect(row).toHaveCount(0);
+    await page.clock.runFor(1_000);
+    await page.clock.resume();
+    await expect(row).toBeVisible();
+    await row.focus();
+    await expect(row).toBeFocused();
+    await expect(favorite).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(favorite).toBeVisible();
+  await expect(row).toBeFocused();
+  expect(reads).toBe(1);
 });
 
 test("at 390 px the star of every header stands beside the title, the buttons stay in one row and the breadcrumb of a task keeps its own", async ({
