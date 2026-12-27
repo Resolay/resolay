@@ -17,6 +17,8 @@ export const kindLabels: Record<ActivityKind, string> = {
 };
 
 export type ActivitySearch = {
+  group?: "task" | undefined;
+  period?: "day" | "7d" | undefined;
   actor?: ActorId | undefined;
   kind?: string | undefined;
   teams?: "all" | undefined;
@@ -33,6 +35,11 @@ export function activitySearchOf(
   const actor = ActorId.safeParse(search.actor);
   const kinds = kindsOf(search.kind);
   return {
+    group: search.group === "task" ? "task" : undefined,
+    period:
+      search.period === "day" || search.period === "7d"
+        ? search.period
+        : undefined,
     actor: actor.data,
     kind: kinds.length > 0 ? kinds.join(",") : undefined,
     teams: search.teams === "all" ? "all" : undefined,

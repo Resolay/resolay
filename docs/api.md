@@ -208,6 +208,12 @@ Entries have kind `created`, `change`, or `comment`. Each entry gives the actor 
 
 Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once. Use `joined=true` to keep only tasks of teams you have joined. Continue an activity cursor with the same signed-in actor and filters. A cursor issued to another actor or for different filters answers `400 validation` with the pointer `/cursor`.
 
+### Changes by task
+
+Use `GET /api/v1/activity/tasks?mode=changes&since={instant}` with `read` to see each changed task once, including archived tasks. The default covers teams you joined. Set `joined=false` for all readable teams. Above 5,000 tasks, choose a later start.
+
+After reviewing every row, send the previous `asOf` as `since` and `lastSeq` as `after`. Keep a separate pair per account and team selection. This includes writes that committed later with an earlier timestamp. If `pruned` is true, the server used dated records from `since`. The unread count covers your awake, unarchived notifications for distinct live comments. Reading changes leaves your Inbox untouched.
+
 ### Task report
 
 Use `GET /api/v1/activity/tasks?mode=report&since={instant}` with `read` for a snapshot of unarchived tasks. Supply a start within 90 days, with `Z` or an offset. The default covers teams you joined. Use `joined=false` for all teams you can read or to apply a saved `view` by ID. Check its name and version in the response. An unavailable view returns `404`.

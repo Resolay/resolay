@@ -1,13 +1,18 @@
 import * as schema from "@resolay/schema";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, min, sql } from "drizzle-orm";
+import { lineExcerpt } from "../domain/excerpt.ts";
 import { isResolved } from "../domain/graph.ts";
 import { elapsedTimes, spansOf } from "../domain/task-spans.ts";
 import { headSeq } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
+import { changesOf } from "./activity-changes.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
 import { callerInSnapshot } from "./outcomes.ts";
-import { actor, status, task, taskChange } from "./schema.ts";
+import { actor, event, status, task, taskChange } from "./schema.ts";
 import { inReport, readTasks, readView, taskPage, visibleTo } from "./tasks.ts";
+
+const plain = (text: string | null) =>
+  text && lineExcerpt(text, { length: 120, firstLine: true });
 
 function spanError(start: Date, now: Date) {
   const age = now.getTime() - start.getTime();
@@ -81,35 +86,58 @@ async function spanReader(tx: Transaction, current: Caller) {
 export function listActivityTasks(
   db: Database,
   caller: Caller,
-  { since, joined, view }: schema.ActivityTasksQuery,
+  query: schema.ActivityTasksQuery,
   now: () => Date,
 ) {
   return db.transaction(async (tx) => {
     const current = await callerInSnapshot(tx, caller);
     if (!current) return { problem: "not-found" } as const;
+    const { since, joined, view, mode, after } = query;
     const end = now(),
       start = new Date(since);
     const error = spanError(start, end);
-    if (error) return error;
+    const lastSeq = await headSeq(tx);
+    if (after !== undefined && after > lastSeq) {
+      const detail = "Use the current event sequence.";
+      const errors = [{ in: "query" as const, pointer: "/after", detail }];
+      return { problem: "validation", errors } as const;
+    }
+    if (error && (mode === "report" || start > end)) return error;
+    const [oldest] =
+      after === undefined
+        ? []
+        : await tx.select({ seq: min(event.seq) }).from(event);
+    const pruned =
+      after !== undefined && after + 1 < (oldest?.seq ?? lastSeq + 1);
+    const cursor = pruned ? undefined : after;
+    const changes =
+      mode === "changes"
+        ? await changesOf(tx, current, joined, start, end, cursor)
+        : null;
     const saved = view && (await readView(tx, current, view, end));
     if (saved?.problem) return { problem: saved.problem } as const;
     const filter = saved?.matching;
-    const page = await inReport(tx, current, joined, start, end, filter);
+    const ids = changes ? [...changes.keys()] : undefined;
+    const page = await inReport(tx, current, joined, start, end, filter, ids);
     if (page.rows.length > schema.taskReportLimit) {
-      const detail = `Report exceeds ${schema.taskReportLimit} rows. Use a saved view or a later start.`;
+      const detail = changes
+        ? `More than ${schema.taskReportLimit} tasks changed. Use a later start.`
+        : `Report exceeds ${schema.taskReportLimit} rows. Use a saved view or a later start.`;
       const errors = [{ in: "query" as const, pointer: "/since", detail }];
       return { problem: "validation", errors } as const;
     }
+    const snapshot = { asOf: end.toISOString(), lastSeq, pruned };
     const result: schema.TaskReport = {
       quietOpen: page.quietOpen,
-      asOf: end.toISOString(),
-      lastSeq: await headSeq(tx),
-      pruned: false,
+      ...snapshot,
       ...(saved && { view: { ...saved.shown, name: saved.name } }),
       rows: [],
     };
     const { rows } = page;
-    if (!rows.length) return result;
+    const changed: schema.ChangedTasks = { ...snapshot, rows: [] };
+    if (!rows.length) return changes ? changed : result;
+    const me = current.actor.id;
+    const floor = +end - schema.taskSpanDays * 86400000;
     const history = await spanReader(tx, current);
     const { rows: directory } = await tx.execute<schema.ActivityActor>(sql`
       select id, kind, case when kind = 'system' then 'Resolay' when deactivated_at is null then display_name
@@ -117,11 +145,14 @@ export function listActivityTasks(
     const actors = new Map(directory.map((a) => [a.id, a]));
     for (let i = 0; i < rows.length; i += 500) {
       const batch = rows.slice(i, i + 500);
-      const { entriesOf, types } = await history(batch.map((r) => r.task.id));
+      const needed = batch.filter(
+        (r) => !changes || r.finishedAt || (r.isWaiting && r.holderId === me),
+      );
+      const { entriesOf, types } = await history(needed.map((r) => r.task.id));
       for (const row of batch) {
         const { createdAt, statusId, holderId, ...item } = row;
         const entries = entriesOf.get(item.task.id) ?? [];
-        const replay = spansOf(row, entries, types, start);
+
         const { type } = item.status;
         const outcome = isResolved(type) ? type : "open";
         const at = Date.parse(item.finishedAt ?? "");
@@ -135,15 +166,65 @@ export function listActivityTasks(
           (close.deleted || types.get(close.changes.statusId.to) === outcome)
             ? actors.get(close.by.id)
             : null;
-        result.rows.push({
+        const common = {
           ...item,
           outcome,
           closer: closer ?? null,
           holder: holderId ? (actors.get(holderId) ?? null) : null,
-          ...elapsedTimes(replay, actors, end),
+        } as const;
+        const change = changes?.get(item.task.id);
+        if (!change) {
+          result.rows.push({
+            ...common,
+            ...elapsedTimes(spansOf(row, entries, types, start), actors, end),
+          });
+          continue;
+        }
+        const { action, snoozed, unreadComments } = change;
+        const note = plain(change.note);
+        const excerpt = note || plain(change.body);
+        const discussion = change.mention ? "mention" : "comment";
+        const source = note ? "handoff" : discussion;
+        const author = actors.get(note ? change.giver : change.author);
+        const actor = actors.get(change.writer);
+        if (!actor) throw new Error("Activity entry has no actor");
+        let waitingSince: string | undefined;
+        if (item.isWaiting && holderId === me && item.holderSince) {
+          const since = new Date(Math.max(floor, Date.parse(item.holderSince)));
+          const { spans, consistent } = spansOf(row, entries, types, since);
+          if (consistent && spans.every((s) => s.statusType)) {
+            for (const span of spans.reverse()) {
+              if (!span.waiting || span.holderId !== me) break;
+              waitingSince = span.from;
+            }
+          }
+        }
+        const facts = {
+          at: new Date(change.at).toISOString(),
+          action,
+          actor,
+          snoozed,
+          unreadComments,
+          waitingSince,
+        };
+        changed.rows.push({
+          ...common,
+          ...facts,
+          request: author && excerpt ? { source, author, excerpt } : null,
         });
       }
     }
-    return result;
+    if (!changes) return result;
+    const rank = (r: (typeof changed.rows)[number]) =>
+      r.isWaiting && !r.snoozed && r.holder?.id === me
+        ? Date.parse(r.holderSince ?? r.at)
+        : Infinity;
+    changed.rows.sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        b.at.localeCompare(a.at) ||
+        b.task.id.localeCompare(a.task.id),
+    );
+    return changed;
   }, readSnapshot);
 }
