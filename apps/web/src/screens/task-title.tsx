@@ -41,7 +41,12 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   const conflict =
     (unsent ? stopped : draft) && ![...over, shown.trim()].includes(title);
   usePageCommands(identifier, () => [
-    { id: "rename", label: "Rename task", run: () => field.current?.focus() },
+    {
+      id: "rename",
+      label: "Rename task",
+      worksOffline: true,
+      run: () => field.current?.focus(),
+    },
   ]);
   const { star, alert } = useFavorite("task", id);
   const save = (over: string[]) => {
