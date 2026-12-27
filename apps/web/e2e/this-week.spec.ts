@@ -1,0 +1,312 @@
+import { randomBytes } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  createAgentRoute,
+  createProjectRoute,
+  createTaskRoute,
+  createViewRoute,
+  listActivityTasksRoute,
+  TaskReport,
+} from "@resolay/schema";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
+
+const route = "**/api/v1/activity/tasks?*";
+test.use({ serviceWorkers: "block", timezoneId: "UTC" });
+
+async function prepare() {
+  const { api } = await workspace();
+  const tag = randomBytes(3).toString("hex");
+  const team = await api.request(createProjectRoute, {
+    body: { key: `PR${tag.toUpperCase()}`, name: "Print studio" },
+  });
+  const reader = await newReader(api, team, "Casey");
+  return { api, team, reader, tag };
+}
+
+test("copy uses the displayed snapshot, refresh updates it, and By day survives unavailable reports", async ({
+  page,
+  context,
+}) => {
+  const { reader, team } = await prepare();
+  await reader.api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Prepare swatches" },
+  });
+  const since = new Date(Date.now() - 86400000).toISOString();
+  const sample = TaskReport.parse(
+    await reader.api.request(listActivityTasksRoute, {
+      query: { mode: "report", since },
+    }),
+  ).rows[0];
+  if (!sample) throw new Error("Expected a report row");
+
+  const subjects = [
+    "proof",
+    "color pass",
+    "stock sample",
+    "binding",
+    "cover",
+    "layout",
+    "press run",
+    "spine",
+    "insert",
+    "packing slip",
+  ];
+  const actions = ["Check the", "Prepare the", "Approve the", "Deliver the"];
+  const asOf = "2026-12-25T17:00:00.000Z";
+  const people = [
+    { id: reader.user.id, kind: "human", name: "Casey" },
+    {
+      id: "0190f6a0-0000-7000-8000-000000000011",
+      kind: "agent",
+      name: "Morgan",
+    },
+    {
+      id: "0190f6a0-0000-7000-8000-000000000012",
+      kind: "human",
+      name: "Ellis",
+    },
+  ];
+  const rows = Array.from({ length: 40 }, (_, i) => {
+    const outcome = i < 20 ? "completed" : i < 25 ? "canceled" : "open";
+    const hours = (i < 20 ? i * 5 : i < 25 ? (i - 20) * 23 : (i - 25) * 7) + 2;
+    const at = new Date(Date.parse(asOf) - hours * 3_600_000).toISOString();
+    return {
+      ...sample,
+      updatedAt: at,
+      task: {
+        ...sample.task,
+        id: crypto.randomUUID(),
+        identifier: `PRINT-${i + 1}`,
+        title: `${actions[Math.floor(i / 10)]} ${subjects[i % 10]}${i === 3 ? " with the revised margins and the final paper stock" : ""}`,
+      },
+      status: {
+        ...sample.status,
+        name:
+          outcome === "completed"
+            ? "Done"
+            : outcome === "canceled"
+              ? "Canceled"
+              : "In progress",
+        type: outcome === "open" ? "started" : outcome,
+      },
+      holder:
+        i === 25 ? { ...people[0], name: "Waiting Person" } : people[i % 3],
+      isWaiting: i === 25,
+      isBlocked: i === 27,
+      finishedAt: outcome === "open" ? null : at,
+      closer: outcome !== "open" && i % 7 !== 6 ? people[i % 3] : null,
+      outcome,
+      openMs: i * 7 * 60000,
+      agentMs: i * 3 * 60000,
+      waitMs: i % 4 === 0 ? null : i * 60000,
+    };
+  });
+  let denied = false;
+  let oldServer = false;
+  let overflow = false;
+  let reportReads = 0;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          window.dispatchEvent(
+            new CustomEvent("report-copy", { detail: text }),
+          );
+          if (document.body.hasAttribute("data-deny-clipboard")) {
+            throw new Error("Clipboard denied");
+          }
+        },
+      },
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      window.addEventListener("report-copy", (event) =>
+        document.body.setAttribute(
+          "data-copy",
+          (event as CustomEvent<string>).detail,
+        ),
+      );
+    });
+  });
+  await page.route(route, (r) => {
+    reportReads++;
+    if (overflow)
+      return r.fulfill({
+        status: 400,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:resolay:problem:validation",
+          title: "Validation failed",
+          status: 400,
+          errors: [
+            {
+              in: "query",
+              pointer: "/since",
+              detail: "Too large.",
+            },
+          ],
+        },
+      });
+    if (oldServer) return r.fulfill({ status: 404 });
+    if (denied) return r.fulfill({ status: 403 });
+    return r.fulfill({
+      json: {
+        asOf,
+        lastSeq: 1,
+        pruned: false,
+        quietOpen: 17,
+        rows,
+      },
+    });
+  });
+  await signIn(page, reader.credentials);
+  await page.clock.setFixedTime(new Date(asOf));
+  await page.goto("/activity?group=task&period=week");
+  const copy = page.getByRole("button", { name: "Copy 40 tasks as Markdown" });
+  await expect(copy).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Still open 32" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("17 quiet open tasks are not listed."),
+  ).toBeVisible();
+  await expect(page.locator("[data-row]")).toHaveCount(40);
+  const first = page.locator("[data-row]").first();
+  await expect(first).toHaveAccessibleDescription("Done 2 hours ago By Casey");
+  await expect(page.locator("[data-row]").nth(1)).toHaveAccessibleDescription(
+    /Done 7 hours ago By Morgan · Open 7 min · Agents 3 min · Waited 1 min/,
+  );
+  await expect(page.locator("[data-row]").nth(6)).not.toContainText(
+    "By unknown",
+  );
+  await expect(page.getByText("Waiting Person")).toHaveCount(0);
+  const captures = process.env.RESOLAY_REPORT_CAPTURES;
+  if (captures) await mkdir(captures, { recursive: true });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    if (!captures) continue;
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({
+        path: join(captures, `report-${width}-${colorScheme}.png`),
+        fullPage: true,
+      });
+    }
+  }
+  await first.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("[data-row]").nth(1)).toBeFocused();
+  const edited = rows[0];
+  if (!edited) throw new Error("Expected a task to edit");
+  edited.task.title = "Check the signed proof";
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  const reads = reportReads;
+  await copy.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Copied." }),
+  ).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-copy",
+    /Check the proof/,
+  );
+  await expect(first).toContainText("Check the proof");
+  expect(reportReads).toBe(reads);
+
+  await refresh.click();
+  await expect(first).toContainText("Check the signed proof");
+  await page.evaluate(() =>
+    document.body.setAttribute("data-deny-clipboard", ""),
+  );
+  await copy.click();
+  const manual = page.getByRole("textbox", { name: "Report Markdown" });
+  await expect(manual).toHaveValue(/Check the signed proof/);
+  const copied = await manual.inputValue();
+  expect(copied.match(/^- \[/gm)).toHaveLength(40);
+  expect(copied).not.toContain("Waiting Person");
+  expect(copied).toContain(
+    "Open 7 min · With agents 3 min · Waited for a person 1 min",
+  );
+  await manual.focus();
+  expect(
+    await manual.evaluate(
+      (el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart,
+    ),
+  ).toBe(copied.length);
+  denied = true;
+  await refresh.click();
+  await expect(page.getByRole("alert")).toContainText("Could not load report");
+  await expect(manual).toHaveCount(0);
+  overflow = true;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("alert")).toContainText("exceeds 5,000 rows");
+  await expect(page.locator("[data-row]")).toHaveCount(0);
+  overflow = false;
+  oldServer = true;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("alert")).toContainText("Try By day");
+  await context.setOffline(true);
+  await expect(page.getByText("Connect to review")).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await context.setOffline(false);
+  await page.getByRole("button", { name: "By day", exact: true }).click();
+  await expect(
+    page.getByRole("list", { name: "Activity entries" }),
+  ).toBeVisible();
+});
+
+test("Agents links and saved filter links open the named report scope", async ({
+  page,
+}) => {
+  const { api, reader, team, tag } = await prepare();
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Willow", handle: `willow-${tag}` },
+  });
+  const view = await reader.api.request(createViewRoute, {
+    body: { teamId: team.id, name: "Press queue", viewType: "activeTasks" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto("/agents?closed=true");
+  await expect(
+    page.getByRole("button", { name: "Period: Last 24 hours" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Outcome: Closed" }),
+  ).toBeVisible();
+  await page.goto(`/agents?agent=${agent.id}`);
+  await page.getByRole("link", { name: "This week" }).click();
+  await expect(
+    page.getByRole("button", { name: "Outcome: Completed" }),
+  ).toBeVisible();
+  const by = page.getByRole("button", { name: "By: Willow" });
+  await by.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Willow" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(by).toBeFocused();
+  await expect(
+    page.getByRole("heading", { name: "Completed 0" }),
+  ).toBeVisible();
+
+  const path = `/teams/${team.key}/views/${view.id}`;
+  await page.goto(path);
+  await page.getByRole("link", { name: "This week" }).click();
+  await expect(
+    page.getByText("Press queue (version 1)", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "All visible teams" }),
+  ).toBeVisible();
+  await page.goto(
+    `${path}?draft=${encodeURIComponent(JSON.stringify({ version: view.version, filter: [{ field: "text", operator: "is", values: ["Press"] }] }))}`,
+  );
+  await expect(page.getByText("Changed, not saved")).toBeVisible();
+  await expect(page.getByRole("link", { name: "This week" })).toHaveCount(0);
+});

@@ -11,18 +11,17 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Suspense, useId, useRef } from "react";
+import { thisWeek } from "../activity.ts";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { taskRows } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
-import { Chevron } from "../ui/chevron.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { RecentClosures } from "../ui/recent-closures.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useSnoozed } from "./inbox.tsx";
@@ -78,40 +77,28 @@ function agentTasks(holder: ActorId, visit: string, former: boolean) {
 
 export function AgentWorkScreen() {
   const online = useOnline();
-  const { agent, closed } = useSearch({ from: "/app/agents" });
-  const navigate = useNavigate({ from: "/agents" });
+  const { agent } = useSearch({ from: "/app/agents" });
   const { data } = useQuery(queries.everyActorQuery);
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
-  const toggleClosed = () =>
-    void navigate({ search: closed ? {} : { closed: true }, replace: true });
   const offline = <EmptyState title="Not available offline" />;
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 [&>a]:underline">
         <h1 className="text-base font-semibold">{title}</h1>
         {agent && <Link to="/agents">All agents</Link>}
-        {agent ? (
+        {(!agent || selected) && (
           <Link
             to="/activity"
-            search={{ teams: "all", kind: "status" }}
-            className="text-sm text-ink-muted underline"
+            search={{
+              ...thisWeek,
+              ...(selected && { outcome: "completed", by: selected.id }),
+            }}
           >
-            Status changes across teams
+            This week
           </Link>
-        ) : (
-          <Button
-            variant="ghost"
-            aria-expanded={Boolean(closed)}
-            aria-controls="recent-closures"
-            onClick={toggleClosed}
-          >
-            Closed in the last 24 hours
-            <Chevron className={closed ? "rotate-180" : ""} />
-          </Button>
         )}
       </header>
-      {closed && <RecentClosures />}
       <Suspense fallback={<LoadingRows />}>
         {online ? <AgentGroups key={agent} only={agent} /> : offline}
       </Suspense>
