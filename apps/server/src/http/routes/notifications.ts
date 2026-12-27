@@ -62,12 +62,11 @@ export function registerNotificationRoutes(
   app.openapi(listNotificationsRoute, async (c) => {
     const auth = await authorizeHumanVisit(c, db, "read");
     if ("denied" in auth) return auth.denied;
-    const { limit, cursor, unreadOnly, includeSnoozed } = c.req.valid("query");
+    const { limit, cursor, ...filter } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const groups = await inboxGroups(db, auth.caller, {
-      unreadOnly,
-      includeSnoozed,
+      ...filter,
       limit: limit + 1,
       ...(start.after !== null && { beforeId: start.after }),
     });

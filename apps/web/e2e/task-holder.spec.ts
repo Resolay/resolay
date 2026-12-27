@@ -84,7 +84,7 @@ for (const width of [1280, 768, 390])
       statusId: team.status("Canceled"),
     });
     const asAgent = await agentApi(agent);
-    const newest = `**Stopped:** the gate\nis locked, @${reader.user.handle}. ${"I need the key. ".repeat(20)}`;
+    const newest = `**Stopped:** the gate\nis locked, @${agent.handle}. ${"I need the key. ".repeat(20)}`;
     for (const body of ["Reading the plan.", newest])
       await asAgent.request(createCommentRoute, {
         params: { ref: parent.identifier },
@@ -136,7 +136,7 @@ for (const width of [1280, 768, 390])
     await expect(run).not.toContainText("Stopped");
     const line = page
       .locator("p:not(article *)")
-      .filter({ hasText: /^Stopped: the gate is locked, Ben Reader\. I/ });
+      .filter({ hasText: /^Stopped: the gate is locked, Beacon\. I/ });
     await expect(line).toHaveText(/^.{199}…$/);
     await expect(line).toBeVisible();
     await expect(line).toHaveCSS("text-overflow", "ellipsis");
