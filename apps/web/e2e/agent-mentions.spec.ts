@@ -188,6 +188,7 @@ test("Assigned stays as it is when the mentions cannot load or the server neithe
   const task = await shared("Set the prices");
   await say(task, "@me Euro or dollar?");
   await page.route(mentionsRequest, (route) => route.fulfill({ status: 400 }));
+  await stopFollowingChanges(page);
   await signIn(page, reader.credentials);
   const problem = page.getByText("Mentions could not load.");
   await expect(problem).toBeVisible();
