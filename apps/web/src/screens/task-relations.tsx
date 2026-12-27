@@ -258,7 +258,7 @@ function RelatedTasks({ task, label }: Listed) {
       <ErrorAlert error={error} />
       <ul aria-label={label}>
         {nodes.map((node) => (
-          <li key={node.id} className="flex items-center gap-1">
+          <li key={node.id} className="flex items-start gap-1 md:items-center">
             <TaskLink
               node={node}
               status={statusOf(node.id)}
