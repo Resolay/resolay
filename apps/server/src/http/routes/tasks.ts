@@ -51,6 +51,7 @@ import {
 import { linksInOrder } from "../../domain/pull-requests.ts";
 import { withTimes } from "../../domain/task-since.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
+import { newestEventSeq } from "../../events/inbox.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -207,11 +208,12 @@ export function registerTaskRoutes(
     if ("denied" in auth) return auth.denied;
     const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!located) return problem(c, "not-found");
+    const lastSeq = await newestEventSeq(db);
     const data = c.req.valid("query").relay
       ? await changeItemsOf(db, located.id, true, auth.caller)
       : await timelineOf(db, located.id, auth.caller);
     if (!data) return problem(c, "not-found");
-    return c.json({ data }, 200);
+    return c.json({ data, lastSeq }, 200);
   });
 
   const createWithTeam = withTeamBody(createTaskRoute, "projectId", "teamId");
