@@ -66,8 +66,8 @@ export function keptComposeDraft(userId: ActorId): ComposeDraft {
   };
 }
 
-export function keepComposeDraft(userId: ActorId, draft: ComposeDraft): void {
-  store.write(userId, draft);
+export function keepComposeDraft(userId: ActorId, draft: ComposeDraft) {
+  return store.write(userId, draft);
 }
 
 export function forgetComposeDraft(keepForUserId?: string): void {

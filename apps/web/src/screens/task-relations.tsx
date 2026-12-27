@@ -1,6 +1,7 @@
 import {
   type ActorId,
   createTaskRoute,
+  DueOn,
   type GraphNode,
   type LabelId,
   type Project,
@@ -40,6 +41,7 @@ import {
   statusesQuery,
   subTasksQuery,
 } from "../api.ts";
+import { keepCommentDraft, keptCommentDraft } from "../comment-draft.ts";
 import { connectivity } from "../connectivity.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { useActorNames } from "../names.ts";
@@ -51,7 +53,7 @@ import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
-import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { PropertyChip } from "../ui/task-compose-dialog.tsx";
@@ -171,7 +173,7 @@ export function TaskRelations({ task, project }: Shown) {
   return (
     <section tabIndex={-1} aria-label="Relations" className="mt-6 grid gap-4">
       <RelatedTasks task={task} label="Sub-tasks" />
-      <AddSubtask task={task} project={project} />
+      <AddSubtask key={task.id} task={task} project={project} />
       <RelatedTasks task={task} label="Blocked by" />
       <RelatedTasks task={task} label="Blocks" />
       {task.graph?.truncated && (
@@ -307,10 +309,20 @@ function AddSubtask({ task, project }: Shown) {
   const button = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const date = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const { data: me } = useSuspenseQuery(meQuery);
+  const slot = `sub-task/${task.id}` as const;
+  const [draft, setDraft] = useState<Draft | null>(() =>
+    JSON.parse(keptCommentDraft(me.id, slot) || "null"),
+  );
+  const [draftSaved, setDraftSaved] = useState(true);
+  const save = (next: Draft | null) => {
+    setDraft(next);
+    const text = next ? JSON.stringify(next) : "";
+    const saved = keepCommentDraft(me.id, slot, text);
+    setDraftSaved(saved);
+  };
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
-  const edit = (patch: Partial<Draft>) =>
-    setDraft((current) => current && { ...current, ...patch });
+  const edit = (patch: Partial<Draft>) => draft && save({ ...draft, ...patch });
   const chosen = labels.filter(({ id }) => draft?.labelIds.includes(id));
   const mutationKey = ["add-sub-task", task.id];
   const everyTask = { queryKey: ["tasks"] };
@@ -358,15 +370,20 @@ function AddSubtask({ task, project }: Shown) {
     create.mutate(archived ? { ...sent, parent, key: idempotencyKey() } : sent);
   };
   const close = () => {
-    setDraft(null);
+    save(null);
     button.current?.focus();
   };
   const press = () => {
     const title = draft?.title.trim();
-    if (date.current?.reportValidity() === false) return;
+    const validDate = !draft?.dueOn || DueOn.safeParse(draft.dueOn).success;
+    date.current?.setCustomValidity(
+      validDate ? "" : "Enter a date as YYYY-MM-DD.",
+    );
+    if (date.current?.reportValidity() === false || !validDate) return;
     if (title === "" && (draft?.labelIds.length || draft?.dueOn))
       return field.current?.focus();
     if (title === "") return create.isPending ? undefined : close();
+    if (draft) save(null);
     flushSync(() => setDraft({ title: "", labelIds: [], dueOn: null }));
     field.current?.focus();
     if (draft && title)
@@ -414,7 +431,7 @@ function AddSubtask({ task, project }: Shown) {
           </PropertyChip>
           <input
             ref={date}
-            type="date"
+            placeholder="YYYY-MM-DD"
             aria-label="Sub-task due date"
             className="h-9 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
             value={draft.dueOn ?? ""}
@@ -423,6 +440,7 @@ function AddSubtask({ task, project }: Shown) {
           />
         </div>
       )}
+      {draft && <DraftWarning saved={draftSaved} />}
       {unsaved.map((sent) => (
         <div key={sent.mutationId} className="wrap-anywhere *:m-1">
           <FormAlert>

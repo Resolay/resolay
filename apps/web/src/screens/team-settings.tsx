@@ -941,6 +941,7 @@ function Templates({ project }: { project: Project }) {
   const [editing, setEditing] = useState<TaskTemplate | null>();
   const opener = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
+  const changed = useRef(false);
   const [invalidName, setInvalidName] = useState(false);
   const save = useSettingsWrite(project, async (form: FormData | null) => {
     const body = form && TemplateFields.parse(Object.fromEntries(form));
@@ -974,10 +975,16 @@ function Templates({ project }: { project: Project }) {
     setEditing(undefined);
     save.reset();
   };
+  const dismiss = () => {
+    if (save.isPending) return;
+    if (!changed.current || window.confirm("Discard template changes?"))
+      close();
+  };
   const submit = (form: FormData | null) =>
     save.mutate(form, { onSuccess: close });
   function open(button: HTMLButtonElement, item: TaskTemplate | null) {
     opener.current = button;
+    changed.current = false;
     setEditing(item);
   }
   const field = (name: keyof typeof TemplateFields.shape) => ({
@@ -1012,7 +1019,7 @@ function Templates({ project }: { project: Project }) {
             "This team has reached the limit of 50 templates."}
         </li>
       </ul>
-      <Dialog open={editing !== undefined} onOpenChange={close}>
+      <Dialog open={editing !== undefined} onOpenChange={dismiss}>
         <DialogContent
           title={editing ? "Edit template" : "New template"}
           onCloseAutoFocus={(event) => {
@@ -1023,6 +1030,9 @@ function Templates({ project }: { project: Project }) {
           }}
         >
           <form
+            onChange={() => {
+              changed.current = true;
+            }}
             className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();

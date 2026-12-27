@@ -111,7 +111,7 @@ import {
   TimeInStatus,
 } from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
-import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import {
   AfterMarkdown,
@@ -1308,12 +1308,14 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(keptDetail(me.id, slot));
+  const [noteDraft, setNoteDraft] = useState(keptCommentDraft(me.id, slot));
+  const [draftSaved, setDraftSaved] = useState(true);
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
   useEffect(() => {
-    keepCommentDraft(me.id, slot, [keptCommentDraft(me.id, slot), selectedId]);
-  }, [me.id, slot, selectedId]);
+    setDraftSaved(keepCommentDraft(me.id, slot, [noteDraft, selectedId]));
+  }, [me.id, slot, noteDraft, selectedId]);
   const option = (actor: (typeof all)[number]) => {
     const name = actorText(actor.id);
     const label = duplicates.has(actor.displayName)
@@ -1399,11 +1401,12 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           }}
           label="Hand-off note"
           name="note"
-          defaultValue={keptCommentDraft(me.id, slot)}
-          onChange={(note) => keepCommentDraft(me.id, slot, [note, chosenId])}
+          defaultValue={noteDraft}
+          onChange={setNoteDraft}
           placeholder="What they need to know. Optional."
           mentions={props.mentions}
         />
+        <DraftWarning saved={draftSaved} />
         <ErrorAlert error={write.error} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={props.onDone}>
@@ -1823,9 +1826,14 @@ function OwnComment({
   const card = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const editor = useRef<MarkdownEditorHandle>(null);
+  const [draftSaved, setDraftSaved] = useState(true);
   const hold = (next: CommentEdit) => {
     setEdit(next);
-    keepCommentDraft(authorId, slot, [next.text ?? "", next.base]);
+    const saved = keepCommentDraft(authorId, slot, [
+      next.text ?? "",
+      next.base,
+    ]);
+    setDraftSaved(saved);
   };
   const close = () => {
     setOpen(null);
@@ -1878,6 +1886,7 @@ function OwnComment({
     card.current = trigger.closest("article");
     write.reset();
     setEdit({ base: newest, text: null });
+    setDraftSaved(true);
     setOpen(action);
   };
   const blocked = write.isPending || conflict || edit.text?.trim() === "";
@@ -1914,6 +1923,7 @@ function OwnComment({
             onSubmit={() => form.current?.requestSubmit()}
             mentions={mentions}
           />
+          <DraftWarning saved={draftSaved} />
           {conflict ? (
             <NewerVersion
               key={newest}
@@ -2088,10 +2098,11 @@ export function CommentForm({
   const [initial] = useState(() => keptCommentDraft(me.id, slot));
   const typed = useRef(initial);
   const [body, setBody] = useState(initial);
+  const [draftSaved, setDraftSaved] = useState(true);
   const edit = (markdown: string) => {
     typed.current = markdown;
     setBody(markdown);
-    keepCommentDraft(me.id, slot, markdown);
+    setDraftSaved(keepCommentDraft(me.id, slot, markdown));
   };
   const comment = useMutation({
     mutationFn: (text: string) => {
@@ -2117,6 +2128,7 @@ export function CommentForm({
         editor.current?.setMarkdown("");
         typed.current = "";
         setBody("");
+        setDraftSaved(true);
       }
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
@@ -2207,6 +2219,7 @@ export function CommentForm({
           </div>
         }
       />
+      <DraftWarning saved={draftSaved} />
       <ErrorAlert error={commentProblem(comment.error)} />
     </form>
   );
