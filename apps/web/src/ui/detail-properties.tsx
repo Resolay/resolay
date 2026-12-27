@@ -84,4 +84,4 @@ export function Property({
 }
 
 export const pickerTrigger =
-  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover";
+  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] not-aria-disabled:hover:bg-hover aria-disabled:cursor-not-allowed";

@@ -144,7 +144,7 @@ import {
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
-export const offlineMessage = "You're offline. Showing saved data.";
+export const offlineMessage = "You're offline. This change was not saved.";
 
 export const serverNotRespondingMessage =
   "Resolay isn't responding. Showing saved data.";

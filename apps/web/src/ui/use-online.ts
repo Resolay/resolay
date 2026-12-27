@@ -27,7 +27,11 @@ export function resendWhenConnected(error: Error, send: () => void): Error {
 }
 
 export function useConnectivity(): Connectivity {
-  return useSyncExternalStore(onConnectivityChange, connectivity.current);
+  return useSyncExternalStore(
+    onConnectivityChange,
+    connectivity.current,
+    () => "online",
+  );
 }
 
 export function useOnline(): boolean {
