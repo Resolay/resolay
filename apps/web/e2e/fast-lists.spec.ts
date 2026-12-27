@@ -16,7 +16,7 @@ import {
   type Task,
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
@@ -674,10 +674,10 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
       sidebar.getByRole("heading", { name: "Favorites" }),
     ).toHaveCount(0);
     const teamsButton = sidebar.getByRole("button", { name: "Teams" });
-    const projectsBox = await sidebar
-      .getByRole("link", { name: "Projects", exact: true })
-      .boundingBox();
-    const collapsedTeamsBox = await teamsButton.boundingBox();
+    const [projectsBox, collapsedTeamsBox] = await boxesOf(
+      sidebar.getByRole("link", { name: "Projects", exact: true }),
+      teamsButton,
+    );
     expect(
       (collapsedTeamsBox?.y ?? 999) -
         ((projectsBox?.y ?? 0) + (projectsBox?.height ?? 0)),
@@ -685,6 +685,28 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     await context.close();
   }
 
+  const other = await api.request(createProjectRoute, {
+    body: {
+      key: `U${tag.toUpperCase()}`,
+      name: `Canal ${tag}`,
+      visibility: "private",
+    },
+  });
+  for (const actorId of [reader.user.id, beta.id]) {
+    await api.request(setProjectMemberRoute, {
+      params: { key: other.key, actorId },
+      body: { role: "member" },
+    });
+  }
+  const { task: canal } = await api.request(createTaskRoute, {
+    body: {
+      projectId: other.id,
+      title: "Check the canal",
+      assigneeId: reader.user.id,
+      delegateId: beta.id,
+      handoffNote: "Check the towpath.",
+    },
+  });
   for (const path of ["/my-tasks/assigned", "/agents"]) {
     const context = await browser.newContext({
       storageState,
@@ -697,6 +719,7 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     let labelTries = 0;
     let mentionTries = 0;
     let favTries = 0;
+    const otherRequested = Promise.withResolvers<void>();
     const retryHeld = Promise.withResolvers<void>();
     const retryStarted = Promise.withResolvers<void>();
     const unavailable = {
@@ -715,6 +738,13 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
       await route.fallback();
     });
     await page.route("**/api/v1/labels?*", async (route) => {
+      const key = new URL(route.request().url()).searchParams.get("project");
+      if (key === other.key) {
+        otherRequested.resolve();
+        await retryHeld.promise;
+        return route.fallback();
+      }
+      if (key !== project.key) return route.fallback();
       labelTries += 1;
       if (labelTries === 1) return route.fulfill(unavailable);
       retryStarted.resolve();
@@ -734,6 +764,12 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
       },
     );
     await page.goto(path);
+    await otherRequested.promise;
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("link", { name: new RegExp(canal.identifier) }),
+    ).toBeVisible();
     await expect(
       page.getByRole("main").getByRole("link", {
         name: new RegExp(sharedTasks[0]?.identifier ?? "NONE"),

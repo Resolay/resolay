@@ -237,10 +237,10 @@ function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
   const statusQueries = useQueries({
     queries: keys.map(queries.statusesQuery),
   });
-  const labelQueries = useQueries({ queries: keys.map(queries.labelsQuery) });
+  useQueries({ queries: keys.map(queries.labelsQuery) });
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
-  const side = [waiting, ...statusQueries, ...labelQueries];
+  const side = [waiting, ...statusQueries];
   const ready = useRef(false);
   if (view && saved.isPending) return <LoadingRows />;
   if (only && !agents.length && (!scoped || scope))
