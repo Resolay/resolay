@@ -527,7 +527,10 @@ export function MarkdownEditor({
       },
     );
     view.current = editor;
-    if (initial.current.focusOnMount) editor.focus();
+    if (initial.current.focusOnMount) {
+      editor.focus();
+      editor.dom.scrollIntoView({ block: "nearest" });
+    }
     const followCaret = () => {
       if (menuRef.current !== null) refreshMenu(editor);
     };
