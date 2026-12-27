@@ -167,10 +167,12 @@ test("Time in status orders a team's list and My tasks longest first, both times
   page,
 }) => {
   const { key, reader, status, task, move } = await seed();
-  const own = { assigneeId: reader.user.id, statusId: status("Todo") };
+  const own = { assigneeId: reader.user.id, statusId: status("Backlog") };
   const moved = await task("Mend the net", { ...own, priority: 1 });
   const oldest = await task("Count the buoys", { ...own, priority: 4 });
   const newer = await task("Test the horn", { ...own, priority: 3 });
+  await move(reader.api, oldest, "Todo");
+  await move(reader.api, newer, "Todo");
   await move(reader.api, moved, "In Progress");
   await move(reader.api, moved, "Todo");
   await signIn(page, reader.credentials);
