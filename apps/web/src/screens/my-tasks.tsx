@@ -24,6 +24,8 @@ import {
 import { createPortal } from "react-dom";
 import {
   everyActorQuery,
+  holderMentionsQuery,
+  labelsQuery,
   meQuery,
   myTasksQuery,
   projectsQuery,
@@ -69,24 +71,32 @@ export async function loadMyTasks(
   view: MyTasksView,
 ): Promise<void> {
   const { viewType } = myTasksViews[view];
+  const mentions =
+    view === "assigneeOrDelegate" &&
+    queryClient
+      .ensureQueryData({ ...holderMentionsQuery, retry: false })
+      .catch(() => {});
+  let showLabels = false;
   const [tasks, projects] = await Promise.all([
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType }))
-      .then((records) =>
-        queryClient.ensureQueryData(
-          myTasksQuery(
-            view,
-            resolveDisplay(viewType, storedDisplay(records), untouched),
-          ),
-        ),
-      ),
+      .then((records) => {
+        const d = resolveDisplay(viewType, storedDisplay(records), untouched);
+        showLabels = d.fieldLabels;
+        return queryClient.ensureQueryData(myTasksQuery(view, d));
+      }),
     queryClient.ensureQueryData(projectsQuery),
   ]);
-  await Promise.all(
-    projectKeysOf(tasks, projects).map((key) =>
+  await Promise.all([
+    mentions,
+    ...projectKeysOf(tasks, projects).flatMap((key) => [
       queryClient.ensureQueryData(statusesQuery(key)),
-    ),
-  );
+      showLabels &&
+        queryClient
+          .ensureQueryData({ ...labelsQuery(key), retry: false })
+          .catch(() => {}),
+    ]),
+  ]);
 }
 
 const DisplayContext = createContext<Display | null>(null);
