@@ -1735,6 +1735,25 @@ export const savedView = pgTable(
   ],
 );
 
+export const viewDisplay = pgTable(
+  "view_display",
+  {
+    viewId: uuid()
+      .notNull()
+      .references(() => savedView.id, { onDelete: "cascade" })
+      .$type<ViewId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId, { onDelete: "cascade" })
+      .$type<ActorId>(),
+    preferences: jsonb().notNull().$type<ViewDisplay>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.viewId, table.userId] }),
+    index("view_display_user").on(table.userId),
+  ],
+);
+
 export const favorite = pgTable(
   "favorite",
   {

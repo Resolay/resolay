@@ -101,6 +101,7 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
           to="/teams/$key"
           params={{ key: team.key }}
           data-team={team.key}
+          preload={false}
           className="min-w-0 wrap-anywhere font-medium hover:underline"
         >
           {team.name}
@@ -109,9 +110,7 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
         <span className="min-w-0 wrap-anywhere font-medium">{team.name}</span>
       )}
       <span className="font-mono text-xs text-ink-muted">{team.key}</span>
-      {team.visibility === "private" ? (
-        <PrivateTeamIcon label="Private" />
-      ) : null}
+      {team.visibility === "private" && <PrivateTeamIcon label="Private" />}
     </>
   );
 }
@@ -120,6 +119,7 @@ export function TeamsScreen() {
   const { data: teams } = useSuspenseQuery(projectsQuery);
   const { data: joinable } = useSuspenseQuery(joinableTeamsQuery);
   const joined = teams.filter((team) => team.myRole !== null);
+  const hint = "Ask a team owner to add you to their private team.";
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <h1 className="text-xl font-semibold tracking-tight">Teams</h1>
@@ -131,7 +131,15 @@ export function TeamsScreen() {
             {joined.map((team) => (
               <li key={team.id} className={row}>
                 <TeamName team={team} opens />
-                <span className="ml-auto">
+                <span className="ml-auto flex items-center gap-2">
+                  <Link
+                    to="/teams/$key"
+                    params={team}
+                    aria-label={`Open ${team.name}`}
+                    preload={false}
+                  >
+                    Open
+                  </Link>
                   <LeaveTeam team={team} />
                 </span>
               </li>
@@ -140,6 +148,7 @@ export function TeamsScreen() {
         )}
       </Section>
       <Section title="Teams you can join">
+        <p className="text-ink-muted">{hint}</p>
         {joinable.length === 0 ? (
           <p className="text-ink-muted">There is no other team to join.</p>
         ) : (

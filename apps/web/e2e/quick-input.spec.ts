@@ -527,7 +527,7 @@ test("handing back and delegating wait for the note editor", async ({
   });
   const script = "**/assets/markdown-editor-*.js";
   for (const [trigger, submit, delegateId] of [
-    ["Hand back", "Hand back", null],
+    ["Take back", "Take back", null],
     ["Delegate to…", "Delegate", other.user.id],
   ] as const) {
     const releaseEditor = Promise.withResolvers<void>();

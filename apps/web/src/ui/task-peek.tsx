@@ -172,11 +172,9 @@ export function TaskPeek({
             {status?.name ?? "Unknown"}
           </dd>
           <dt>Assignee</dt>
-          <dd>
-            {task.assigneeId ? actorText(task.assigneeId) : "No assignee"}
-          </dd>
+          <dd>{task.assigneeId ? actorText(task.assigneeId) : "Unassigned"}</dd>
           <dt>Holder</dt>
-          <dd>{task.holderId ? actorText(task.holderId) : "No holder"}</dd>
+          <dd>{task.holderId ? actorText(task.holderId) : "Unassigned"}</dd>
         </dl>
         <p className="whitespace-pre-wrap wrap-anywhere">
           {characters.slice(0, 1000).join("") || "No description"}

@@ -281,6 +281,8 @@ A saved view keeps a filter and display options of one team's task list under a 
 | `PATCH /views/{id}`     | Replaces `name`, `shared`, `filter` or `display`, each one whole. A display option that you leave out gets its default.                                                                                                                                  |
 | `DELETE /views/{id}`    | Deletes the view and returns `204`. Tasks stay as they are.                                                                                                                                                                                              |
 
+For a person, `GET` and `PATCH /views/{id}` also return `personalDisplay`. Apply these options over `display`. Send `{"personalDisplay":{"layout":"board","showTimeline":false}}` to change only your layout or `{"personalDisplay":{}}` to reset all your choices. Send `viewOrdering`, `orderByTimeInStatus` and `orderByRecentlyFinished` together to change the order. Each PATCH applies again on retry. Personal choices leave the view's version and edit time alone. Changing the view's display clears only the writer's choices.
+
 | Action                                                    | Who                                                        |
 | --------------------------------------------------------- | ---------------------------------------------------------- |
 | Read a shared view, create a personal one                 | Everyone who can read the team                             |

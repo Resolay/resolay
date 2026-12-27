@@ -41,20 +41,22 @@ export function inboxSentence({
   const pr = pullRequest
     ? `${pullRequest.repository}#${pullRequest.number}`
     : "A pull request";
+  const now =
+    task?.statusType === "completed" || task?.statusType === "canceled"
+      ? ` · now ${task.statusType}`
+      : "";
   if (type === "taskStatusChanged") {
-    const now =
-      task?.statusType === "completed" || task?.statusType === "canceled"
-        ? ` · now ${task.statusType}`
-        : "";
     if (pullRequest) {
       const move = status ? `moved it to ${status.name}` : inboxPhrases[type];
       return `${serverName} ${move} · ${pr}${now}`;
     }
     return `${actor?.displayName ?? serverName} ${inboxPhrases[type]}${now}`;
   }
+  const suffix =
+    type === "taskReturnedToYou" || type === "taskDelegatedToYou" ? now : "";
   return (
     prPhrases[type]?.(pr) ??
-    `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}`
+    `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}${suffix}`
   );
 }
 

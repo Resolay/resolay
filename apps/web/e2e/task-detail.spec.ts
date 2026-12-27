@@ -21,7 +21,7 @@ import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
-const offlineMessage = "You're offline. Showing saved data.";
+const offlineMessage = "You're offline. This change was not saved.";
 
 function suffix() {
   return randomBytes(3).toString("hex");
@@ -624,11 +624,14 @@ test("a property change waits for the server: two quick changes both save, a cha
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
+  await properties(page)
+    .getByRole("button", { name: "Priority: Urgent" })
+    .click();
   await context.setOffline(true);
   await expect(
-    page.getByRole("status").filter({ hasText: "You're offline" }),
+    page.getByText("You're offline. Showing saved data.", { exact: true }),
   ).toBeVisible();
-  await choose("Priority", "Urgent", "Low");
+  await page.getByRole("menuitem", { name: "Low", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText(offlineMessage);
   await expect(
     properties(page).getByRole("button", { name: "Priority: Urgent" }),
@@ -684,11 +687,11 @@ test("of two quick changes, the first is kept and the second is refused when som
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Heat the iron ${suffix()}`);
   await signIn(page, reader.credentials);
+  await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
-  await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { priority: 1 },

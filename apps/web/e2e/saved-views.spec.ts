@@ -23,6 +23,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
+import { stopFollowingChanges } from "./api.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -388,14 +389,14 @@ test("a new task starts with the conditions of the open view, a column wins, and
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Title")).toHaveValue("Grease the old winch");
   await isFor(ada.user.displayName);
-  await chooseFromChip(chip("Assignee"), "No assignee");
+  await chooseFromChip(chip("Assignee"), "Unassigned");
   await close();
   await plus(ada.user.displayName).click();
-  await isFor("No assignee");
+  await isFor("Unassigned");
   await dialog.getByLabel("Title").fill("Grease the winch");
   await close();
   await page.keyboard.press("c");
-  await isFor("No assignee");
+  await isFor("Unassigned");
   await chooseFromChip(chip("Priority"), "Urgent");
   await chooseFromChip(chip("Assignee"), ben.user.displayName);
   await dialog.getByRole("button", { name: "Create task" }).click();
@@ -1000,6 +1001,7 @@ test("a failed load and a lost connection show an error with Try again", async (
   await task("Winch");
   const { id } = await view(ada, "Everything");
   await signIn(page, ada.credentials);
+  await stopFollowingChanges(page);
   const again = page.getByRole("button", { name: "Try again" });
   for (const [path, address, shown] of [
     [viewTasks, `/teams/${key}/views/${id}`, "Winch"],
@@ -1140,7 +1142,7 @@ for (const width of widths)
     await expect(taskLink(page, adas)).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Board", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(width === 1280 ? 1 : 0);
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({
       name: "Late",
@@ -1827,6 +1829,8 @@ for (const width of widths)
       viewport,
       permissions: ["clipboard-read", "clipboard-write"],
     });
+    await answering(page, oneView, ({ personalDisplay: _, ...view }) => view);
+    await page.reload();
     const preferences: string[] = [];
     page.on("request", (request) => {
       if (
@@ -1844,6 +1848,7 @@ for (const width of widths)
     await expect(taskLink(page, low)).toHaveCount(0);
     await expect(taskLink(page, urgent)).toBeVisible();
     await expect(bar(page)).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 800 });
     await button(page, "Board").focus();
     await page.keyboard.press("Enter");
     await expect(board).toBeVisible();
@@ -1857,6 +1862,7 @@ for (const width of widths)
       ],
       display: { ...display, layout: "board", taskGrouping: "priority" },
     });
+    await page.setViewportSize(viewport);
     await expectWholeText(page);
     await page.screenshot({ path: testInfo.outputPath("changed.png") });
 
@@ -2172,8 +2178,10 @@ test("a changed filter with a deleted label is not saved until the label is out 
   await expect(conditions(page)).toContainText(goneNote);
   await button(page, "Board").focus();
   await page.keyboard.press("Enter");
-  await button(page, "Save").focus();
-  await page.keyboard.press("Enter");
+  await displayAction(page, "Save for everyone");
+  await expect
+    .poll(async () => (await storedView(ada, id)).display.layout)
+    .toBe("board");
   await expect(bar(page)).toHaveCount(0);
   const kept = await ada.api.request(getViewRoute, { params: { id } });
   expect(kept.display.layout).toBe("board");
@@ -2295,12 +2303,13 @@ test("a change back to the state before, made while a save is under way, stays a
   await expect(question(page, ada)).toBeVisible();
 });
 
-test("a finished save leaves an earlier change that Back opened as it was, and saving that one asks", async ({
+test("with an older server a finished save leaves the change that Back opened, and saving that one asks", async ({
   page,
 }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Everything");
   await rereading(page);
+  await answering(page, oneView, ({ personalDisplay: _, ...view }) => view);
   await signIn(page, ben.credentials);
   await page.goto(`/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Low");
@@ -2568,4 +2577,316 @@ test("Pull request filters a list and its saved view by what the rows show, stay
   await expect(taskLink(page, open)).toHaveAccessibleDescription(
     /1 pull request, merged/,
   );
+});
+
+for (const width of widths)
+  test(`a personal display follows its reader between tabs and devices at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, task, view } = await seed();
+    await task("Inspect the dock");
+    const first = await view(ada, "Harbor checks");
+    const second = await view(ada, "Deliveries");
+    const path = `/teams/${key}/views/${first.id}`;
+    const device = {
+      viewport: { width, height: 1050 },
+      colorScheme: "light",
+    };
+    const initial = await openAs(browser, ben, path, device);
+    const other = await initial.context().newPage();
+    await other.goto(path);
+    await expect(heading(other)).toHaveText(first.name);
+    const mine = async () => (await storedView(ben, first.id)).personalDisplay;
+    await button(initial, "Board").click();
+    if (width === 1280)
+      await expect.poll(mine).toEqual({ layout: "board", showTimeline: false });
+    await displayBy(other, "Grouping", "Priority");
+    await expect.poll(mine).toEqual({
+      ...(width === 1280 && { layout: "board", showTimeline: false }),
+      taskGrouping: "priority",
+    });
+    const defaults = {
+      ...display,
+      showTimeline: true,
+      viewOrdering: "dateCreated" as const,
+    };
+    await ada.api.request(updateViewRoute, {
+      params: { id: first.id },
+      body: { display: defaults },
+    });
+    await initial.context().close();
+    const page = await openAs(browser, ben, path, device);
+    const currentLayout = width === 1280 ? "Board" : "List";
+    await expect(button(page, currentLayout)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const menu = () => button(page, "Display options").click();
+    await menu();
+    const reset = page.getByRole("menuitem", { name: "Reset to the view" });
+    await expect(reset).toBeEnabled();
+    for (const [group, name] of [
+      ["Layout", currentLayout],
+      ["Grouping", "Priority"],
+      ["Ordering", "Newest created"],
+    ] as const)
+      await expect(
+        page
+          .getByRole("group", { name: group })
+          .getByRole("menuitemradio", { name, exact: true }),
+      ).toBeChecked();
+    await reset.scrollIntoViewIfNeeded();
+    await expectWholeText(page);
+    await page.screenshot({
+      path: testInfo.outputPath(`display-${width}.png`),
+    });
+    await page.keyboard.press("Escape");
+    await tab(page).click();
+    await page.getByRole("link", { name: second.name }).first().click();
+    await expect(heading(page)).toHaveText(second.name);
+    await menu();
+    await expect(reset).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.goBack();
+    await page.goBack();
+    await expect(heading(page)).toHaveText(first.name);
+    await menu();
+    await reset.click();
+    await expect.poll(mine).toEqual({});
+    expect((await storedView(ada, first.id)).display).toEqual(defaults);
+    await expect(
+      button(page, width === 1280 ? "Timeline" : "List"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.setViewportSize({ width: 1280, height: 1050 });
+    await button(page, "Board").click();
+    await menu();
+    await page.getByRole("menuitem", { name: "Save for everyone" }).click();
+    await expect
+      .poll(async () => (await storedView(ada, first.id)).display.layout)
+      .toBe("board");
+    expect(await mine()).toEqual({});
+    await page.context().close();
+  });
+
+const displayAction = async (page: Page, name: string) => {
+  await button(page, "Display options").click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
+
+test("personal choices return to Timeline and Time in status without a reset", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "By time", {
+    display: { ...display, showTimeline: true, orderByTimeInStatus: true },
+  });
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  await button(page, "Board").click();
+  await expect.poll(mine).toMatchObject({ layout: "board" });
+  await button(page, "Timeline").click();
+  await expect.poll(mine).toEqual({});
+  await displayBy(page, "Ordering", "Recently updated");
+  await expect.poll(mine).toMatchObject({ viewOrdering: "dateUpdated" });
+  await displayBy(page, "Ordering", "Time in status");
+  await expect.poll(mine).toEqual({});
+  await page.reload();
+  await expect(button(page, "Timeline")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(page, "Display options").click();
+  await expect(
+    page.getByRole("menuitemradio", { name: "Time in status" }),
+  ).toBeChecked();
+});
+
+test("personal choices stay out of filter drafts, links, resets and saves", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "By priority");
+  const path = `/teams/${key}/views/${id}`;
+  await signIn(page, ben.credentials);
+  await page.goto(path);
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  const board = button(page, "Board");
+  await board.click();
+  await expect.poll(mine).toMatchObject({ layout: "board" });
+  await expect(button(page, "Save")).toHaveCount(0);
+  const urgent = () => filterBy(page, "Priority", "Urgent");
+  await urgent();
+  await expect(bar(page)).toBeVisible();
+  expect(draftOf(page)).not.toHaveProperty("display");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Copy view link");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await page.evaluate("navigator.clipboard.readText()")).toBe(
+    page.url(),
+  );
+  await button(page, "Reset").click();
+  await expect(page).toHaveURL(path);
+  await expect(board).toHaveAttribute("aria-pressed", "true");
+  await urgent();
+  await button(page, "Remove Priority filter").click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page).toHaveURL(path);
+  await urgent();
+  await button(page, "Save").click();
+  await expect(bar(page)).toHaveCount(0);
+  expect(await storedView(ada, id)).toMatchObject({
+    display: { layout: "list" },
+    filter: [{ field: "priority", values: ["1"] }],
+  });
+  expect(await mine()).toMatchObject({ layout: "board" });
+  await filterBy(page, "Priority", "Low");
+  await displayAction(page, "Reset to the view");
+  await expect.poll(mine).toEqual({});
+  await expect(bar(page)).toBeVisible();
+  await board.click();
+  await displayAction(page, "Save for everyone");
+  await expect
+    .poll(async () => (await storedView(ada, id)).display.layout)
+    .toBe("board");
+  expect((await storedView(ada, id)).filter[0]?.values).toEqual(["1"]);
+  await expect(bar(page)).toBeVisible();
+  await button(page, "Save").click();
+  await expect(bar(page)).toHaveCount(0);
+  expect((await storedView(ada, id)).filter[0]?.values).toEqual(["1", "4"]);
+});
+
+test("personal choices retry after a failed write", async ({ page }) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Docks");
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(heading(page)).toHaveText("Docks");
+  const fail = (route: Route) =>
+    route.request().method() === "PATCH" ? route.abort() : route.fallback();
+  await page.route(oneView, fail);
+  await button(page, "Board").click();
+  const warning = main(page).getByText("Not saved", { exact: true });
+  await expect(warning).toBeVisible();
+  await page.unroute(oneView, fail);
+  await displayBy(page, "Grouping", "Priority");
+  await expect(warning).toHaveCount(0);
+  expect((await storedView(ben, id)).personalDisplay).toMatchObject({
+    layout: "board",
+    taskGrouping: "priority",
+  });
+});
+
+test("personal choices survive a visit to a link with its own display", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id, version } = await view(ada, "By day");
+  const path = `/teams/${key}/views/${id}`;
+  await signIn(page, ben.credentials);
+  await page.goto(path);
+  await button(page, "Board").click();
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  await expect.poll(mine).toMatchObject({ layout: "board" });
+  await page.goto(
+    withDraft(path, {
+      version,
+      filter: [{ field: "priority", operator: "is", values: ["1"] }],
+      display,
+    }),
+  );
+  await expect(button(page, "List")).toHaveAttribute("aria-pressed", "true");
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && oneView.test(r.url())) writes.push(r.url());
+  });
+  await button(page, "Timeline").click();
+  await expect.poll(() => draftOf(page).display.showTimeline).toBe(true);
+  await button(page, "Reset").click();
+  await expect(page).toHaveURL(path);
+  expect(writes).toEqual([]);
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  expect(await mine()).toMatchObject({ layout: "board" });
+});
+
+test("a personal layout alone can be copied from Display or with the shortcut", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Original");
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await button(page, "Board").click();
+  await expect
+    .poll(async () => (await storedView(ben, id)).personalDisplay)
+    .toMatchObject({ layout: "board" });
+  await expect(bar(page)).toHaveCount(0);
+  const name = "Save as new view";
+  const dialog = page.getByRole("dialog", { name });
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await displayAction(page, name);
+  await dialog.getByLabel("Name").fill("My board");
+  await dialog.getByRole("button", { name }).click();
+  await expect(heading(page)).toHaveText("My board");
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  expect((await storedView(ada, id)).display.layout).toBe("list");
+});
+
+test("a refused publish keeps a failed personal choice and the stored display", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Docks");
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await button(page, "Timeline").click();
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  await expect.poll(mine).toMatchObject({ showTimeline: true });
+  await page.route(oneView, (route) =>
+    route.request().method() === "PATCH" ? route.abort() : route.fallback(),
+  );
+  await button(page, "Board").click();
+  const warning = main(page).getByText("Not saved", { exact: true });
+  await expect(warning).toBeVisible();
+  const refused = page.waitForEvent(
+    "requestfailed",
+    (request) =>
+      request.method() === "PATCH" && !!request.postDataJSON().display,
+  );
+  await displayAction(page, "Save for everyone");
+  await refused;
+  await expect(warning).toBeVisible();
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  expect(await mine()).toMatchObject({ showTimeline: true });
+  expect((await storedView(ada, id)).display.layout).toBe("list");
+});
+
+test("a display link keeps its layout when the shared view matches it", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id, version } = await view(ada, "Docks");
+  const path = `/teams/${key}/views/${id}`;
+  await signIn(page, ben.credentials);
+  await page.goto(path);
+  await button(page, "Timeline").click();
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  await expect.poll(mine).toMatchObject({ showTimeline: true });
+  const board = { ...display, layout: "board" as const };
+  await ada.api.request(updateViewRoute, {
+    params: { id },
+    body: { display: board },
+  });
+  await page.goto(withDraft(path, { version, filter: [], display: board }));
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Reset").click();
+  await expect(button(page, "Timeline")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await mine()).toMatchObject({ showTimeline: true });
 });

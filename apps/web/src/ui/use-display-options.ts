@@ -5,19 +5,46 @@ import {
   type ViewPreferencesType,
 } from "@resolay/schema";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, viewPreferencesQuery } from "../api.ts";
 import {
   creating,
   type Display,
   type DisplayView,
   type LocalDisplay,
+  layoutChange,
+  layoutFor,
   personalSave,
   resolveDisplay,
+  type ShownLayout,
   savable,
   storedDisplay,
   untouched,
 } from "../display-options.ts";
+
+const phone = window.matchMedia("(width < 48rem)");
+const phoneLayouts = new Map<string, ShownLayout>();
+const subscribe = (notify: () => void) => {
+  phone.addEventListener("change", notify);
+  return () => phone.removeEventListener("change", notify);
+};
+
+export function useListLayout(key: string) {
+  const narrow = useSyncExternalStore(subscribe, () => phone.matches);
+  const [, redraw] = useState(0);
+  return {
+    display(stored: Display, linked: boolean) {
+      const shown = layoutFor(narrow, linked, phoneLayouts.get(key));
+      return shown ? { ...stored, ...layoutChange(shown, stored) } : stored;
+    },
+    choose({ layout, showTimeline }: Partial<Display>) {
+      if (!narrow || layout === undefined) return false;
+      phoneLayouts.set(key, showTimeline ? "timeline" : layout);
+      redraw((before) => before + 1);
+      return true;
+    },
+  };
+}
 
 const saveDelay = 500;
 
@@ -28,13 +55,16 @@ export type DisplayOptions = {
   saved: boolean;
   change: (changes: Partial<Display>) => void;
   setAsDefault?: () => void;
+  saveForEveryone?: () => void;
+  saveAsNew?: () => void;
   resetToDefault?: () => void;
 };
 
 export function useDisplayOptions(
   view: DisplayView,
   forThisVisit: Partial<Display> = {},
-): DisplayOptions {
+): DisplayOptions & { persisted: Display } {
+  const layout = useListLayout(JSON.stringify(view));
   const queryClient = useQueryClient();
   const query = viewPreferencesQuery(view);
   const { data: records } = useSuspenseQuery(query);
@@ -101,12 +131,14 @@ export function useDisplayOptions(
 
   return {
     view,
-    display,
+    display: layout.display(display, forThisVisit.layout !== undefined),
+    persisted: display,
     hasPersonal:
       (local.base === "personal" && current.personal !== null) ||
       Object.keys(local.changes).length > 0,
     saved,
     change(changes) {
+      if (layout.choose(changes)) return;
       update({
         ...latest.current,
         changes: { ...latest.current.changes, ...changes },

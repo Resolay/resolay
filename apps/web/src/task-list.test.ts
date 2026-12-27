@@ -537,7 +537,7 @@ function member(a: ActorSummary): ProjectMember {
   return ProjectMember.parse({ actor: a, role: "member", joinedAt: at });
 }
 
-test("assignee groups put the viewer first, others by name, and No assignee last, using assignee rather than delegate", () => {
+test("assignee groups put the viewer first, others by name, and Unassigned last, using assignee rather than delegate", () => {
   const zoe = ActorId.parse("0190f6a0-0000-7000-8000-00000000000c");
   const botId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000d");
   const inactiveId = ActorId.parse("0190f6a0-0000-7000-8000-00000000000e");
@@ -569,13 +569,13 @@ test("assignee groups put the viewer first, others by name, and No assignee last
     { heading: "Bruno", rows: ["ENG-3"] },
     { heading: "Coder", rows: ["ENG-2"] },
     { heading: "Zoe", rows: [] },
-    { heading: "No assignee", rows: ["ENG-4"] },
+    { heading: "Unassigned", rows: ["ENG-4"] },
   ]);
   expect(shown(withoutEmptyGroups(groups))).toEqual([
     { heading: "Ada", rows: ["ENG-1"] },
     { heading: "Bruno", rows: ["ENG-3"] },
     { heading: "Coder", rows: ["ENG-2"] },
-    { heading: "No assignee", rows: ["ENG-4"] },
+    { heading: "Unassigned", rows: ["ENG-4"] },
   ]);
 });
 
@@ -601,7 +601,7 @@ test("assignee groups carry the handle only for people who share a display name"
     ["Zara", undefined],
     ["Ada", "ada"],
     ["Ada", "ada2"],
-    ["No assignee", undefined],
+    ["Unassigned", undefined],
   ]);
 });
 
