@@ -48,6 +48,7 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
+import { MentionLine } from "./agent-mention.tsx";
 import {
   HolderTime,
   heldSince,
@@ -370,6 +371,7 @@ function useRowIds() {
     labels: `${base}labels`,
     spans: `${base}spans`,
     selected: `${base}selected`,
+    mention: `${base}mention`,
   };
 }
 
@@ -382,7 +384,7 @@ function holderInSpans({ id }: ListedTask, axis: Axis | undefined) {
 
 function describedBy(
   ids: RowIds,
-  { task }: TaskRowData,
+  { task, mention }: TaskRowData,
   { fields, holder, axis }: TaskPresentation,
 ): string {
   const holderShown =
@@ -391,6 +393,7 @@ function describedBy(
     !holderInSpans(task, axis);
   return [
     ids.selected,
+    mention ? ids.mention : null,
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
@@ -670,7 +673,7 @@ const rowPadding =
   "pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10";
 
 function TaskRow(item: ItemProps) {
-  const { row, presentation, write, selection } = item;
+  const { row, presentation, write, selection, onOpen } = item;
   const { axis } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
@@ -681,7 +684,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${axis ? axisRow : row.mention ? "md:h-16 md:pb-6" : "md:h-10"} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -755,6 +758,15 @@ function TaskRow(item: ItemProps) {
           <StatusTime id={ids.since} row={row} className={sinceInRow} />
         )}
       </div>
+      {row.mention && (
+        <MentionLine
+          id={ids.mention}
+          mention={row.mention}
+          onOpen={onOpen}
+          onKeyDown={item.peek.onRowKey(task.id)}
+          className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
+        />
+      )}
       {axis && (
         <RowSpans
           {...{ row, axis, id: ids.spans, onClick: openOrSelect(item) }}

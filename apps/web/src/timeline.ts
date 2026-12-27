@@ -1,10 +1,12 @@
 import type {
+  ActorSummary,
   ChangeTimelineItem,
   CommentId,
   CommentTimelineItem,
   DiscussionComment,
   TimelineItem,
 } from "@resolay/schema";
+import { mentionPattern } from "./markdown/links.ts";
 
 type ProgressComment = Extract<DiscussionComment, { type: "agent_progress" }>;
 
@@ -15,7 +17,22 @@ export type TimelineRow =
   | Thread
   | { kind: "progress"; comments: [ProgressComment, ...ProgressComment[]] };
 
-export function rowsOf(items: readonly TimelineItem[]): TimelineRow[] {
+export function rowsOf(
+  items: readonly TimelineItem[],
+  actors: readonly Pick<ActorSummary, "kind" | "handle">[],
+): TimelineRow[] {
+  const answers = items.map(
+    (it) => it.kind === "comment" && it.comment.parentId,
+  );
+  const isMessage = ({ id, parentId, body }: DiscussionComment) =>
+    parentId !== null ||
+    answers.includes(id) ||
+    [...body.matchAll(mentionPattern)].some(([, name]) =>
+      actors.some(
+        ({ kind, handle }) =>
+          kind === "human" && handle === name?.toLowerCase(),
+      ),
+    );
   const rows: TimelineRow[] = [];
   const threads = new Map<CommentId, Thread>();
   for (const item of items) {
@@ -29,7 +46,7 @@ export function rowsOf(items: readonly TimelineItem[]): TimelineRow[] {
     if (answered) {
       answered.replies.push(comment);
       threads.set(comment.id, answered);
-    } else if (comment.type === "agent_progress" && !comment.parentId) {
+    } else if (comment.type === "agent_progress" && !isMessage(comment)) {
       if (last?.kind === "progress") last.comments.push(comment);
       else rows.push({ kind: "progress", comments: [comment] });
     } else {

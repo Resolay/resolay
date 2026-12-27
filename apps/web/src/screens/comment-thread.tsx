@@ -70,6 +70,7 @@ export function CommentThread({
           (first.deletedAt === null || replies.length > 0) && (
             <Button
               ref={opener}
+              data-reply=""
               variant="ghost"
               className="justify-self-start"
               aria-label={`Reply to ${name}`}
