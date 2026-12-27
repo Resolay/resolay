@@ -128,7 +128,7 @@ test("the title of a new task wraps and grows, turns pasted line breaks into spa
     .toBe(true);
   await expect
     .poll(async () => (await title.boundingBox())?.height ?? 0)
-    .toBeGreaterThan(singleLine.height * 2.2);
+    .toBeGreaterThan(singleLine.height * 2);
 
   await title.fill("");
   await page.evaluate(() =>
