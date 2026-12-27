@@ -322,10 +322,61 @@ test("all 20 timeline stays unfold in place with keyboard focus and are always s
   await page.goto(`/teams/${key}/views/${saved.id}`);
   await expect(bars(page, row)).toHaveCount(20);
   await expect(sequence).toBeHidden();
-  await link(page, row).focus();
+  await page.keyboard.press("j");
+  await expect(link(page, row)).toBeFocused();
   await expect(sequence).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
+
+for (const target of ["checkbox", "title"] as const) {
+  test(`a timeline ${target} click reaches the row below expanded words`, async ({
+    page,
+  }) => {
+    const { key, mira, agent, task } = await seed();
+    const first = await task("Prune the pear trees", { priority: 1 });
+    const second = await task("Paint the gate", { priority: 2 });
+    const third = await task("Sweep the barn", { priority: 3 });
+    const holdings: Holding[] = Array.from({ length: 20 }, (_, stay) =>
+      stay % 2
+        ? [20 - stay, agent.id]
+        : [20 - stay, mira.user.id, { waiting: true }],
+    );
+    await answerSpans(page, [{ task: first, holdings }]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page, mira.credentials);
+    await showTimeline(page, key);
+    await expect(bars(page, first)).toHaveCount(20);
+    await expect(bars(page, third)).toHaveCount(1);
+    const checkbox = ({ identifier }: Task) =>
+      page.getByRole("checkbox", { name: `Select ${identifier}` });
+    const words = (row: Task) => item(page, row).locator("[id$=spans]");
+    await page.keyboard.press("j");
+    await expect(link(page, first)).toBeFocused();
+    await expect(words(first)).toBeVisible();
+
+    const hit = target === "checkbox" ? checkbox(second) : link(page, second);
+    const box = await hit.boundingBox();
+    if (!box) throw new Error("The second row has no click target");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(hit).toBeFocused();
+    await page.mouse.up();
+
+    if (target === "title") {
+      await expect(
+        page.getByRole("heading", { name: second.title }),
+      ).toBeVisible();
+    } else {
+      await expect(checkbox(second)).toBeChecked();
+      await expect(words(first)).toBeHidden();
+      await expect(words(second)).toBeHidden();
+      await checkbox(third).click();
+      await expect(checkbox(third)).toBeChecked();
+      await expect(words(second)).toBeHidden();
+      await expect(words(third)).toBeHidden();
+    }
+  });
+}
 
 test("a row with one span says its holder and time once at 390 px and to screen readers", async ({
   page,

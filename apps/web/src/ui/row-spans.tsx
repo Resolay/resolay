@@ -129,7 +129,7 @@ export function RowSpans({
         <span
           id={id}
           aria-hidden
-          className="col-span-full row-start-2 block w-full min-w-0 wrap-anywhere text-ink-muted text-xs md:hidden md:pt-0.5 md:pb-1 md:group-focus-within/row:block"
+          className="col-span-full row-start-2 block w-full min-w-0 wrap-anywhere text-ink-muted text-xs md:hidden md:pt-0.5 md:pb-1 md:transition-none md:group-has-focus-visible/row:block md:in-[ul:active]:[transition:display_0s_86400s_allow-discrete]"
         >
           {staysInWords(stays)}
         </span>
