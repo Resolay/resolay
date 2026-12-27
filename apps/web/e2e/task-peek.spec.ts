@@ -557,11 +557,13 @@ test("Peek shows the latest comment that still has a text, cut after a few lines
     .analyze();
   expect(violations).toEqual([]);
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, talked)).toBeFocused();
 
   await linkOf(page, buried).focus();
   await page.keyboard.press("Space");
   await expect(latestOf(page, buried)).toContainText("Still here");
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, buried)).toBeFocused();
 
   await linkOf(page, quiet).focus();
   const read = page.waitForResponse((answer) =>
