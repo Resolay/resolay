@@ -1,6 +1,7 @@
 import {
   type ActivityQuery,
   type ActorId,
+  type DiscussionComment,
   type EventSeq,
   getAdminOAuthClientRoute,
   getAgentRoute,
@@ -724,6 +725,32 @@ export function timelineQuery(identifier: string) {
         params: { ref: identifier },
         signal,
       }),
+  });
+}
+
+export function latestCommentQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "latest-comment"],
+    queryFn: async ({ signal, client }) => {
+      const live = ({ deletedAt }: DiscussionComment) => deletedAt === null;
+      const { comments = [], hasOlderComments } = await api.request(
+        getTaskRoute,
+        {
+          params: { ref: identifier },
+          query: { include: "comments" },
+          signal,
+        },
+      );
+      const latest = comments.findLast(live);
+      if (latest || !hasOlderComments) return latest ?? null;
+      const fresh = { ...timelineQuery(identifier), staleTime: 0 };
+      const { data } = await client.fetchQuery(fresh);
+      return (
+        data
+          .flatMap((item) => (item.kind === "comment" ? [item.comment] : []))
+          .findLast(live) ?? null
+      );
+    },
   });
 }
 

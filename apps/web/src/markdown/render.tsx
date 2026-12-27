@@ -1,7 +1,7 @@
 import type { Mark, Node } from "prosemirror-model";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, use } from "react";
 import { parseMarkdown } from "./format.ts";
-import { safeHref, taskIdentifierOfUrl } from "./links.ts";
+import { LinksAsText, safeHref, taskIdentifierOfUrl } from "./links.ts";
 import { marks } from "./schema.ts";
 
 export type MarkdownLookup = {
@@ -39,7 +39,7 @@ function blocksOf(parent: Node, lookup: MarkdownLookup): ReactNode[] {
 }
 
 function reachableWhileScrolling(box: HTMLElement | null) {
-  if (!box) return;
+  if (!box || getComputedStyle(box).overflowX === "hidden") return;
   const resize = new ResizeObserver(() => {
     if (box.scrollWidth > box.clientWidth) box.tabIndex = 0;
     else box.removeAttribute("tabindex");
@@ -173,7 +173,7 @@ function ExternalLink({
   title?: string | null;
   children: ReactNode;
 }) {
-  const safe = safeHref(href);
+  const safe = use(LinksAsText) ? null : safeHref(href);
   if (safe === null) return children;
   return (
     <a
