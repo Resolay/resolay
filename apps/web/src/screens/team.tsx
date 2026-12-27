@@ -7,7 +7,11 @@ import {
   TeamViewType,
 } from "@resolay/schema";
 import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  isCancelledError,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
@@ -84,12 +88,20 @@ export type TeamView = { project: Project; viewType: TeamViewType };
 
 let switchedFromTab = false;
 
-export const loadTeam = (queryClient: QueryClient, { key }: Project) =>
-  Promise.all([
+export function loadTeam(queryClient: QueryClient, { key }: Project) {
+  const reads = [
     queryClient.ensureQueryData(statusesQuery(key)),
     queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(membersQuery(key)),
-  ]);
+  ];
+  return Promise.all(
+    reads.map((read) =>
+      read.catch((error) => {
+        if (!isCancelledError(error)) throw error;
+      }),
+    ),
+  );
+}
 
 export async function loadProject(
   queryClient: QueryClient,

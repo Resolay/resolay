@@ -30,6 +30,7 @@ import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
 import { pageOption } from "./menu.tsx";
 import { StatusDot } from "./status-dot.tsx";
+import { useOnline } from "./use-online.ts";
 
 export const taskSearchLimit = 10;
 
@@ -143,7 +144,7 @@ export function CommandPalette({
   onCloseAutoFocus,
 }: {
   title?: string;
-  groups: () => CommandGroup[];
+  groups: (online: boolean) => CommandGroup[];
   views?: Command[];
   people?: Command[];
   templates?: Command[];
@@ -151,7 +152,9 @@ export function CommandPalette({
   onOpenTask: (identifier: TaskIdentifier) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
-  const [commands] = useState(groups);
+  const online = useOnline();
+  const [commands, setCommands] = useState(() => groups(online));
+  useEffect(() => setCommands(groups(online)), [groups, online]);
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
@@ -165,7 +168,7 @@ export function CommandPalette({
 
   const listed = [
     ...commands,
-    { label: "Templates", commands: templates },
+    { label: "Templates", commands: online ? templates : [] },
     { label: "Views", commands: views },
   ];
   const directory = { label: "People and agents", afterTasks: true };
@@ -242,6 +245,7 @@ export function CommandPalette({
       : options.length === 0 && query.trim() !== ""
         ? "No results"
         : null;
+  const notice = !online && !onlyTasks ? "You're offline." : status;
 
   let index = -1;
   return (
@@ -348,12 +352,12 @@ export function CommandPalette({
       <p
         role="status"
         className={
-          status === null
+          notice === null
             ? "sr-only"
             : "shrink-0 border-line border-t px-4 py-3 text-[13px] text-ink-muted"
         }
       >
-        {status}
+        {notice}
       </p>
     </DialogContent>
   );

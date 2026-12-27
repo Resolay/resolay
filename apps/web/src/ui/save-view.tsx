@@ -32,7 +32,7 @@ type ViewFormProps = Omit<Parameters<typeof DialogContent>[0], "children"> & {
   alert: string | null;
   blocked?: boolean;
   saving: boolean;
-  onSubmit: (named: Named) => void;
+  onSubmit: (named: Named, nameChanged: () => boolean) => void;
 };
 
 export function ViewForm(p: ViewFormProps) {
@@ -45,12 +45,15 @@ export function ViewForm(p: ViewFormProps) {
         onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
+          if (saving || blocked) return;
           const entered = new FormData(event.currentTarget);
           const name = String(entered.get("name")).trim();
           const form = event.currentTarget;
           const stays = form.closest<HTMLElement>('[role="dialog"]');
-          (form.querySelector("input") ?? stays)?.focus();
-          onSubmit({ name, shared: entered.get("shared") === "true" });
+          const input = form.querySelector("input");
+          (input ?? stays)?.focus();
+          const named = { name, shared: entered.get("shared") === "true" };
+          onSubmit(named, () => input !== null && input.value.trim() !== name);
         }}
       >
         {name !== undefined && (
@@ -60,7 +63,7 @@ export function ViewForm(p: ViewFormProps) {
             defaultValue={name}
             maxLength={80}
             pattern=".*\S.*"
-            readOnly={saving}
+            readOnly={saving && name === ""}
             required
           />
         )}

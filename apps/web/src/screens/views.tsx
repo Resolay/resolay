@@ -304,9 +304,9 @@ function ViewList({ project }: { project: Project }) {
     </li>
   );
   const target = asked?.view;
-  const settle = (_: unknown, error: Error | null) => {
+  const settle = (saved: SavedView | undefined, error: Error | null) => {
     const list = queryClient.getQueryData(viewsQuery(key).queryKey);
-    const view = error && list?.find(({ id }) => id === target?.id);
+    const view = (error && list?.find(({ id }) => id === target?.id)) || saved;
     setAsked((at) => (at && view ? { ...at, view } : undefined));
   };
   const action = asked?.renames ? "Rename" : "Delete";
@@ -356,9 +356,15 @@ function ViewList({ project }: { project: Project }) {
             {...(asked?.renames ? { name: target.name } : { description })}
             alert={alert}
             saving={isPending}
-            onSubmit={({ name }) => {
+            onSubmit={({ name }, nameChanged) => {
               const body = asked?.renames && { body: { name } };
-              change.mutate({ view: target, ...body }, { onSettled: settle });
+              change.mutate(
+                { view: target, ...body },
+                {
+                  onSettled: (saved, error) =>
+                    settle(nameChanged() ? saved || target : undefined, error),
+                },
+              );
             }}
             onCloseAutoFocus={() => focusView(target.id)}
           />
@@ -449,7 +455,7 @@ function ViewTasks({ project, view, draft }: At) {
   const tasks = isHeld ? other : wanted;
   const copy = { id: "copy-view-link", label: "Copy view link" };
   const link = () => copyLink(view.id, change && location.search);
-  usePageCommands("View", () => [{ ...copy, run: link }]);
+  usePageCommands("View", () => [{ ...copy, run: link, worksOffline: true }]);
   const settle = useEffectEvent((isLeft: boolean) => {
     if (!isLeft) return;
     const search = (at: { draft?: unknown }) => (isSaved(at.draft) ? {} : at);

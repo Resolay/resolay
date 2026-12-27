@@ -471,7 +471,10 @@ function NameInPlace({
     if (rename.isPending) return;
     if (!text || text === name || text === started) close();
     else if (again || text !== rename.variables)
-      rename.mutate(text, { onSuccess: close });
+      rename.mutate(text, {
+        onSuccess: () =>
+          field.current?.value.trim() === text ? close() : setStarted(text),
+      });
   };
   if (started === null)
     return (
@@ -495,12 +498,12 @@ function NameInPlace({
       <input
         ref={field}
         aria-label={`Name of ${name}`}
+        aria-busy={rename.isPending}
         aria-invalid={rename.isError}
         aria-describedby={rename.isError ? messageId : undefined}
         maxLength={50}
         autoComplete="off"
         defaultValue={started}
-        readOnly={rename.isPending}
         className="-mx-2 h-8 min-w-0 rounded-md border border-field-boundary bg-surface px-2 aria-invalid:border-danger"
         onBlur={() => save(false)}
         onKeyDown={(event) => {
