@@ -4370,10 +4370,12 @@
           "statusSince",
           "-statusSince",
           "holderSince",
-          "-holderSince"
+          "-holderSince",
+          "finishedAt",
+          "-finishedAt"
         ],
         "default": "-updatedAt",
-        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction."
+        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction."
       },
       "TaskSpan": {
         "type": "object",
@@ -6980,6 +6982,10 @@
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
           },
+          "orderByRecentlyFinished": {
+            "type": "boolean",
+            "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+          },
           "fieldParent": {
             "type": "boolean"
           },
@@ -7066,6 +7072,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7171,6 +7181,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7275,6 +7289,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7368,6 +7386,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7450,6 +7472,10 @@
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
                   },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
                   "fieldParent": {
                     "type": "boolean"
                   },
@@ -7531,6 +7557,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7615,6 +7645,10 @@
                   "orderByTimeInStatus": {
                     "type": "boolean",
                     "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
                   },
                   "fieldParent": {
                     "type": "boolean"
@@ -7712,6 +7746,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -7935,6 +7973,10 @@
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
           },
+          "orderByRecentlyFinished": {
+            "type": "boolean",
+            "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+          },
           "showTimeline": {
             "type": "boolean",
             "description": "`true` shows the timeline instead of `layout`."
@@ -8030,6 +8072,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
               },
               "showTimeline": {
                 "type": "boolean",
@@ -8153,6 +8199,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
               },
               "showTimeline": {
                 "type": "boolean",
@@ -24438,7 +24488,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },
@@ -25105,7 +25155,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },

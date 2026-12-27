@@ -101,6 +101,7 @@ const fields: readonly {
 const notOnTimeline = ["fieldLabels", "fieldTimeInStatus"];
 
 const timeInStatus = "timeInStatus";
+const recentlyFinished = "recentlyFinished";
 
 export function Segments<Value extends string | number>({
   label,
@@ -233,15 +234,26 @@ export function DisplayMenu({
         />
         <ChoiceGroup
           label="Ordering"
-          value={display.orderByTimeInStatus ? timeInStatus : viewOrdering}
+          value={
+            display.orderByRecentlyFinished
+              ? recentlyFinished
+              : display.orderByTimeInStatus
+                ? timeInStatus
+                : viewOrdering
+          }
           choices={[
             ...choices.viewOrdering,
             { value: timeInStatus, label: "Time in status" },
+            { value: recentlyFinished, label: "Recently finished" },
           ]}
           onChoose={(chosen) =>
             change({
-              viewOrdering: chosen === timeInStatus ? viewOrdering : chosen,
+              viewOrdering:
+                chosen === timeInStatus || chosen === recentlyFinished
+                  ? viewOrdering
+                  : chosen,
               orderByTimeInStatus: chosen === timeInStatus,
+              orderByRecentlyFinished: chosen === recentlyFinished,
             })
           }
         />
