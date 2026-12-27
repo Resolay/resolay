@@ -67,7 +67,7 @@ async function openComposer(page: Page) {
 for (const [field, next] of [
   ["Status", "Priority"],
   ["Priority", "Assignee"],
-  ["Assignee", "Labels"],
+  ["Assignee", "Delegate"],
   ["Labels", "Due date"],
 ] as const) {
   test(`escape in the ${field} menu and tab at once lead to ${next}`, async ({
@@ -80,7 +80,7 @@ for (const [field, next] of [
     const dialog = await openComposer(page);
     const chip = dialog.getByRole("button", { name: new RegExp(`^${field}`) });
     const following =
-      next === "Due date"
+      next === "Due date" || next === "Delegate"
         ? dialog.getByLabel(next)
         : dialog.getByRole("button", { name: new RegExp(`^${next}`) });
     await slowDown(page);
@@ -165,7 +165,7 @@ test("fifteen tasks in a row by keyboard keep their labels and dates", async ({
   for (let count = 1; count <= 15; count++) {
     const dialog = await openComposer(page);
     await page.keyboard.type(`Pack box ${count}`);
-    await atOnce(page, Array(5).fill("Tab"));
+    await atOnce(page, Array(6).fill("Tab"));
     await expect(dialog.getByRole("button", { name: "Labels" })).toBeFocused();
     await atOnce(page, ["Enter", "Enter", "Escape", "Tab"]);
     await page.keyboard.type("12292026");
