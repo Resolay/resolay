@@ -183,15 +183,19 @@ test.describe("with controlled task writes", () => {
       inProgressCol.getByRole("heading", { level: 2 }),
     ).toContainText("1");
 
+    const moved = cardIn(page, inProgressCol, task);
+    await moved.hover();
+    await moved.hover({ position: { x: 24, y: 24 } });
     releasePatch?.();
     await expect
       .poll(async () => (await stored(task.identifier)).statusId)
       .toBe(statusId("In Progress"));
-    await expect(cardIn(page, inProgressCol, task)).toBeVisible();
-
-    await cardIn(page, inProgressCol, task)
-      .getByRole("link", { name: task.identifier })
-      .click();
+    await expect(cardIn(page, board(page), task)).toHaveAttribute(
+      "draggable",
+      "true",
+    );
+    expect(await moved.count()).toBe(1);
+    await moved.getByRole("link", { name: task.identifier }).click();
     await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
   });
 

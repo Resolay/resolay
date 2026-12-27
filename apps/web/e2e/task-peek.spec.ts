@@ -338,10 +338,8 @@ test("an incoming assignment keeps the pointer on the same Inbox task", async ({
   );
 });
 
-test("Peek keeps a returned task and continues through the same agent's work", async ({
-  page,
-}) => {
-  const { api, project, me, newTask } = await team();
+async function agentWork() {
+  const { api, project, me, other, newTask } = await team();
   const agent = await api.request(createAgentRoute, {
     body: {
       displayName: "Kiln",
@@ -355,6 +353,45 @@ test("Peek keeps a returned task and continues through the same agent's work", a
   const bot = await agentApi(agent);
   const assign = (title: string) =>
     newTask(title, { assigneeId: me.user.id, delegateId: agent.id });
+  return { api, project, me, other, agent, bot, assign };
+}
+
+for (const change of ["canceled", "delegated"])
+  test(`Peek names a task that was ${change} while open`, async ({ page }) => {
+    const { api, project, me, other, agent, bot, assign } = await agentWork();
+    const task = await assign("Glaze the plate");
+    const { data } = await api.request(listStatusesRoute, {
+      params: { key: project.key },
+    });
+    const canceled = data.find((s) => s.type === "canceled");
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/agents?agent=${agent.id}`);
+    await linkOf(page, task).press("Space");
+    await expect(headingOf(page, task)).toBeFocused();
+    await bot.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body:
+        change === "canceled"
+          ? { statusId: canceled?.id }
+          : { delegateId: other.user.id },
+    });
+    await page.clock.fastForward(5000);
+    await expect(page.locator("main a[data-row]")).toHaveCount(0);
+    const reason =
+      change === "canceled"
+        ? "Canceled"
+        : `Delegated to ${other.user.displayName}`;
+    await expect(peekAt(page, task).locator("[data-peek]")).toContainText(
+      reason,
+    );
+    await expect(peekAt(page, task)).not.toContainText("Completed");
+  });
+
+test("Peek keeps a returned task and continues through the same agent's work", async ({
+  page,
+}) => {
+  const { api, project, me, agent, bot, assign } = await agentWork();
   const first = await assign("Shape the bowl");
   const second = await assign("Paint the bowl");
   const third = await assign("Fire the bowl");
