@@ -758,17 +758,33 @@ test("a team list that the server gives in three pages opens whole in a new tab 
   const { reader } = await readerOf([project]);
   await signInWithTheWorker(page, reader.credentials);
   const pagesAskedFor: (string | null)[] = [];
-  await context.route(
-    ({ pathname, searchParams }) =>
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (
       pathname === "/api/v1/tasks" &&
-      searchParams.get("project") === project.key,
-    async (route) => {
-      const url = new URL(route.request().url());
-      pagesAskedFor.push(url.searchParams.get("cursor"));
+      searchParams.get("project") === project.key
+    )
+      pagesAskedFor.push(searchParams.get("cursor"));
+  });
+  await page.addInitScript((key) => {
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (
+        url.pathname === "/api/v1/events" &&
+        url.searchParams.has("changesOnly")
+      )
+        return new Response(null, { status: 429 });
+      if (
+        url.pathname !== "/api/v1/tasks" ||
+        url.searchParams.get("project") !== key
+      )
+        return send(request);
       url.searchParams.set("limit", "2");
-      await route.fallback({ url: url.href });
-    },
-  );
+      return send(url, request);
+    };
+  }, project.key);
   await openTheHull(page, project, hullTasks.length);
   expect(pagesAskedFor).toEqual([null, expect.any(String), expect.any(String)]);
 
@@ -936,10 +952,17 @@ test("when the connection is lost right after the person left a private team, no
   await openTheHull(page, kept, hullTasks.length);
   await page.goto(`/tasks/${left.key}-1`);
   await openTheHull(page, left, hullTasks.length);
-  await context.route(/\/members\/[^/]+$/, async (route) => {
-    const response = await route.fetch();
-    await context.setOffline(true);
-    await route.fulfill({ response });
+  await page.exposeFunction("disconnect", () => context.setOffline(true));
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      const response = await send(input, init);
+      if (response.ok && /\/members\/[^/]+$/.test(response.url))
+        await (
+          window as typeof window & { disconnect(): Promise<void> }
+        ).disconnect();
+      return response;
+    };
   });
 
   await leave(page, left);
