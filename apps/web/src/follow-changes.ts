@@ -25,9 +25,11 @@ const isBusy = (client: QueryClient) =>
   document.querySelector(openOverlay) !== null;
 
 const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
-  /^(tasks|projects|favorites|joinable-teams|notifications|views)$/.test(
+  (subject === "actors" && /^\/agents\/?$/.test(location.pathname)) ||
+  (/^(tasks|projects|favorites|joinable-teams|notifications|views)$/.test(
     `${subject}`,
-  ) && part !== "connection-events";
+  ) &&
+    part !== "connection-events");
 
 const readAssignedAgain = (client: QueryClient) =>
   client.refetchQueries(
