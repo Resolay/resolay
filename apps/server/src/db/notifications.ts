@@ -541,11 +541,12 @@ export async function readTaskNotifications(
       shownUpTo(reader, eventSeq, undefined),
       eq(notification.taskId, taskId),
       isNull(notification.readAt),
-      sql`NOT (${inArray(notification.type, mentionTypes)} AND EXISTS (
+      sql`NOT (${inArray(notification.type, mentionTypes)}
+        AND (NOT ${awake(notification.snoozedUntilAt)} OR EXISTS (
         SELECT 1 FROM ${task} JOIN ${actor} ON ${actor.id} = ${task.holderId}
         WHERE ${task.id} = ${notification.taskId}
           AND ${actor.kind} = 'agent'
-          AND ${notification.actorId} = ${actor.id}))`,
+          AND ${notification.actorId} = ${actor.id})))`,
     ),
     { readAt: sql`now()` },
   );

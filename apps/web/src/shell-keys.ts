@@ -39,10 +39,20 @@ export type KeyPress = Pick<
   | "keyCode"
 >;
 
-const ownsKeys =
-  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [role="toolbar"], [data-link-popover]';
+const overlays = '[role="menu"], [role="dialog"], [role="alertdialog"]';
+const ownsKeys = `input, textarea, select, [contenteditable="true"], [role="toolbar"], [data-link-popover], ${overlays}`;
+let focusedOverlay: Element | null = null;
+
+globalThis.addEventListener?.("focusin", ({ target }) => {
+  focusedOverlay = target instanceof Element ? target.closest(overlays) : null;
+});
+
+export function releaseOverlayKeys(event: Event) {
+  if (event.target === focusedOverlay) focusedOverlay = null;
+}
 
 export function insideKeyOwner(target: EventTarget | null): boolean {
+  if (focusedOverlay && target === globalThis.document?.body) return true;
   return (
     target !== null &&
     "closest" in target &&

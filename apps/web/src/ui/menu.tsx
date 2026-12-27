@@ -8,6 +8,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { releaseOverlayKeys } from "../shell-keys.ts";
 import { useOnline } from "./use-online.ts";
 
 const WriteMenu = createContext(false);
@@ -158,6 +159,7 @@ export function MenuContent({
         className={`${menuSurface} ${className}`}
         onKeyDownCapture={moveAtOnce}
         onCloseAutoFocus={(event) => {
+          releaseOverlayKeys(event);
           const lost = () => document.activeElement === document.body;
           if (!lost()) event.preventDefault();
           onCloseAutoFocus?.(event);

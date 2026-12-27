@@ -245,6 +245,44 @@ test("Escape in a menu opened by a command focuses its button when the next fram
   await expect(property(page, "Assignee")).toBeFocused();
 });
 
+for (const overlay of ["menu", "dialog"] as const)
+  test(`a quick shortcut after Escape leaves the list row alone while the ${overlay} returns focus`, async ({
+    page,
+  }) => {
+    const { me, project, newTask } = await team();
+    await newTask("Paint the hull");
+    await newTask("Mend the sail");
+    await signIn(page, me.credentials);
+    const path = `/teams/${project.key}`;
+    await open(page, path);
+    const rows = page.locator("main a[data-row]");
+    await expect(rows).toHaveCount(2);
+    const row = rows.last();
+    await row.focus();
+    await page.clock.install();
+    await page.keyboard.press(overlay === "menu" ? "p" : "Control+k");
+    await expect(page.getByRole(overlay)).toBeVisible();
+    await page.evaluate(() => {
+      const schedule = window.setTimeout;
+      window.setTimeout = Object.assign(
+        (handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+          schedule(handler, delay ? delay : 10_000, ...args),
+        schedule,
+      );
+    });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole(overlay)).toHaveCount(0);
+    await page.keyboard.press("j");
+    await page.keyboard.press("x");
+    await page.keyboard.press("Space");
+    await expect(rows.first()).not.toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await page.clock.runFor(10_000);
+    await expect(row).toBeFocused();
+    await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  });
+
 test("the command menu of a task assigns, labels, delegates, adds a sub-task and goes to the comment field, and leaves out what the person cannot use", async ({
   page,
 }) => {

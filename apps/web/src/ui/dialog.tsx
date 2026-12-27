@@ -6,6 +6,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { releaseOverlayKeys } from "../shell-keys.ts";
 
 export const Dialog = RadixDialog.Root;
 export const DialogTrigger = RadixDialog.Trigger;
@@ -101,6 +102,10 @@ export function DialogContent({
           ? { "aria-describedby": undefined }
           : {})}
         {...events}
+        onCloseAutoFocus={(event) => {
+          releaseOverlayKeys(event);
+          events.onCloseAutoFocus?.(event);
+        }}
       >
         {titleStart === undefined ? (
           heading
@@ -139,7 +144,10 @@ export function DrawerContent({
         aria-describedby={undefined}
         className="fixed inset-y-0 left-0 z-50 flex w-[min(var(--spacing-rail),85vw)] flex-col border-line border-r bg-canvas shadow-xl"
         onClick={onClick}
-        onCloseAutoFocus={onCloseAutoFocus}
+        onCloseAutoFocus={(event) => {
+          releaseOverlayKeys(event);
+          onCloseAutoFocus(event);
+        }}
       >
         <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
         {children}

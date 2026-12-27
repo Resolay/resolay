@@ -2625,6 +2625,82 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(item?.type).toBe("taskNewComment");
     expect(item?.readAt).toBeNull();
   });
+
+  test.each([false, true])(
+    "a task visit preserves a snoozed mention unless explicitly read (%s)",
+    async (read) => {
+      const { workspace, ada, bob } = await team();
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title: "Check the timetables",
+        assigneeId: bob.id,
+      });
+      await comment(workspace, ada.credentials, task.id, "Please check @bob");
+      const [mention] = await inbox(workspace, bob.credentials);
+      expect(mention?.type).toBe("taskCommentMention");
+      const snooze = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/notifications/${mention?.id}`,
+        {
+          as: bob.credentials,
+          body: {
+            snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString(),
+          },
+        },
+      );
+      expect(snooze.status).toBe(200);
+      if (read) {
+        const marked = await act(
+          workspace,
+          bob.credentials,
+          "PATCH",
+          `/api/v1/notifications/${mention?.id}`,
+          { read: true },
+        );
+        expect(marked.status).toBe(200);
+      }
+      await comment(
+        workspace,
+        ada.credentials,
+        task.id,
+        "There is a new schedule.",
+      );
+      expect(await inbox(workspace, bob.credentials)).toMatchObject([
+        { type: "taskNewComment", readAt: null },
+      ]);
+      const timeline = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${task.identifier}/timeline`,
+        { as: bob.credentials },
+      );
+      expect(timeline.status).toBe(200);
+      const { lastSeq } = timeline.body as { lastSeq: number };
+      const visit = await send(
+        workspace.app,
+        "POST",
+        `/api/v1/tasks/${task.identifier}/notifications/read`,
+        { as: bob.credentials, body: { upToEventSeq: lastSeq } },
+      );
+      expect(visit.status).toBe(204);
+      expect(
+        await inbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toEqual([]);
+
+      await workspace.pool.query(
+        "UPDATE notification SET snoozed_until_at = now() - interval '1 second' WHERE id = $1",
+        [mention?.id],
+      );
+      expect(
+        await inbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toMatchObject(
+        read
+          ? []
+          : [{ task: { id: task.id }, readAt: null, unreadMention: true }],
+      );
+    },
+  );
 });
 
 describe("the unread mention by the agent that holds the task", () => {

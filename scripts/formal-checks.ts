@@ -1423,6 +1423,13 @@ export const checks = {
       },
     ),
   ),
+  "formal/mutants/inbox-visit-reads-snoozed-mention.tla.ts": mutant(
+    "inbox",
+    "readMatchesView",
+    'viewInbox("alpha","snooze",*) resolveNotificationId applyInboxChange visitTask("alpha") applyInboxChange',
+    valueIs("rows", 1, 0, "deadline"),
+    valueIs("rows", true, 0, "read"),
+  ),
   "formal/mutants/inbox-latest-lookup.tla.ts": mutant(
     "inbox",
     "newArrivalsStayUnread",

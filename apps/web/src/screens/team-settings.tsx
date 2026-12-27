@@ -651,6 +651,23 @@ function PullRequestStatusFields({ project }: { project: Project }) {
   const help = useId();
   const { data: unsorted } = useSuspenseQuery(statusesQuery(project.key));
   const statuses = [...unsorted].sort((a, b) => a.position - b.position);
+  const configured = project.pullRequestStatuses;
+  const fallbackLabel = (
+    stage: string,
+    id: Status["id"] | null | undefined,
+  ) => {
+    const status = statuses.find((status) => status.id === id);
+    return status ? `Use ${stage} status (${status.name})` : "No change";
+  };
+  const defaults = {
+    draft: "No change",
+    opened: fallbackLabel("Draft", configured?.draft),
+    review: fallbackLabel(
+      configured?.opened ? "Opened" : "Draft",
+      configured?.opened ?? configured?.draft,
+    ),
+    merged: "No change",
+  };
   const save = useSettingsWrite(project, (body: UpdateProject) =>
     api.request(updateProjectRoute, {
       params: { key: project.key },
@@ -668,7 +685,7 @@ function PullRequestStatusFields({ project }: { project: Project }) {
           <SelectField
             key={stage}
             label={label}
-            value={project.pullRequestStatuses?.[stage] ?? ""}
+            value={configured?.[stage] ?? ""}
             onChange={({ target }) => {
               const chosen = statuses.find(({ id }) => id === target.value);
               save.mutate({
@@ -676,7 +693,7 @@ function PullRequestStatusFields({ project }: { project: Project }) {
               });
             }}
           >
-            <option value="">No change</option>
+            <option value="">{defaults[stage]}</option>
             {statuses.map((status) => (
               <option key={status.id} value={status.id}>
                 {status.name}
