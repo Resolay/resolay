@@ -448,6 +448,18 @@ export function DueDate({
   );
 }
 
+export function BlockedSign() {
+  return (
+    <span
+      title="Blocked"
+      className="relative z-10 flex shrink-0 items-center text-danger"
+    >
+      <BlockedIcon />
+      <span className="sr-only">Blocked</span>
+    </span>
+  );
+}
+
 export function TaskPropertySummary({
   id,
   row: { task, status },
@@ -466,15 +478,7 @@ export function TaskPropertySummary({
           {status.name}
         </span>
       )}
-      {task.isBlocked ? (
-        <span
-          title="Blocked"
-          className="relative z-10 flex shrink-0 items-center text-danger"
-        >
-          <BlockedIcon />
-          <span className="sr-only">Blocked</span>
-        </span>
-      ) : null}
+      {task.isBlocked ? <BlockedSign /> : null}
       {task.dueOn === null ? null : (
         <DueDate dueOn={task.dueOn} status={status} timeZone={timeZone} />
       )}

@@ -64,7 +64,9 @@ export type MarkdownEditorHandle = {
 };
 
 export type MarkdownEditorProps = {
-  label: { "aria-label": string } | { "aria-labelledby": string };
+  label:
+    | { "aria-label": string }
+    | { "aria-labelledby": string; "aria-describedby"?: string };
   defaultValue: string;
   mentions: MentionSource;
   placeholder?: string;
@@ -89,8 +91,21 @@ const EditorLoaded = lazy(async () => {
   return { default: () => null };
 });
 
+const Plain = ({ source }: { source: string }) => (
+  <span className="whitespace-pre-wrap">{source}</span>
+);
+export const loadMarkdownView = () =>
+  import("./markdown-view.tsx").catch(() => ({
+    MarkdownView: Plain,
+    MarkdownExcerpt: Plain,
+  }));
+
 export const LoadedView = lazy(async () => ({
-  default: (await import("./markdown-view.tsx")).MarkdownView,
+  default: (await loadMarkdownView()).MarkdownView,
+}));
+
+export const MarkdownExcerpt = lazy(async () => ({
+  default: (await loadMarkdownView()).MarkdownExcerpt,
 }));
 
 export function MarkdownEditor(props: MarkdownEditorProps) {

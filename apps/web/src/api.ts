@@ -381,6 +381,21 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   });
 }
 
+export function subTasksQuery(parent: TaskDetail["identifier"]) {
+  return queryOptions({
+    queryKey: ["tasks", parent, "sub-tasks"],
+    queryFn: keepingNewerShownTasks(async ({ signal }) => {
+      const lists = (["false", "true"] as const).map((archived) =>
+        api.requestAll(listTasksRoute, {
+          query: { parent, archived, limit: 200 },
+          signal,
+        }),
+      );
+      return uniqueById((await Promise.all(lists)).flat());
+    }),
+  });
+}
+
 type SpansBlock = { ids: Set<TaskId>; answer: Promise<TaskSpans> };
 type TaskSpans = ReadonlyMap<string, readonly TaskSpan[]>;
 const openBlocks = new Map<AxisDays, SpansBlock>();
@@ -600,12 +615,15 @@ export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
   changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
+  onAttempt?: (seen: TaskDetail) => void,
 ) {
   const params = { ref: seen.identifier };
-  const send = async ({ id, version }: TaskDetail, body: UpdateTask) => {
+  const send = async (from: TaskDetail, body: UpdateTask) => {
+    const { id, version } = from;
     const headers = { "if-match": `"${version}"` };
     if (!("delegateId" in body))
       return api.request(updateTaskRoute, { params, headers, body });
+    onAttempt?.(from);
     const slot = `${id}:${version}:${JSON.stringify(body)}`;
     const key = changeKeys.get(slot) ?? idempotencyKey();
     changeKeys.set(slot, key);
@@ -613,11 +631,11 @@ export async function saveChange(
       const headers = { "idempotency-key": key, "if-match": `"${version}"` };
       const sent = () =>
         api.request(updateTaskRoute, { params, headers, body });
-      const answer = await confirmWrite(sent);
+      const answer = await (onAttempt ? sent() : confirmWrite(sent));
       changeKeys.delete(slot);
       return answer;
     } catch (error) {
-      if (isProblem(error) && !unconfirmed(error)) changeKeys.delete(slot);
+      if (!unconfirmed(error)) changeKeys.delete(slot);
       throw error;
     }
   };
@@ -635,7 +653,7 @@ export async function saveChange(
   }
 }
 
-const unconfirmed = (error: unknown) =>
+export const unconfirmed = (error: unknown) =>
   !isProblem(error) ||
   error.status >= 500 ||
   isProblem(error, "idempotency-key-in-use");

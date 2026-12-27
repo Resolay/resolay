@@ -643,7 +643,8 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   await run.click();
   await expect(timeline.getByText("Reading the spec.")).toBeVisible();
   await expect(timeline.getByText("Drafting the plan.")).toBeVisible();
-  await expect(timeline.getByText("Plan posted.")).toBeVisible();
+  const cards = timeline.getByRole("article");
+  await expect(cards.getByText("Plan posted.")).toBeVisible();
 
   const statuses = await api.request(listStatusesRoute, {
     params: { key: project.key },
@@ -661,7 +662,9 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   ).toBeVisible();
   await expect(closed.getByText("Drafting the plan.")).toBeHidden();
   await closed.getByText(`${planner} posted a progress update`).click();
-  await expect(closed.getByText("Waiting for review.")).toBeVisible();
+  await expect(
+    closed.getByRole("article").getByText("Waiting for review."),
+  ).toBeVisible();
 });
 
 test("an agent's page lists the app connections that act as the agent with their approver, access and last use, a revoke there or under Authorized applications shows on both pages at once, and App connections on a task and the audit log name the agent after its deactivation", async ({

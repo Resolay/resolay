@@ -348,3 +348,13 @@ test("a restore without an answer is sent once more with the same key, and so is
   expect(sent).toHaveLength(3);
   expect(new Set(sent).size).toBe(1);
 });
+
+test("undo of one archive says so when someone changed the task in the meantime", async () => {
+  const { undo } = await archivedSteps([1], 1);
+  archiveState = async () => refusal("precondition-failed", 412);
+  await undo.request();
+  expect([undo.done, undo.problem]).toEqual([
+    "Restored 0 of 1",
+    "One changed or is unavailable.",
+  ]);
+});

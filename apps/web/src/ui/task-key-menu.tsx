@@ -43,7 +43,7 @@ type Choice = Exclude<TaskKey, "take"> | "due";
 
 type Opened = {
   key: Choice;
-  row?: TaskRowData;
+  row?: TaskRowData | undefined;
   anchor: Element | null;
   from?: Element | null;
   closed?: boolean;
@@ -135,7 +135,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     const ids = key === "delegate" ? selection.ids : null;
     const draft = ids ? retry.current.get(ids) : undefined;
     if (ids) retry.current.delete(ids);
-    setOpened({ key, anchor: bar.current, from, draft });
+    const row = ids?.size === 1 ? selection.rows[0] : undefined;
+    setOpened({ key, anchor: bar.current, from, draft, row });
   };
   const actions = (
     [
@@ -362,7 +363,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         {key === "delegate" && peopleReady ? (
           <HandoffForm
             title="Delegate to…"
-            slot={one && task ? `${task.id}/to` : undefined}
+            task={one?.task}
+            slot={
+              one && opened?.anchor !== bar.current
+                ? `${one.task.id}/to`
+                : undefined
+            }
             initialDraft={opened?.draft}
             many={rows.length > 1}
             candidates={{
@@ -385,6 +391,11 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
               },
             }}
             onSend={choose}
+            onRetry={(change) => {
+              const { ids } = selection;
+              if (ids && change) retry.current.set(ids, change);
+              else if (ids) retry.current.delete(ids);
+            }}
             onDone={close}
             onCloseAutoFocus={returnFocus}
           />

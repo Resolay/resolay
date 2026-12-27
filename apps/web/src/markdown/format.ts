@@ -1,4 +1,8 @@
-import { addressWhitespace, applyLinkRules } from "@resolay/schema";
+import {
+  activityExcerptLength,
+  addressWhitespace,
+  applyLinkRules,
+} from "@resolay/schema";
 import MarkdownIt, {
   type StateCore,
   type StateInline,
@@ -461,4 +465,20 @@ function withoutEscapesInCode(node: Node): Node {
 
 export function serializeMarkdown(doc: Node): string {
   return serializer.serialize(withoutEscapesInCode(doc)).trimEnd();
+}
+
+export function excerptOf(
+  markdown: string,
+  personName: (handle: string) => string | undefined,
+): string {
+  const doc = parseMarkdown(markdown);
+  const text = doc.textBetween(0, doc.content.size, " ", ({ type, attrs }) => {
+    if (type.name === "image") return attrs.alt || attrs.src;
+    if (type.name !== "mention") return " ";
+    return personName(attrs.handle.toLowerCase()) ?? `@${attrs.handle}`;
+  });
+  const points = [...text.replace(/\s+/gu, " ").trim()];
+  return points.length > activityExcerptLength
+    ? `${points.slice(0, activityExcerptLength - 1).join("")}…`
+    : points.join("");
 }

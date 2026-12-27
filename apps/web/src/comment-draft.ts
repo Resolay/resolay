@@ -1,8 +1,8 @@
-import type { ActorId, CommentId, TaskId } from "@resolay/schema";
+import type { ActorId, CommentId, TaskChangeId, TaskId } from "@resolay/schema";
 
 export type DraftSlot =
   | TaskId
-  | `${TaskId}/${CommentId | `${CommentId}/edit` | "to" | "back"}`;
+  | `${TaskId}/${CommentId | `${CommentId}/edit` | `${TaskChangeId}/give` | "to" | "back"}`;
 
 type Draft = string | [text: string, detail: string];
 type Stored = { userId: string; drafts: Record<string, string> };

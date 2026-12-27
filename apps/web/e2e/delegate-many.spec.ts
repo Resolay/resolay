@@ -327,13 +327,14 @@ test("a queued delegation after a status write does not overwrite a teammate's h
     params: { key: project.key },
   });
   const first = await newTask("Align gyro");
+  await newTask("Check the bearing");
   const nextStatus = statuses.find((s) => s.id !== first.statusId);
   if (!nextStatus) throw new Error("Missing second status");
 
   await signIn(page, me.credentials);
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
-  await selectAll(page, 1);
+  await selectAll(page, 2);
 
   const patches: [string | undefined, unknown][] = [];
   let markHeld!: () => void;
@@ -428,6 +429,67 @@ test("delegating to someone who is already a task's assignee leaves its delegate
   expect(await notesOf(delegated)).toEqual([]);
   expect(await notesOf(open)).toEqual(["Take the helm."]);
 });
+
+for (const selected of [false, true]) {
+  test(`a ${selected ? "selected" : "focused"} task keeps its hand-off form read-only and refuses a newer hand-off`, async ({
+    page,
+  }) => {
+    const { project, me, mate, agent, newTask, stored, notesOf } =
+      await setup();
+    const task = await newTask("Mark the chart", { delegateId: mate.user.id });
+    await signIn(page, me.credentials);
+    await stopFollowingChanges(page);
+    await page.goto(`/teams/${project.key}`);
+    if (selected) await selectAll(page, 1);
+    await linkOf(page, task).press("d");
+    const dialog = page.getByRole("dialog", { name: "Delegate to…" });
+    const recipient = dialog.getByLabel("Delegate");
+    const note = dialog.getByLabel("Hand-off note");
+    await recipient.selectOption(agent.id);
+    await note.fill("Check the chart.");
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+      if (route.request().method() === "PATCH") await gate;
+      return route.fallback();
+    });
+    await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+    await expect(note).toHaveAttribute("contenteditable", "false");
+    await expect(recipient).toBeDisabled();
+    for (const delegateId of [null, mate.user.id])
+      await mate.api.request(updateTaskRoute, {
+        params: { ref: task.id },
+        body: { delegateId },
+      });
+    release();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "changed since this page loaded",
+    );
+    await expect(recipient).toBeEnabled();
+    await expect(note).toHaveText("Check the chart.");
+    expect((await stored([task]))[0]?.delegateId).toBe(mate.user.id);
+    expect(await notesOf(task)).toEqual([]);
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await linkOf(page, task).press("d");
+    await expect(note).toHaveText("Check the chart.");
+    await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(notice(page)).toContainText(
+      `Changed delegate of ${task.identifier}`,
+    );
+    expect((await stored([task]))[0]?.delegateId).toBe(agent.id);
+    expect(await notesOf(task)).toEqual(["Check the chart."]);
+    await notice(page).getByRole("button", { name: "Undo" }).click();
+    await expect
+      .poll(async () => (await stored([task]))[0]?.delegateId)
+      .toBe(mate.user.id);
+    expect(await notesOf(task)).toEqual(["Check the chart."]);
+  });
+}
 
 test("a canceled selection draft does not carry into another selection and a refused draft belongs only to the refused tasks", async ({
   page,
