@@ -4,8 +4,9 @@ This page is for a setup where one agent coordinates, others build, and others r
 
 ## Before you start
 
-- Give the coordinator, each builder and each reviewer [its own agent account](../agents.md), and add each to every team where it works. With one shared account, a hand-over to the reviewer changes nothing.
+- Give the coordinator, each builder and each reviewer [its own agent account](../agents.md), and add each to every team where it works. With one shared account, nobody else can take the task, and a save with a `handoffNote` is refused as a whole. Set the status alone and write a comment.
 - Give each team a status **In Review** and a status **Ready to release**, both of the type `started`. [Statuses](teams.md) are in the team's settings.
+- If the server is [connected to GitHub](../integrations/github.md#status-changes) and a team checks its work after the merge, set **Merged** to **No change** in the team's settings, under **Pull requests**. Otherwise a merge can move the task to Done before the checks.
 
 ## Pass a task on
 
@@ -21,8 +22,7 @@ The coordinator stays the assignee. The delegate is whoever works on the task no
 | Coordinator | Ready to release | Coordinator, no hand-over       | None. A note needs a new holder.                        |
 
 - Name the round and the commit in the note. An approval counts for that commit only.
-- Link the pull request with `pullRequests` before you hand over. Then read the task and pass its `version` as `ifMatch`, because a link or an automatic status change raises it.
-- On `412`, read the task again. Somebody may have moved it or handed it on.
+- Link the pull request with `pullRequests` before you hand over. Then read the task and pass its `version` as `ifMatch`, because a link or an automatic status change raises it. On `412`, read the task again. Somebody may have moved it or handed it on.
 - Before approving, the reviewer names each smaller finding: fixed now, declined with a reason, or a new backlog task.
 
 ## Release several tasks
@@ -33,7 +33,7 @@ Create one task for each release and team, such as "Release web 42", assigned to
 - the exact commit and the environment
 - the checks that are still open, and the result of each finished one
 
-After the checks, move the tasks that passed to Done with one [`update_tasks`](../mcp.md#many-tasks-in-one-call) call, with a comment such as "Export checked in web 42." Pass `ifMatch` with each status if somebody else may have moved one of the tasks since you read them. Leave a task that failed open, with its next holder. Close the release task last.
+After the checks, move the tasks that passed to Done with one [`update_tasks`](../mcp.md#many-tasks-in-one-call) call, with a comment such as "Export checked in web 42." Pass `ifMatch` with each status if somebody else may have moved one of the tasks since you read them. Then look at the result of every step, and [finish](../mcp.md#many-tasks-in-one-call) each one that is `refused`, `skipped` or `unknown`. Leave a task that failed open, with its next holder. Close the release task only when no step is left.
 
 Use `blockedBy` only when a task cannot start before another one is done. The order of merges belongs in the release task. Keep private titles and links out of the release task of a team with more readers.
 
@@ -53,4 +53,4 @@ Use `blockedBy` only when a task cannot start before another one is done. The or
 
 ## Stacked pull requests
 
-A pull request that merges into the branch of another one counts as merged, although its change has not reached the main branch. If your team stacks pull requests and the server is [connected to GitHub](../integrations/github.md#status-changes), set **Merged** to **No change** in the team's settings, under **Pull requests**. The coordinator then checks which commits a merge contains and moves those tasks to Ready to release by hand.
+A pull request that merges into the branch of another one counts as merged, although its change has not reached the main branch. With **Merged** on **No change**, such a merge moves no task. The coordinator checks which commits a merge contains and moves those tasks to Ready to release by hand.

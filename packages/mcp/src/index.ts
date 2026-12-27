@@ -253,7 +253,10 @@ type ToolDefinition<Input extends z.ZodObject | undefined> = {
 
 export function createMcpServer(
   client: Client,
-  { readOnly = false }: { readOnly?: boolean } = {},
+  {
+    readOnly = false,
+    signal = AbortSignal.any([]),
+  }: { readOnly?: boolean; signal?: AbortSignal } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
 
@@ -429,10 +432,13 @@ export function createMcpServer(
     "update_tasks",
     {
       description:
-        "Set the status of up to 50 tasks, post a short comment on them, or both, also across teams. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each step, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. After a lost answer, or an answer with skipped or unknown, send the same items again with the same `idempotencyKey`, each `id` as before: nothing is written twice within 24 hours. Pass `ifMatch` with a status when somebody else may have changed the task. After a refused status, read the task again first.",
+        'Set the status of up to 50 tasks, post a short comment on them, or both, also across teams: `{"idempotencyKey":"<new key>","items":[{"identifier":"ENG-41","statusId":"<ID of Done>","ifMatch":7,"comment":"Export checked in web 42."}]}`. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each `status` and `comment`, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. Send only the steps that are skipped or unknown again, with the same `idempotencyKey` and `identifier`: nothing is written twice within 24 hours. A comment may go alone once its status is done or unchanged. For a refused status, read the task, decide again, and send it with the new version as `ifMatch`. `ifMatch` is optional.',
       inputSchema: TaskUpdates,
     },
-    (updates) => answer(() => updateTasks(client, updates)),
+    (updates, call) =>
+      answer(() =>
+        updateTasks(client, updates, AbortSignal.any([signal, call.signal])),
+      ),
   );
 
   register(

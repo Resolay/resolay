@@ -20,7 +20,7 @@ import { problem } from "../problem.ts";
 
 const ToolCall = z.object({
   method: z.literal("tools/call"),
-  params: z.object({ name: z.string(), arguments: z.unknown() }),
+  params: z.object({ name: z.string(), arguments: z.unknown().optional() }),
 });
 
 function writeScopesOfCall(message: unknown): Scope[] {
@@ -358,7 +358,10 @@ export function registerMcpRoutes(
           }),
         headers: { ...forwarded(c), authorization },
       });
-      const server = createMcpServer(client, { readOnly });
+      const server = createMcpServer(client, {
+        readOnly,
+        signal: c.req.raw.signal,
+      });
       const transport = new WebStandardStreamableHTTPServerTransport({
         enableJsonResponse: true,
       });

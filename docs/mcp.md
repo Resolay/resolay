@@ -64,17 +64,17 @@ To repeat a write after a lost answer without creating a duplicate, pass the sam
   "idempotencyKey": "web-42-shipped",
   "items": [
     {
-      "id": "ENG-42",
+      "identifier": "ENG-42",
       "ifMatch": 4,
       "statusId": "<status ID>",
       "comment": "Export checked in web 42."
     },
-    { "id": "OPS-7", "comment": "Import checked in web 42." }
+    { "identifier": "OPS-7", "comment": "Import checked in web 42." }
   ]
 }
 ```
 
-`id` is the task's identifier, in upper or lower case, or its UUID. Name each task once: the tool refuses a repeated `id`, but does not notice a task named by both its identifier and its UUID. `statusId` is a status of the task's own team, from `list_task_statuses`. Pass the task's `version` as `ifMatch` when somebody else may have changed the task: the status is then refused if they did. `ifMatch` needs a `statusId`. A `comment` has up to 500 characters. Input that breaks these rules is refused as a whole, before any write.
+`identifier` takes upper and lower case, and no UUID. Name each task once: the tool refuses a repeated `identifier`, but does not notice a task named by both its present and an earlier one. `statusId` is a status of the task's own team, from `list_task_statuses`. Pass the task's `version` as `ifMatch` when somebody else may have changed the task: the status is then refused if they did. `ifMatch` needs a `statusId`. A `comment` has up to 500 characters. Input that breaks these rules is refused as a whole, before any write.
 
 The tool works on three tasks at a time. For each task it saves the status first and then posts the comment. Each of these steps is an API call with the caller's own access and counts toward the rate limits. The answer lists the items in the order of the call, each with `status` and `comment` for the steps you asked for:
 
@@ -83,12 +83,16 @@ The tool works on three tasks at a time. For each task it saves the status first
 | `done`      | Saved, with the task's `version` or the `commentId`.                                                                         |
 | `unchanged` | The task already had this status.                                                                                            |
 | `refused`   | Nothing was saved. `code` and `reason` say why, and an old `ifMatch` also gets the current `version`. The other items go on. |
-| `skipped`   | Not sent, because the status of the item was not saved for certain or the rate limit was reached.                            |
+| `skipped`   | Not saved, because the status of the item was not saved for certain, the rate limit was reached or the call was canceled.    |
 | `unknown`   | No clear answer came back, so the step may have been saved.                                                                  |
 
-To finish `skipped` and `unknown` steps, or after losing the whole answer, send the items again with the same `idempotencyKey`, statuses, versions and comments, and each `id` as you first sent it, also when the task has a new identifier since. You can send only some of them, in any order. A step that was saved answers its first result and is not written again. The key follows the rules of [`save_task`](#safe-task-updates-and-retries): any 1 to 255 characters, remembered for 24 hours. After that, read the tasks and their comments before you repeat anything. After a refused `ifMatch`, read the task again and decide whether the change still fits.
+Send only the steps that are `skipped` or `unknown` again, with the same `idempotencyKey`, values and `identifier`, also when the task has a new identifier since. A comment may go alone once its status is `done` or `unchanged`. After losing the whole answer, send all items again, in any order or in smaller groups. A step that was saved answers its first result and is not written again. The key follows the rules of [`save_task`](#safe-task-updates-and-retries): any 1 to 255 characters, remembered for 24 hours. After that, read the tasks and their comments before you repeat anything.
 
-At the rate limit, the step that met it is `refused` with `rate-limited`, and the tool starts nothing more. Send the same call again later.
+For a `refused` status, read the task and decide again. If the change still fits, send the status and its comment with the new `version` as `ifMatch`.
+
+At the rate limit the tool starts nothing more. The `skipped` steps name the wait as `retryAfterSeconds` when the server gave one. After that time one request fits, so leave out what is already saved.
+
+When the caller cancels the call, or closes the request over HTTP, a step that is running finishes and no other step starts.
 
 Projects are named outcomes in API version 1. A Project can include several Teams. The outcome tools return Projects visible to the caller and counts over the caller's visible Teams. Use `outcome` in `list_tasks` to find linked tasks and `outcomeId` in `save_task` to link or unlink a task. An update with an outdated `version` returns a precondition error; read the Project again before retrying. A successful `save_outcome` edit that removes the caller's last visible Team returns empty content, corresponding to the API's `204` response.
 

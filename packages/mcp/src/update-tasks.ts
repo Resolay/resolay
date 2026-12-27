@@ -4,7 +4,7 @@ import {
   IdempotencyKey,
   type Scope,
   StatusId,
-  TaskRef,
+  TaskIdentifier,
   updateTaskRoute,
 } from "@resolay/schema";
 import {
@@ -17,11 +17,14 @@ import { z } from "zod";
 
 const TaskUpdate = z
   .strictObject({
-    id: z
+    identifier: z
       .string()
+      .regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[1-9][0-9]{0,8}$/, {
+        error: "Use an identifier such as ENG-42.",
+      })
       .toUpperCase()
-      .pipe(TaskRef)
-      .describe("A task ID, or an identifier such as ENG-42."),
+      .pipe(TaskIdentifier)
+      .describe("The task's identifier, such as ENG-42."),
     statusId: StatusId.optional().describe(
       "A status ID of the task's team, from list_task_statuses.",
     ),
@@ -49,7 +52,9 @@ export const TaskUpdates = z.strictObject({
     .min(1)
     .max(50)
     .refine(
-      (items) => new Set(items.map(({ id }) => id)).size === items.length,
+      (items) =>
+        new Set(items.map(({ identifier }) => identifier)).size ===
+        items.length,
       {
         error: "Name each task once.",
       },
@@ -60,7 +65,8 @@ type StepResult =
   | { result: "done"; commentId: string }
   | { result: "done" | "unchanged"; version: number }
   | { result: "refused"; code: string; reason: string; version?: number }
-  | { result: "skipped" | "unknown"; reason: string };
+  | { result: "skipped"; reason: string; retryAfterSeconds?: number }
+  | { result: "unknown"; reason: string };
 
 const tasksAtOnce = 3;
 
@@ -82,14 +88,14 @@ function failureOf(error: unknown, status: number): StepResult {
     return {
       result: "unknown",
       reason:
-        "The server may have saved this. Send the same call again with the same idempotencyKey.",
+        "The server may have saved this. Send this step again with the same idempotencyKey.",
     };
   const { problem, slug } =
     error instanceof ProblemError ? error : { problem: null, slug: null };
   return {
     result: "refused",
     code: slug ?? `http-${status}`,
-    reason: error instanceof Error ? error.message : "",
+    reason: error instanceof Error ? error.message.slice(0, 300) : "",
     ...(typeof problem?.version === "number"
       ? { version: problem.version }
       : {}),
@@ -99,24 +105,24 @@ function failureOf(error: unknown, status: number): StepResult {
 export async function updateTasks(
   client: Client,
   { idempotencyKey, items }: z.infer<typeof TaskUpdates>,
+  signal: AbortSignal,
 ) {
-  let limited = false;
+  let limited: StepResult | null = null;
 
   async function take(
-    id: TaskRef,
+    identifier: TaskIdentifier,
     step: "status" | "comment",
     write: (key: string) => Promise<StepResult>,
   ): Promise<StepResult> {
-    if (limited)
-      return {
-        result: "skipped",
-        reason:
-          "The request limit was reached. Send the same call again later with the same idempotencyKey.",
-      };
+    if (signal.aborted)
+      return { result: "skipped", reason: "The call was canceled." };
+    if (limited) return limited;
     try {
       return await write(
         createHash("sha256")
-          .update(JSON.stringify(["update_tasks", idempotencyKey, id, step]))
+          .update(
+            JSON.stringify(["update_tasks", idempotencyKey, identifier, step]),
+          )
           .digest("hex"),
       );
     } catch (error) {
@@ -124,22 +130,29 @@ export async function updateTasks(
         error instanceof ProblemError || error instanceof OAuthTokenError
           ? error.status
           : 500;
-      if (status === 429) limited = true;
-      return failureOf(error, status);
+      if (status !== 429) return failureOf(error, status);
+      const wait = error instanceof ProblemError && error.retryAfterSeconds;
+      limited = {
+        result: "skipped",
+        reason:
+          "The request limit was reached. Send this step again later with the same idempotencyKey.",
+        ...(wait ? { retryAfterSeconds: wait } : {}),
+      };
+      return limited;
     }
   }
 
   async function update({
-    id,
+    identifier,
     statusId,
     ifMatch,
     comment,
   }: (typeof items)[number]) {
     const status =
       statusId &&
-      (await take(id, "status", async (key) => {
+      (await take(identifier, "status", async (key) => {
         const { task, change } = await client.request(updateTaskRoute, {
-          params: { ref: id },
+          params: { ref: identifier },
           headers: {
             "idempotency-key": key,
             "if-match": ifMatch ? `"${ifMatch}"` : undefined,
@@ -156,9 +169,9 @@ export async function updateTasks(
     const posted =
       comment &&
       (mayComment
-        ? await take(id, "comment", async (key) => {
+        ? await take(identifier, "comment", async (key) => {
             const { id: commentId } = await client.request(createCommentRoute, {
-              params: { ref: id },
+              params: { ref: identifier },
               headers: { "idempotency-key": key },
               body: { body: comment },
             });
@@ -169,7 +182,7 @@ export async function updateTasks(
             reason: "The comment waits for the status of this item.",
           });
     return {
-      id,
+      identifier,
       ...(status ? { status } : {}),
       ...(posted ? { comment: posted } : {}),
     };

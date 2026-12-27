@@ -18,10 +18,12 @@ const started = [false, false];
 const requests: Request[] = [];
 const saved: { step: Step; key: number }[] = [];
 let statusAsked = true;
+let commentAsked = true;
 let versionAsked = true;
 let versionRead = true;
 
 const send = (attempt: 0 | 1, step: Step) => {
+  if (step === "comment" && !commentAsked) return;
   requests.push({
     attempt,
     step,
@@ -32,8 +34,13 @@ const send = (attempt: 0 | 1, step: Step) => {
 };
 
 export const leaveStatusOut = () => {
-  if (started.includes(true)) return;
+  if (started.includes(true) || !commentAsked) return;
   statusAsked = false;
+};
+
+export const leaveCommentOut = () => {
+  if (started.includes(true) || !statusAsked) return;
+  commentAsked = false;
 };
 
 export const leaveVersionOut = () => {

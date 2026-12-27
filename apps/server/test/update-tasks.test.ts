@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -27,13 +28,20 @@ import {
 } from "./task-fixtures.ts";
 
 type Item = {
-  id: string;
+  identifier: string;
   statusId?: string;
   ifMatch?: number;
   comment?: string;
 };
-type Step = { result: string; version?: number; commentId?: string };
-type Answer = { items: { id: string; status?: Step; comment?: Step }[] };
+type Step = {
+  result: string;
+  version?: number;
+  commentId?: string;
+  retryAfterSeconds?: number;
+};
+type Answer = {
+  items: { identifier: string; status?: Step; comment?: Step }[];
+};
 
 const everyScope = ["read", "tasks:write", "comments:write"];
 const transports = ["stdio", "http"] as const;
@@ -68,7 +76,7 @@ async function crew() {
 type Crew = Awaited<ReturnType<typeof crew>>;
 
 const both = ({ task, done }: { task: Task; done: string }): Item => ({
-  id: task.id,
+  identifier: task.identifier,
   statusId: done,
   ifMatch: task.version,
   comment: "Shipped in web 42.",
@@ -153,32 +161,30 @@ test("update_tasks takes 1 to 50 distinct tasks and makes no request for any oth
       return send();
     },
   );
-  const id = randomUUID();
+  const identifier = "ENG-1";
   const comment = "Checked.";
   const many = (count: number) =>
-    Array.from({ length: count }, () => ({ id: randomUUID(), comment }));
+    Array.from({ length: count }, (_, index) => ({
+      identifier: `ENG-${index + 1}`,
+      comment,
+    }));
   for (const [key, items] of [
     ["none", []],
     ["51", many(51)],
     [
       "repeated",
       [
-        { id, comment },
-        { id: id.toUpperCase(), comment },
+        { identifier: "ENG-1", comment },
+        { identifier: "eng-1", comment },
       ],
     ],
-    [
-      "repeated identifier",
-      [
-        { id: "ENG-1", comment },
-        { id: "eng-1", comment },
-      ],
-    ],
-    ["no reference", [{ id: "ENG", comment }]],
-    ["empty item", [{ id }]],
-    ["version alone", [{ id, comment, ifMatch: 1 }]],
-    ["blank comment", [{ id, comment: "  " }]],
-    ["long comment", [{ id, comment: "x".repeat(501) }]],
+    ["no number", [{ identifier: "ENG", comment }]],
+    ["UUID", [{ identifier: randomUUID(), comment }]],
+    ["other letters", [{ identifier: "ß-1", comment }]],
+    ["empty item", [{ identifier }]],
+    ["version alone", [{ identifier, comment, ifMatch: 1 }]],
+    ["blank comment", [{ identifier, comment: "  " }]],
+    ["long comment", [{ identifier, comment: "x".repeat(501) }]],
     ["", many(1)],
     ["k".repeat(256), many(1)],
   ] as [string, Item[]][])
@@ -189,7 +195,7 @@ test("update_tasks takes 1 to 50 distinct tasks and makes no request for any oth
   if (!only) throw new Error("No task");
   expect(await update(mcp, "k".repeat(255), [both(only)])).toEqual([
     {
-      id: only.task.id,
+      identifier: only.task.identifier,
       status: { result: "done", version: only.task.version + 1 },
       comment: { result: "done", commentId: expect.any(String) },
     },
@@ -222,9 +228,11 @@ test("49 of 50 tasks in two teams are saved when one version is old, at most thr
   });
   const start = await lastSeq(team.workspace);
   const first = await update(mcp, "release", items);
-  expect(first.map(({ id }) => id)).toEqual(items.map(({ id }) => id));
+  expect(first.map(({ identifier }) => identifier)).toEqual(
+    items.map(({ identifier }) => identifier),
+  );
   expect(first[20]).toEqual({
-    id: stale.id,
+    identifier: stale.identifier,
     status: {
       result: "refused",
       code: "precondition-failed",
@@ -255,14 +263,14 @@ test("a status that the task already has is unchanged, and its comment is still 
   const [first] = await team.tasks(1);
   if (!first) throw new Error("No task");
   const mcp = await overStdio(team.workspace.app, team.token.secret);
-  const { id, statusId, version } = first.task;
+  const { identifier, statusId, version } = first.task;
   expect(
     await update(mcp, "same", [
-      { id, statusId, ifMatch: version, comment: "Looked again." },
+      { identifier, statusId, ifMatch: version, comment: "Looked again." },
     ]),
   ).toEqual([
     {
-      id,
+      identifier,
       status: { result: "unchanged", version },
       comment: { result: "done", commentId: expect.any(String) },
     },
@@ -317,17 +325,17 @@ test("an identifier in upper or lower case names the same task and the same step
   if (!first) throw new Error("No task");
   const { identifier, version } = first.task;
   const start = await lastSeq(team.workspace);
-  const upper = await update(mcp, "case", [{ ...both(first), id: identifier }]);
+  const upper = await update(mcp, "case", [both(first)]);
   expect(upper).toEqual([
     {
-      id: identifier,
+      identifier,
       status: { result: "done", version: version + 1 },
       comment: { result: "done", commentId: expect.any(String) },
     },
   ]);
   expect(
     await update(mcp, "case", [
-      { ...both(first), id: identifier.toLowerCase() },
+      { ...both(first), identifier: identifier.toLowerCase() },
     ]),
   ).toEqual(upper);
   expect(await writesSince(team, start)).toEqual({ updates: 1, comments: 1 });
@@ -350,7 +358,7 @@ test("after a lost answer a status without ifMatch is not set again over a later
   const [first] = await team.tasks(1);
   if (!first) throw new Error("No task");
   const { id, identifier, version } = first.task;
-  const item = { id: identifier, statusId: first.done, comment: "Shipped." };
+  const item = { identifier, statusId: first.done, comment: "Shipped." };
   const [lost] = await update(mcp, "moved", [item]);
   expect(lost).toMatchObject({
     status: { result: "unknown" },
@@ -370,7 +378,7 @@ test("after a lost answer a status without ifMatch is not set again over a later
   const again = await update(mcp, "moved", [item]);
   expect(again).toEqual([
     {
-      id: identifier,
+      identifier,
       status: { result: "done", version: version + 1 },
       comment: { result: "done", commentId: expect.any(String) },
     },
@@ -378,7 +386,7 @@ test("after a lost answer a status without ifMatch is not set again over a later
   expect(await update(mcp, "moved", [item])).toEqual(again);
 
   expect(
-    await update(mcp, "moved", [{ ...item, id: moved.identifier }]),
+    await update(mcp, "moved", [{ ...item, identifier: moved.identifier }]),
   ).toMatchObject([
     {
       status: { result: "refused", code: "status-not-in-project" },
@@ -397,23 +405,34 @@ test("two calls with the same key at the same time save each step once", async (
   const mcp = await overStdio(team.workspace.app, team.token.secret);
   const items = (await team.tasks(6)).map(both);
   const start = await lastSeq(team.workspace);
-  await Promise.all([update(mcp, "twice", items), update(mcp, "twice", items)]);
-  const last = await update(mcp, "twice", items);
-  expect(last.map(({ comment }) => comment?.result)).toEqual(
-    items.map(() => "done"),
-  );
-  expect(await writesSince(team, start)).toEqual({ updates: 6, comments: 6 });
+  const pair = await Promise.all([
+    update(mcp, "twice", items),
+    update(mcp, "twice", items),
+  ]);
+  for (const index of items.keys())
+    for (const step of ["status", "comment"] as const)
+      expect(pair.map((answers) => answers[index]?.[step]?.result)).toContain(
+        "done",
+      );
+  const written = { updates: 6, comments: 6 };
+  expect(await writesSince(team, start)).toEqual(written);
+  for (const item of await update(mcp, "twice", items))
+    expect([item.status?.result, item.comment?.result]).toEqual([
+      "done",
+      "done",
+    ]);
+  expect(await writesSince(team, start)).toEqual(written);
 });
 
-test("at the request limit update_tasks starts nothing new and names what it left out, and the same call later finishes it", async () => {
+test("at the request limit update_tasks starts nothing new and names the wait, and after each wait the steps left out get forward", async () => {
   const team = await crew();
   let at = Date.now();
   const app = appFor(team.workspace, { now: () => new Date(at) });
-  const items = (await team.tasks(8)).map(both);
+  let items = (await team.tasks(4)).map(both);
   await team.workspace.pool.query(
     `INSERT INTO rate_limit_bucket (key, level, updated_at) VALUES ($1, $2, $3)
      ON CONFLICT (key) DO UPDATE SET level = $2, updated_at = $3`,
-    [`actor:${team.mia.id}`, requestsPerHour.human - 7, new Date(at)],
+    [`actor:${team.mia.id}`, requestsPerHour.human - 4, new Date(at)],
   );
   let requests = 0;
   const mcp = await overStdio(app, team.token.secret, (_, send) => {
@@ -421,29 +440,116 @@ test("at the request limit update_tasks starts nothing new and names what it lef
     return send();
   });
   const start = await lastSeq(team.workspace);
-  const steps = (await update(mcp, "limited", items)).flatMap((item) => [
-    item.status,
-    item.comment,
-  ]);
-  const count = (result: string) =>
-    steps.filter((step) => step?.result === result).length;
-  expect(count("done")).toBe(7);
-  expect(count("refused")).toBeGreaterThan(0);
-  expect(count("refused")).toBeLessThanOrEqual(3);
-  expect(requests).toBe(7 + count("refused"));
-  expect(count("skipped")).toBe(16 - requests);
-  expect(steps.find((step) => step?.result === "refused")).toMatchObject({
-    code: "rate-limited",
-  });
+  for (let left = 4; left >= 0; left -= 1) {
+    requests = 0;
+    const answers = await update(mcp, "limited", items);
+    const steps = answers
+      .flatMap(({ status, comment }) => [status, comment])
+      .filter((step) => step !== undefined);
+    const skipped = steps.filter(({ result }) => result === "skipped");
+    expect(steps.length - skipped.length).toBe(left === 4 ? 4 : 1);
+    expect(skipped).toHaveLength(left);
+    expect(requests).toBeLessThanOrEqual(steps.length - skipped.length + 3);
+    if (left === 0) break;
+    const [wait] = skipped.flatMap(({ retryAfterSeconds }) =>
+      retryAfterSeconds ? [retryAfterSeconds] : [],
+    );
+    if (!wait) throw new Error("No wait");
+    at += wait * 1000;
+    items = items.flatMap((item, index) => {
+      const answer = answers[index];
+      if (answer?.status?.result === "skipped") return [item];
+      if (answer?.comment?.result === "skipped")
+        return [{ identifier: item.identifier, comment: "Shipped in web 42." }];
+      return [];
+    });
+  }
+  expect(await writesSince(team, start)).toEqual({ updates: 4, comments: 4 });
+});
 
-  at += 3_600_000;
-  const later = await update(mcp, "limited", items);
-  for (const item of later)
-    expect([item.status?.result, item.comment?.result]).toEqual([
-      "done",
-      "done",
+test.each(transports)(
+  "over %s no further step starts after the caller cancels, and the running ones finish",
+  async (transport) => {
+    const team = await crew();
+    const app = appFor(team.workspace);
+    const inner = app.fetch;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requests = 0;
+    let threeRun = () => {};
+    const running = new Promise<void>((resolve) => {
+      threeRun = resolve;
+    });
+    let closed: Promise<unknown> = Promise.resolve();
+    app.fetch = async (request, ...rest) => {
+      if (new URL(request.url).pathname === "/mcp" && requests === 0)
+        closed = once(request.signal, "abort");
+      if (!request.url.endsWith("/comments")) return inner(request, ...rest);
+      requests += 1;
+      if (requests === 3) threeRun();
+      await gate;
+      return inner(request, ...rest);
+    };
+    const items = (await team.tasks(8)).map(({ task }) => ({
+      identifier: task.identifier,
+      comment: "Shipped.",
+    }));
+    const start = await lastSeq(team.workspace);
+    const mcp = await over(transport, app, team.token.secret);
+    const cancel = new AbortController();
+    const canceled = expect(
+      mcp.callTool(
+        {
+          name: "update_tasks",
+          arguments: { idempotencyKey: "cancel", items: items.slice(0, 7) },
+        },
+        undefined,
+        { signal: cancel.signal },
+      ),
+    ).rejects.toThrow();
+    await running;
+    if (transport === "stdio") {
+      cancel.abort();
+      await mcp.ping();
+    } else {
+      await mcp.close();
+      await closed;
+    }
+    await canceled;
+    release();
+    const next =
+      transport === "stdio" ? mcp : await over("http", app, team.token.secret);
+    expect(await update(next, "next", items.slice(7))).toMatchObject([
+      { comment: { result: "done" } },
     ]);
-  expect(await writesSince(team, start)).toEqual({ updates: 8, comments: 8 });
+    expect(requests).toBe(4);
+    expect(await writesSince(team, start)).toEqual({ updates: 0, comments: 4 });
+  },
+);
+
+test("a reason has at most 300 characters", async () => {
+  const team = await crew();
+  const mcp = await overStdio(team.workspace.app, team.token.secret, async () =>
+    Response.json(
+      {
+        type: "about:blank",
+        title: "Refused",
+        status: 400,
+        detail: "x".repeat(5000),
+      },
+      { status: 400, headers: { "content-type": "application/problem+json" } },
+    ),
+  );
+  expect(
+    await update(mcp, "long", [{ identifier: "ENG-1", comment: "Shipped." }]),
+  ).toEqual([
+    {
+      identifier: "ENG-1",
+      comment: { result: "refused", code: "http-400", reason: "x".repeat(300) },
+    },
+  ]);
 });
 
 test.each(transports)(
@@ -466,7 +572,7 @@ test.each(transports)(
       ]),
     ).toEqual([
       {
-        id: first.task.id,
+        identifier: first.task.identifier,
         status: { result: "done", version: first.task.version + 1 },
         comment: forbidden,
       },
@@ -475,16 +581,16 @@ test.each(transports)(
     expect(
       await update(await over(transport, app, commentsOnly.secret), "words", [
         both(second),
-        { id: first.task.id, comment: "Shipped." },
+        { identifier: first.task.identifier, comment: "Shipped." },
       ]),
     ).toEqual([
       {
-        id: second.task.id,
+        identifier: second.task.identifier,
         status: forbidden,
         comment: { result: "skipped", reason: expect.any(String) },
       },
       {
-        id: first.task.id,
+        identifier: first.task.identifier,
         comment: { result: "done", commentId: expect.any(String) },
       },
     ]);
@@ -497,9 +603,9 @@ test("/mcp answers 403 before update_tasks runs when the token has none of the s
   const { app } = team.workspace;
   const [first] = await team.tasks(1);
   if (!first) throw new Error("No task");
-  const { id, version } = first.task;
-  const status = { id, statusId: first.done, ifMatch: version };
-  const comment = { id, comment: "Shipped." };
+  const { id, identifier, version } = first.task;
+  const status = { identifier, statusId: first.done, ifMatch: version };
+  const comment = { identifier, comment: "Shipped." };
   for (const [scopes, items, answer] of [
     [["read"], [status], 403],
     [["read"], [comment], 403],
@@ -519,6 +625,11 @@ test("/mcp answers 403 before update_tasks runs when the token has none of the s
       expect(sent.headers.get("www-authenticate")).toContain(
         'error="insufficient_scope"',
       );
+  }
+  const reader = await team.tokenWith(["read"]);
+  for (const name of ["update_tasks", "save_task"]) {
+    const bare = { ...toolCall(name), params: { name } };
+    expect((await postMcp(app, "/mcp", reader, bare)).status, name).toBe(403);
   }
   expect(
     await readTask(team.workspace, team.mia.credentials, id),
@@ -553,8 +664,8 @@ test.each(transports)(
     const [mine, theirs] = await update(
       mcp,
       "hidden",
-      [randomUUID(), hidden.id].map((id) => ({
-        id,
+      ["SEC-999", hidden.identifier].map((identifier) => ({
+        identifier,
         statusId,
         ifMatch: hidden.version,
         comment: "Shipped.",
@@ -564,7 +675,10 @@ test.each(transports)(
       result: "refused",
       code: "not-found",
     });
-    expect({ ...theirs, id: "" }).toEqual({ ...mine, id: "" });
+    expect({ ...theirs, identifier: "" }).toEqual({
+      ...mine,
+      identifier: "",
+    });
     expect(await readTask(workspace, workspace.admin, hidden.id)).toMatchObject(
       {
         version: hidden.version,
