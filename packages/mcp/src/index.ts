@@ -58,6 +58,7 @@ import {
   withGraphTeamIds,
   withTeamId,
 } from "@resolay/schema";
+import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
 
@@ -67,17 +68,16 @@ const { version } = JSON.parse(
 
 type Answer = Record<string, unknown> | undefined;
 
-function withWarning(result: CallToolResult, count: unknown): CallToolResult {
-  if (typeof count !== "number") return result;
-  const text = `Could not read ${count} ${count === 1 ? "item" : "items"}.`;
-  return { ...result, content: [...result.content, { type: "text", text }] };
-}
-
 function resultOf(body: Answer): CallToolResult {
+  const count = body?.unreadableCount;
+  const text = `Could not read ${count} ${count === 1 ? "item" : "items"}.`;
   return body === undefined
     ? { content: [] }
     : {
-        content: [{ type: "text", text: JSON.stringify(body) }],
+        content: [
+          { type: "text", text: JSON.stringify(body) },
+          ...(count ? [{ type: "text" as const, text }] : []),
+        ],
         structuredContent: body,
       };
 }
@@ -89,8 +89,7 @@ function refused(error: unknown): CallToolResult {
 
 async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   try {
-    const body = await call();
-    return withWarning(resultOf(body), body?.unreadableCount);
+    return resultOf(await call());
   } catch (error) {
     return refused(error);
   }
@@ -243,6 +242,13 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
 
+  async function list<R extends ContractRoute>(r: R, opts: RequestOptions<R>) {
+    let unreadableCount = 0;
+    const onUnreadable = () => unreadableCount++;
+    const page = await client.request(r, { ...opts, onUnreadable });
+    return Object.assign({}, page, unreadableCount ? { unreadableCount } : {});
+  }
+
   function register<Input extends z.ZodObject | undefined = undefined>(
     name: ToolName,
     definition: ToolDefinition<Input>,
@@ -339,7 +345,7 @@ export function createMcpServer(
       ...query
     }) =>
       answer(async () => {
-        const page = await client.request(listTasksRoute, {
+        const page = await list(listTasksRoute, {
           query: {
             ...query,
             open: flag(open),
@@ -420,9 +426,7 @@ export function createMcpServer(
       }),
     },
     ({ taskId, ...query }) =>
-      answer(() =>
-        client.request(listCommentsRoute, { params: { ref: taskId }, query }),
-      ),
+      answer(() => list(listCommentsRoute, { params: { ref: taskId }, query })),
   );
 
   register(
@@ -492,7 +496,7 @@ export function createMcpServer(
         "Teams (named projects in API version 1). List the teams you can see.",
       inputSchema: listProjectsRoute.request.query,
     },
-    (query) => answer(() => client.request(listProjectsRoute, { query })),
+    (query) => answer(() => list(listProjectsRoute, { query })),
   );
 
   register(
@@ -514,7 +518,7 @@ export function createMcpServer(
       description: "List the teams you can see.",
       inputSchema: listTeamsRoute.request.query,
     },
-    (query) => answer(() => client.request(listTeamsRoute, { query })),
+    (query) => answer(() => list(listTeamsRoute, { query })),
   );
 
   register(
@@ -539,7 +543,7 @@ export function createMcpServer(
     },
     ({ archived, ...query }) =>
       answer(() =>
-        client.request(listOutcomesRoute, {
+        list(listOutcomesRoute, {
           query: { ...query, archived: flag(archived) },
         }),
       ),
@@ -614,7 +618,7 @@ export function createMcpServer(
         "List a team's task templates by team key. Copy the title and description into save_task and fill in any missing title.",
       inputSchema: listTemplatesRoute.request.query.strict(),
     },
-    (query) => answer(() => client.request(listTemplatesRoute, { query })),
+    (query) => answer(() => list(listTemplatesRoute, { query })),
   );
 
   register(
@@ -624,7 +628,7 @@ export function createMcpServer(
         "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
       inputSchema: listViewsRoute.request.query.strict(),
     },
-    (query) => answer(() => client.request(listViewsRoute, { query })),
+    (query) => answer(() => list(listViewsRoute, { query })),
   );
 
   const teamKey = listStatusesRoute.request.params.shape.key;
@@ -648,7 +652,7 @@ export function createMcpServer(
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
       return answer(async () => {
-        const page = await client.request(listStatusesRoute, {
+        const page = await list(listStatusesRoute, {
           params: { key: key.data.project },
         });
         return { ...page, data: page.data.map(withTeamId) };
@@ -669,18 +673,15 @@ export function createMcpServer(
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
       try {
-        const page = await client.request(listStatusesRoute, {
+        const { data } = await client.request(listStatusesRoute, {
           params: { key: key.data.project },
         });
-        const status = page.data.find(
+        const status = data.find(
           (each) => each.id === id || each.name === name,
         );
-        return withWarning(
-          status === undefined
-            ? noMatchingStatus
-            : resultOf(withTeamId(status)),
-          page.unreadableCount,
-        );
+        return status === undefined
+          ? noMatchingStatus
+          : resultOf(withTeamId(status));
       } catch (error) {
         return refused(error);
       }
@@ -696,7 +697,7 @@ export function createMcpServer(
     },
     (query) =>
       answer(async () => {
-        const page = await client.request(listLabelsRoute, { query });
+        const page = await list(listLabelsRoute, { query });
         return { ...page, data: page.data.map(withTeamId) };
       }),
   );
@@ -742,7 +743,7 @@ export function createMcpServer(
         includeDeactivated: true,
       }),
     },
-    (query) => answer(() => client.request(listActorsRoute, { query })),
+    (query) => answer(() => list(listActorsRoute, { query })),
   );
 
   register(
@@ -779,7 +780,7 @@ export function createMcpServer(
     },
     ({ unreadOnly, ...query }) =>
       answer(async () => {
-        const page = await client.request(listNotificationsRoute, {
+        const page = await list(listNotificationsRoute, {
           query: { ...query, unreadOnly: flag(unreadOnly) },
         });
         return {

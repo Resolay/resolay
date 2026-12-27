@@ -68,7 +68,6 @@ import {
   taskQuery,
   taskSubscribersQuery,
   timelineQuery,
-  unreadableItem,
   usersQuery,
 } from "../api.ts";
 import { describeChange, moveReason, type Names } from "../changes.ts";
@@ -1534,8 +1533,10 @@ function Activity({
   names: Names;
   mentions: MentionSource;
 }) {
-  const { data: page, refetch } = useSuspenseQuery(timelineQuery(identifier));
-  const items = page.data;
+  const { data: items, refetch } = useSuspenseQuery({
+    ...timelineQuery(identifier),
+    select: ({ data }) => data,
+  });
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
   const [checked, setChecked] = useState<{
@@ -1547,7 +1548,7 @@ function Activity({
     if (anchor === null) return;
     let current = true;
     void refetch().then(({ isSuccess, data }) => {
-      if (current && isSuccess && hasLiveComment(data.data, anchor)) {
+      if (current && isSuccess && hasLiveComment(data, anchor)) {
         setChecked({ identifier, anchor });
       }
     });
@@ -1566,7 +1567,7 @@ function Activity({
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
       <ol className="mt-3 grid gap-3 wrap-anywhere">
-        {rowsOf(items, "missing" in page ? page.missing : []).map((row) => (
+        {rowsOf(items).map((row) => (
           <li
             key={keyOf(row)}
             className={
@@ -1594,8 +1595,6 @@ function Activity({
                 mentions={mentions}
                 identifier={identifier}
               />
-            ) : row.kind === "missing" ? (
-              unreadableItem
             ) : (
               <ProgressRun comments={row.comments} names={names} />
             )}
@@ -2013,7 +2012,6 @@ function ProgressRun({
 }
 
 function keyOf(row: TimelineRow): string {
-  if (row.kind === "missing") return `missing-${row.index}`;
   if (row.kind === "change") return row.change.id;
   if (row.kind === "comment") return row.comment.id;
   return `progress-${row.comments[0].id}`;

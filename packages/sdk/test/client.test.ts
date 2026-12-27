@@ -882,19 +882,29 @@ describe("notifications", () => {
 
   test("unknown notification values keep their places across pages, including an unreadable page", async () => {
     const later = { ...notification, type: "later" };
+    const mixed = () =>
+      createClient(
+        fakeServer(json({ data: [notification, later], nextCursor: null })),
+      );
+    await expect(mixed().request(listNotificationsRoute)).rejects.toThrow();
+    await expect(mixed().requestAll(listNotificationsRoute)).rejects.toThrow();
     const server = fakeServer(
       json({ data: [notification, later], nextCursor: "a" }),
       json({ data: [{ ...later, category: "later" }], nextCursor: "b" }),
       json({ data: [{ ...notification, extra: true }], nextCursor: null }),
     );
-    const skipped: number[] = [];
+    const skipped = vi.fn();
     const client = createClient({ fetch: server.fetch });
     expect(
       await client.requestAll(listNotificationsRoute, {
-        onUnreadable: (index) => skipped.push(index),
+        onUnreadable: skipped,
       }),
     ).toEqual([notification, notification]);
-    expect(skipped).toEqual([1, 2]);
+    expect(skipped.mock.calls).toEqual([
+      [1, later],
+      [2, { ...later, category: "later" }],
+    ]);
+    expect(server.sent[1]?.url).toContain("cursor=a");
     expect(server.sent.at(-1)?.url).toContain("cursor=b");
     for (const value of [
       { ...later, readAt: 1 },
@@ -902,7 +912,9 @@ describe("notifications", () => {
     ]) {
       const invalid = fakeServer(json({ data: [value], nextCursor: null }));
       await expect(
-        createClient(invalid).request(listNotificationsRoute),
+        createClient(invalid).request(listNotificationsRoute, {
+          onUnreadable: skipped,
+        }),
       ).rejects.toThrow();
     }
     await expect(
@@ -1201,7 +1213,7 @@ test("task activity keeps the progress update and sequence beside unknown entrie
     params: { ref: "ENG-7" },
     onUnreadable: (index) => skipped.push(index),
   });
-  expect(page).toEqual({ data: [progress], lastSeq: 28, unreadableCount: 2 });
+  expect(page).toEqual({ data: [progress], lastSeq: 28 });
   expect(skipped).toEqual([0, 2]);
 });
 
@@ -1251,12 +1263,15 @@ test("a newer grouping leaves the shared default available", async () => {
       },
     },
   };
+  const skipped = vi.fn();
   expect(page.parse({ data: [mine] }).data).toEqual([mine]);
   await expect(
     createClient(server).request(earlier as typeof route, {
+      onUnreadable: skipped,
       query: { viewType: "myTasks" },
     }),
-  ).resolves.toEqual({ data: [shared], unreadableCount: 1 });
+  ).resolves.toEqual({ data: [shared] });
+  expect(skipped.mock.calls).toEqual([[0, mine]]);
 });
 
 describe("view preferences", () => {

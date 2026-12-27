@@ -59,7 +59,6 @@ import {
   listWebhooksRoute,
   logoutRoute,
   meRoute,
-  Notification,
   type OutcomeId,
   type OutcomeState,
   type Project,
@@ -236,10 +235,12 @@ export const apiFetch: typeof fetch = async (input, init) => {
   return apiFetch(input, init);
 };
 
-export const incompletePage = Promise.withResolvers<void>();
-export const webApi: typeof createClient = (options) =>
-  createClient({ ...options, onIncomplete: incompletePage.resolve });
-export const api = webApi({ fetch: apiFetch });
+export function onMismatch(response: Response) {
+  if (globalThis.document && savedAnswerReasonOf(response) === null)
+    document.getElementById("server-update")?.removeAttribute("hidden");
+}
+
+export const api = createClient({ fetch: apiFetch, onMismatch });
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -279,7 +280,8 @@ function clientNotingSavedAnswers(
     saved,
 ) {
   const answers = { saved: false };
-  const client = webApi({
+  const client = createClient({
+    onMismatch,
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (savedAnswerReasonOf(response) === null) return response;
@@ -297,7 +299,7 @@ async function savedTeamsPage(saved: Response) {
       ...page,
       data: page.data.map((team) => ({ visibility: "private", ...team })),
     },
-    { status: saved.status },
+    saved,
   );
 }
 
@@ -447,7 +449,8 @@ export class ReloadNeeded extends Error {
 }
 
 const clientFor = (understands: (answer: unknown) => boolean) =>
-  webApi({
+  createClient({
+    onMismatch,
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (!response.ok) return response;
@@ -455,8 +458,10 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
         .clone()
         .json()
         .catch(() => null);
-      if (savedAnswerReasonOf(response) !== null || !understands(answer))
+      if (savedAnswerReasonOf(response) !== null || !understands(answer)) {
+        onMismatch(response);
         throw new ReloadNeeded();
+      }
       return response;
     },
   });
@@ -723,15 +728,11 @@ export function activityQuery(
 export function timelineQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier, "timeline"],
-    queryFn: async ({ signal }) => {
-      const missing: number[] = [];
-      const page = await api.request(getTaskTimelineRoute, {
+    queryFn: ({ signal }) =>
+      api.request(getTaskTimelineRoute, {
         params: { ref: identifier },
         signal,
-        onUnreadable: (index) => missing.push(index),
-      });
-      return missing.length ? { ...page, missing } : page;
-    },
+      }),
   });
 }
 
@@ -790,32 +791,13 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
-const noticePosition = Notification.pick({
-  id: true,
-  readAt: true,
-  snoozedUntilAt: true,
-}).extend({ inboxTab: Notification.shape.inboxTab.catch(undefined) });
-
-export const unreadableItem =
-  "Something happened that this page cannot show. Reload the page.";
-
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
-  queryFn: async ({ signal }) => {
-    type Position = ReturnType<typeof noticePosition.parse>;
-    const missing = new Map<number, Position>();
-    const rows: (Notification | Position)[] = await api.requestAll(
-      listNotificationsRoute,
-      {
-        query: { includeSnoozed: "true", limit: 200 },
-        signal,
-        onUnreadable: (index, value) =>
-          missing.set(index, noticePosition.parse(value)),
-      },
-    );
-    for (const [index, item] of missing) rows.splice(index, 0, item);
-    return rows;
-  },
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
+      query: { includeSnoozed: "true", limit: 200 },
+      signal,
+    }),
 });
 
 export const unreadInboxBadgeQuery = queryOptions({

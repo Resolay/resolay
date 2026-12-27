@@ -1,5 +1,6 @@
 import {
   type contractRoutes,
+  EventsPage,
   listTasksRoute,
   oauthTokenRoute,
   Problem,
@@ -11,6 +12,7 @@ import {
   type ClientCredentials,
   clientCredentialsAuthorization,
 } from "./client-credentials.ts";
+import { receivedEvent } from "./events.ts";
 import { ProblemError } from "./problem-error.ts";
 
 export type ContractRoute = (typeof contractRoutes)[number];
@@ -35,16 +37,11 @@ type BodyOption<R> =
     ? { body: z.input<Schema> }
     : unknown;
 
-type ReadOptions = {
-  signal?: AbortSignal;
-  onUnreadable?: (index: number, item: unknown) => void;
-};
-
 export type RequestOptions<R extends ContractRoute> = PartOption<R, "params"> &
   PartOption<R, "query"> &
   PartOption<R, "headers"> &
   BodyOption<R> &
-  ReadOptions;
+  Pick<Options, "signal" | "onUnreadable">;
 
 type OptionsArgument<R extends ContractRoute> =
   object extends RequestOptions<R>
@@ -53,14 +50,8 @@ type OptionsArgument<R extends ContractRoute> =
 
 type SuccessStatus = 200 | 201 | 202 | 204;
 
-type WithCount<T> = T extends { data: unknown[] }
-  ? T & { unreadableCount?: number }
-  : T;
-
 type BodyOf<Response> =
-  Response extends JsonContent<infer Schema>
-    ? WithCount<z.output<Schema>>
-    : undefined;
+  Response extends JsonContent<infer Schema> ? z.output<Schema> : undefined;
 
 export type ResponseBody<R extends ContractRoute> = {
   [Status in keyof R["responses"] & SuccessStatus]: BodyOf<
@@ -81,7 +72,7 @@ type PersonalToken = {
 };
 
 export type ClientOptions = {
-  onIncomplete?: () => void;
+  onMismatch?: (response: Response) => void;
   baseUrl?: string;
   fetch?: typeof fetch;
   headers?: Record<string, string>;
@@ -118,44 +109,17 @@ type Route = {
   >;
 };
 
-type Options = ReadOptions & {
+type Options = {
   offset?: number;
+  onUnreadable?: (index: number, item: unknown) => void;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   headers?: Record<string, string | undefined>;
   body?: unknown;
+  signal?: AbortSignal;
 };
 
-type Page = WithCount<{ data: unknown[]; nextCursor: string | null }>;
-
-function parseAnswer(schema: z.ZodType, body: unknown, options: Options) {
-  const parsed = schema.safeParse(body);
-  if (parsed.success) return parsed.data;
-  if (!body || typeof body !== "object" || !("data" in body))
-    throw parsed.error;
-  if (!Array.isArray(body.data)) throw parsed.error;
-  const skipped = new Set<number>();
-  for (const issue of parsed.error.issues) {
-    const [field, index] = issue.path;
-    const unknownValue =
-      issue.code === "invalid_value" &&
-      issue.values.every((value) => typeof value === "string");
-    const unknownTag = issue.code === "invalid_union" && issue.discriminator;
-    if (field !== "data" || typeof index !== "number") throw parsed.error;
-    if (!unknownValue && !unknownTag) throw parsed.error;
-    const value = issue.path.reduce<unknown>(
-      (item, key) => Reflect.get(item as object, key),
-      body,
-    );
-    if (typeof value !== "string") throw parsed.error;
-    skipped.add(index);
-  }
-  const data = body.data.filter((_, index) => !skipped.has(index));
-  const page = schema.parse({ ...body, data }) as Page;
-  for (const index of skipped)
-    options.onUnreadable?.((options.offset ?? 0) + index, body.data[index]);
-  return { ...page, unreadableCount: skipped.size };
-}
+type Page = { data: unknown[]; nextCursor: string | null };
 
 const idempotencyKeyHeader = "idempotency-key";
 
@@ -227,7 +191,7 @@ function underExtraHeaders(
 }
 
 export function createClient(options: ClientOptions = {}): Client {
-  const { token, onIncomplete } = options;
+  const { token, onMismatch } = options;
   const send = underExtraHeaders(
     options.fetch ?? globalThis.fetch,
     new Headers(options.headers),
@@ -273,25 +237,45 @@ export function createClient(options: ClientOptions = {}): Client {
     const schema =
       route.responses[response.status]?.content?.["application/json"]?.schema;
     const empty = view !== undefined && !(await response.clone().text());
-    const answer =
-      schema && !empty
-        ? parseAnswer(schema, await response.json(), options)
-        : undefined;
+    const raw = schema && !empty ? await response.json() : undefined;
+    const result = schema && !empty ? schema.safeParse(raw) : undefined;
+    let answer = result?.data;
+    const { onUnreadable, offset = 0 } = options;
+    const rows = (raw as Partial<Page> | null)?.data;
+    if (options.offset !== undefined) options.offset += rows?.length ?? 0;
+    if (schema && result?.error) {
+      if (!onUnreadable) onMismatch?.(response);
+      if (!onUnreadable || !Array.isArray(rows)) throw result.error;
+      const isText = (v: unknown) => typeof v === "string";
+      const skipped = new Set<number>();
+      for (const e of result.error.issues) {
+        const [field, index] = e.path;
+        if (field !== "data" || typeof index !== "number") throw result.error;
+        const tag = e.code === "invalid_union" && e.discriminator;
+        const value = e.code === "invalid_value" && e.values.every(isText);
+        if (!tag && !value) throw result.error;
+        let actual = raw;
+        for (const key of e.path) actual = Reflect.get(Object(actual), key);
+        if (!isText(actual)) throw result.error;
+        if (schema === EventsPage) receivedEvent(rows[index]);
+        skipped.add(index);
+      }
+      const data = rows.filter((_, i) => !skipped.has(i));
+      answer = schema.parse({ ...(raw as object), data });
+      for (const i of skipped) onUnreadable(offset + i, rows[i]);
+    }
     if (view !== undefined) refuseOtherView(answer, String(view));
-    if (answer && typeof answer === "object" && "unreadableCount" in answer)
-      onIncomplete?.();
     return answer;
   }
 
   async function callAll(route: Route, options: Options = {}) {
     const items: unknown[] = [];
+    const next = { ...options, offset: 0 };
     let cursor: string | null = null;
-    let offset = 0;
     do {
-      const query = { ...options.query, cursor: cursor ?? undefined };
-      const page = (await call(route, { ...options, query, offset })) as Page;
+      next.query = { ...options.query, cursor: cursor ?? undefined };
+      const page = (await call(route, next)) as Page;
       items.push(...page.data);
-      offset += page.data.length + (page.unreadableCount ?? 0);
       cursor = page.nextCursor;
     } while (cursor !== null);
     return items;

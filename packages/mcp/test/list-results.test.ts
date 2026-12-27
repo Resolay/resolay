@@ -4,7 +4,7 @@ import { createClient } from "@resolay/sdk";
 import { expect, test } from "vitest";
 import { createMcpServer } from "../src/index.ts";
 
-test("status tools report how many entries they could not read", async () => {
+test("listing reports a skipped status but a lookup needs the whole list", async () => {
   const status = {
     id: "0190f6a0-0000-7000-8000-000000000001",
     projectId: "0190f6a0-0000-7000-8000-000000000002",
@@ -16,7 +16,15 @@ test("status tools report how many entries they could not read", async () => {
   const api = createClient({
     fetch: async () =>
       Response.json({
-        data: [status, { ...status, type: "later" }],
+        data: [
+          status,
+          {
+            ...status,
+            id: "0190f6a0-0000-7000-8000-000000000003",
+            name: "Planned",
+            type: "later",
+          },
+        ],
         nextCursor: null,
       }),
   });
@@ -25,18 +33,24 @@ test("status tools report how many entries they could not read", async () => {
   const client = new Client({ name: "reader", version: "1" });
   await client.connect(clientSide);
   try {
-    for (const name of ["list_task_statuses", "get_task_status"]) {
-      const args =
-        name === "list_task_statuses"
-          ? { project: "ENG" }
-          : { project: "ENG", name: "Working" };
-      const result = await client.callTool({ name, arguments: args });
-      expect(result.isError).toBeFalsy();
-      expect(result.content).toEqual([
-        expect.objectContaining({ text: expect.stringContaining("Working") }),
-        { type: "text", text: "Could not read 1 item." },
-      ]);
-    }
+    const list = await client.callTool({
+      name: "list_task_statuses",
+      arguments: { project: "ENG" },
+    });
+    const expected = {
+      data: [{ ...status, teamId: status.projectId }],
+      unreadableCount: 1,
+    };
+    expect(list.structuredContent).toEqual(expected);
+    expect(list.content).toEqual([
+      { type: "text", text: JSON.stringify(list.structuredContent) },
+      { type: "text", text: "Could not read 1 item." },
+    ]);
+    const lookup = await client.callTool({
+      name: "get_task_status",
+      arguments: { project: "ENG", name: "Working" },
+    });
+    expect(lookup.isError).toBe(true);
   } finally {
     await client.close();
   }

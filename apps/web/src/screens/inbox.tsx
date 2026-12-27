@@ -30,7 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, inboxQuery, offlineMessage, unreadableItem } from "../api.ts";
+import { api, inboxQuery, offlineMessage } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
   everyItemHasATab,
@@ -261,12 +261,11 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
   const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
-  const visible = everyGroup.filter(
+  const items = everyGroup.filter(
     (item) =>
       (showSnoozed || item.snoozedUntilAt === null) &&
       (inboxTab === undefined || item.inboxTab === inboxTab),
   );
-  const items = visible.filter((item) => "task" in item);
   const unreadInOther = unreadCountOf("other", everyGroup);
   const otherTab = useRef<HTMLAnchorElement>(null);
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
@@ -420,7 +419,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       <div className="mt-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
       </div>
-      {visible.length === 0 ? (
+      {items.length === 0 ? (
         <EmptyState
           title={view.empty}
           action={
@@ -442,20 +441,16 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
         </EmptyState>
       ) : (
         <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
-          {visible.map((item) =>
-            "task" in item ? (
-              <InboxRow
-                key={item.task.id}
-                item={item}
-                onOpen={(click) => {
-                  rememberOpened(item.task.identifier, click);
-                }}
-                onCommand={(command) => commands[command](focusedRow())}
-              />
-            ) : (
-              <li key={item.id}>{unreadableItem}</li>
-            ),
-          )}
+          {items.map((item) => (
+            <InboxRow
+              key={item.task.id}
+              item={item}
+              onOpen={(click) => {
+                rememberOpened(item.task.identifier, click);
+              }}
+              onCommand={(command) => commands[command](focusedRow())}
+            />
+          ))}
         </ul>
       )}
       <Dialog
@@ -793,8 +788,7 @@ export function OpenedNotification({ taskId }: { taskId: TaskId }) {
 }
 
 function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
-  const { data: rows = [] } = useQuery(inboxQuery);
-  const data = rows.filter((item) => "task" in item);
+  const { data = [] } = useQuery(inboxQuery);
   const item = data.find(({ task }) => task.id === taskId);
   const next = data.find(
     ({ id: other, inboxTab = tab, snoozedUntilAt }) =>

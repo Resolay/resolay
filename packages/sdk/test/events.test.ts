@@ -70,11 +70,20 @@ describe("readEvents", () => {
   test("lets a poller get past a page that holds an unknown type", async () => {
     const client = clientOf([ping(1), exploded(2), ping(3)]);
     const query = { after: 1, limit: 1 };
-    await expect(client.request(listEventsRoute, { query })).resolves.toEqual({
+    await expect(client.request(listEventsRoute, { query })).rejects.toThrow(
+      ZodError,
+    );
+    const onUnreadable = () => {};
+    await expect(
+      client.request(listEventsRoute, { query, onUnreadable }),
+    ).resolves.toEqual({
       data: [],
       lastSeq: 2,
-      unreadableCount: 1,
     });
+    const incomplete = { seq: 2, type: "volcano.exploded" };
+    await expect(
+      clientOf([incomplete]).request(listEventsRoute, { query, onUnreadable }),
+    ).rejects.toThrow(ZodError);
     const { lastSeq } = await readEvents(client, query);
     expect(await readEvents(client, { after: lastSeq, limit: 1 })).toEqual({
       data: [{ known: true, event: ping(3) }],
