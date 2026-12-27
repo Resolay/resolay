@@ -22,6 +22,7 @@ const fields = Object.keys(words) as (keyof typeof words)[];
 const archive = "archivedAt";
 export type Written = { before: ListedTask; saved: Task };
 export type UndoChange = UpdateTask | "labelIds" | "archivedAt";
+type Target = NonNullable<Undo["task"]>;
 
 export function undoOf(
   client: QueryClient,
@@ -60,7 +61,7 @@ export function undoOf(
     const { task } = await saveChange(saved, values(saved), values);
     showSavedTask(client, task, session, saved);
   };
-  const undo: Undo & { settled: Promise<void> } = {
+  const undo: Undo & { task: Target; settled: Promise<void> } = {
     done: "",
     task: { identifier: "" },
     paths: [location.pathname],
@@ -71,6 +72,7 @@ export function undoOf(
       );
       undo.waiting = left[0] ? undefined : "refused";
       undo.task = left[0]?.saved ?? undo.task;
+      if (field === archive && !left[1]) undo.archivedTask = left[0]?.saved.id;
       archived = left.length;
       const some = left.length < asked ? `${left.length} of ${asked}` : asked;
       if (field === archive)
@@ -108,7 +110,7 @@ export function undoOf(
       const refused = notChanged(tasks, undone, reasons);
       let problem =
         refused && (tasks[1] ? refused : `Not taken back. ${refused}`);
-      if (field === archive && refused) {
+      if (field === archive && refused !== null) {
         undo.done = `Restored ${archived - left.length} of ${archived}`;
         undo.task = tasks.find(({ id }) => undone.has(id)) ?? undo.task;
         if (gone)

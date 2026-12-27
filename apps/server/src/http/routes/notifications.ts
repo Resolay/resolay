@@ -8,6 +8,7 @@ import {
   listNotificationsRoute,
   listTaskSubscribersRoute,
   readAllNotificationsRoute,
+  readTaskNotificationsRoute,
   restoreNotificationRoute,
   subscribeToTaskRoute,
   unsubscribeFromEmailRoute,
@@ -25,6 +26,7 @@ import {
   namedNotification,
   ownNotificationSeq,
   readAllUpTo,
+  readTaskNotifications,
   restoreGroup,
   storedSettings,
   updateGroup,
@@ -125,6 +127,20 @@ export function registerNotificationRoutes(
     return c.body(null, 204);
   });
 
+  app.openapi(readTaskNotificationsRoute, async (c) => {
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
+    if (!located) return problem(c, "not-found");
+    await readTaskNotifications(
+      db,
+      auth.caller,
+      located.id,
+      c.req.valid("json").upToEventSeq,
+    );
+    return c.body(null, 204);
+  });
+
   app.openapi(readAllNotificationsRoute, async (c) => {
     const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
@@ -141,7 +157,8 @@ export function registerNotificationRoutes(
     const { upToId, inboxTab } = c.req.valid("json");
     const seq = await ownNotificationSeq(db, auth.user, upToId);
     if (seq === null) return problem(c, "not-found");
-    await archiveReadUpTo(db, auth.caller, seq, inboxTab);
+    const [row] = await archiveReadUpTo(db, auth.caller, seq, inboxTab);
+    if (row && c.req.valid("query").returnId) return c.json(row.id, 200);
     return c.body(null, 204);
   });
 

@@ -45,6 +45,7 @@ const teamSections = [
   "Access",
   "Statuses",
   "Pull requests",
+  "Templates",
   "Labels",
   "Chat channels",
   "Webhooks",
@@ -437,6 +438,7 @@ test("the Team settings link to their sections in page order, and with the keybo
     "Access",
     "Statuses",
     "Pull requests",
+    "Templates",
     "Labels",
   ]) {
     await page.keyboard.press("Tab");

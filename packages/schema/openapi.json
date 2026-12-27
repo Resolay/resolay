@@ -344,6 +344,49 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "holder"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "priority"
                   ]
                 },
@@ -5961,6 +6004,11 @@
             "items": {
               "$ref": "#/components/schemas/TimelineItem"
             }
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest event sequence number read before the entries. Every event up to this number is reflected in `data`."
           }
         },
         "required": [
@@ -6488,6 +6536,19 @@
           "upToId"
         ]
       },
+      "ReadTaskNotifications": {
+        "type": "object",
+        "properties": {
+          "upToEventSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest event sequence number the client has loaded for the task. Notifications with a higher sequence number stay unread."
+          }
+        },
+        "required": [
+          "upToEventSeq"
+        ]
+      },
       "NotificationSettings": {
         "type": "object",
         "properties": {
@@ -6836,6 +6897,7 @@
               "statusType",
               "priority",
               "assignee",
+              "holder",
               "activityDate",
               "none"
             ]
@@ -6931,6 +6993,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7034,6 +7097,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7137,6 +7201,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7232,6 +7297,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7313,6 +7379,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7394,6 +7461,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7476,6 +7544,7 @@
                       "statusType",
                       "priority",
                       "activityDate",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7561,6 +7630,7 @@
                   "statusType",
                   "priority",
                   "assignee",
+                  "holder",
                   "activityDate",
                   "none"
                 ]
@@ -7632,6 +7702,46 @@
           "preferences"
         ],
         "additionalProperties": false
+      },
+      "TaskTemplate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 10000
+          },
+          "id": {
+            "$ref": "#/components/schemas/TemplateId"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "id",
+          "teamId",
+          "version"
+        ]
+      },
+      "TemplateId": {
+        "type": "string",
+        "format": "uuid"
       },
       "SavedView": {
         "type": "object",
@@ -7755,6 +7865,7 @@
               "status",
               "priority",
               "assignee",
+              "holder",
               "none"
             ],
             "default": "status"
@@ -7850,6 +7961,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -7972,6 +8084,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -8032,6 +8145,127 @@
         },
         "additionalProperties": false,
         "description": "Each field that is sent replaces the stored one whole."
+      },
+      "Favorite": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/FavoriteId"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "team",
+              "view",
+              "outcome",
+              "task"
+            ],
+            "description": "`outcome` is a project, as in `/api/v1/outcomes`."
+          },
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name it has now."
+          },
+          "path": {
+            "type": "string",
+            "description": "Its page in the web app, such as `/tasks/ENG-42`."
+          },
+          "status": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              "color": {
+                "$ref": "#/components/schemas/Color"
+              }
+            },
+            "required": [
+              "type",
+              "color"
+            ],
+            "description": "The status of a task, and null for the other types."
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "targetId",
+          "name",
+          "path",
+          "status",
+          "archivedAt"
+        ]
+      },
+      "FavoriteId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "CreateFavorite": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "team",
+              "view",
+              "outcome",
+              "task"
+            ],
+            "description": "`outcome` is a project, as in `/api/v1/outcomes`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "MoveFavorite": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "before": {
+                "$ref": "#/components/schemas/FavoriteId"
+              }
+            },
+            "required": [
+              "before"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "after": {
+                "$ref": "#/components/schemas/FavoriteId"
+              }
+            },
+            "required": [
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "EventsPage": {
         "type": "object",
@@ -24820,20 +25054,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
-            },
-            "required": false,
-            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
-            "name": "rowContext",
-            "in": "query"
-          },
-          {
-            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
@@ -27441,6 +27661,105 @@
         }
       }
     },
+    "/api/v1/tasks/{ref}/notifications/read": {
+      "post": {
+        "operationId": "readTaskNotifications",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
+            "name": "ref",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadTaskNotifications"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Every unread notification of the caller on this task up to `upToEventSeq` that is not archived or snoozed is read, except mentions by the agent that currently holds the task. Repeating with the same `upToEventSeq` changes nothing."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/notifications/archive-read": {
       "post": {
         "operationId": "archiveReadNotifications",
@@ -27450,6 +27769,19 @@
           },
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            },
+            "required": false,
+            "name": "returnId",
+            "in": "query"
           }
         ],
         "requestBody": {
@@ -27463,6 +27795,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "An ID from this archive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationId"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab."
           },
@@ -28408,6 +28750,468 @@
         }
       }
     },
+    "/api/v1/templates": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listTemplates",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "team",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Templates by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TaskTemplate"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks permission for this operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or template is visible.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "createTemplate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "default": ""
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 10000,
+                    "default": ""
+                  },
+                  "teamId": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  }
+                },
+                "required": [
+                  "name",
+                  "teamId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Template.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks permission for this operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or template is visible.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "name-taken",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{id}": {
+      "patch": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "updateTemplate",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TemplateId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$"
+            },
+            "required": false,
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 10000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Template.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks permission for this operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or template is visible.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "name-taken",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "deleteTemplate",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TemplateId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$"
+            },
+            "required": false,
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Template deleted."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks permission for this operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team or template is visible.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/views": {
       "get": {
         "operationId": "listViews",
@@ -28947,6 +29751,338 @@
           },
           "412": {
             "description": "precondition-failed carries the current version.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/favorites": {
+      "get": {
+        "operationId": "listFavorites",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's own favorites that they can read, in order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Favorite"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createFavorite",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFavorite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It was a favorite already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new last favorite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing with this ID is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "too-many-favorites",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/favorites/{id}": {
+      "patch": {
+        "operationId": "moveFavorite",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFavorite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The moved favorite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "One of the two is not in the caller's list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteFavorite",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller has no such favorite any more."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
             "content": {
               "application/problem+json": {
                 "schema": {

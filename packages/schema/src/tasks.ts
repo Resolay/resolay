@@ -881,7 +881,13 @@ export const TaskDetail = Task.extend({
 export type TaskDetail = z.infer<typeof TaskDetail>;
 
 export const Timeline = z
-  .object({ data: z.array(TimelineItem) })
+  .object({
+    data: z.array(TimelineItem),
+    lastSeq: z.number().int().min(0).optional().openapi({
+      description:
+        "The newest event sequence number read before the entries. Every event up to this number is reflected in `data`.",
+    }),
+  })
   .openapi("Timeline");
 export type Timeline = z.infer<typeof Timeline>;
 
@@ -974,7 +980,7 @@ export const taskSpanDays = 90;
 
 const maxSpannedTasks = 50;
 
-export const TaskSpansQuery = TaskListQuery.extend({
+export const TaskSpansQuery = TaskListQuery.omit({ rowContext: true }).extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z
     .string()

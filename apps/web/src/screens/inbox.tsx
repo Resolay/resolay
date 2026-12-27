@@ -65,9 +65,8 @@ import { ShortWhen, When } from "../ui/when.tsx";
 
 export type Undo = {
   done: string;
-  task: { identifier: string };
-  archiveId?: NotificationId;
-  restoreFocus?: false;
+  task?: { identifier: string };
+  archivedTask?: TaskId | undefined;
   paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
@@ -101,11 +100,11 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
-    onSettled: async (_answer, error, { undo }) => {
+    onSettled: async (answer, error, { undo }) => {
+      const changed = error === null && answer !== null;
+      if (undo) undo.waiting = changed ? undefined : "refused";
       await queryClient.invalidateQueries(notifications);
-      if (undo === undefined) return;
-      undo.waiting = error === null ? undefined : "refused";
-      if (error === null && !undo.sent) {
+      if (undo && changed && !undo.sent) {
         notice?.show(undo);
         onDone?.(undo);
       }
@@ -145,34 +144,32 @@ function useInboxChanges(onDone?: (undo: Undo) => void) {
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `Archived ${task.identifier}`,
         task,
-        archiveId: id,
         paths: ["/inbox"],
         request: () =>
           api.request(restoreNotificationRoute, { params: { id } }),
       }),
     readAll: (body: NotificationsUpTo) =>
       send(() => api.request(readAllNotificationsRoute, { body })),
-    archiveRead: (body: NotificationsUpTo, read: Notification[]) => {
-      const current = queryClient.getQueryData(inboxQuery.queryKey);
-      const target = read.find(
-        ({ id }) =>
-          current?.some((item) => item.id === id) &&
-          !notice?.steps.some(
-            (step) => step.archiveId === id && step.waiting === "pending",
-          ),
-      );
+    archiveRead: (body: NotificationsUpTo) => {
+      let id: NotificationId | undefined;
       send(
-        () => api.request(archiveReadNotificationsRoute, { body }),
-        target && {
+        async () => {
+          id = await api.request(archiveReadNotificationsRoute, {
+            body,
+            query: { returnId: "true" },
+          });
+          return id ?? null;
+        },
+        {
           done: "Archived read notifications",
-          task: target.task,
-          restoreFocus: false,
           paths: ["/inbox"],
-          request: () =>
-            api.request(restoreNotificationRoute, {
-              params: { id: target.id },
+          request: async () => {
+            if (id === undefined) return;
+            await api.request(restoreNotificationRoute, {
+              params: { id },
               query: { archivedTogether: "true" },
-            }),
+            });
+          },
         },
       );
     },
@@ -320,7 +317,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       inbox.archive(focused.item);
     },
     archiveRead: () => {
-      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab }, read);
+      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab });
     },
   };
 
@@ -450,7 +447,6 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
               item={item}
               onOpen={(click) => {
                 rememberOpened(item.task.identifier, click);
-                if (item.readAt === null) inbox.markRead(item.id, true);
               }}
               onCommand={(command) => commands[command](focusedRow())}
             />
@@ -685,7 +681,7 @@ export function useInboxUndo(
           ? next
           : value,
       );
-      if (step.restoreFocus === false) return;
+      if (step.task === undefined) return;
       const active = document.activeElement ?? document.body;
       if (
         location.pathname !== "/inbox" &&
@@ -754,6 +750,15 @@ export function useInboxUndo(
       steps,
       restored,
       show: (step: Undo) => setMessage({ step }),
+      forgetArchive: (id: TaskId) => {
+        for (const step of steps)
+          if (step.archivedTask === id) step.waiting = "refused";
+        setMessage((value) =>
+          typeof value === "object" && value?.step.archivedTask === id
+            ? null
+            : value,
+        );
+      },
       record: async (
         change: UndoChange,
         sent: Promise<Written[]>,
@@ -795,7 +800,6 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
   const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
   const inbox = useInboxChanges(async ({ done }) => {
     if (!here() || done.startsWith("Unsnoozed ")) return;
-    if (next?.readAt === null) inbox.markRead(next.id, true);
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     await navigate({
       href: next ? taskHref(next).href : inboxHref,

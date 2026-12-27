@@ -9,6 +9,7 @@ import { api, myTasksQueryKey } from "./api.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
 const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: false };
+export const readVisitKey = ["read-visit"];
 const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/i;
 const openOverlay =
   ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-state="open"], [data-link-popover]';
@@ -16,14 +17,18 @@ const openOverlay =
 const isBusy = (client: QueryClient) =>
   !navigator.onLine ||
   !focusManager.isFocused() ||
-  client.isMutating() > 0 ||
+  client.isMutating({
+    predicate: ({ options }) => options.mutationKey !== readVisitKey,
+  }) > 0 ||
   taskWritesUnderWay() ||
   settingsPage.test(location.pathname) ||
   document.querySelector(openOverlay) !== null;
 
 const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
   (subject === "actors" && /^\/agents\/?$/.test(location.pathname)) ||
-  (/^(tasks|projects|joinable-teams|notifications|views)$/.test(`${subject}`) &&
+  (/^(tasks|projects|favorites|joinable-teams|notifications|views)$/.test(
+    `${subject}`,
+  ) &&
     part !== "connection-events");
 
 const readAssignedAgain = (client: QueryClient) =>
