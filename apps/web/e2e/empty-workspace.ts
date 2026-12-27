@@ -11,11 +11,7 @@ export const test: ReturnType<typeof base.extend<Fixture>> =
     emptyWorkspace: async ({ browser }, use) => {
       const port = await claimPort(0);
       const url = new URL(`http://127.0.0.1:${port}`);
-      const instance = await startInstance({
-        port,
-        publicUrl: url,
-        setupToken,
-      });
+      const app = await startInstance({ port, publicUrl: url, setupToken });
       try {
         await fromTheApp(undefined, url).request(setupRoute, {
           body: { token: setupToken, workspaceName, admin },
@@ -24,7 +20,7 @@ export const test: ReturnType<typeof base.extend<Fixture>> =
         await use({ page, url });
         await page.close();
       } finally {
-        await instance.stop();
+        await app.stop();
       }
     },
   });

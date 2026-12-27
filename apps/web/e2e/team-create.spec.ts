@@ -202,9 +202,8 @@ test("opens the created team when its list refresh fails", async ({ page }) => {
 });
 
 test("a member without teams can create the first team and then create tasks", async ({
-  emptyWorkspace,
+  emptyWorkspace: { page, url },
 }) => {
-  const { page, url } = emptyWorkspace;
   const api = await signedInApi(admin, undefined, url);
   const suffix = randomBytes(4).toString("hex");
   const credentials = {

@@ -101,9 +101,8 @@ async function sharedProject(base?: URL) {
 }
 
 test("removing the last visible team clears the project before the list refreshes, even while detail reads fail", async ({
-  emptyWorkspace,
+  emptyWorkspace: { page, url },
 }) => {
-  const { page, url } = emptyWorkspace;
   const { api, reader, outcome, team } = await sharedProject(url);
   await signIn(page, reader.credentials);
   await page.goto("/projects");

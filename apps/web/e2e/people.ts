@@ -27,10 +27,7 @@ export type Person = {
   role: WorkspaceRole;
 };
 
-export function fromTheApp(
-  address: string = ownAddress(),
-  base = serverUrl,
-): Client {
+export function fromTheApp(address = ownAddress(), base = serverUrl): Client {
   return createClient({
     baseUrl: base.origin,
     fetch: (input, init) => {
@@ -75,11 +72,8 @@ export async function newReader(
     params: { key: project.key, actorId: user.id },
     body: { role: "member" },
   });
-  return {
-    user,
-    api: await signedInApi(credentials, address, base),
-    credentials,
-  };
+  const reader = await signedInApi(credentials, address, base);
+  return { user, api: reader, credentials };
 }
 
 export async function joinByInvite(
