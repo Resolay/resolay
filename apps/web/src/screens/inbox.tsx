@@ -203,6 +203,14 @@ function useReloadWhenASnoozeEnds(wakeAt: number | null) {
   }, [wakeAt, queryClient]);
 }
 
+export function useSnoozed(enabled: boolean) {
+  const { data = [] } = useQuery({ ...inboxQuery, enabled });
+  useReloadWhenASnoozeEnds(enabled ? firstWakeAt(data) : null);
+  return new Map(
+    data.map(({ task, snoozedUntilAt }) => [task.id, snoozedUntilAt ?? ""]),
+  );
+}
+
 function useKeyDown(handle: (event: KeyboardEvent) => void) {
   const onKeyDown = useEffectEvent(handle);
   useEffect(() => {

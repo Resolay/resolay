@@ -1,10 +1,10 @@
 import { type TaskSpansQuery, taskSpanDays } from "@resolay/schema";
-import { and, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { spansOf } from "../domain/task-spans.ts";
 import type { Caller } from "../http/caller.ts";
 import { type Database, readSnapshot } from "./client.ts";
 import { callerInSnapshot } from "./outcomes.ts";
-import { status, task, taskChange } from "./schema.ts";
+import { actor, status, task, taskChange } from "./schema.ts";
 import { readTasks, taskPage, visibleTo } from "./tasks.ts";
 
 export async function listTaskSpans(
@@ -31,10 +31,12 @@ export async function listTaskSpans(
       : await taskPage(tx, current, query, now);
     if ("problem" in page) return page;
     const { changes, taskId, actorId, createdAt, id } = taskChange;
+    const by = { id: actorId, kind: actor.kind };
     const ids = page.data.map((shown) => shown.id);
     const entries = await tx
-      .select({ id, taskId, actorId, at: sql<string>`${createdAt}`, changes })
+      .select({ id, taskId, by, at: sql<string>`${createdAt}`, changes })
       .from(taskChange)
+      .innerJoin(actor, eq(actor.id, actorId))
       .where(
         and(
           inArray(taskId, ids),

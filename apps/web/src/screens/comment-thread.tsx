@@ -130,6 +130,7 @@ export function CommentThread({
         (page) => page && { ...page, data: page.data.map(put) },
       );
       void client.invalidateQueries({ queryKey });
+      void client.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: () => {
       pending.current = null;
