@@ -611,6 +611,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   await signIn(page, me.credentials);
   await open(page, `/tasks/${task.identifier}`);
   const changes = [
+    "Change status…",
     "Assign to me",
     "Change assignee…",
     "Change labels…",
@@ -630,7 +631,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   }
   await expect(page.getByRole("alert")).toHaveCount(0);
   const offered = await commandsOf(page, task.identifier);
-  expect(offered).toContain("Change status…");
+  expect(offered).toContain("Write a comment");
   expect(offered.filter((name) => changes.includes(name))).toEqual([]);
 
   await context.setOffline(false);
