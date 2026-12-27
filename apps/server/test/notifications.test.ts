@@ -1512,6 +1512,19 @@ describe("the inbox", () => {
   });
 });
 
+const setResolved = (
+  workspace: Workspace,
+  as: Credentials,
+  { id }: { id: string },
+  resolved: boolean,
+) =>
+  act(
+    workspace,
+    as,
+    "POST",
+    `/api/v1/comments/${id}/${resolved ? "resolve" : "reopen"}`,
+  );
+
 describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)", () => {
   type Said = { id: string };
 
@@ -1643,6 +1656,55 @@ describe("a person's answer reads their mentions (formal/mention-answers.tla.ts)
       type: "taskCommentMention",
       read_at: expect.any(Date),
     });
+  });
+
+  test("resolving a thread reads the mentions in it for whoever resolves, at once, and for nobody else", async () => {
+    const { workspace, ada, cal, byBob, deliver, unread } = await discussion();
+    const thread = await byBob("Two questions.");
+    await byBob("@ada @cal which venue?", thread);
+    await byBob("@ada which date?");
+    await deliver();
+    await setResolved(workspace, ada.credentials, thread, true);
+    const left = ["Two questions.", "@ada which date?"];
+    expect(await unread()).toEqual(left);
+    expect((await rowsOf(workspace, cal.id))[0]?.read_at).toBeNull();
+    await setResolved(workspace, ada.credentials, thread, false);
+    await deliver();
+    expect(await unread()).toEqual(left);
+    await byBob("@ada and lunch?", thread);
+    await deliver();
+    await setResolved(workspace, cal.credentials, thread, true);
+    await deliver();
+    expect(await unread()).toEqual([...left, "@ada and lunch?"]);
+    expect((await rowsOf(workspace, cal.id))[0]?.read_at).not.toBeNull();
+  });
+
+  test("resolving before the mention reaches the inbox reads it there, and not a later mention", async () => {
+    const { workspace, ada, byBob, deliver, unread } = await discussion();
+    const question = await byBob("@ada which venue?");
+    await setResolved(workspace, ada.credentials, question, true);
+    await byBob("@ada which hall?", question);
+    await deliver();
+    expect(await unread()).toEqual(["@ada which hall?"]);
+  });
+
+  test("opening a thread again, or an agent that resolves it, reads nobody's mention", async () => {
+    const { workspace, ada, bob, cal, byBob, say, deliver, unread } =
+      await discussion();
+    const bot = await agentMember(workspace);
+    const question = await byBob("@ada @bot which venue?");
+    await say(cal.credentials)("@bob is there parking?");
+    await setResolved(workspace, cal.credentials, question, true);
+    await deliver();
+    await setResolved(workspace, ada.credentials, question, false);
+    await setResolved(workspace, bot.credentials, question, true);
+    await deliver();
+    expect(await unread()).toEqual([
+      "@ada @bot which venue?",
+      "@bob is there parking?",
+    ]);
+    const forBob = await rowsOf(workspace, bob.id);
+    expect(forBob.map(({ read_at }) => read_at)).toEqual([null]);
   });
 
   test("the inbox names the oldest unread mention whose comment still exists", async () => {

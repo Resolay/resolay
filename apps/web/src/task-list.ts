@@ -148,6 +148,7 @@ export type TaskRowData = {
   statusChoices: Status[];
   delegatedToMe: boolean;
   mention?: AgentMention | undefined;
+  snoozedUntil?: string | undefined;
 };
 
 export function identifierWidth(
@@ -240,7 +241,7 @@ export function inTeamView(
   };
 }
 
-type GroupedRow = Pick<TaskRowData, "task" | "status">;
+type GroupedRow = Pick<TaskRowData, "task" | "status" | "snoozedUntil">;
 
 export function groupRows<Row extends GroupedRow>(
   rows: readonly Row[],
@@ -293,16 +294,25 @@ export function waitingFirst<Row extends GroupedRow>(
   me: ActorId,
   group: (others: Row[]) => TaskGroup<Row>[],
   showEmpty = false,
+  snoozed: ReadonlyMap<string, string> = new Map(),
 ): TaskGroup<Row>[] {
   const waits = ({ task }: Row) =>
     task.isWaiting === true && task.holderId === me;
   const inOrder = inSortOrder("holderSince");
-  const waiting = rows.filter(waits).sort((a, b) => inOrder(a.task, b.task));
-  const oldest = waiting[0]?.task.holderSince;
-  if (!oldest && !showEmpty) return group([...rows]);
+  const waiting = rows
+    .filter(waits)
+    .map((row) => ({ ...row, snoozedUntil: snoozed.get(row.task.id) }))
+    .sort(
+      (a, b) =>
+        Number(Boolean(a.snoozedUntil)) - Number(Boolean(b.snoozedUntil)) ||
+        inOrder(a.task, b.task),
+    );
+  const awake = waiting.filter((row) => !row.snoozedUntil);
+  const oldest = awake[0]?.task.holderSince;
+  if (!waiting.length && !showEmpty) return group([...rows]);
   const heading = { kind: "text", label: "Waiting for you", oldest } as const;
   return [
-    { key: "waiting", heading, rows: waiting },
+    { key: "waiting", heading, rows: waiting, count: awake.length },
     ...group(rows.filter((row) => !waits(row))),
   ];
 }

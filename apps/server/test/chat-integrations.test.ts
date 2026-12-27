@@ -874,6 +874,28 @@ describe("what a personal channel posts", () => {
     ]);
   });
 
+  test("a write that takes a task and delegates it tells the delegate that it was delegated to them", async () => {
+    const { workspace, project, ada, mia } = await teamWithProject();
+    const [receiver, own] = [await startReceiver(), await startReceiver()];
+    await connectMyChannel(workspace, mia.credentials, receiver.url);
+    await connectMyChannel(workspace, ada.credentials, own.url);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Check radar",
+    });
+    written(
+      await patchTask(workspace, ada.credentials, task.id, {
+        assigneeId: ada.id,
+        delegateId: mia.id,
+      }),
+    );
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(spoken(receiver)).toEqual([
+      "ada delegated ENG-1 Check radar to mia",
+    ]);
+    expect(spoken(own)).toEqual([]);
+  });
+
   test("a personal channel posts a mention only when mentions is true", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
     const mentioning = await startReceiver();
