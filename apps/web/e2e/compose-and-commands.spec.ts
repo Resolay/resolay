@@ -941,7 +941,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
     "Priority: High",
   );
 
-  await chooseFromChip(assignee, "No assignee");
+  await chooseFromChip(assignee, "Unassigned");
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
@@ -1229,9 +1229,9 @@ test.describe(() => {
       held = false;
       release.resolve();
     }
-    await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+    await expect(assignee).toHaveAccessibleName("Assignee: Unassigned");
     await expect(assignee).toHaveAccessibleDescription(
-      "Choose another assignee or No assignee.",
+      "Choose another assignee or Unassigned.",
     );
     await expect(title).toBeFocused();
     await expect(title).toHaveValue("Count the tools");
@@ -1239,7 +1239,7 @@ test.describe(() => {
     await page.keyboard.press("Control+Shift+Enter");
     await expect(assignee).toBeFocused();
     await expect(title).toHaveValue("Count the tools");
-    await chooseFromChip(assignee, "No assignee");
+    await chooseFromChip(assignee, "Unassigned");
     await more.click();
     await expect(
       dialog.getByRole("status").filter({ hasText: "Created " }),
@@ -1339,7 +1339,7 @@ test("changing the project clears a status and an assignee the new project does 
   const assignee = propertyChip(dialog, "Assignee");
   const offered = await openChip(assignee);
   await expect(offered.getByRole("menuitem")).toContainText([
-    "No assignee",
+    "Unassigned",
     gardener.user.displayName,
   ]);
   await page.keyboard.press("Escape");
@@ -1350,7 +1350,7 @@ test("changing the project clears a status and an assignee the new project does 
   await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
     "Status: Default (Backlog)",
   );
-  await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+  await expect(assignee).toHaveAccessibleName("Assignee: Unassigned");
   await openChip(assignee);
   await expect(
     offered.getByRole("menuitem", { name: reader.user.displayName }),
@@ -1388,7 +1388,7 @@ test("the property chips of New task open their menus by keyboard, Escape gives 
   for (const [property, current, choice] of [
     ["Status", "Default (Backlog)", "Todo"],
     ["Priority", "No priority", "High"],
-    ["Assignee", "No assignee", reader.user.displayName],
+    ["Assignee", "Unassigned", reader.user.displayName],
   ] as const) {
     const chip = propertyChip(dialog, property);
     await expect(chip).toBeEnabled();
@@ -1719,8 +1719,8 @@ for (const command of ["Hand back", "Take back"]) {
       body: {
         projectId: garden.id,
         title: "Plan the planting",
-        assigneeId: reader.user.id,
-        delegateId: delegate.id,
+        assigneeId: ownTask ? reader.user.id : delegate.id,
+        delegateId: ownTask ? delegate.id : reader.user.id,
       },
     });
     await signIn(page, reader.credentials);
@@ -1738,7 +1738,7 @@ for (const command of ["Hand back", "Take back"]) {
       await visit(page, `/tasks/${delegated.identifier}`);
       await page.keyboard.press("Control+k");
       await expect(
-        menu.getByRole("option", { name: "Hand back" }),
+        menu.getByRole("option", { name: "End delegation" }),
       ).toBeVisible();
       await expect(menu.getByRole("option", { name: "Take back" })).toHaveCount(
         0,
@@ -1750,23 +1750,29 @@ for (const command of ["Hand back", "Take back"]) {
     await expect(
       menu.getByRole("option", { name: "Delegate to…" }),
     ).toBeVisible();
-    await expect(menu.getByRole("option", { name: "Hand back" })).toBeVisible();
-    await expect(menu.getByRole("option", { name: "Take back" })).toHaveCount(
-      ownTask ? 1 : 0,
+    await expect(menu.getByRole("option", { name: command })).toHaveCount(1);
+    const otherCommand = ownTask ? "Hand back" : "Take back";
+    await expect(menu.getByRole("option", { name: otherCommand })).toHaveCount(
+      0,
     );
-    await pressInTheMenu(page, command.toLowerCase(), command);
-    const dialog = page.getByRole("dialog", { name: "Hand back" });
+    await pressInTheMenu(page, "hand back", command);
+    const dialog = page.getByRole("dialog", { name: command });
     const note = dialog.getByLabel("Hand-off note");
     await note.fill("The planting plan is ready.");
     await note.press("ControlOrMeta+Enter");
     await expect(dialog).toBeHidden();
     await expect(
       page.getByRole("region", { name: "Relay trail" }),
+    ).toContainText(
+      ownTask ? "took back the task" : "handed the task back to the assignee",
+    );
+    await expect(
+      page.getByRole("region", { name: "Relay trail" }),
     ).toContainText("The planting plan is ready.");
     expect(
       await api.request(getTaskRoute, { params: { ref: task.id } }),
     ).toMatchObject({
-      assigneeId: reader.user.id,
+      assigneeId: ownTask ? reader.user.id : delegate.id,
       delegateId: null,
     });
   });
@@ -1791,8 +1797,8 @@ test("the hand-off dialog stays closed when another delegate takes over after a 
   await signIn(page, reader.credentials);
   await visit(page, `/tasks/${task.identifier}`);
   await page.keyboard.press("Control+k");
-  await pressInTheMenu(page, "hand back", "Hand back");
-  const dialog = page.getByRole("dialog", { name: "Hand back" });
+  await pressInTheMenu(page, "hand back", "Take back");
+  const dialog = page.getByRole("dialog", { name: "Take back" });
   await expect(dialog).toBeVisible();
   const start = Date.now();
   const setDelegate = async (delegateId: Task["delegateId"], time: number) => {
@@ -2273,4 +2279,70 @@ test("going back in the browser closes the open command menu so it does not keep
   await expect(menu.getByRole("option", { name: "Rename task" })).toHaveCount(
     0,
   );
+});
+
+test("command menu shows a plain marked excerpt once for a description match, without a second request or overflow at 390 px", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const word = `ferrocyan${suffix()}`;
+  const longWord = "x".repeat(120);
+  const { task: byBody } = await api.request(createTaskRoute, {
+    body: {
+      projectId: garden.id,
+      title: `Check outbox ${suffix()}`,
+      description: `## Notes\n\nCheck **${word}** and [docs](https://example.test/x) ${longWord}`,
+    },
+  });
+  const { task: byTitle } = await api.request(createTaskRoute, {
+    body: {
+      projectId: garden.id,
+      title: `Title ${word}`,
+      description: `Other ${word} note`,
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+
+  const taskRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/v1/tasks")) {
+      taskRequests.push(`${url.pathname}${url.search}`);
+    }
+  });
+
+  await page.keyboard.press("Control+k");
+  const menu = commandMenu(page);
+  await menu.getByRole("combobox").fill(word);
+
+  const bodyOption = menu.getByRole("option", {
+    name: new RegExp(byBody.identifier),
+  });
+  await expect(bodyOption).toBeVisible();
+  await expect(bodyOption.locator("mark")).toHaveText([word]);
+  await expect(bodyOption).not.toContainText("**");
+  await expect(bodyOption).not.toContainText("##");
+  await expect(bodyOption).toHaveAccessibleDescription("");
+  const name = await bodyOption.evaluate((el) => el.textContent ?? "");
+  expect(name.split(word).length - 1).toBe(1);
+
+  const titleOption = menu.getByRole("option", {
+    name: `${byTitle.identifier} ${byTitle.title}`,
+    exact: true,
+  });
+  await expect(titleOption).toBeVisible();
+  await expect(titleOption.locator("mark")).toHaveText([word]);
+
+  expect(taskRequests).toEqual([`/api/v1/tasks?q=${word}&limit=10`]);
+  const overflows = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth > window.innerWidth ||
+      [...document.querySelectorAll('[role="option"]')].some(
+        (el) => el.scrollWidth > el.clientWidth + 1,
+      ),
+  );
+  expect(overflows).toBe(false);
 });

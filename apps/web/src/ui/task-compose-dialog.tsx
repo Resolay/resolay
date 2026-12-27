@@ -139,7 +139,7 @@ export function useTemplates(open: boolean, context: ComposeContext | null) {
   return list?.isSuccess && list.data.length;
 }
 
-const unavailableAssignee = "Choose another assignee or No assignee.";
+const unavailableAssignee = "Choose another assignee or Unassigned.";
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
 
@@ -644,7 +644,13 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
-              draft={resolved}
+              draft={{
+                ...resolved,
+                assigneeId:
+                  members?.isSuccess && !checkingAssignee && !actorsFailed
+                    ? assigneeId
+                    : chosenAssigneeId,
+              }}
               problems={problems}
               edit={edit}
               statusError={statuses?.isError ?? false}
@@ -993,7 +999,7 @@ function PropertyRow({
         }
         value={
           allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
-          "No assignee"
+          "Unassigned"
         }
         disabled={membersError}
         problem={problems.assigneeId}
@@ -1003,7 +1009,6 @@ function PropertyRow({
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
           current={draft.assigneeId}
-          emptyLabel="No assignee"
           emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}
         />

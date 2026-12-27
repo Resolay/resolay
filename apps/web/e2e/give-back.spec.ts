@@ -191,7 +191,7 @@ test("an agent that is the assignee gets its task back only with a note", async 
   await handed(page)
     .getByRole("button", { name: "Give back to Cobalt…" })
     .click();
-  await expect(dialog(page)).toContainText("Write a note");
+  await expect(dialog(page)).toContainText("Add a note");
   await expect(giveBack(page)).toBeDisabled();
   await note(page).click();
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -364,7 +364,7 @@ for (const [how, change] of [
 for (const [name, press] of [
   ["Give back to Cobalt…", "Give back"],
   ["Delegate to…", "Delegate"],
-  ["Hand back", "Hand back"],
+  ["Take back", "Take back"],
 ] as const)
   test(`the note of ${name} cannot be changed while it is sent`, async ({
     page,
@@ -372,7 +372,7 @@ for (const [name, press] of [
     const seeded = await seed();
     const { agent, newTask } = seeded;
     const task = await newTask();
-    if (press !== "Hand back")
+    if (press !== "Take back")
       await task.change(agent.api, { delegateId: null, handoffNote: "Look." });
     await open(page, seeded, task.identifier);
     await page.getByRole("button", { name }).click();
@@ -395,7 +395,7 @@ for (const [name, press] of [
     expect(await keptDrafts(page)).toBe("");
   });
 
-for (const name of ["Delegate to…", "Hand back"])
+for (const name of ["Delegate to…", "Take back"])
   test(`${name} does not replace what somebody else chose in between`, async ({
     page,
   }) => {
@@ -407,7 +407,7 @@ for (const name of ["Delegate to…", "Hand back"])
     await open(page, seeded, task.identifier);
     const form = page.getByRole("dialog", { name });
     const text = form.getByRole("textbox", { name: "Hand-off note" });
-    const send = form.getByRole("button", { name: /^(Delegate|Hand back)$/ });
+    const send = form.getByRole("button", { name: /^(Delegate|Take back)$/ });
     await page.getByRole("button", { name }).click();
     if (name === "Delegate to…")
       await form.getByLabel("Delegate").selectOption(drift.id);
@@ -431,7 +431,7 @@ for (const name of ["Delegate to…", "Hand back"])
     await send.click();
     await expect(form).toHaveCount(0);
     expect((await task.stored()).delegateId).toBe(
-      name === "Hand back" ? null : drift.id,
+      name === "Take back" ? null : drift.id,
     );
   });
 

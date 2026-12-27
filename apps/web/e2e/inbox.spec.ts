@@ -287,7 +287,7 @@ test("by mouse a row's button or a right click opens its actions, and Undo bring
   await expect(desks).toHaveCount(0);
   await expect(row("Order the chairs")).toBeFocused();
   await expect(page.getByRole("status").filter({ has: undo })).toContainText(
-    "Archived",
+    "Notification archived",
   );
   await undo.click();
   await expect(links).toContainText(inOrder);
@@ -1004,7 +1004,7 @@ test("Undo follows an archived notification to the next task and leaves text und
   await expect(page).toHaveURL(`/tasks/${desks.identifier}`);
   const { undo } = rowActions(page);
   await expect(page.getByRole("status").filter({ has: undo })).toContainText(
-    "Archived",
+    "Notification archived",
   );
 
   const editor = page.getByRole("textbox", { name: "Comment", exact: true });
@@ -2880,84 +2880,90 @@ test("Inbox flow offers Give back to an active person outside a public team", as
   ).toBe(giver.user.id);
 });
 
-test("Inbox flow Give back archives the opened notification and preserves new unread activity", async ({
-  page,
-}) => {
-  const { api, reader, assign, task, params, returnTask } =
-    await returnedDraft();
-  const next = await assign("Review the next draft");
-  await returnTask("Which heading should we use?");
-  const opened = () =>
-    inboxOf(reader).then((rows) => rows.find((row) => row.task.id === task.id));
-  await expect
-    .poll(async () => (await opened())?.type)
-    .toBe("taskReturnedToYou");
-  const original = await opened();
-  if (!original) throw new Error("Expected the hand-off notification");
-  const row = await openInbox(page, reader);
-  await row(task.title).click();
-  await expect
-    .poll(async () => (await opened())?.readAt)
-    .toEqual(expect.any(String));
-  const archive = answered(
-    page,
-    "POST",
-    /\/api\/v1\/notifications\/[^/]+\/archive$/,
-  );
-  await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
-    if (route.request().method() === "PATCH") {
-      await api.request(createCommentRoute, {
-        params,
-        body: { body: "Please check the caption too." },
-      });
-      await expect
-        .poll(async () => (await opened())?.type)
-        .toBe("taskNewComment");
-    }
-    await route.fallback();
-  });
-  await answerHandoff(page, "Draft reviewer", "Use the shorter heading.");
-  const archived = await archive;
-  expect(new URL(archived.url()).pathname).toBe(
-    `/api/v1/notifications/${original.id}/archive`,
-  );
-  expect(archived.ok()).toBe(true);
-  await expect(page).toHaveURL(new RegExp(`/tasks/${next.identifier}$`));
-  const later = await opened();
-  expect(later).toMatchObject({ type: "taskNewComment", readAt: null });
-  expect(later?.id).not.toBe(original.id);
-});
+test.describe("without a service worker", () => {
+  test.use({ serviceWorkers: "block" });
 
-test("Inbox flow confirms a saved Give back when archiving fails and can retry the archive", async ({
-  page,
-}) => {
-  const { api, reader, assign, task, params, agent, returnTask } =
-    await returnedDraft();
-  const next = await assign("Review the next draft");
-  await returnTask("Which heading should we use?");
-  const row = await openInbox(page, reader);
-  const archive = "**/api/v1/notifications/*/archive";
-  await page.route(archive, (route) =>
-    route.fulfill({ status: 403, json: {} }),
-  );
-  await row(task.title).click();
-  await answerHandoff(page, "Draft reviewer", "Use the shorter heading.");
-  await expect(
-    page.getByRole("alert").filter({
-      hasText: "Task given back. The notification could not be archived.",
-    }),
-  ).toBeVisible();
-  expect(
-    (await api.request(getTaskRoute, { params, query: {} })).delegateId,
-  ).toBe(agent.id);
-  expect((await inboxOf(reader)).some((row) => row.task.id === task.id)).toBe(
-    true,
-  );
-  await page.unroute(archive);
-  await page
-    .getByRole("button", { name: "Archive notification", exact: true })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/tasks/${next.identifier}$`));
+  test("Inbox flow Give back archives the opened notification and preserves new unread activity", async ({
+    page,
+  }) => {
+    const { api, reader, assign, task, params, returnTask } =
+      await returnedDraft();
+    const next = await assign("Review the next draft");
+    await returnTask("Which heading should we use?");
+    const opened = () =>
+      inboxOf(reader).then((rows) =>
+        rows.find((row) => row.task.id === task.id),
+      );
+    await expect
+      .poll(async () => (await opened())?.type)
+      .toBe("taskReturnedToYou");
+    const original = await opened();
+    if (!original) throw new Error("Expected the hand-off notification");
+    const row = await openInbox(page, reader);
+    await row(task.title).click();
+    await expect
+      .poll(async () => (await opened())?.readAt)
+      .toEqual(expect.any(String));
+    const archive = answered(
+      page,
+      "POST",
+      /\/api\/v1\/notifications\/[^/]+\/archive$/,
+    );
+    await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        await api.request(createCommentRoute, {
+          params,
+          body: { body: "Please check the caption too." },
+        });
+        await expect
+          .poll(async () => (await opened())?.type)
+          .toBe("taskNewComment");
+      }
+      await route.fallback();
+    });
+    await answerHandoff(page, "Draft reviewer", "Use the shorter heading.");
+    const archived = await archive;
+    expect(new URL(archived.url()).pathname).toBe(
+      `/api/v1/notifications/${original.id}/archive`,
+    );
+    expect(archived.ok()).toBe(true);
+    await expect(page).toHaveURL(new RegExp(`/tasks/${next.identifier}$`));
+    const later = await opened();
+    expect(later).toMatchObject({ type: "taskNewComment", readAt: null });
+    expect(later?.id).not.toBe(original.id);
+  });
+
+  test("Inbox flow confirms a saved Give back when archiving fails and can retry the archive", async ({
+    page,
+  }) => {
+    const { api, reader, assign, task, params, agent, returnTask } =
+      await returnedDraft();
+    const next = await assign("Review the next draft");
+    await returnTask("Which heading should we use?");
+    const row = await openInbox(page, reader);
+    const archive = "**/api/v1/notifications/*/archive";
+    await page.route(archive, (route) =>
+      route.fulfill({ status: 403, json: {} }),
+    );
+    await row(task.title).click();
+    await answerHandoff(page, "Draft reviewer", "Use the shorter heading.");
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Task given back. The notification could not be archived.",
+      }),
+    ).toBeVisible();
+    expect(
+      (await api.request(getTaskRoute, { params, query: {} })).delegateId,
+    ).toBe(agent.id);
+    expect((await inboxOf(reader)).some((row) => row.task.id === task.id)).toBe(
+      true,
+    );
+    await page.unroute(archive);
+    await page
+      .getByRole("button", { name: "Archive notification", exact: true })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${next.identifier}$`));
+  });
 });
 
 test("Inbox flow previous and next stay in the tab and preserve notifications", async ({

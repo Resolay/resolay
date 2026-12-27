@@ -348,7 +348,6 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             {...(same("assigneeId")
               ? { current: task?.assigneeId ?? null }
               : {})}
-            emptyLabel="No assignee"
             onChoose={(assigneeId) => choose({ assigneeId })}
           />
         ) : (

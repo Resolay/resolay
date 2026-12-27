@@ -31,7 +31,7 @@ import {
   UndoNotice,
   useInboxUndo,
 } from "../screens/inbox.tsx";
-import { onSessionChange } from "../session-tabs.ts";
+import { currentSession, onSessionChange } from "../session-tabs.ts";
 import {
   setSingleKeyShortcuts,
   shellKeyOf,
@@ -172,7 +172,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const dismissRefusal = () => reportRefusal(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
-  useEffect(() => onSessionChange(() => reportRefusal(null)), []);
+  useEffect(
+    () =>
+      onSessionChange(() => {
+        if (!currentSession().ended) reportRefusal(null);
+      }),
+    [],
+  );
   useEffect(() => {
     if (!refusal) return;
     const timer = setTimeout(reportRefusal, 8000, null);
@@ -469,6 +475,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             label: shortcutsOn
               ? "Turn off single-key shortcuts"
               : "Turn on single-key shortcuts",
+            note: "Applies to this browser only.",
             icon: <MenuIcon />,
             run: () => {
               setSingleKeyShortcuts(!shortcutsOn);

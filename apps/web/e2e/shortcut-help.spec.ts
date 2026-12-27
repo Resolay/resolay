@@ -64,7 +64,7 @@ test("? opens Keyboard shortcuts, focuses search, filters by key and text, runs 
 
   await search.fill("k");
   const kItems = dialog.getByRole("listitem");
-  await expect(kItems).toHaveCount(4);
+  await expect(kItems).toHaveCount(5);
   await expect(dialog.getByText("Change status")).toHaveCount(0);
   await expect(dialog.getByText("Archive notification")).toHaveCount(0);
 

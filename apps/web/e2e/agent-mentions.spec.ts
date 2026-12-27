@@ -86,6 +86,26 @@ const markAsRead = async (page: Page, { identifier }: Task) => {
   await page.getByRole("menuitem", { name: "Mark as read" }).click();
 };
 
+test("the Agents waiting link shows waiting tasks and agent mentions in My tasks", async ({
+  page,
+}) => {
+  const { reader, give, shared, say } = await setUp();
+  const waiting = await give("Sign the lease", { assigneeId: reader.user.id });
+  const delegated = await shared("Set the prices");
+  await say(delegated, "@me Euro or dollar?");
+  await signIn(page, reader.credentials);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Agents" })
+    .click();
+  await page.getByRole("link", { name: "Waiting for you (1)" }).click();
+  await expect(group(page, "Waiting for you")).toContainText(waiting.title);
+  await expect(mentionGroup(page)).toContainText(delegated.title);
+  await expect(
+    page.getByRole("switch", { name: "Only what I hold" }),
+  ).toHaveAttribute("aria-checked", "false");
+});
+
 for (const width of [1280, 390])
   test(`Assigned shows each task with an agent's mention once, under Waiting for you, until it is marked as read at ${width} px`, async ({
     page,

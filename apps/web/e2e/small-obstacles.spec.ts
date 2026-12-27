@@ -144,11 +144,12 @@ for (const layout of ["wide", "narrow", "resized"] as const)
     await page.goto(`/tasks/${task.identifier}`);
     if (layout === "narrow")
       await page.getByRole("button", { name: "Properties" }).click();
-    await page.getByRole("button", { name: "Hand back" }).click();
-    const dialog = page.getByRole("dialog", { name: "Hand back" });
+    const action = layout === "wide" ? "Hand back" : "Take back";
+    await page.getByRole("button", { name: action }).click();
+    const dialog = page.getByRole("dialog", { name: action });
     if (layout === "resized")
       await page.setViewportSize({ width: 800, height: 600 });
-    await dialog.getByRole("button", { name: "Hand back" }).click();
+    await dialog.getByRole("button", { name: action }).click();
     await expect(dialog).toHaveCount(0);
     const next =
       layout === "resized"
@@ -535,7 +536,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   await page.getByRole("button", { name: "Clear filters" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
   await page.getByRole("button", { name: "New task", exact: true }).click();
-  await chips(["Default (Backlog)", "No priority", "No assignee"]);
+  await chips(["Default (Backlog)", "No priority", "Unassigned"]);
   await expect(labels).toHaveAccessibleName("Labels");
   await dialog.getByLabel("Title").fill("Fix the ladder");
   await page.keyboard.press("Escape");
@@ -545,7 +546,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   await expect(page).toHaveURL(/label=/);
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Title")).toHaveValue("Fix the ladder");
-  await chips(["Default (Backlog)", "No priority", "No assignee"]);
+  await chips(["Default (Backlog)", "No priority", "Unassigned"]);
   await expect(labels).toHaveAccessibleName("Labels");
   await dialog.getByRole("button", { name: "Discard" }).click();
 
@@ -596,7 +597,7 @@ test("Create more gives each next task the values of the filtered list", async (
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.keyboard.press("c");
   };
-  const byLabel = ["Default (Backlog)", "No priority", "No assignee"];
+  const byLabel = ["Default (Backlog)", "No priority", "Unassigned"];
 
   await open(`label=${label.id}`);
   await shows(byLabel, "Labels: Bug");
@@ -700,7 +701,7 @@ test("the command menu opens Move to team", async ({ page }) => {
   await expect(offered).toHaveCount(0);
 });
 
-test("a long delegate wraps on the task page, with Hand back below it", async ({
+test("a long delegate is cut on the task page and named in full by its tooltip, with Take back below it", async ({
   page,
 }) => {
   const { api, project, me, newTask } = await team();
@@ -719,12 +720,11 @@ test("a long delegate wraps on the task page, with Hand back below it", async ({
     const row = page.locator('[data-property="Delegate"]');
     const name = row.getByText(person.user.displayName, { exact: true });
     await expect(name).toBeVisible();
-    expect(await name.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(
-      true,
-    );
+    await expect(name).toHaveAttribute("title", person.user.displayName);
+    await expect(name).toHaveCSS("text-overflow", "ellipsis");
     const words = await name.boundingBox();
     const back = await row
-      .getByRole("button", { name: "Hand back" })
+      .getByRole("button", { name: "Take back" })
       .boundingBox();
     if (!words || !back) throw new Error("The delegate is not shown");
     expect(back.y >= words.y + words.height).toBe(below);
@@ -795,9 +795,7 @@ test("filter values that nobody edited go when the team of a new task changes, a
     await expect(chip("Priority")).toHaveAccessibleName(
       `Priority: ${steps === "edited" ? "High" : "No priority"}`,
     );
-    await expect(chip("Assignee")).toHaveAccessibleName(
-      "Assignee: No assignee",
-    );
+    await expect(chip("Assignee")).toHaveAccessibleName("Assignee: Unassigned");
     await dialog.getByRole("button", { name: "Discard" }).click();
     await expect(dialog).toHaveCount(0);
   }

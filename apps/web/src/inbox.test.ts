@@ -367,4 +367,57 @@ describe("inboxSentence", () => {
       }),
     ).toBe("Resolay moved it to Done · acme/web#128 · now completed");
   });
+
+  test("adds the present state for completed and canceled hand-backs and hand-offs, and nothing when reopened or for other notifications", () => {
+    const relay = { ...actor, displayName: "Relay" };
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskReturnedToYou",
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Relay handed it back to you · now completed");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskReturnedToYou",
+        task: { statusType: "canceled" },
+      }),
+    ).toBe("Relay handed it back to you · now canceled");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskReturnedToYou",
+        task: { statusType: "started" },
+      }),
+    ).toBe("Relay handed it back to you");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskDelegatedToYou",
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Relay delegated it to you · now completed");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskDelegatedToYou",
+        task: { statusType: "canceled" },
+      }),
+    ).toBe("Relay delegated it to you · now canceled");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskDelegatedToYou",
+        task: { statusType: "unstarted" },
+      }),
+    ).toBe("Relay delegated it to you");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskAssignedToYou",
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Relay assigned you");
+  });
 });

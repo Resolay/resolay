@@ -127,8 +127,8 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
     status: [...statuses]
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
-    assignee: [["me", "Me"], ["none", "No assignee"], ...people],
-    holder: [["me", "Me"], ["none", "No one"], ...people],
+    assignee: [["me", "Me"], ["none", "Unassigned"], ...people],
+    holder: [["me", "Me"], ["none", "Unassigned"], ...people],
     priority: priorities.map((x) => [String(x.value), x.label]),
     label: [
       ["none", "No label"],
@@ -223,12 +223,12 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
       v === "me"
         ? "Me"
         : v === "none"
-          ? "No assignee"
+          ? "Unassigned"
           : actorLabel(
               actors.find((x) => x.id === v),
               dupes,
             ),
-    holder: (v) => (v === "none" ? "No one" : nameOf.assignee(v)),
+    holder: (v) => nameOf.assignee(v),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) =>
       v === "none"
