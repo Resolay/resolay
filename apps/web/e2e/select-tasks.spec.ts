@@ -340,7 +340,7 @@ test("after a partial failure only the refused tasks stay selected, one message 
   const alert = page.getByRole("alert");
   await choose("High");
   await expect(alert).toHaveText(
-    "4 of 6 tasks not changed. The harbor master says no.",
+    /^4 of 6 tasks not changed\. The harbor master says no\. Could not save the priority change\.\s*Dismiss$/,
   );
   await expectSelected(page, refused);
   expect((await stored(shown)).map(({ priority }) => priority)).toEqual([
@@ -352,7 +352,7 @@ test("after a partial failure only the refused tasks stay selected, one message 
   refused = shown.slice(0, 2);
   await choose("Low");
   await expect(alert).toHaveText(
-    /^2 of 4 tasks not changed \((\S+), (\S+)\)\. The harbor master says no\.$/,
+    /^2 of 4 tasks not changed \((\S+), (\S+)\)\. The harbor master says no\. Could not save the priority change\.\s*Dismiss$/,
   );
   for (const { identifier } of refused)
     await expect(alert).toContainText(identifier);

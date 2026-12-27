@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { useCommandHost } from "../shell/command-host.tsx";
 import {
   composing,
   insideKeyOwner,
@@ -78,7 +79,9 @@ export function useTaskSelection(
     flushSync(() => setIds(new Set()));
     if (rows[0]) followFocus(rows[0].task);
   };
+  const { reportRefusal } = useCommandHost();
   const change = async (write: TaskWrite, body: TaskChange) => {
+    reportRefusal(null);
     const tasks = rows.map(({ task }) => task);
     const changed = await write.change(tasks, body);
     if (changed.size === tasks.length || !ids) return null;

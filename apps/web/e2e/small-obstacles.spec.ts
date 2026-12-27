@@ -700,7 +700,7 @@ test("the command menu opens Move to team", async ({ page }) => {
   await expect(offered).toHaveCount(0);
 });
 
-test("a long delegate wraps on the task page, with Hand back below it", async ({
+test("a long delegate is cut on the task page and named in full by its tooltip, with Hand back below it", async ({
   page,
 }) => {
   const { api, project, me, newTask } = await team();
@@ -719,9 +719,8 @@ test("a long delegate wraps on the task page, with Hand back below it", async ({
     const row = page.locator('[data-property="Delegate"]');
     const name = row.getByText(person.user.displayName, { exact: true });
     await expect(name).toBeVisible();
-    expect(await name.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(
-      true,
-    );
+    await expect(name).toHaveAttribute("title", person.user.displayName);
+    await expect(name).toHaveCSS("text-overflow", "ellipsis");
     const words = await name.boundingBox();
     const back = await row
       .getByRole("button", { name: "Hand back" })
