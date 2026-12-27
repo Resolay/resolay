@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import {
   archiveTaskRoute,
+  createAgentRoute,
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
@@ -9,11 +10,14 @@ import {
   deleteCommentRoute,
   latestCommentsShown,
   listNotificationsRoute,
+  listStatusesRoute,
   problemMediaType,
   problemType,
+  setProjectMemberRoute,
   type Task,
+  updateTaskRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -243,37 +247,205 @@ test("the button of a row shows on hover, a long description is cut between char
   await expect(peekAt(page, empty).getByText("Unassigned")).toHaveCount(2);
 });
 
-test("a peeked task that leaves the list closes the dialog and moves the focus to the page heading without scrolling", async ({
-  page,
-}) => {
-  const { api, project, me, newTask } = await team();
-  for (let index = 0; index < 12; index += 1) await newTask(`Slip ${index}`);
-  const task = await newTask("Fire the test tile");
-  await page.setViewportSize({ width: 1280, height: 400 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
-  await linkOf(page, task).focus();
-  await page.evaluate("scrollTo(0, 150)");
-  await expect.poll(() => page.evaluate("scrollY")).toBe(150);
+async function holdRefresh(page: Page, path: string) {
   const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
   await page.route(
-    (url) => url.pathname === "/api/v1/tasks",
+    (url) => url.pathname === path,
     async (route) => {
+      started.resolve();
       await release.promise;
       await route.fallback();
     },
   );
-  const reading = page.waitForRequest(
-    (request) => new URL(request.url()).pathname === "/api/v1/tasks",
+  return async () => {
+    await page.clock.fastForward(5000);
+    await started.promise;
+    return release.resolve;
+  };
+}
+
+for (const [layout, input] of [
+  ["list", "pointer"],
+  ["board", "pointer"],
+  ["list", "keyboard"],
+  ["board", "touch"],
+] as const)
+  test(`a live update keeps the ${input} on the same task in a ${layout}`, async ({
+    page,
+  }) => {
+    const { api, project, me, newTask } = await team();
+    const first = await newTask("Sort the tiles", { priority: 1 });
+    const second = await newTask("Polish the tiles", { priority: 2 });
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/teams/${project.key}?view=${layout}`);
+    const links = page.locator("main a[data-row]");
+    await expect(links.first()).toContainText(first.title);
+    const refresh = await holdRefresh(page, "/api/v1/tasks");
+    await api.request(updateTaskRoute, {
+      params: { ref: first.identifier },
+      body: { title: "Sort by size", priority: 4 },
+    });
+    const release = await refresh();
+    const target = linkOf(page, second);
+    if (input === "touch")
+      await target.dispatchEvent("pointerdown", { pointerType: "touch" });
+    else if (input === "keyboard") {
+      await page.keyboard.press("j");
+      await page.keyboard.press("j");
+      await expect(target).toBeFocused();
+    } else await target.hover();
+    release();
+    await expect(linkOf(page, first)).toContainText("Sort by size");
+    await expect(links.nth(1)).toContainText(second.title, { timeout: 1000 });
+    if (input === "touch")
+      await target.dispatchEvent("pointerup", { pointerType: "touch" });
+    else if (input === "keyboard") {
+      await expect(target).toBeFocused();
+      await page.clock.fastForward(5000);
+    } else {
+      expect(
+        await target.evaluate((row) => row.closest("li")?.matches(":hover")),
+      ).toBe(true);
+      await page.mouse.move(0, 0);
+    }
+    await expect(links.first()).toContainText(second.title);
+  });
+
+test("an incoming assignment keeps the pointer on the same Inbox task", async ({
+  page,
+}) => {
+  const { me, newTask } = await team();
+  const task = await newTask("Pack the tiles", { assigneeId: me.user.id });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto("/inbox");
+  const target = linkOf(page, task);
+  await expect(target).toBeVisible();
+  const refresh = await holdRefresh(page, "/api/v1/notifications");
+  await newTask("Print the labels", { assigneeId: me.user.id });
+  const release = await refresh();
+  await target.hover();
+  release();
+  await expect(
+    page.getByRole("link", { name: "Priority 2 unread" }),
+  ).toBeVisible();
+  expect(await target.evaluate((row) => row.matches(":hover"))).toBe(true);
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]").first()).toContainText(
+    "Print the labels",
   );
-  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-  await reading;
-  await page.keyboard.press("Space");
+});
+
+async function agentWork() {
+  const { api, project, me, other, newTask } = await team();
+  const agent = await api.request(createAgentRoute, {
+    body: {
+      displayName: "Kiln",
+      handle: `kiln-${randomBytes(4).toString("hex")}`,
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const bot = await agentApi(agent);
+  const assign = (title: string) =>
+    newTask(title, { assigneeId: me.user.id, delegateId: agent.id });
+  return { api, project, me, other, agent, bot, assign };
+}
+
+for (const change of ["canceled", "delegated"])
+  test(`Peek names a task that was ${change} while open`, async ({ page }) => {
+    const { api, project, me, other, agent, bot, assign } = await agentWork();
+    const task = await assign("Glaze the plate");
+    const { data } = await api.request(listStatusesRoute, {
+      params: { key: project.key },
+    });
+    const canceled = data.find((s) => s.type === "canceled");
+    await page.clock.install();
+    await signIn(page, me.credentials);
+    await page.goto(`/agents?agent=${agent.id}`);
+    await linkOf(page, task).press("Space");
+    await expect(headingOf(page, task)).toBeFocused();
+    await bot.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body:
+        change === "canceled"
+          ? { statusId: canceled?.id }
+          : { delegateId: other.user.id },
+    });
+    await page.clock.fastForward(5000);
+    await expect(page.locator("main a[data-row]")).toHaveCount(0);
+    const reason =
+      change === "canceled"
+        ? "Canceled"
+        : `Delegated to ${other.user.displayName}`;
+    await expect(peekAt(page, task).locator("[data-peek]")).toContainText(
+      reason,
+    );
+    await expect(peekAt(page, task)).not.toContainText("Completed");
+  });
+
+test("Peek keeps a returned task and continues through the same agent's work", async ({
+  page,
+}) => {
+  const { api, project, me, agent, bot, assign } = await agentWork();
+  const first = await assign("Shape the bowl");
+  const second = await assign("Paint the bowl");
+  const third = await assign("Fire the bowl");
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const done = data.find((status) => status.type === "completed");
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/agents?agent=${agent.id}`);
+  await linkOf(page, second).press("Space");
+  await expect(headingOf(page, second)).toBeFocused();
+  await bot.request(updateTaskRoute, {
+    params: { ref: second.identifier },
+    body: { delegateId: null, handoffNote: "Ready for review" },
+  });
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]")).toHaveCount(2);
+  await expect(peekAt(page, second)).toContainText(
+    `Handed back to ${me.user.displayName}`,
+  );
+  await page.keyboard.press("j");
+  await expect(headingOf(page, third)).toBeFocused();
+  await bot.request(updateTaskRoute, {
+    params: { ref: third.identifier },
+    body: { statusId: done?.id },
+  });
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]")).toHaveCount(1);
+  await expect(peekAt(page, third)).toContainText("Completed");
+  await page.keyboard.press("k");
+  await expect(headingOf(page, first)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(linkOf(page, first)).toBeFocused();
+});
+
+test("closing Peek after an archive focuses the task at the old position", async ({
+  page,
+}) => {
+  const { api, project, me, newTask } = await team();
+  await newTask("Prepare the tile", { priority: 1 });
+  const task = await newTask("Fire the test tile", { priority: 2 });
+  const next = await newTask("Inspect the tile", { priority: 3 });
+  await page.clock.install();
+  await signIn(page, me.credentials);
+  await page.goto(`/teams/${project.key}`);
+  await linkOf(page, task).press("Space");
   await expect(headingOf(page, task)).toBeFocused();
-  release.resolve();
-  await expect(peekAt(page, task)).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(await page.evaluate("scrollY")).toBe(150);
+  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+  await page.clock.fastForward(5000);
+  await expect(page.locator("main a[data-row]")).toHaveCount(2);
+  await expect(peekAt(page, task)).toContainText("Archived");
+  await page.keyboard.press("Escape");
+  await expect(linkOf(page, next)).toBeFocused();
 });
 
 test("offline the dialog says that it shows a saved copy", async ({
@@ -385,11 +557,13 @@ test("Peek shows the latest comment that still has a text, cut after a few lines
     .analyze();
   expect(violations).toEqual([]);
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, talked)).toBeFocused();
 
   await linkOf(page, buried).focus();
   await page.keyboard.press("Space");
   await expect(latestOf(page, buried)).toContainText("Still here");
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, buried)).toBeFocused();
 
   await linkOf(page, quiet).focus();
   const read = page.waitForResponse((answer) =>

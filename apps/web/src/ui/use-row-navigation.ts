@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useIsMutating } from "@tanstack/react-query";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   composing,
   insideKeyOwner,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import type { TaskGroup } from "../task-list.ts";
 
 export const rowSteps: Partial<Record<string, 1 | -1>> = {
   j: 1,
@@ -37,6 +39,59 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
   const away = (card: Element) =>
     Math.abs(card.getBoundingClientRect().top - top);
   return cards.reduce((near, card) => (away(card) < away(near) ? card : near));
+}
+
+type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
+
+export function useRowOrder<G extends Group>(groups: G[], display?: object) {
+  const key = JSON.stringify([location.href, display]);
+  const saving = useIsMutating();
+  const held = useRef<{ key: string; groups: G[]; changed: boolean }>(null);
+  const [, redraw] = useState(0);
+  if (saving || held.current?.key !== key) held.current = null;
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function release() {
+    if (held.current?.changed) redraw((n) => n + 1);
+    held.current = null;
+  }
+  function hold(e: React.SyntheticEvent) {
+    clearTimeout(timer.current);
+    if (saving || !rowLinkAt(e.target)) return release();
+    held.current ??= { key, groups, changed: false };
+    if (!("pointerType" in e && e.pointerType === "touch"))
+      timer.current = window.setTimeout(release, 3000);
+  }
+  const events: React.HTMLAttributes<HTMLElement> = {
+    onPointerDown: hold,
+    onPointerMove: hold,
+    onPointerUp: (e) => e.pointerType === "touch" && release(),
+    onPointerCancel: release,
+    onPointerLeave: release,
+    onFocus: (e) => e.target.matches(":focus-visible") && hold(e),
+    onBlur: release,
+  };
+  const snapshot = held.current;
+  if (!snapshot) return [events, groups, release] as const;
+  const rows = groups.flatMap((g) => g.rows);
+  const latest = new Map(rows.map((r) => [r.task.id, r]));
+  const ordered = snapshot.groups.map((g) => {
+    const current = groups.find((each) => each.key === g.key);
+    const count = current?.count ?? current?.rows.length ?? 0;
+    const rows = g.rows.flatMap((r) => latest.get(r.task.id) ?? []);
+    return { ...g, ...current, count, rows };
+  });
+  snapshot.changed =
+    ordered.length !== groups.length ||
+    ordered.some((g, i) => {
+      const now = groups[i];
+      return (
+        g.key !== now?.key ||
+        g.rows.length !== now.rows.length ||
+        g.rows.some((r, j) => r !== now.rows[j])
+      );
+    });
+  return [events, ordered, release] as const;
 }
 
 export function useRowNavigation<List extends HTMLElement>(

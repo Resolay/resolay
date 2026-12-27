@@ -67,7 +67,7 @@ import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { linkTo, useReturnFocus } from "../ui/use-return-focus.ts";
-import { useRowNavigation } from "../ui/use-row-navigation.ts";
+import { useRowNavigation, useRowOrder } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 
 export type Undo = {
@@ -295,15 +295,20 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
   const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
-  const items = everyGroup.filter(
+  const visible = everyGroup.filter(
     (item) =>
       (showSnoozed || item.snoozedUntilAt === null) &&
       (inboxTab === undefined || item.inboxTab === inboxTab),
   );
+  const [events, groups] = useRowOrder([{ key: tab, rows: visible }], {
+    showSnoozed,
+  });
+  const items = groups[0]?.rows ?? visible;
   const unreadInOther = unreadCountOf("other", everyGroup);
   const otherTab = useRef<HTMLAnchorElement>(null);
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
+  const list = { ...events, ref: listRef };
   const rememberOpened = useReturnFocus(listRef);
   useRestoredRow(listRef);
   const inbox = useInboxChanges();
@@ -474,7 +479,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
           {view.lists}
         </EmptyState>
       ) : (
-        <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
+        <ul {...list} aria-label="Notifications" className={`mt-4 ${rows}`}>
           {items.map((item) => (
             <InboxRow
               key={item.task.id}

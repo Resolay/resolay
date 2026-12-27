@@ -222,6 +222,25 @@ test("F opens the filter menu, stays quiet while typing, and turns off with sing
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
+test("Back restores the whole list immediately during a pointer hold", async ({
+  page,
+}) => {
+  const { project, reader } = await seedTeam();
+  await signIn(page, reader.credentials);
+  await open(page, `/teams/${project.key}?priority=1,2`);
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Priority" }).hover();
+  await page.getByRole("menuitemcheckbox", { name: "High" }).click();
+  await page.keyboard.press("Escape");
+  await expect(rowsOf(page)).toHaveCount(1);
+  await page.keyboard.press("j");
+  await expect(page.locator("main a[data-row]")).toBeFocused();
+  await page.locator("main a[data-row]").hover();
+  await page.goBack();
+  await expect(activeFilters(page)).toContainText("High");
+  expect(await rowsOf(page).count()).toBe(2);
+});
+
 test("address keeps filters across reload, back, colleague link, layout switch, and clears on other tabs", async ({
   browser,
   page,
