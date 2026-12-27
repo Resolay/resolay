@@ -296,7 +296,7 @@ export function DisplayMenu({
             />
           )}
         </DropdownMenu.Group>
-        {options.setAsDefault && options.resetToDefault && !localOnly && (
+        {options.resetToDefault && !localOnly && (
           <>
             <MenuSeparator />
             {options.saved ? null : (
@@ -304,13 +304,25 @@ export function DisplayMenu({
                 Not saved. These options apply to this page only.
               </p>
             )}
-            <MenuItem onSelect={options.setAsDefault}>Set as default</MenuItem>
+            {options.setAsDefault && (
+              <MenuItem onSelect={options.setAsDefault}>
+                Set as default
+              </MenuItem>
+            )}
+            {options.saveAsNew && (
+              <MenuItem onSelect={options.saveAsNew}>Save as new view</MenuItem>
+            )}
+            {options.saveForEveryone && (
+              <MenuItem onSelect={options.saveForEveryone}>
+                Save for everyone
+              </MenuItem>
+            )}
             <MenuItem
               disabled={!options.hasPersonal}
               onSelect={options.resetToDefault}
               className="data-disabled:text-ink-faint"
             >
-              Reset to default
+              {options.setAsDefault ? "Reset to default" : "Reset to the view"}
             </MenuItem>
           </>
         )}

@@ -166,7 +166,7 @@ describe("a change of an open view", () => {
     version: 2,
     filter: viewFilterOf(filtersFromSearch(search)),
     display,
-  } as ViewDraft;
+  } as Required<ViewDraft>;
 
   test("goes into the address and back, and is known only as a whole", () => {
     const sent = JSON.parse(JSON.stringify(draft));

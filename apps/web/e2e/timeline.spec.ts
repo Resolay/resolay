@@ -688,7 +688,8 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   await signIn(page, mira.credentials);
   await page.goto(path);
   await layout(page, "Timeline").click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Display options" }).click();
+  await page.getByRole("menuitem", { name: "Save for everyone" }).click();
   const params = { id: made.id };
   await expect
     .poll(async () => (await api.request(getViewRoute, { params })).display)
@@ -705,12 +706,18 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   await expect(bars(theirs, kept)).toHaveCount(1);
   expect(requests.map(({ ids }) => ids)).toEqual([[kept.id]]);
   await expect(link(theirs, left)).toHaveCount(0);
-  const changed = theirs.getByText("Changed, not saved");
   await layout(theirs, "Board").click();
-  await expect(changed).toBeVisible();
+  await expect(bars(theirs, kept)).toHaveCount(0);
   await layout(theirs, "Timeline").click();
   await expect(bars(theirs, kept)).toHaveCount(1);
-  await expect(changed).toHaveCount(0);
+  await theirs.getByRole("button", { name: "Display options" }).click();
+  await expect(
+    theirs.getByRole("menuitem", { name: "Reset to the view" }),
+  ).toBeDisabled();
+  expect((await api.request(getViewRoute, { params })).display).toEqual({
+    ...made.display,
+    showTimeline: true,
+  });
   await other.close();
 });
 
