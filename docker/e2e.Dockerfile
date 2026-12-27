@@ -4,6 +4,7 @@ USER pwuser
 WORKDIR /home/pwuser/results
 WORKDIR /home/pwuser/resolay
 COPY --chown=pwuser pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --chown=pwuser patches/ patches/
 RUN pnpm fetch
 COPY --chown=pwuser . .
 RUN pnpm install --offline --frozen-lockfile

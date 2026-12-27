@@ -58,6 +58,23 @@ async function openPage(
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
+async function holdDeferredOutsideListener(page: Page) {
+  await page.evaluate(() => {
+    const browser: Window = window;
+    const schedule = browser.setTimeout.bind(browser);
+    browser.setTimeout = (callback, delay, ...args) => {
+      if (
+        typeof callback === "function" &&
+        /addEventListener\(["'`]pointerdown["'`],\s*\w+\)/.test(
+          callback.toString(),
+        )
+      )
+        return 0;
+      return schedule(callback, delay, ...args);
+    };
+  });
+}
+
 const places: Record<string, (page: Page) => Promise<Place>> = {
   "the priority menu of New task": async (page) => {
     await openPage(page, (key) => `/teams/${key}`);
@@ -78,7 +95,9 @@ const places: Record<string, (page: Page) => Promise<Place>> = {
     return {
       button,
       heading: page.getByRole("heading", { level: 1 }),
-      field: page.getByRole("link", { name: /^Other/ }),
+      field: page
+        .getByRole("navigation", { name: "Inbox", exact: true })
+        .getByRole("link", { name: /^Other(?: \d+ unread)?$/ }),
       open: () => button.press("Enter"),
     };
   },
@@ -92,7 +111,7 @@ const places: Record<string, (page: Page) => Promise<Place>> = {
       open: async () => {
         await button.press("Enter");
         await page
-          .getByRole("menuitem", { name: "Status" })
+          .getByRole("menuitem", { name: "Status", exact: true })
           .press("ArrowRight");
         await expect(page.getByRole("menuitemcheckbox").first()).toBeFocused();
       },
@@ -111,6 +130,7 @@ for (const [name, reach] of Object.entries(places)) {
     const [title, input] = await boxesOf(heading, field);
     const headingAt = middle(title);
     const fieldAt = middle(input);
+    await holdDeferredOutsideListener(page);
     for (const [way, close, focused] of [
       ["Escape", () => page.keyboard.press("Escape"), button],
       ["a click on a heading", () => page.mouse.click(...headingAt), button],
@@ -128,6 +148,35 @@ for (const [name, reach] of Object.entries(places)) {
     }
   });
 }
+
+test("clicking outside the due date popover restores focus to its button", async ({
+  page,
+}) => {
+  await openPage(page, (key) => `/teams/${key}`);
+  const { task } = await (shared ?? createTeam());
+  const selected = page.getByRole("checkbox", {
+    name: `Select ${task.identifier}`,
+    exact: true,
+  });
+  await selected.check();
+  const button = page.getByRole("button", { name: "Due date", exact: true });
+  const outside = await selected.boundingBox();
+  if (!outside) throw new Error("The checkbox has no box");
+  await holdDeferredOutsideListener(page);
+  await button.press("Enter");
+  const popover = page.getByRole("dialog", {
+    name: "Change due date",
+    exact: true,
+  });
+  await expect(popover.getByLabel("Due date", { exact: true })).toBeFocused();
+  await page.mouse.click(
+    outside.x + outside.width / 2,
+    outside.y + outside.height / 2,
+  );
+  await expect(popover).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(selected).toBeChecked();
+});
 
 test("a choice gives the focus back to the button of its menu", async ({
   page,

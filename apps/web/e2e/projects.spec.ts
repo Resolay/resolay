@@ -32,7 +32,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
     body: { key: `A${suffix}`, name: `Coast ${suffix}` },
   });
   const second = await api.request(createProjectRoute, {
-    body: { key: `B${suffix}`, name: `Harbor ${suffix}` },
+    body: { key: `B${suffix}`, name: `Names Harbor ${suffix}` },
   });
   const onlyFirst = await api.request(createOutcomeRoute, {
     body: { name: `Coast only ${suffix}`, leadTeamId: first.id },
@@ -43,10 +43,15 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   const excluded = page.getByRole("link", { name: onlyFirst.name });
   await expect(excluded).toBeVisible();
   await page.getByRole("button", { name: "Create project" }).first().click();
-  const dialog = page.getByRole("dialog", { name: "Create project" });
-  await dialog.getByLabel("Name").fill(`Shared ${suffix}`);
-  await dialog.getByLabel("Lead team").selectOption(first.id);
-  await dialog.getByLabel(`${second.name} (${second.key})`).check();
+  const dialog = page.getByRole("dialog", {
+    name: "Create project",
+    exact: true,
+  });
+  await dialog.getByLabel("Name", { exact: true }).fill(`Shared ${suffix}`);
+  await dialog.getByLabel("Lead team", { exact: true }).selectOption(first.id);
+  await dialog
+    .getByLabel(`${second.name} (${second.key})`, { exact: true })
+    .check();
   const created = answered(page, "POST", /\/api\/v1\/outcomes$/);
   await dialog.getByRole("button", { name: "Create project" }).click();
   const response = await created;
@@ -252,8 +257,11 @@ test("narrow navigation and creation work with a keyboard", async ({
     page.getByRole("dialog", { name: "Create project" }),
   ).toBeVisible();
   await expectNoHorizontalScroll(page);
-  const dialog = page.getByRole("dialog", { name: "Create project" });
-  await tabTo(page, dialog.getByLabel("Name"));
+  const dialog = page.getByRole("dialog", {
+    name: "Create project",
+    exact: true,
+  });
+  await tabTo(page, dialog.getByLabel("Name", { exact: true }));
   const name = `Keyboard ${uniqueSuffix()}`;
   await page.keyboard.type(name);
   await tabTo(page, dialog.getByRole("button", { name: "Create project" }));
