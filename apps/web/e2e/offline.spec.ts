@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   createCommentRoute,
+  createFavoriteRoute,
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
@@ -597,6 +598,52 @@ test("a comment written offline fails with the offline message, and nothing is s
     { params: { ref: task.identifier } },
   );
   expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+});
+
+test("offline, a favorite opens its task from the saved list, and signing out removes the list", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const title = `Mend the kite ${randomBytes(4).toString("hex")}`;
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const task = await newTask(title);
+  await reader.api.request(createFavoriteRoute, {
+    body: { type: "task", id: task.id },
+  });
+  const favorites = page.getByRole("list", { name: "Favorites" });
+  await signInWithTheWorker(page, reader.credentials);
+  const favorite = favorites.getByRole("link", { name: title });
+  const heading = page.getByRole("heading", { name: title });
+  await favorite.click();
+  await expect(heading).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toContain(`/api/v1/tasks/${task.identifier}`);
+  await page.goto("/my-tasks/assigned");
+  await expect(favorite).not.toHaveAttribute("aria-current");
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(expect.arrayContaining(["/api/v1/favorites", "/api/v1/projects"]));
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await favorite.click();
+  await expect(heading).toBeVisible();
+  await expect(favorite).toHaveAttribute("aria-current", "page");
+
+  await context.setOffline(false);
+  await expect(offlineBanner(page)).toBeHidden();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(["/api/v1/instance"]);
 });
 
 async function signOutLeavingNothingOfThePersonSaved(page: Page) {

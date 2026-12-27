@@ -1,0 +1,119 @@
+import {
+  type CreateFavorite,
+  Favorite,
+  type FavoriteId,
+  type MoveFavorite,
+  maxFavorites,
+} from "@resolay/schema";
+import { sql } from "drizzle-orm";
+import type { Reader } from "../auth/scopes.ts";
+import type { Refusable } from "../events/log.ts";
+import { type Database, readSnapshot, type Transaction } from "./client.ts";
+import { holdCallerRole, lockUserAccount } from "./locks.ts";
+import { callerInSnapshot } from "./outcomes.ts";
+import { readsTeam } from "./projects.ts";
+import {
+  favorite,
+  outcome,
+  outcomeTeam,
+  project,
+  savedView,
+  task,
+} from "./schema.ts";
+import { readsView } from "./views.ts";
+
+const notFound = { refusal: { problem: "not-found" } } as const;
+type AddRefusal = { problem: "not-found" | "too-many-favorites" };
+
+const targets = {
+  team: { table: project, column: "teamId" },
+  view: { table: savedView, column: "viewId" },
+  outcome: { table: outcome, column: "outcomeId" },
+  task: { table: task, column: "taskId" },
+} as const;
+
+async function favoritesOf(tx: Transaction, reader: Reader) {
+  const { rows } = await tx.execute(sql`
+    SELECT favorite.id, coalesce(team_id, view_id, favorite.outcome_id, task_id) AS "targetId",
+      CASE WHEN team_id IS NOT NULL THEN 'team' WHEN view_id IS NOT NULL THEN 'view' WHEN task_id IS NOT NULL THEN 'task' ELSE 'outcome' END AS type,
+      coalesce(saved_view.name, outcome.name, task.title, project.name) AS name,
+      coalesce('/project/' || outcome.id, '/tasks/' || project.key || '-' || task.number, '/teams/' || project.key || coalesce('/views/' || view_id, '')) AS path,
+      CASE WHEN task_id IS NOT NULL THEN jsonb_build_object('type', status.type, 'color', status.color) END AS status,
+      to_char(coalesce(outcome.archived_at, task.archived_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "archivedAt"
+    FROM favorite
+    LEFT JOIN saved_view ON saved_view.id = view_id
+    LEFT JOIN outcome ON outcome.id = favorite.outcome_id
+    LEFT JOIN task ON task.id = task_id
+    LEFT JOIN status ON status.id = task.status_id
+    LEFT JOIN project ON project.id = coalesce(team_id, saved_view.project_id, task.project_id)
+    WHERE user_id = ${reader.actor.id} AND CASE
+      WHEN favorite.outcome_id IS NOT NULL THEN EXISTS (SELECT FROM outcome_team WHERE outcome_team.outcome_id = outcome.id AND ${readsTeam(reader, outcomeTeam.teamId)})
+      WHEN view_id IS NOT NULL THEN ${readsView(reader)}
+      ELSE ${readsTeam(reader, project.id)} END
+    ORDER BY favorite.position`);
+  return rows.map((row) => Favorite.parse(row));
+}
+
+export function listFavorites(db: Database, authenticated: Reader) {
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    return caller && favoritesOf(tx, caller);
+  }, readSnapshot);
+}
+
+async function holdList(tx: Transaction, authenticated: Reader) {
+  await lockUserAccount(tx, authenticated.actor.id, "change");
+  return holdCallerRole(tx, authenticated);
+}
+
+export async function addFavorite(
+  tx: Transaction,
+  authenticated: Reader,
+  { type, id }: CreateFavorite,
+): Promise<Refusable<{ added: boolean; body: Favorite }, AddRefusal>> {
+  const caller = await holdList(tx, authenticated);
+  const userId = caller.actor.id;
+  const { table, column } = targets[type];
+  const held = await tx.execute(
+    sql`SELECT FROM ${table} WHERE id = ${id} FOR KEY SHARE`,
+  );
+  if (!held.rowCount) return notFound;
+  const position = sql`(SELECT coalesce(max(position), 0) + 1 FROM favorite WHERE user_id = ${userId})`;
+  const { rowCount } = await tx
+    .insert(favorite)
+    .values({ userId, [column]: id, position })
+    .onConflictDoNothing();
+  const list = await favoritesOf(tx, caller);
+  const body = list.find((at) => at.type === type && at.targetId === id);
+  if (!body) return notFound;
+  const added = rowCount === 1;
+  if (added && list.length > maxFavorites)
+    return { refusal: { problem: "too-many-favorites" } };
+  return { result: { added, body }, events: [] };
+}
+
+export async function moveFavorite(
+  tx: Transaction,
+  authenticated: Reader,
+  id: FavoriteId,
+  to: MoveFavorite,
+) {
+  const caller = await holdList(tx, authenticated);
+  const list = await favoritesOf(tx, caller);
+  const [beside, side] = "before" in to ? [to.before, -0.5] : [to.after, 0.5];
+  const moved = list.find((at) => at.id === id);
+  if (!moved || !list.some((at) => at.id === beside)) return notFound;
+  await tx.execute(sql`
+    UPDATE favorite SET position = next.position FROM (
+      SELECT own.id, row_number() OVER (ORDER BY CASE WHEN own.id = ${id} THEN beside.position + ${side}::numeric ELSE own.position END) AS position
+      FROM favorite AS own JOIN favorite AS beside ON beside.id = ${beside} AND beside.user_id = own.user_id
+    ) AS next WHERE next.id = favorite.id`);
+  return { result: moved, events: [] };
+}
+
+export function removeFavorite(db: Database, me: string, id: FavoriteId) {
+  return db.transaction(async (tx) => {
+    await lockUserAccount(tx, me, "change");
+    await tx.delete(favorite).where(sql`user_id = ${me} AND id = ${id}`);
+  });
+}

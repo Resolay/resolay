@@ -136,10 +136,10 @@ test("a task links to its parent and lists its sub-tasks with status, assignee a
   await expect(page.getByRole("main")).not.toContainText(secret.title);
   await expect(
     shown.subtasks.getByRole("link", { name: buy.identifier }),
-  ).toHaveAccessibleName(`Finished ${buy.identifier} Buy`);
+  ).toHaveAccessibleName(`Done ${buy.identifier} Buy Unassigned`);
   const link = shown.subtasks.getByRole("link", { name: dig.identifier });
   await expect(link).toHaveAccessibleName(
-    `Open ${dig.identifier} Dig ${reader.user.displayName}`,
+    `Backlog ${dig.identifier} Dig ${reader.user.displayName}`,
   );
   await expect(link.locator("[data-status-type=backlog]")).toBeVisible();
 
@@ -628,8 +628,8 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
   await page.keyboard.press("Control+k");
   const groups = page.getByRole("dialog").getByRole("group");
   await expect(groups.nth(0)).toHaveAccessibleName(task.identifier);
-  await expect(groups.nth(1)).toHaveAccessibleName("Relations");
-  await expect(groups.nth(1).getByRole("option")).toHaveText([
+  await expect(groups.nth(2)).toHaveAccessibleName("Relations");
+  await expect(groups.nth(2).getByRole("option")).toHaveText([
     "Set parent…",
     "Add blocker…",
     "Add blocked task…",

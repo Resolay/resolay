@@ -100,21 +100,21 @@ function inADigestNotYetSent(userId: ActorId | undefined): SQL {
   );
 }
 
+function lockInIdOrder(db: Queryable, where: SQL | undefined) {
+  return db
+    .select({ id: notification.id })
+    .from(notification)
+    .where(where)
+    .orderBy(asc(notification.id))
+    .for("update");
+}
+
 export function updateInIdOrder(
   db: Queryable,
   where: SQL | undefined,
   change: PgUpdateSetSource<typeof notification>,
 ) {
-  const locked = db
-    .$with("locked")
-    .as(
-      db
-        .select({ id: notification.id })
-        .from(notification)
-        .where(where)
-        .orderBy(asc(notification.id))
-        .for("update"),
-    );
+  const locked = db.$with("locked").as(lockInIdOrder(db, where));
   return db
     .with(locked)
     .update(notification)
@@ -529,14 +529,13 @@ export async function readAllUpTo(
 }
 
 export async function archiveReadUpTo(
-  db: Queryable,
+  db: Database,
   reader: Reader,
   eventSeq: number,
   tab: InboxTab | undefined,
-): Promise<void> {
-  await updateInIdOrder(
-    db,
-    and(
+): Promise<{ id: NotificationId }[]> {
+  return db.transaction(async (tx) => {
+    const eligible = and(
       shownUpTo(reader, eventSeq, tab),
       sql`NOT EXISTS (
           SELECT 1 FROM ${notification} other
@@ -546,9 +545,16 @@ export async function archiveReadUpTo(
             AND other.archived_at IS NULL
             AND other.read_at IS NULL
             AND ${awake(sql.raw("other.snoozed_until_at"))})`,
-    ),
-    archivedNow,
-  );
+    );
+    const locked = await lockInIdOrder(tx, eligible);
+    if (!locked.length) return [];
+    const ids = sql.param(locked.map(({ id }) => id));
+    return tx
+      .update(notification)
+      .set(archivedNow)
+      .where(and(eligible, sql`${notification.id} = ANY(${ids}::uuid[])`))
+      .returning({ id: notification.id });
+  });
 }
 
 export async function storedSettings(

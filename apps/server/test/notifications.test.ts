@@ -6,11 +6,13 @@ import {
   type Task,
   UpdateNotification,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { fanOut, pruneExpired } from "../src/events/dispatcher.ts";
 import { inboxCap } from "../src/events/inbox.ts";
 import { type Credentials, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
@@ -1765,15 +1767,48 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
       workspace,
       ada.credentials,
       "POST",
-      "/api/v1/notifications/archive-read",
+      "/api/v1/notifications/archive-read?returnId=true",
       { upToId: loaded.id },
     );
-    expect(sent.status).toBe(204);
+    expect(sent.status).toBe(200);
+    expect(sent.body).toBe(loaded.id);
     expect(
       (await rowsOf(workspace, ada.id)).map((row) => row.archived_at !== null),
     ).toEqual([true, false]);
     expect(await inbox(workspace, ada.credentials)).toMatchObject([
       { readAt: null, comment: { excerpt: "arrived later" } },
+    ]);
+  });
+
+  test("archiving read groups returns an archived ID when the cutoff notification stays unread", async () => {
+    const { workspace, ada, bob } = await team();
+    for (const title of ["Review the quote", "Confirm the booking"]) {
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title,
+      });
+      await comment(workspace, bob.credentials, task.id, title);
+    }
+    const [cutoff, earlier] = await inbox(workspace, ada.credentials);
+    if (!cutoff || !earlier) throw new Error("Expected two notifications");
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${earlier.id}`,
+      { read: true },
+    );
+    const sent = await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      "/api/v1/notifications/archive-read?returnId=true",
+      { upToId: cutoff.id },
+    );
+    expect(sent.status).toBe(200);
+    expect(sent.body).toBe(earlier.id);
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { id: cutoff.id, readAt: null },
     ]);
   });
 
@@ -1976,6 +2011,58 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
     },
   );
 });
+
+test.each([
+  ["unread", sql`read_at = null`],
+  ["snoozed", sql`snoozed_until_at = now() + interval '1 day'`],
+] as const)(
+  "archive read keeps a group that becomes %s while waiting for its lock",
+  async (_, change) => {
+    const { workspace, ada, bob } = await team();
+    const notifyOn = async (title: string) => {
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title,
+      });
+      await comment(workspace, bob.credentials, task.id, title);
+      return task;
+    };
+    const changingTask = await notifyOn("Changing");
+    const readTask = await notifyOn("Stays read");
+    const [staysRead, changing] = await inbox(workspace, ada.credentials);
+    if (!staysRead || !changing) throw new Error("Expected two inbox groups");
+    await workspace.pool.query(
+      "UPDATE notification SET read_at = now() WHERE user_id = $1",
+      [ada.id],
+    );
+
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE notification SET ${change} WHERE id = ${changing.id}`,
+        ),
+      request: () =>
+        send(
+          workspace.app,
+          "POST",
+          "/api/v1/notifications/archive-read?returnId=true",
+          {
+            as: ada.credentials,
+            body: { upToId: staysRead.id },
+          },
+        ),
+    });
+    expect(sent.status, sent.text).toBe(200);
+    const rows = await rowsOf(workspace, ada.id);
+    expect(
+      rows.find((row) => row.task_id === changingTask.id)?.archived_at,
+    ).toBeNull();
+    expect(
+      rows.find((row) => row.task_id === readTask.id)?.archived_at,
+    ).toBeInstanceOf(Date);
+    expect(sent.body).toBe(staysRead.id);
+  },
+);
 
 describe.each([
   ["read-all", "read_at"],

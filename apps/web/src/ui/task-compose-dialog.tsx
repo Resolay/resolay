@@ -7,6 +7,7 @@ import {
   type ProjectId,
   type ProjectMember,
   type Status,
+  type TaskTemplate,
 } from "@resolay/schema";
 import { idempotencyKey } from "@resolay/sdk";
 import {
@@ -41,6 +42,7 @@ import {
   projectById,
   projectsQuery,
   statusesQuery,
+  templatesQuery,
 } from "../api.ts";
 import {
   type ComposeContext,
@@ -63,15 +65,22 @@ import { composing } from "../shell-keys.ts";
 import { useTeamActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
-import { DialogClose, DialogContent } from "./dialog.tsx";
+import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import { useMentionSource } from "./markdown.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import {
+  focusMenuStart,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { TextField } from "./text-field.tsx";
+import { useOnline } from "./use-online.ts";
 
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   return new Set(
@@ -112,8 +121,22 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  const filter = context?.start;
-  return isKept ? draft : { ...draft, start: filter, filter };
+  const start = { ...context?.start, ...context?.column };
+  return isKept ? draft : { ...draft, start };
+}
+
+export function useTemplates(open: boolean, context: ComposeContext | null) {
+  const client = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: teams } = useSuspenseQuery(projectsQuery);
+  const id =
+    useOnline() &&
+    open &&
+    openingDraft(client, me.id, teams, context).projectId;
+  const [list] = useQueries({
+    queries: teams.filter((t) => t.id === id).map((t) => templatesQuery(t.key)),
+  });
+  return list?.isSuccess && list.data.length;
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
@@ -122,11 +145,13 @@ type Edit = (patch: Partial<ComposeDraft>) => void;
 
 export function TaskComposeDialog({
   context,
+  fromTemplate,
   onCreated,
   onDiscard,
   onCloseAutoFocus,
 }: {
   context: ComposeContext | null;
+  fromTemplate: boolean;
   onCreated: (identifier: string) => void;
   onDiscard: () => void;
   onCloseAutoFocus: (event: Event) => void;
@@ -139,10 +164,11 @@ export function TaskComposeDialog({
   const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
-  const draft = { ...ownDraft, ...ownDraft.start };
   if (context?.projectId !== ownDraft.projectId) context = null;
-  const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
-  const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
+  const [column, setColumn] = useState(context?.column);
+  const given = Object.entries({ ...ownDraft.start, ...column });
+  const unchosen = given.filter(([field]) => !ownDraft.chosen?.includes(field));
+  const draft = { ...ownDraft, ...Object.fromEntries(unchosen) };
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -152,7 +178,7 @@ export function TaskComposeDialog({
   const [created, setCreated] = useState("");
   const [carriedAssignee, setCarriedAssignee] = useState<ActorId | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const retry = useRef<{ body: string; key: string }>(null);
+  const retry = useRef(ownDraft.retry ?? null);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -173,14 +199,22 @@ export function TaskComposeDialog({
   const [teamLabels] = useQueries({
     queries: selectedTeams.map(({ key }) => labelsQuery(key)),
   });
+  const online = useOnline();
+  const [templates] = useQueries({
+    queries: online ? selectedTeams.map(({ key }) => templatesQuery(key)) : [],
+  });
+  const [revision, setRevision] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(fromTemplate);
+  const [replacement, setReplacement] = useState<TaskTemplate>();
+  const lastTemplate = useRef<TaskTemplate | null>(null);
+  const moveToTitle = useRef(false);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const templateButton = useRef<HTMLButtonElement>(null);
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
-    statuses?.data?.find(
-      ({ id }) => id === (startingStatusId ?? draft.statusId),
-    )?.id ?? null;
-  const chosenAssigneeId =
-    columnAssignee === undefined ? draft.assigneeId : columnAssignee;
+    statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
+  const chosenAssigneeId = draft.assigneeId;
   const carriesAssignee =
     carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
   const actors = useQuery(actorsQuery);
@@ -231,7 +265,6 @@ export function TaskComposeDialog({
       setProblems({ projectId: "Choose a team again." });
     }
     if (
-      columnAssignee !== undefined ||
       !members?.isSuccess ||
       checkingAssignee ||
       actorsFailed ||
@@ -250,7 +283,6 @@ export function TaskComposeDialog({
         : current,
     );
   }, [
-    columnAssignee,
     project,
     sessionIsCurrent,
     carriesAssignee,
@@ -305,22 +337,37 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    if ("statusId" in patch) setStartingStatusId(undefined);
-    if ("assigneeId" in patch) setColumnAssignee(undefined);
-    setDraft(({ start = {}, ...current }) => {
-      const left = Object.entries(start).filter(([name]) => !(name in patch));
-      return { ...current, ...patch, start: Object.fromEntries(left) };
+    setDraft(({ chosen = [], retry: _, ...current }) => {
+      const fields = new Set([...chosen, ...Object.keys(patch)]);
+      return { ...current, ...patch, chosen: [...fields] };
     });
     clearProblems(Object.keys(patch));
   };
+
+  function applyTemplate(item: TaskTemplate) {
+    const { title, description } = item;
+    edit({ title, description });
+    lastTemplate.current = item;
+    moveToTitle.current = true;
+    setRevision((v) => v + 1);
+    setReplacement(undefined);
+  }
+  function restoreFocus(event: Event) {
+    event.preventDefault();
+    const input = titleInput.current;
+    if (moveToTitle.current && input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      moveToTitle.current = false;
+    } else templateButton.current?.focus();
+  }
 
   function chooseProject(projectId: ProjectId | null) {
     if (create.isPending) return;
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    setStartingStatusId(undefined);
-    setColumnAssignee(undefined);
+    setColumn(undefined);
     setCarriedAssignee(null);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
@@ -331,11 +378,11 @@ export function TaskComposeDialog({
     mutationFn: ({ body }: { body: CreateTask; more: boolean }) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
-      if (teamLabels?.isSuccess && body.labelIds)
-        body.labelIds = chosenLabels.map(({ id }) => id);
       const payload = JSON.stringify(body);
-      if (retry.current?.body !== payload)
+      if (retry.current?.body !== payload) {
         retry.current = { body: payload, key: idempotencyKey() };
+        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current });
+      }
       const headers = { "idempotency-key": retry.current.key };
       return api.request(createTaskRoute, { body, headers });
     },
@@ -358,13 +405,11 @@ export function TaskComposeDialog({
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
       setEdited(false);
-      setStartingStatusId(undefined);
-      setColumnAssignee(undefined);
-      setDraft(({ filter }) => {
-        const { assigneeId: _, ...start } = filter ?? {};
-        const { projectId, assigneeId } = task;
-        return { ...emptyDraft, projectId, assigneeId, start, filter };
-      });
+      lastTemplate.current = null;
+      setColumn(undefined);
+      const { assigneeId: _, ...start } = context?.start ?? {};
+      const { projectId, assigneeId } = task;
+      setDraft({ ...emptyDraft, projectId, assigneeId, start });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
       focusField("title");
@@ -446,7 +491,15 @@ export function TaskComposeDialog({
     create.mutate({
       more: sent.submitter === moreButton.current,
       body: createBody(
-        { ...draft, projectId: project.id, statusId, assigneeId },
+        {
+          ...draft,
+          projectId: project.id,
+          statusId,
+          assigneeId,
+          labelIds: teamLabels?.isSuccess
+            ? chosenLabels.map(({ id }) => id)
+            : draft.labelIds,
+        },
         eligibleOutcomes ?? [],
       ),
     });
@@ -458,10 +511,11 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField("title");
+        if (!fromTemplate) focusField("title");
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
+        if (replacement) return;
         if (event.key === "Escape") setQueued(null);
         const ownKeys = '[data-link-popover], [role="menu"]';
         if (event.key !== "Enter" || composing(event.nativeEvent)) return;
@@ -534,6 +588,7 @@ export function TaskComposeDialog({
           <div data-field="title">
             <TextField
               label="Title"
+              ref={titleInput}
               value={draft.title}
               readOnly={create.isPending}
               onChange={(event) => edit({ title: event.target.value })}
@@ -551,7 +606,7 @@ export function TaskComposeDialog({
               error={problems.title}
             />
           </div>
-          <div key={created} data-field="description">
+          <div key={`${created}-${revision}`} data-field="description">
             <Suspense fallback={<div className="min-h-24" />}>
               {project === null ? (
                 <DescriptionEditor
@@ -664,6 +719,38 @@ export function TaskComposeDialog({
                 </Button>
               ) : null}
             </div>
+            {templates?.isSuccess && templates.data.length > 0 && (
+              <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+                <MenuTrigger
+                  ref={templateButton}
+                  disabled={create.isPending}
+                  className="h-9 rounded-md border border-field-boundary bg-surface px-2.5 text-sm hover:bg-hover"
+                >
+                  Template
+                </MenuTrigger>
+                <MenuContent align="start" onCloseAutoFocus={restoreFocus}>
+                  {templates.data.map((item, index) => (
+                    <MenuItem
+                      key={item.id}
+                      ref={index === 0 ? focusMenuStart : undefined}
+                      onSelect={() => {
+                        const last = lastTemplate.current;
+                        const { title, description } = draft;
+                        if (
+                          (title || description) &&
+                          (title !== last?.title ||
+                            description !== last.description)
+                        )
+                          setReplacement(item);
+                        else applyTemplate(item);
+                      }}
+                    >
+                      <span className="truncate">{item.name}</span>
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
           </div>
         </div>
         <div className="px-4 empty:hidden">
@@ -722,6 +809,27 @@ export function TaskComposeDialog({
           </div>
         </div>
       </form>
+      <Dialog
+        open={!!replacement}
+        onOpenChange={() => setReplacement(undefined)}
+      >
+        <DialogContent
+          title="Replace the title and description?"
+          onCloseAutoFocus={restoreFocus}
+        >
+          <div className="flex justify-end gap-2">
+            <DialogClose asChild>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              onClick={() => replacement && applyTemplate(replacement)}
+            >
+              Replace
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </DialogContent>
   );
 }

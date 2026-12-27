@@ -404,13 +404,15 @@ export const readTaskNotificationsRoute = createRoute({
   },
 });
 
+const archiveReadQuery = z.object({ returnId: z.literal("true").optional() });
 export const archiveReadNotificationsRoute = createRoute({
   method: "post",
   path: "/api/v1/notifications/archive-read",
   operationId: "archiveReadNotifications",
   security: authenticated,
-  request: { body: { required: true, ...json(NotificationsUpTo) } },
+  request: { ...readAllNotificationsRoute.request, query: archiveReadQuery },
   responses: {
+    200: { description: "An ID from this archive.", ...json(NotificationId) },
     204: {
       description:
         "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab.",
