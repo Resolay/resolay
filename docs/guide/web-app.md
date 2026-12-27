@@ -74,6 +74,7 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 
 A visible page shows what other people and agents change within 10 seconds, without a reload. This covers task pages, team lists, boards and timelines, My tasks, the list of teams, the Inbox and its unread count. **Assigned** in My tasks also loads again every 30 seconds while you look at it. A change of a saved view itself shows within about 30 seconds. **Favorites** follow in the other tabs of the same browser at once, and on your other devices within about 30 seconds.
 
+- In a list, on a board, or in the Inbox, the row or card under the pointer stays in place for up to 15 seconds after the pointer stops moving.
 - What you type, the focus, and the scroll position stay as they are. The comment or reply field that you type in stays in view. If someone moves the task that has the focus to another group, the focus follows it. If someone changes the description while you are in its editor, the text, the caret, and the link field stay as they are, and the newer version appears when you leave the editor. If you changed the text too, the page shows the newer version below yours and lets you choose. The editor of a comment does the same, but shows a newer text at once while you have typed nothing.
 - While a menu, a dialog, or the link field of the text editor is open, the page waits. It shows the changes within 5 seconds after you close it, and a changed description once you leave its editor.
 - A hidden or offline tab asks for nothing, and catches up when you return to it. If the server does not answer, the page asks again after a minute.
@@ -97,6 +98,8 @@ Open **Activity** in the sidebar to see who created, changed, or commented on ta
 
 Use **Actor**, **Kind** and **Teams** to filter the feed. **Teams: All** adds the tasks you can read in teams you have not joined. The address keeps your filters when you reload or come back. **Clear filters** shows all activity in the teams you have joined. **Refresh** starts at the newest entries, and **Load more** adds older ones.
 
-In **Activity > By task**, choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. The open count includes quiet tasks that the report leaves out. A saved Team view’s **This week** uses its saved filter.
+In **Activity > By task**, select **Waiting for you** to open **My tasks > Assigned**, which also shows tasks waiting since before the selected period. If a task you hold is blocked, its hand-off note appears under **Other changes**.
+
+Choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. If the last blocker finishes during a wait, **Waited** counts from that finish. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. The open count includes quiet tasks that the report leaves out. A saved Team view’s **This week** uses its saved filter.
 
 **Copy … as Markdown** copies the report you have open. Choose **Refresh** to update the report before copying. Share the result with people who can read the linked tasks.

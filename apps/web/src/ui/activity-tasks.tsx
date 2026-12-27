@@ -287,10 +287,16 @@ function List(data: Exclude<Snapshot, TaskReport>) {
   const { asOf, me, since, storage, period } = data;
   const { ref, remember, limit, more } = useActivityRows(data.rows);
   const [done, set] = useState<Awaited<ReturnType<typeof review>>>();
+  const waitingTitle = "Waiting for you";
   const groups = Map.groupBy(data.rows.slice(0, limit), (r) =>
     r.isWaiting && r.holder?.id === me && !r.snoozed
-      ? "Waiting for you"
+      ? waitingTitle
       : "Other changes",
+  );
+  const assigned = (
+    <Link to="/my-tasks/assigned" className="underline">
+      {waitingTitle}
+    </Link>
   );
   const today = useToday();
   const stamp = (at: string) => {
@@ -316,9 +322,12 @@ function List(data: Exclude<Snapshot, TaskReport>) {
           " · Review is ahead of the server. Showing the last 24 hours."}
         {done?.saved && ` · Reviewed through ${stamp(done.saved.asOf)}`}
       </p>
+      {!groups.has(waitingTitle) && assigned}
       {[...groups].map(([title, items]) => (
         <section key={title}>
-          <h2 className="mb-1 font-semibold">{title}</h2>
+          <h2 className="mb-1 font-semibold">
+            {title === waitingTitle ? assigned : title}
+          </h2>
           <ul className={rows}>
             {items.map((r) => {
               const { id } = r.task;
@@ -417,7 +426,7 @@ function TaskRow({
         onClick={(e) => remember(identifier, e)}
         aria-label={`${identifier} ${title}`}
         aria-describedby={`${id}-status ${id}-facts`}
-        className="grid w-full min-w-0 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
+        className="grid w-full min-w-0 grid-cols-1 gap-0.5 wrap-anywhere rounded-sm hover:bg-hover"
       >
         <span className="flex items-center gap-2">
           <span className="font-mono text-ink-muted text-xs">{identifier}</span>

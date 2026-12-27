@@ -73,6 +73,7 @@ import {
   taskSubscribersQuery,
   timelineQuery,
   usersQuery,
+  valuesBehind,
 } from "../api.ts";
 import { describeChange, moveReason, type Names } from "../changes.ts";
 import { findComments } from "../commands.ts";
@@ -343,7 +344,7 @@ export function useTaskWrite(
           const written = await save(seen, body);
           if (seen.outcomeId !== written.task.outcomeId)
             invalidateOutcomeProgress(queryClient, session, seen.outcomeId);
-          if (written.repeated) return written;
+          if (written.repeated && wait) return written;
           showSavedTask(queryClient, written.task, session);
           return written;
         } catch (caught) {
@@ -366,7 +367,7 @@ export function useTaskWrite(
       if (!session?.isCurrent()) return;
       const lists = queryClient.invalidateQueries({ queryKey: ["tasks"] });
       if (wait) await lists;
-      if (repeated) showSavedTask(queryClient, saved, session);
+      if (wait && repeated) showSavedTask(queryClient, saved, session);
     },
     onError: (caught, _, session) => {
       if (!task || !session?.isCurrent()) return;
@@ -644,14 +645,18 @@ function Properties({
   const fromActions = useRef(false);
   if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
-  const write = useTaskWrite(task, project);
-  const above = useTaskWrite(task, project);
+  const write = useTaskWrite(task, project, false);
+  const above = useTaskWrite(task, project, false);
   const titled = underTitle ? above : write;
   const [pending, setPending] = useState<Picker[]>([]);
   const set = async (name: Picker, change: UpdateTask) => {
     if (pending.includes(name)) return;
     setPending((all) => [...all, name]);
-    await titled.record(change, () => change);
+    await titled.record(change, (seen) => {
+      if (valuesBehind(change, seen) !== valuesBehind(change, task))
+        throw changedSince(task);
+      return change;
+    });
     setPending((all) => all.filter((item) => item !== name));
   };
   const trigger = (name: Picker) => ({

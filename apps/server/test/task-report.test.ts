@@ -654,7 +654,7 @@ test("changes include an earlier write committed after the snapshot and fall bac
   }
 });
 
-test("changes prefer a waiting hand-off and show discussion while blocked", async () => {
+test("changes keep the holder's hand-off while blocked and show discussion to other readers", async () => {
   const { w, create } = await team();
   const reader = await addUser(w, "reader");
   await setMember(w, "ENG", reader.id);
@@ -684,6 +684,18 @@ test("changes prefer a waiting hand-off and show discussion while blocked", asyn
   expect(await read()).toMatchObject({
     isBlocked: true,
     isWaiting: false,
+    request: { source: "handoff", excerpt: "Which label?" },
+  });
+  const detail = await send(
+    w.app,
+    "GET",
+    `/api/v1/tasks/${task.id}?include=comments`,
+    { as: reader.credentials },
+  );
+  expect(detail.body).toMatchObject({
+    currentHandoff: { body: expect.stringContaining("**Which label?**") },
+  });
+  expect(await read(w.admin)).toMatchObject({
     request: { source: "comment", excerpt: last.body },
   });
   await edit(null);
@@ -823,6 +835,74 @@ test("a task starts waiting when its last blocker finishes", async () => {
   expect(period.rows.find(({ task }) => task.id === item.id)?.waitMs).toBe(
     Date.parse(period.asOf) - Date.parse(openedAt ?? ""),
   );
+});
+
+test("a completed task counts only the hour after its last blocker finished", async () => {
+  const { w, create, done, write } = await team();
+  const helper = await addAgent(w, "helper");
+  await setMember(w, "ENG", helper.id);
+  const bot = await agentToken(w, helper);
+  const morning = new Date(since);
+  morning.setUTCHours(9, 0, 0, 0);
+  const hour = (n: number) => new Date(+morning + n * 3600000).toISOString();
+  const blocker = await create();
+  const item = await create({
+    assigneeId: await adminId(w),
+    delegateId: helper.id,
+    blockedBy: [blocker.id],
+  });
+  await write(
+    item.id,
+    { delegateId: null, handoffNote: "Ready to approve" },
+    bot,
+  );
+  await w.pool.query(
+    `update task_change set created_at = case when changes ? 'title' then $2::timestamptz else $3::timestamptz end where task_id=$1`,
+    [item.id, hour(-1), hour(0)],
+  );
+  await w.pool.query(
+    "update task set created_at=$2, status_since=$2, holder_since=$3 where id=$1",
+    [item.id, hour(-1), hour(0)],
+  );
+  await w.pool.query(
+    "update dependency set created_at=$2 where blocked_id=$1",
+    [item.id, hour(-1)],
+  );
+  await write(blocker.id, { statusId: done });
+  await w.pool.query("update task set completed_at=$2 where id=$1", [
+    blocker.id,
+    hour(4),
+  ]);
+  const open = await send(w.app, "GET", `/api/v1/tasks/${item.id}`, {
+    as: w.admin,
+  });
+  expect(open.body).toMatchObject({ waitingSince: hour(4) });
+  const url = `/api/v1/task-spans?since=${hour(0)}&ids=${item.id}`;
+  const spans = async () =>
+    TaskSpansPage.parse((await send(w.app, "GET", url, { as: w.admin })).body)
+      .data[0]?.spans;
+  expect((await spans())?.at(-1)).toMatchObject({
+    from: hour(4),
+    waiting: true,
+  });
+  await write(item.id, { statusId: done });
+  await w.pool.query(
+    `update task set completed_at=$2, updated_at=$2, status_since=$2 where id=$1`,
+    [item.id, hour(5)],
+  );
+  await w.pool.query(
+    `update task_change set created_at=$2 where task_id=$1 and changes #>> '{statusId,to}'=$3`,
+    [item.id, hour(5), done],
+  );
+  const result = await report(w, w.admin, "", hour(0));
+  expect(result.rows.find(({ task }) => task.id === item.id)?.waitMs).toBe(
+    3600000,
+  );
+  expect(await spans()).toMatchObject([
+    { from: hour(0), to: hour(4), waiting: false },
+    { from: hour(4), to: hour(5), waiting: true },
+    { from: hour(5), to: null, waiting: false },
+  ]);
 });
 
 test("changes put the oldest awake request first and keep the latest archive and closure", async () => {
