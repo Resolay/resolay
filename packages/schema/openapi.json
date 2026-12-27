@@ -543,6 +543,39 @@
                 "values"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "text"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
             }
           ]
         },

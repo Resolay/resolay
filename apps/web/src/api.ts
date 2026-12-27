@@ -125,7 +125,12 @@ import {
   readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { displayOf, isKnownList, isKnownView } from "./saved-view.ts";
+import {
+  displayOf,
+  isKnownList,
+  isKnownView,
+  viewTextOf,
+} from "./saved-view.ts";
 import {
   confirmedPerson,
   confirmThePerson,
@@ -501,9 +506,10 @@ export class ReloadNeeded extends Error {
   override message = "Reload to use this view.";
 }
 
-const clientFor = (understands: (answer: unknown) => boolean) =>
+const clientFor = (understands: (answer: unknown) => boolean, live = false) =>
   createClient({
     onMismatch,
+    ...(live && { headers: { [liveOnlyHeader]: "true" } }),
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (!response.ok) return response;
@@ -571,6 +577,7 @@ export function viewTasksQuery(view: SavedView, day: string) {
   const sort = sortOf[display.viewOrdering];
   const handoffLine = showsHandoffLine(display) ? "true" : undefined;
   const byDay = view.filter.some(({ field }) => field === "due");
+  const q = viewTextOf(view);
   const key = ["tasks", "view", id, version, sort, byDay && day, handoffLine];
   return queryOptions({
     ...taskListKey(key),
@@ -581,8 +588,8 @@ export function viewTasksQuery(view: SavedView, day: string) {
         if (named?.id !== id) return false;
         if (named.version !== version)
           void client.invalidateQueries(viewQuery(id));
-        return true;
-      });
+        return !q || named.version === version;
+      }, !!q);
       return uniqueById(
         await tasks.requestAll(listTasksRoute, {
           query: { view: id, sort, limit: 200, rowContext, handoffLine },

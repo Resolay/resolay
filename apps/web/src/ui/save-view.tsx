@@ -14,7 +14,7 @@ import { viewFilterOf } from "../saved-view.ts";
 import type { TeamView } from "../screens/team.tsx";
 import { focusPageHeading, usePageCommands } from "../shell/command-host.tsx";
 import { insideKeyOwner } from "../shell-keys.ts";
-import type { TaskFilters } from "../task-filters.ts";
+import { filterKeys, type TaskFilters } from "../task-filters.ts";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { SelectField } from "./fields.tsx";
@@ -101,7 +101,7 @@ export function SaveView(
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const gone = useFilterWords(project.key, statuses).goneIn(filters);
-  const tooMany = Object.values(filters).some((values) => values.length > 100);
+  const tooMany = filterKeys.some((key) => filters[key].length > 100);
   const [isOpen, setOpen] = useState(false);
   const [key, setKey] = useState(idempotencyKey);
   const opener = useRef<Element>(null);

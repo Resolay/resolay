@@ -304,6 +304,7 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | `label`       | IDs of labels of the team or the workspace, `none`                                   |
 | `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
 | `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
+| `text`        | One search string with `is`, matched as in `GET /tasks?q=...`                        |
 
 A task whose linked pull requests show no `details` has no value of `pullRequest`, so `isNot` keeps it.
 

@@ -203,13 +203,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           count={count}
           onChange={setFilters}
         >
-          {filters.q ? (
-            <Button variant="ghost" className="h-7 px-2 text-xs" disabled>
-              Save view
-            </Button>
-          ) : (
-            <SaveView {...view} filters={filters} display={saved.persisted} />
-          )}
+          <SaveView {...view} filters={filters} display={saved.persisted} />
         </TaskFilterChips>
       )}
     />

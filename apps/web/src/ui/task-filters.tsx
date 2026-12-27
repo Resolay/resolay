@@ -145,7 +145,11 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   return (
     <Menu modal={false} open={open} onOpenChange={setOpen}>
       <Dialog open={editing} onOpenChange={edit}>
-        <DialogContent title="Text" onCloseAutoFocus={focusFilterButton}>
+        <DialogContent
+          title="Text"
+          description="List links include this text. Readers of a shared view can see its text filter."
+          onCloseAutoFocus={focusFilterButton}
+        >
           <form
             className="grid gap-3"
             onSubmit={(event) => {
@@ -277,7 +281,8 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
       .map(
         ([k, label]) =>
           `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
-      );
+      )
+      .concat(f.q ? [`Text is ${f.q}`] : []);
   const goneIn = (f: TaskFilters) =>
     fields.flatMap(([k]) =>
       f[k].some((v) => nameOf[k](v) === undefined) ? `Unknown ${k}` : [],
