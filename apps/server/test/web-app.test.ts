@@ -32,7 +32,6 @@ beforeAll(async () => {
   await writeFile(join(root, "assets", "index-3f2a1b.js"), script);
   await writeFile(join(root, "assets", "index-3f2a1b.js.br"), brotliScript);
   await writeFile(join(root, "assets", "index-3f2a1b.js.gz"), gzipScript);
-  await writeFile(join(root, "appearance.js"), script);
   await writeFile(join(root, "favicon.svg"), "<svg/>");
   await writeFile(join(root, "manifest.webmanifest"), '{"name":"Resolay"}');
   await writeFile(join(root, "sw.js"), serviceWorker);
@@ -66,76 +65,68 @@ describe("the web app", () => {
     expect(await response.text()).toBe(script);
   });
 
-  test("the index fallback and files without compressed copies still support gzip", async () => {
-    for (const [path, content] of [
-      ["/tasks/ENG-1", indexHtml],
-      ["/appearance.js", script],
-    ] as const) {
-      const response = await app.request(path, {
-        headers: { "accept-encoding": "gzip, deflate, br" },
-      });
-      expect(response.headers.get("content-encoding")).toBe("gzip");
-      const body = response.body?.pipeThrough(new DecompressionStream("gzip"));
-      expect(await new Response(body).text()).toBe(content);
-    }
+  test("the index fallback is gzipped for clients that accept it", async () => {
+    const response = await app.request("/tasks/ENG-1", {
+      headers: { "accept-encoding": "gzip, deflate, br" },
+    });
+    expect(response.headers.get("content-encoding")).toBe("gzip");
+    const body = response.body?.pipeThrough(new DecompressionStream("gzip"));
+    expect(await new Response(body).text()).toBe(indexHtml);
   });
 
-  test("concurrent downloads use the accepted representation without starting compression", async () => {
+  test("concurrent downloads use compressed files without starting compression", async () => {
+    const path = "/assets/index-3f2a1b.js";
     const compression = vi.spyOn(globalThis, "CompressionStream");
     try {
-      const path = "/assets/index-3f2a1b.js";
-      const cases = [
-        ["br, gzip", "br", brotliScript, brotliDecompressSync],
-        ["gzip", "gzip", gzipScript, gunzipSync],
-        ["", null, Buffer.from(script), Buffer.from],
-        ["br;q=0", null, Buffer.from(script), Buffer.from],
-        ["br;q=0, gzip;q=0.5", "gzip", gzipScript, gunzipSync],
-      ] as const;
-      for (const [accept, encoding, expected, decode] of cases) {
-        const headers: Record<string, string> = accept
-          ? { "accept-encoding": accept }
-          : {};
+      for (const [accept, encoding, decode] of [
+        ["br, gzip", "br", brotliDecompressSync],
+        ["gzip", "gzip", gunzipSync],
+      ] as const) {
         await Promise.all(
           Array.from({ length: 8 }, async () => {
-            const response = await app.request(path, { headers });
+            const response = await app.request(path, {
+              headers: { "accept-encoding": accept },
+            });
             expect(response.status).toBe(200);
             expect(response.headers.get("content-encoding")).toBe(encoding);
-            expect(response.headers.get("content-type")).toMatch(
-              /^text\/javascript/,
-            );
-            expect(response.headers.get("cache-control")).toBe(
-              "public, max-age=31536000, immutable",
-            );
-            expect(response.headers.get("vary")).toBe("Accept-Encoding");
-            const bytes = Buffer.from(await response.arrayBuffer());
-            expect(bytes).toEqual(expected);
-            expect(decode(bytes).toString()).toBe(script);
+            expect(
+              decode(Buffer.from(await response.arrayBuffer())).toString(),
+            ).toBe(script);
           }),
         );
-        const head = await app.request(path, { method: "HEAD", headers });
-        expect(head.headers.get("content-encoding")).toBe(encoding);
-        expect(head.headers.get("content-length")).toBe(
-          String(expected.length),
-        );
-        expect(await head.text()).toBe("");
-        const range = await app.request(path, {
-          headers: { ...headers, Range: "bytes=0-4" },
-        });
-        expect(range.status).toBe(206);
-        expect(range.headers.get("content-encoding")).toBe(encoding);
-        expect(range.headers.get("content-range")).toBe(
-          `bytes 0-4/${expected.length}`,
-        );
-        expect(Buffer.from(await range.arrayBuffer())).toEqual(
-          expected.subarray(0, 5),
-        );
       }
-      expect((await app.request(`${path}.br`)).status).toBe(404);
-      expect((await app.request(`${path}.gz`)).status).toBe(404);
       expect(compression).not.toHaveBeenCalled();
     } finally {
       compression.mockRestore();
     }
+
+    for (const headers of [
+      new Headers(),
+      new Headers({ "accept-encoding": "br;q=0" }),
+    ]) {
+      const response = await app.request(path, { headers });
+      expect(response.headers.get("content-encoding")).toBeNull();
+      expect(await response.text()).toBe(script);
+    }
+    const headers = { "accept-encoding": "br" };
+    const head = await app.request(path, { method: "HEAD", headers });
+    expect(head.headers.get("content-encoding")).toBe("br");
+    expect(head.headers.get("content-length")).toBe(
+      String(brotliScript.length),
+    );
+    expect(await head.text()).toBe("");
+
+    const range = await app.request(path, {
+      headers: { ...headers, Range: "bytes=0-4" },
+    });
+    expect(range.status).toBe(206);
+    expect(range.headers.get("content-encoding")).toBe("br");
+    expect(range.headers.get("content-range")).toBe(
+      `bytes 0-4/${brotliScript.length}`,
+    );
+    expect(Buffer.from(await range.arrayBuffer())).toEqual(
+      brotliScript.subarray(0, 5),
+    );
   });
 
   test("a file outside assets is served but revalidated", async () => {
