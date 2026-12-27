@@ -100,11 +100,12 @@ export async function loadProject(
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType, project: project.key }))
       .then((records) => {
-        const { viewOrdering } = resolveDisplay(
+        const { viewOrdering, fieldLastHandoff } = resolveDisplay(
           viewType,
           storedDisplay(records),
           untouched,
         );
+        if (fieldLastHandoff) return;
         return queryClient
           .ensureQueryData(projectTasksQuery(project.key, sortOf[viewOrdering]))
           .catch(() => {});

@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { TaskDetail } from "@resolay/schema";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { listen, send } from "./client.ts";
 import {
   adminId,
@@ -121,6 +121,44 @@ test("the newest note reflects edits, and deleting it leaves the hand-off withou
   await act(workspace, admin, "PATCH", path, { body: "Final wording" });
   await act(workspace, admin, "DELETE", path);
   expect(await line()).toEqual({ actorId: writer, at, text: null });
+});
+
+test("the list reads the latest change and edited note in one statement", async () => {
+  const { workspace, admin, writer, add, list } = await team();
+  const { change } = written(
+    await patchTask(workspace, admin, (await add("Review")).id, {
+      assigneeId: writer,
+      handoffNote: "Early wording",
+    }),
+  );
+  if (!change?.handoff) throw new Error("Expected a hand-off note");
+  await act(
+    workspace,
+    admin,
+    "PATCH",
+    `/api/v1/comments/${change.handoff.id}`,
+    { body: `Final wording\n${"extra ".repeat(600)}` },
+  );
+  const queries = vi.spyOn(workspace.pool, "query");
+  try {
+    expect((await list())[0]?.lastHandoff).toEqual({
+      actorId: writer,
+      at: change.change.createdAt,
+      text: "Final wording",
+    });
+    const related = queries.mock.calls
+      .map(([query]: [string | { text: string }, ...unknown[]]) =>
+        typeof query === "string" ? query : query.text,
+      )
+      .filter((text) => /\b(?:task_change|comment)\b/.test(text));
+    expect(related).toEqual([
+      expect.stringMatching(
+        /left join lateral .*from "task_change".*left join "comment"/i,
+      ),
+    ]);
+  } finally {
+    queries.mockRestore();
+  }
 });
 
 test("ties prefer the greatest change ID and a reopened task keeps its last hand-off", async () => {

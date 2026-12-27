@@ -2,10 +2,11 @@ import {
   ListedTask,
   type OutcomeId,
   type ProjectKey,
+  SavedView,
   type User,
   ViewPreferences,
 } from "@resolay/schema";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   captureSession,
@@ -16,9 +17,11 @@ import {
   showSavedTask,
   timelineQuery,
   viewPreferencesQuery,
+  viewTasksQuery,
 } from "./api.ts";
 import { displayViews } from "./display-options.ts";
 import { savedAnswerHeader } from "./offline.ts";
+import { undoOf } from "./task-undo.ts";
 
 const person = { id: "person" } as User;
 const at = "2026-01-01T00:00:00.000Z";
@@ -95,6 +98,7 @@ function answers(body: object, from: "the server" | "the worker") {
 }
 
 function answersLater(body: object) {
+  answers(body, "the server");
   let answer = () => {};
   const answered = new Promise<Response>((resolve) => {
     answer = () => resolve(Response.json(body));
@@ -104,6 +108,124 @@ function answersLater(body: object) {
 }
 
 const listed = (...data: ListedTask[]) => ({ data, nextCursor: null });
+
+test("assignment, Undo, and a late list leave the old hand-off behind", async () => {
+  const client = signedIn();
+  const plain = projectTasksQuery("ENG" as ProjectKey, "priority");
+  const enriched = projectTasksQuery("ENG" as ProjectKey, "priority", true);
+  const before = task(1, "Review");
+  const lastHandoff = {
+    at,
+    actorId: before.creatorId,
+    text: "Review this version",
+  };
+  const saved = { ...task(2, "Review"), assigneeId: before.creatorId };
+  client.setQueryData(plain.queryKey, [before]);
+  client.setQueryData(enriched.queryKey, [{ ...before, lastHandoff }]);
+  const answer = answersLater(listed({ ...before, lastHandoff }));
+  const reading = client.fetchQuery(enriched);
+  showSavedTask(client, saved, captureSession(client), before);
+  expect(client.getQueryData(enriched.queryKey)?.[0]).not.toHaveProperty(
+    "lastHandoff",
+  );
+  client.setQueryData(enriched.queryKey, [
+    {
+      ...saved,
+      lastHandoff: { ...lastHandoff, text: "Review the new version" },
+    },
+  ]);
+  const undo = undoOf(
+    client,
+    { assigneeId: saved.assigneeId },
+    Promise.resolve([{ before, saved }]),
+  );
+  answers({ task: task(3, "Review"), change: null }, "the server");
+  await undo?.request();
+  expect(client.getQueryData(enriched.queryKey)?.[0]?.version).toBe(3);
+  expect(client.getQueryData(enriched.queryKey)?.[0]).not.toHaveProperty(
+    "lastHandoff",
+  );
+  answer();
+  const [row] = await reading;
+  expect(row).toMatchObject({ version: 3, assigneeId: before.assigneeId });
+  expect(row).not.toHaveProperty("lastHandoff");
+});
+
+test("the first enriched answer cannot replace a write in the plain list", async () => {
+  const client = signedIn();
+  const plain = projectTasksQuery("ENG" as ProjectKey, "priority");
+  const enriched = projectTasksQuery("ENG" as ProjectKey, "priority", true);
+  const before = task(1, "Review");
+  client.setQueryData(plain.queryKey, [before]);
+  const answer = answersLater(
+    listed({
+      ...before,
+      lastHandoff: { at, actorId: before.creatorId, text: "Old note" },
+    }),
+  );
+  const reading = client.fetchQuery(enriched);
+  showSavedTask(
+    client,
+    { ...task(2, "Review"), delegateId: before.creatorId },
+    captureSession(client),
+  );
+  answer();
+  const [row] = await reading;
+  expect(row).toMatchObject({ version: 2, delegateId: before.creatorId });
+  expect(row).not.toHaveProperty("lastHandoff");
+});
+
+test("a saved view keeps its rows pending a hand-off line read", async () => {
+  const client = signedIn();
+  const before = task(1, "Review");
+  const view = SavedView.parse({
+    id: crypto.randomUUID(),
+    teamId: before.projectId,
+    ownerId: before.creatorId,
+    name: "Review",
+    shared: false,
+    viewType: "allTasks",
+    filter: [],
+    display: {},
+    timeZone: "UTC",
+    missing: [],
+    version: 1,
+    createdAt: at,
+    updatedAt: at,
+    updatedById: before.creatorId,
+  });
+  const plain = viewTasksQuery(view, "2026-01-01");
+  client.setQueryData(plain.queryKey, [before]);
+  const withHandoff = {
+    ...view,
+    display: { ...view.display, fieldLastHandoff: true },
+  };
+  const enriched = viewTasksQuery(withHandoff, "2026-01-01");
+  const observer = new QueryObserver(client, plain);
+  const listedView = {
+    ...listed(before),
+    view: { id: view.id, version: view.version },
+  };
+  const answer = answersLater(listedView);
+  const stop = observer.subscribe(() => {});
+  try {
+    observer.setOptions(enriched);
+    expect(observer.getCurrentResult()).toMatchObject({
+      data: [before],
+      isPlaceholderData: true,
+    });
+    observer.setOptions(
+      viewTasksQuery(
+        { ...withHandoff, id: crypto.randomUUID() as typeof view.id },
+        "2026-01-01",
+      ),
+    );
+    expect(observer.getCurrentResult().data).toBeUndefined();
+  } finally {
+    stop();
+    answer();
+  }
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

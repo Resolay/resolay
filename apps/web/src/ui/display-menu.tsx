@@ -272,7 +272,7 @@ export function DisplayMenu({
               />
             ),
           )}
-          {choices.layout !== null && layout === "list" && (
+          {!localOnly && choices.layout !== null && layout === "list" && (
             <CheckChoice
               label="Last hand-off"
               checked={display.fieldLastHandoff}

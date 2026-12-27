@@ -1,18 +1,51 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createViewRoute,
   listViewPreferencesRoute,
+  meRoute,
   updateCommentRoute,
 } from "@resolay/schema";
+import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
+
+test("the project task list does not offer the hand-off setting", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: "Release project", leadTeamId: project.id },
+  });
+  const writer = await api.request(meRoute);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      outcomeId: outcome.id,
+      title: "Review the release",
+      assigneeId: writer.id,
+      handoffNote: "Review the checklist.",
+    },
+  });
+  await signIn(page, admin);
+  await page.goto(`/project/${outcome.id}`);
+  const tasks = page.locator("#project-tasks");
+  await expect(
+    tasks.getByRole("link", { name: task.identifier }),
+  ).toBeVisible();
+  await tasks.getByRole("button", { name: "Display" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Last hand-off" }),
+  ).toHaveCount(0);
+});
 
 test("a team can retain hand-off lines in lists and saved views", async ({
   page,
@@ -61,11 +94,35 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   await page.goto(teamPath);
   await expect(link).toBeVisible();
   await expect(link).not.toHaveAccessibleDescription(/Last hand-off/);
+  const selected = page.getByRole("checkbox", {
+    name: `Select ${task.identifier}`,
+  });
+  await selected.focus();
+  await page.keyboard.press("Space");
+  await expect(selected).toBeChecked();
+  const answering = Promise.withResolvers<void>();
+  const enriched = (url: URL) =>
+    url.pathname === "/api/v1/tasks" &&
+    url.searchParams.get("handoffLine") === "true";
+  await page.route(enriched, async (route) => {
+    await answering.promise;
+    await route.fallback();
+  });
+  const pending = page.waitForRequest((request) =>
+    enriched(new URL(request.url())),
+  );
   await page.getByRole("button", { name: "Display" }).click();
   const field = page.getByRole("menuitemcheckbox", { name: "Last hand-off" });
   await expect(field).not.toBeChecked();
   await field.click();
   await page.keyboard.press("Escape");
+  try {
+    const request = await pending;
+    await expect(selected).toBeChecked();
+    expect(request.headers()["resolay-live-only"]).toBe("true");
+  } finally {
+    answering.resolve();
+  }
   await expect(link).toHaveAccessibleDescription(
     /Status: .*Release coordinator.*Last hand-off by Release reviewer, 2 h ago/,
   );
@@ -131,8 +188,19 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   }
 
   await page.setViewportSize({ width: 1280, height: 844 });
+  const reloadReads: Array<string | null> = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/v1/tasks" &&
+      url.searchParams.get("project") === team.key
+    )
+      reloadReads.push(url.searchParams.get("handoffLine"));
+  });
   await page.reload();
   await expect(link).toHaveAccessibleDescription(new RegExp(note));
+  expect(reloadReads.length).toBeGreaterThan(0);
+  expect(reloadReads.every((flag) => flag === "true")).toBe(true);
   await link.focus();
   await page.keyboard.press("j");
   await expect(linkOf(withoutNote.task.identifier)).toBeFocused();

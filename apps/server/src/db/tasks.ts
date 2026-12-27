@@ -60,7 +60,7 @@ import {
   type DependencyRefusal,
   edgeEdits,
 } from "../domain/dependencies.ts";
-import { lineExcerpt } from "../domain/excerpt.ts";
+import { lineExcerpt, parsedLength } from "../domain/excerpt.ts";
 import {
   blockedState,
   type Dependent,
@@ -2266,7 +2266,7 @@ export async function taskPage(
       }),
       ...(query.handoffLine && {
         statusName: sql<string>`${status.name}`,
-        lastHandoff: sql<HandoffLine | null>`case when ${relay.id} is not null then json_build_object('at', ${relay.at}, 'actorId', ${relay.actorId}, 'body', ${comment.body}) end`,
+        lastHandoff: sql<HandoffLine | null>`case when ${relay.id} is not null then json_build_object('at', ${relay.at}, 'actorId', ${relay.actorId}, 'body', left(${comment.body}, ${parsedLength})) end`,
       }),
       pullRequestState,
       cursorValue: key.instant
