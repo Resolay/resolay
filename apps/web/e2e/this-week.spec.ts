@@ -300,9 +300,13 @@ test("Agents links and saved filter links open the named report scope", async ({
   ).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(by).toBeFocused();
+  const completed = page.getByRole("heading", { name: "Completed 0" });
+  await expect(completed).toHaveText("Completed");
   await expect(
-    page.getByRole("heading", { name: "Completed 0" }),
-  ).toBeVisible();
+    page.getByRole("status").filter({
+      hasText: "Approximate times",
+    }),
+  ).toContainText("Completed 0");
 
   const path = `/teams/${team.key}/views/${view.id}`;
   await page.goto(path);

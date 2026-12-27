@@ -255,9 +255,11 @@ function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
-      {groups.map(({ heading, note, items }) => (
+      {groups.map(({ label, heading, note, items }) => (
         <section key={heading}>
-          <h2 className="mb-1 font-semibold">{heading}</h2>
+          <h2 className="mb-1 font-semibold" aria-label={heading}>
+            {shown.groups.length === 1 ? label : heading}
+          </h2>
           {note && <p className="mb-1 text-ink-muted">{note}</p>}
           {items.length > 0 && (
             <ul className={rows}>

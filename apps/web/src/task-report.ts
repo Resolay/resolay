@@ -75,8 +75,9 @@ export function groupReport(
     }
     const quiet = kind === "open" ? data.quietOpen : 0;
     const note = quiet ? `${quiet} quiet open tasks are not listed.` : "";
-    const heading = `${outcomes[kind]} ${items.length + quiet}`;
-    groups.push({ heading, note, items });
+    const label = outcomes[kind];
+    const heading = `${label} ${items.length + quiet}`;
+    groups.push({ label, heading, note, items });
   }
   if (by && !actors.has(by)) actors.set(by, plain(actorName));
   const filter = outcomes[outcome] + (by ? ` · By ${actors.get(by)}` : "");

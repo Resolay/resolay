@@ -146,14 +146,7 @@ export function MyTasksLayout() {
     <div className="mx-auto max-w-5xl px-4 py-6">
       <ListHeader
         title="My tasks"
-        note={
-          <>
-            <span aria-hidden className="text-ink-faint">
-              ›
-            </span>
-            {current?.label}
-          </>
-        }
+        note={null}
         controls={
           <div ref={setControls} className="contents">
             <TaskFilterMenu {...filters} />
