@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { createMemoryHistory, createRoute } from "@tanstack/react-router";
+import { createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   instanceQuery,
@@ -58,7 +58,7 @@ function signedInClient() {
   return client;
 }
 
-test("/settings opens Notifications when Preferences is absent", async () => {
+test("/settings opens Preferences, the first page under Account", async () => {
   const router = createAppRouter(signedInClient());
   router.update({
     ...router.options,
@@ -67,24 +67,21 @@ test("/settings opens Notifications when Preferences is absent", async () => {
     history: createMemoryHistory({ initialEntries: ["/inbox", "/settings"] }),
   });
   await router.load();
-  expect(router.state.location.pathname).toBe(
-    "/settings/account/notifications",
-  );
+  expect(router.state.location.pathname).toBe("/settings/account/preferences");
   router.history.back();
   await router.load();
   expect(router.state.location.pathname).toBe("/inbox");
 });
 
-test("/settings opens Preferences when Preferences stands first under Account", async () => {
+test("/settings opens Notifications when Preferences is absent", async () => {
   const base = createAppRouter(signedInClient());
   const settings = base.routesById["/app/settings"];
-  const preferencesRoute = createRoute({
-    getParentRoute: () => settings,
-    path: "/settings/account/preferences",
-    component: () => null,
-  });
   const previous = [...(settings.children ?? [])];
-  settings.addChildren([preferencesRoute, ...previous] as unknown as never);
+  settings.addChildren(
+    previous.filter(
+      ({ fullPath }) => fullPath !== "/settings/account/preferences",
+    ) as unknown as never,
+  );
   try {
     const router = createAppRouter(signedInClient());
     router.update({
@@ -95,7 +92,7 @@ test("/settings opens Preferences when Preferences stands first under Account", 
     });
     await router.load();
     expect(router.state.location.pathname).toBe(
-      "/settings/account/preferences",
+      "/settings/account/notifications",
     );
   } finally {
     settings.addChildren(previous as unknown as never);
