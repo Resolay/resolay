@@ -72,6 +72,7 @@ export function undoOf(
       );
       undo.waiting = left[0] ? undefined : "refused";
       undo.task = left[0]?.saved ?? undo.task;
+      if (field === archive && !left[1]) undo.archivedTask = left[0]?.saved.id;
       archived = left.length;
       const some = left.length < asked ? `${left.length} of ${asked}` : asked;
       if (field === archive)
@@ -109,7 +110,7 @@ export function undoOf(
       const refused = notChanged(tasks, undone, reasons);
       let problem =
         refused && (tasks[1] ? refused : `Not taken back. ${refused}`);
-      if (field === archive && refused) {
+      if (field === archive && refused !== null) {
         undo.done = `Restored ${archived - left.length} of ${archived}`;
         undo.task = tasks.find(({ id }) => undone.has(id)) ?? undo.task;
         if (gone)

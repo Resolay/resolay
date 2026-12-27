@@ -406,7 +406,7 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
   await keys.expectFocusOn(
     keys.screen
       .getByRole("main")
-      .getByRole("button", { name: "New task", exact: true }),
+      .getByRole("button", { name: "Add to favorites", exact: true }),
   );
 });
 

@@ -66,6 +66,7 @@ import { ShortWhen, When } from "../ui/when.tsx";
 export type Undo = {
   done: string;
   task?: { identifier: string };
+  archivedTask?: TaskId | undefined;
   paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
@@ -446,7 +447,6 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
               item={item}
               onOpen={(click) => {
                 rememberOpened(item.task.identifier, click);
-                if (item.readAt === null) inbox.markRead(item.id, true);
               }}
               onCommand={(command) => commands[command](focusedRow())}
             />
@@ -750,6 +750,15 @@ export function useInboxUndo(
       steps,
       restored,
       show: (step: Undo) => setMessage({ step }),
+      forgetArchive: (id: TaskId) => {
+        for (const step of steps)
+          if (step.archivedTask === id) step.waiting = "refused";
+        setMessage((value) =>
+          typeof value === "object" && value?.step.archivedTask === id
+            ? null
+            : value,
+        );
+      },
       record: async (
         change: UndoChange,
         sent: Promise<Written[]>,
@@ -791,7 +800,6 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
   const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
   const inbox = useInboxChanges(async ({ done }) => {
     if (!here() || done.startsWith("Unsnoozed ")) return;
-    if (next?.readAt === null) inbox.markRead(next.id, true);
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     await navigate({
       href: next ? taskHref(next).href : inboxHref,

@@ -16,7 +16,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { meQuery, projectsQuery, viewsQuery, workspaceQuery } from "../api.ts";
+import {
+  actorsQuery,
+  meQuery,
+  projectsQuery,
+  viewsQuery,
+  workspaceQuery,
+} from "../api.ts";
+import { setAppearance } from "../appearance.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext, ComposeStart } from "../compose-draft.ts";
 import {
@@ -29,13 +36,14 @@ import {
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
 import { ShortcutHelpDialog } from "../ui/shortcut-help.tsx";
-import { TaskComposeDialog } from "../ui/task-compose-dialog.tsx";
+import { TaskComposeDialog, useTemplates } from "../ui/task-compose-dialog.tsx";
 import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 import { TeamCreateDialog } from "./team-create-dialog.tsx";
 
@@ -45,7 +53,7 @@ type Overlay =
   | { kind: "shortcutHelp" }
   | { kind: "outcomeCreate"; teamId: ProjectId | undefined }
   | { kind: "teamCreate" }
-  | { kind: "composer"; context: ComposeContext | null };
+  | { kind: "composer" | "template"; context: ComposeContext | null };
 
 type PageCommand = Omit<Command, "icon" | "run"> & {
   run: (invoker: HTMLElement | null) => void | Promise<void>;
@@ -172,12 +180,24 @@ export function CommandHost({ children }: { children: ReactNode }) {
     ...viewsQuery(),
     enabled: overlay.kind === "commandMenu",
   });
+  const { data: actors = [] } = useQuery({
+    ...actorsQuery,
+    enabled: overlay.kind === "commandMenu",
+  });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing | null>(null);
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef(new Set<() => ComposeContext>());
   const canCreate = projects.length > 0;
+  const templates: Command[] = [];
+  if (useTemplates(overlay.kind === "commandMenu", pageContext()))
+    templates.push({
+      id: "from-template",
+      label: "New task from template…",
+      icon: <ComposeIcon />,
+      run: () => show({ kind: "template", context: pageContext() }),
+    });
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
   function show(next: Overlay, opener?: HTMLElement | null) {
@@ -238,7 +258,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       ({ id, key }) => key === routeKey || id === projectId,
     );
     const joined = projects.filter(({ myRole }) => myRole !== null);
-    return pageTeam?.key ?? (joined.length === 1 ? joined[0]?.key : undefined);
+    return pageTeam ?? (joined.length === 1 ? joined[0] : undefined);
   }
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
@@ -290,6 +310,23 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
 
+  const jump = (id: string, label: string, href: string): Command => ({
+    id,
+    label,
+    icon: <Chevron className="-rotate-90" />,
+    run: () => closeAndNavigate(() => navigate({ href })),
+  });
+  const team = searchTeam();
+  const duplicates = duplicateNames(actors);
+  const people = team
+    ? actors.map(({ id, displayName, handle }) => {
+        const alias = duplicates.has(displayName) ? ` @${handle}` : "";
+        const label = `Tasks of ${displayName}${alias} in ${team.name}`;
+        const href = `/teams/${team.key}?holder=${id}&view=list`;
+        return jump(id, label, href);
+      })
+    : [];
+
   const viewCommands = projects
     .filter(({ myRole }) => myRole !== null)
     .flatMap(({ id: teamId, key }) =>
@@ -315,6 +352,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       run: () => closeAndNavigate(() => navigate({ to })),
     });
     const last = ({ label }: CommandGroup) => Number(label === "Relations");
+    const first = ({ id }: Command) => Number(id === "rename");
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
@@ -325,6 +363,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
         })),
       })),
     ).sort((a, b) => last(a) - last(b));
+    for (const { commands } of fromPage)
+      commands.sort((a, b) => first(b) - first(a));
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
@@ -359,6 +399,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         commands: [
           goTo("inbox", "Inbox", "/inbox"),
           goTo("my-tasks", "My tasks", "/my-tasks/assigned"),
+          goTo("agents", "Agents", "/agents"),
           goTo("activity", "Activity", "/activity"),
           ...projects.map((project) => ({
             id: `project-${project.id}`,
@@ -373,7 +414,24 @@ export function CommandHost({ children }: { children: ReactNode }) {
               ),
           })),
           goTo("settings", "Settings", "/settings/account/notifications"),
+          ...projects.map(({ id, key, name }) =>
+            jump(`views-${id}`, `Views of ${name}`, `/teams/${key}/views`),
+          ),
         ],
+      },
+      {
+        label: "Appearance",
+        commands: ["System", "Light", "Dark"].map((mode) => ({
+          id: mode,
+          label: `${mode} appearance`,
+          keywords: "theme",
+          icon: <MenuIcon />,
+          run: () =>
+            close({
+              kind: "ranPageCommand",
+              run: () => void setAppearance(mode.toLowerCase()),
+            }),
+        })),
       },
       {
         label: "Shortcuts",
@@ -468,7 +526,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             views={viewCommands}
-            teamKey={searchTeam()}
+            people={people}
+            templates={templates}
+            teamKey={team?.key}
             onOpenTask={(identifier) =>
               closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
@@ -494,9 +554,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
             onCancel={() => close()}
             onCloseAutoFocus={settleFocus}
           />
-        ) : overlay.kind === "composer" ? (
+        ) : "context" in overlay ? (
           <TaskComposeDialog
             context={overlay.context}
+            fromTemplate={overlay.kind === "template"}
             onCreated={(identifier) =>
               close({
                 kind: "ranPageCommand",

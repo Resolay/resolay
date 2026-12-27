@@ -713,6 +713,12 @@ export const TaskListQuery = PageQuery.extend({
     description:
       "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
   }),
+  holderActivity: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "With true, add `holderActedAt` to the open tasks that an agent holds. Needs a `limit` of at most 50. An older server ignores this parameter.",
+  }),
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
@@ -723,6 +729,12 @@ export const TaskListInput = TaskListQuery.extend({
     .boolean()
     .optional()
     .describe("Include parentIdentifier in full and compact rows."),
+  holderActivity: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include holderActedAt in full and compact rows of open tasks that an agent holds. Needs a limit of at most 50.",
+    ),
 });
 
 export const ListedTask = Task.extend({
@@ -730,6 +742,10 @@ export const ListedTask = Task.extend({
   myActivityAt: z.iso.datetime().optional().openapi({
     description:
       "Present with `activity` only: the time of the latest action that `activity` keeps the task for.",
+  }),
+  holderActedAt: z.iso.datetime().nullable().optional().openapi({
+    description:
+      "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not.",
   }),
 });
 export type ListedTask = z.infer<typeof ListedTask>;
@@ -881,7 +897,13 @@ export const TaskDetail = Task.extend({
 export type TaskDetail = z.infer<typeof TaskDetail>;
 
 export const Timeline = z
-  .object({ data: z.array(TimelineItem) })
+  .object({
+    data: z.array(TimelineItem),
+    lastSeq: z.number().int().min(0).optional().openapi({
+      description:
+        "The newest event sequence number read before the entries. Every event up to this number is reflected in `data`.",
+    }),
+  })
   .openapi("Timeline");
 export type Timeline = z.infer<typeof Timeline>;
 
@@ -974,7 +996,10 @@ export const taskSpanDays = 90;
 
 const maxSpannedTasks = 50;
 
-export const TaskSpansQuery = TaskListQuery.omit({ rowContext: true }).extend({
+export const TaskSpansQuery = TaskListQuery.omit({
+  rowContext: true,
+  holderActivity: true,
+}).extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z
     .string()
