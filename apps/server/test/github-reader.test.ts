@@ -1614,7 +1614,7 @@ test("a held merge leaves Review free to use the same status", async () => {
 });
 
 test.each([false, true])(
-  "a held merge counts after the other closing link is removed, linked after its merge = %s",
+  "removing the blocking link automatically rechecks a held merge, linked after its merge = %s",
   async (old) => {
     const setup = await readerWithGitHub();
     const { workspace, team } = setup;
@@ -1645,24 +1645,32 @@ test.each([false, true])(
         defaultBranch: "main",
       }),
     );
-    for (const number of [7, 8]) {
-      await workspace.pool.query(
-        "UPDATE pull_request SET next_read_at = CASE WHEN number = $1 THEN now() END",
-        [number],
-      );
-      expect(await readDuePullRequest(setup.reader)).toBe(true);
-    }
-    expect((await readTask(workspace, workspace.admin, task.id)).statusId).toBe(
-      task.statusId,
+    onTestFinished(startReader(setup.reader));
+    await vi.waitFor(
+      async () => {
+        const { rowCount } = await workspace.pool.query(
+          "SELECT FROM pull_request WHERE state = 'merged' AND next_read_at IS NULL",
+        );
+        expect(rowCount).toBe(2);
+      },
+      { timeout: 20_000, interval: 250 },
     );
+    const status = async () =>
+      (await readTask(workspace, workspace.admin, task.id)).statusId;
+    expect(await status()).toBe(task.statusId);
     written(
       await patchTask(workspace, workspace.admin, task.id, {
         removePullRequests: [web],
       }),
     );
-    await setup.read();
-    expect((await readTask(workspace, workspace.admin, task.id)).statusId).toBe(
-      team.pullRequestStatuses?.merged,
+    await vi.waitFor(
+      async () => expect(await status()).toBe(team.pullRequestStatuses?.merged),
+      { timeout: 20_000, interval: 500 },
     );
+    expect(
+      setup.served
+        .filter(({ path }) => path.endsWith("/pulls/8"))
+        .map(({ status }) => status),
+    ).toEqual([200, 304]);
   },
 );
