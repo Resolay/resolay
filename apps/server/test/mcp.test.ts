@@ -19,6 +19,7 @@ import {
   listOutcomesRoute,
   listProjectsRoute,
   listTeamsRoute,
+  listTemplatesRoute,
   listViewsRoute,
   Me,
   Notification,
@@ -89,6 +90,7 @@ const toolFields = {
   list_outcomes: fieldsOf(listOutcomesRoute.request.query),
   get_outcome: ["id"],
   save_outcome: ["id", "version", ...fieldsOf(UpdateOutcome)],
+  list_templates: fieldsOf(listTemplatesRoute.request.query),
   list_views: fieldsOf(listViewsRoute.request.query),
   list_task_statuses: ["project", "team"],
   get_task_status: ["project", "team", "id", "name"],
@@ -169,7 +171,7 @@ async function commentsOf(
 }
 
 describe("the MCP server", () => {
-  test("lists exactly the twenty-four tools", async () => {
+  test("lists exactly the supported tools", async () => {
     const { mcp } = await team();
     const { tools } = await mcp.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -187,6 +189,7 @@ describe("the MCP server", () => {
         "list_outcomes",
         "get_outcome",
         "save_outcome",
+        "list_templates",
         "list_views",
         "list_task_statuses",
         "get_task_status",
@@ -299,6 +302,23 @@ describe("the MCP server", () => {
       (await call(mcp, "save_outcome", { id: own.id, name: "Missing version" }))
         .isError,
     ).toBe(true);
+  });
+
+  test("an agent reads the team's template text", async () => {
+    const { mcp, workspace, project } = await team();
+    const saved = await send(workspace.app, "POST", "/api/v1/templates", {
+      as: workspace.admin,
+      body: {
+        teamId: project.id,
+        name: "Inspect",
+        title: "Review",
+        description: "Check the sample",
+      },
+    });
+    expect(saved.status).toBe(201);
+    expect(
+      answered(await call(mcp, "list_templates", { team: project.key })),
+    ).toEqual({ data: [saved.body], nextCursor: null });
   });
 
   test("an agent finds a view with list_views and gets its tasks with list_tasks", async () => {
@@ -1081,6 +1101,122 @@ describe("list_tasks waiting", () => {
         },
       ],
     });
+  });
+});
+
+describe("an agent without a webhook", () => {
+  test("finds the reply to its question after 21 progress updates, and the note on a task given back to it", {
+    timeout: 20_000,
+  }, async () => {
+    const { workspace, mia, coder, project, mcp } = await team();
+    const { identifier } = await newTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Export the tasks",
+      statusId: await statusIdOf(workspace, project.key, "started"),
+      assigneeId: mia.id,
+      delegateId: coder.id,
+    });
+    const held = async () => {
+      const args = { holder: "me", open: true, compact: true };
+      const { data } = answered(await call(mcp, "list_tasks", args)) as {
+        data: { identifier: string; holderSince: string }[];
+      };
+      return data;
+    };
+    const commentsFrom = async (start?: string) => {
+      const found: Comment[] = [];
+      let cursor = start;
+      for (;;) {
+        const { data, nextCursor } = page(Comment).parse(
+          answered(
+            await call(mcp, "list_comments", {
+              taskId: identifier,
+              type: "comment",
+              limit: 1,
+              cursor,
+            }),
+          ),
+        );
+        found.push(...data);
+        if (nextCursor === null) return { found, cursor };
+        cursor = nextCursor;
+      }
+    };
+    const personSays = async (body: string, parentId: string | null) => {
+      const path = `/api/v1/tasks/${identifier}/comments`;
+      const sent = await send(workspace.app, "POST", path, {
+        as: mia.credentials,
+        body: { body, parentId },
+      });
+      return Comment.parse(sent.body);
+    };
+
+    const ask = {
+      taskId: identifier,
+      body: "@mia Should the export include archived tasks?",
+      idempotencyKey: randomUUID(),
+    };
+    const question = Comment.parse(
+      answered(await call(mcp, "save_comment", ask)),
+    );
+    expect(answered(await call(mcp, "save_comment", ask))).toEqual(question);
+    for (let i = 1; i <= 21; i += 1)
+      answered(
+        await call(mcp, "save_comment", {
+          taskId: identifier,
+          type: "agent_progress",
+          body: `Step ${i}`,
+        }),
+      );
+    expect((await commentsFrom()).found).toEqual([question]);
+
+    const reply = await personSays("Yes, include them.", question.id);
+    const look = await commentsFrom();
+    expect(
+      look.found.filter(({ parentId }) => parentId === question.id),
+    ).toEqual([reply]);
+    const later = await personSays("Only those of this year.", null);
+    expect((await commentsFrom(look.cursor)).found).toEqual([reply, later]);
+
+    const [before] = await held();
+    expect(before?.identifier).toBe(identifier);
+    answered(
+      await call(mcp, "save_task", {
+        id: identifier,
+        delegateId: null,
+        handoffNote: "Question: which year starts the export? Name one.",
+      }),
+    );
+    expect(await held()).toEqual([]);
+    expect(
+      answered(
+        await call(mcp, "list_tasks", { holder: mia.id, waiting: true }),
+      ),
+    ).toMatchObject({ data: [{ identifier }] });
+
+    const givenBack = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/tasks/${identifier}`,
+      {
+        as: mia.credentials,
+        body: { delegateId: coder.id, handoffNote: "Start with 2026." },
+      },
+    );
+    expect(givenBack.status, givenBack.text).toBe(200);
+    const [after] = await held();
+    expect(after?.identifier).toBe(identifier);
+    expect(after?.holderSince).not.toBe(before?.holderSince);
+    const { relay } = TaskDetail.parse(
+      answered(
+        await call(mcp, "get_task", { id: identifier, include: "relay" }),
+      ),
+    );
+    expect(
+      relay?.findLast(
+        ({ change }) => change.changes.delegateId?.to === coder.id,
+      )?.handoff,
+    ).toMatchObject({ authorId: mia.id, body: "Start with 2026." });
   });
 });
 

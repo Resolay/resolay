@@ -7,6 +7,7 @@ import {
   CreatedInvite,
   CreatedPersonalAccessToken,
   contractRoutes,
+  Favorite,
   Label,
   LabelGroup,
   type mcpReadOnlyResourceMetadataRoute,
@@ -29,6 +30,7 @@ import {
   SamlIdentityProvider,
   SavedView,
   Scope,
+  TaskTemplate,
   User,
   ViewPreferences,
   WebhookWithSecret,
@@ -484,6 +486,10 @@ export const accessContract = defineAccessContract({
     "post /api/v1/me/push-subscriptions/test",
     sessionWriteTasks,
   ),
+  listTemplates: operation("get /api/v1/templates", read),
+  createTemplate: operation("post /api/v1/templates", writeTasks),
+  updateTemplate: operation("patch /api/v1/templates/{id}", writeTasks),
+  deleteTemplate: operation("delete /api/v1/templates/{id}", writeTasks),
   listViews: operation("get /api/v1/views", read),
   createView: operation("post /api/v1/views", writeTasks),
   getView: operation("get /api/v1/views/{id}", read),
@@ -502,6 +508,10 @@ export const accessContract = defineAccessContract({
     "delete /api/v1/view-preferences/{id}",
     peopleWriteTasks,
   ),
+  listFavorites: operation("get /api/v1/favorites", peopleRead),
+  createFavorite: operation("post /api/v1/favorites", peopleWriteTasks),
+  moveFavorite: operation("patch /api/v1/favorites/{id}", peopleWriteTasks),
+  deleteFavorite: operation("delete /api/v1/favorites/{id}", peopleWriteTasks),
   listEvents: operation("get /api/v1/events", read),
   listWebhooks: operation("get /api/v1/webhooks", manageWebhooks),
   createWebhook: operation("post /api/v1/webhooks", manageWebhooks),
@@ -873,6 +883,16 @@ async function seedAccessResources(
     await setMember(workspace, project.key, recipient.id);
   }
   await setMember(workspace, project.key, agent.id, "admin");
+  const template = await create(
+    "/api/v1/templates",
+    { name: "Edit", teamId: project.id },
+    TaskTemplate,
+  );
+  const templateToDelete = await create(
+    "/api/v1/templates",
+    { name: "Delete", teamId: project.id },
+    TaskTemplate,
+  );
   const savedView = await create(
     "/api/v1/views",
     { name: "Access", teamId: project.id, shared: true },
@@ -1198,6 +1218,11 @@ async function seedAccessResources(
     },
     ViewPreferences,
   );
+  const favorite = await create(
+    "/api/v1/favorites",
+    { type: "team", id: project.id },
+    Favorite,
+  );
   await preparePushKeys(db, secretKey);
   const vapidPublicKey = await instanceKey(workspace);
   const otherBrowser = session(
@@ -1223,6 +1248,8 @@ async function seedAccessResources(
     agentCredential,
     managedToken,
     project,
+    template,
+    templateToDelete,
     savedView,
     savedViewToDelete,
     outcome,
@@ -1269,6 +1296,7 @@ async function seedAccessResources(
     identity,
     view,
     viewToDelete,
+    favorite,
     push,
     pushBody,
   };
@@ -1755,6 +1783,7 @@ function requestFixtures(
     },
     archiveReadNotifications: {
       body: { upToId: r.archiveReadNotification.notification.id },
+      query: {},
     },
     getNotificationSettings: {},
     updateNotificationSettings: {
@@ -1767,6 +1796,14 @@ function requestFixtures(
     createPushSubscription: { body: r.pushBody },
     deletePushSubscription: { params: { id: r.push.id } },
     testPushSubscriptions: {},
+    listTemplates: { query: { team: r.project.key } },
+    createTemplate: { body: { teamId: projectId, name: "Review" } },
+    updateTemplate: {
+      params: { id: r.template.id },
+      headers: {},
+      body: { title: "Review" },
+    },
+    deleteTemplate: { params: { id: r.templateToDelete.id }, headers: {} },
     listViews: { query: {} },
     createView: { headers: {}, body: { name: "Probe", teamId: projectId } },
     getView: { params: { id: r.savedView.id } },
@@ -1789,6 +1826,13 @@ function requestFixtures(
       body: { preferences: { taskGrouping: "none" } },
     },
     deleteViewPreferences: { params: { id: r.viewToDelete.id } },
+    listFavorites: {},
+    createFavorite: { body: { type: "view", id: r.savedView.id } },
+    moveFavorite: {
+      params: { id: r.favorite.id },
+      body: { before: r.favorite.id },
+    },
+    deleteFavorite: { params: { id: r.favorite.id } },
     listEvents: { query: {} },
     listWebhooks: { query: {} },
     createWebhook: { body: validBodies.createWebhook },

@@ -11,6 +11,7 @@ import {
   problemType,
   setProjectMemberRoute,
   type Task,
+  updateProjectRoute,
   updateTaskRoute,
   updateUserRoute,
   updateViewRoute,
@@ -294,6 +295,41 @@ test("a row with one span says its holder and time once at 390 px and to screen 
   }
 });
 
+test("at 768 px the controls stay whole in one row with a long team name, and the heading is shortened", async ({
+  page,
+}) => {
+  const { api, key, mira, task } = await seed();
+  await task("Paint the shed");
+  const name = "Orchard and greenhouse care across every northern garden";
+  await api.request(updateProjectRoute, { params: { key }, body: { name } });
+  await signIn(page, mira.credentials);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await showTimeline(page, key);
+  await expectNoHorizontalScroll(page);
+  const heading = page.getByRole("heading", { level: 1, name, exact: true });
+  await expect(heading).toHaveAttribute("title", name);
+  const placed = await heading.evaluate((h1) => {
+    const header = h1.closest("header");
+    const shapeOf = (element: Element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const cut = element.scrollWidth > element.clientWidth;
+      return { left, right, middle: (top + bottom) / 2, cut };
+    };
+    const row = [...(header?.querySelectorAll("h1, button") ?? [])];
+    return row
+      .filter((element) => element.closest("nav") === null)
+      .map(shapeOf);
+  });
+  expect(placed).toHaveLength(8);
+  expect(placed.map(({ cut }) => cut)).toEqual([true, ...Array(7).fill(false)]);
+  const [title, ...rest] = placed;
+  expect((title?.right ?? 0) - (title?.left ?? 0)).toBeGreaterThan(48);
+  for (const [index, { left, middle }] of rest.entries()) {
+    expect(left).toBeGreaterThanOrEqual(placed[index]?.right ?? 0);
+    expect(Math.abs(middle - (title?.middle ?? 0))).toBeLessThanOrEqual(1);
+  }
+});
+
 test("from 768 px on, the columns at the right are at least as wide as in the list, and at least two days stand on the axis besides Now", async ({
   page,
 }) => {
@@ -358,6 +394,40 @@ test("from 768 px on, the columns at the right are at least as wide as in the li
         .evaluate((links) => links.getBoundingClientRect().width);
       expect(axis).toBeGreaterThan(125);
     }
+  }
+});
+
+test("from 768 px on, the rows and the days of the timeline end inside the list", async ({
+  page,
+}) => {
+  const { key, mira, agent, task } = await seed();
+  const title = "Repair the long ladder behind the old cider press";
+  const row = await task(title, {
+    assigneeId: mira.user.id,
+    delegateId: agent.id,
+    dueOn: "2020-12-31",
+  });
+  await signIn(page, mira.credentials);
+  await page.setViewportSize({ width: 768, height: 800 });
+  await showTimeline(page, key);
+  await expect(bars(page, row)).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  const list = item(page, row).locator("..");
+  const widths = Array.from({ length: 30 }, (_, step) => 790 + step * 20);
+  for (const width of [768, 785, ...widths]) {
+    await page.setViewportSize({ width, height: 800 });
+    const beyond = await list.evaluate((ul) => {
+      const edge = ul.getBoundingClientRect().left + ul.clientLeft;
+      const parts = ul.querySelectorAll(
+        "li, li[aria-hidden] span, [id$=holder], [id$=held], time, [data-span]",
+      );
+      return [...parts]
+        .map((part) => part.getBoundingClientRect())
+        .filter((box) => box.width > 1)
+        .map(({ right }) => right - edge - ul.clientWidth)
+        .filter((over) => over > 0.5);
+    });
+    expect(beyond, `${width} px`).toEqual([]);
   }
 });
 
