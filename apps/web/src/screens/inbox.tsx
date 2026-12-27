@@ -533,7 +533,7 @@ function InboxRow({
         state={{ opened }}
         data-row
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
+        className="@container flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
       >
         <span className="mt-1.5 size-2 shrink-0">
           {unread ? (
@@ -567,7 +567,7 @@ function InboxRow({
               </span>
             )}
           </span>
-          <span className="flex shrink-0 items-baseline gap-3 md:col-start-2 md:row-start-1">
+          <span className="flex shrink-0 items-baseline gap-3 @max-[17rem]:flex-wrap md:col-start-2 md:row-start-1">
             <span className="font-mono text-xs text-ink-muted">
               {item.task.identifier}
             </span>

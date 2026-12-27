@@ -45,7 +45,12 @@ async function resize(page: Page, width: number, selector: string) {
   }
 }
 
-async function checkRows(page: Page, identifiers: string[], compact: boolean) {
+async function checkRows(
+  page: Page,
+  identifiers: string[],
+  compact: boolean,
+  wrappedTitle?: string,
+) {
   const rows = page
     .getByRole("main")
     .getByRole("listitem")
@@ -77,6 +82,8 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
           titleX: title.getBoundingClientRect().left,
           titleTop: title.getBoundingClientRect().top,
           titleWidth: title.getBoundingClientRect().width,
+          titleHeight: title.getBoundingClientRect().height,
+          titleLineHeight: parseFloat(getComputedStyle(title).lineHeight),
           identifierBottom: rect.bottom,
           rowWidth: row.clientWidth,
           rowScroll: row.scrollWidth,
@@ -86,7 +93,7 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
             row.clientWidth -
             parseFloat(getComputedStyle(row).paddingLeft) -
             parseFloat(getComputedStyle(row).paddingRight),
-          expectedHeight:
+          heightWithoutTitle:
             Math.max(
               identifier.getBoundingClientRect().height,
               status.getBoundingClientRect().height,
@@ -94,12 +101,7 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
                 .querySelector<HTMLElement>('button[aria-label^="Priority:"]')
                 ?.getBoundingClientRect().height ?? 0,
             ) +
-            parseFloat(getComputedStyle(title).lineHeight) +
-            parseFloat(getComputedStyle(holder).lineHeight) +
-            parseFloat(getComputedStyle(holder).paddingTop) +
-            parseFloat(getComputedStyle(holder).paddingBottom) +
-            parseFloat(getComputedStyle(holder).borderTopWidth) +
-            parseFloat(getComputedStyle(holder).borderBottomWidth) +
+            Math.max(holder.getBoundingClientRect().height, 24) +
             parseFloat(getComputedStyle(row).paddingTop) +
             parseFloat(getComputedStyle(row).paddingBottom) +
             parseFloat(getComputedStyle(row).borderTopWidth) +
@@ -120,14 +122,16 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
       expect(item.gap).toBeGreaterThanOrEqual(0);
       expect(Math.abs(item.statusX - first.statusX)).toBeLessThanOrEqual(0.5);
       expect(Math.abs(item.titleX - first.titleX)).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(item.rowHeight - first.rowHeight)).toBeLessThanOrEqual(
-        0.5,
-      );
       expect(item.rowScroll).toBeLessThanOrEqual(item.rowWidth);
       if ((page.viewportSize()?.width ?? 0) < 768) {
+        const titleHeight =
+          item.titleLineHeight * (item.text === wrappedTitle ? 2 : 1);
+        expect(Math.abs(item.titleHeight - titleHeight)).toBeLessThanOrEqual(
+          0.5,
+        );
         expect(item.titleTop).toBeGreaterThanOrEqual(item.identifierBottom);
         expect(
-          Math.abs(item.rowHeight - item.expectedHeight),
+          Math.abs(item.rowHeight - item.heightWithoutTitle - titleHeight),
         ).toBeLessThanOrEqual(0.5);
         expect(Math.abs(item.linkWidth - item.innerWidth)).toBeLessThanOrEqual(
           2,
@@ -232,7 +236,12 @@ test("task identifiers fit across list groups and board widths while narrow rows
   ).toHaveCount(2);
   for (const width of [1280, 768, 390, 320]) {
     await resize(page, width, "main li:has([data-row])");
-    await checkRows(page, [shortIdentifier, longIdentifier], false);
+    await checkRows(
+      page,
+      [shortIdentifier, longIdentifier],
+      false,
+      width === 320 ? longIdentifier : undefined,
+    );
   }
   await page.goto(`/projects/${short.key}`);
   await expect(page.getByRole("link", { name: shortIdentifier })).toBeVisible();

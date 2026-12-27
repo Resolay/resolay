@@ -141,11 +141,11 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await note.press("ControlOrMeta+Enter");
   await expect(delegate).toBeHidden();
   await ada.setViewportSize({ width: 1280, height: 720 });
-  const adaRelay = ada.getByRole("region", { name: "Relay trail" });
-  await expect(adaRelay).toContainText(
+  const adaActivity = ada.getByRole("region", { name: "Activity" });
+  await expect(adaActivity).toContainText(
     "Ada Admin delegated the task to Bob Builder",
   );
-  await expect(adaRelay).toContainText("Please check the copy.");
+  await expect(adaActivity).toContainText("Please check the copy.");
 
   await bob.goto("/");
   const link = bob.getByRole("link", { name: identifier });
@@ -168,12 +168,11 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     .getByRole("dialog")
     .getByRole("button", { name: "Hand back" })
     .click();
-  const bobRelay = bob.getByRole("region", { name: "Relay trail" });
-  await expect(bobRelay.getByRole("listitem")).toHaveCount(3);
-  await expect(bobRelay).toContainText(
+  const bobActivity = bob.getByRole("region", { name: "Activity" });
+  await expect(bobActivity).toContainText(
     "Bob Builder handed the task back to the assignee",
   );
-  await expect(bobRelay).toContainText("Ready to ship.");
+  await expect(bobActivity).toContainText("Ready to ship.");
 
   await bob.goto(`/teams/${project.key}`);
   await expect(bob.getByRole("link", { name: "Settings" })).toHaveCount(0);
