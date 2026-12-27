@@ -40,13 +40,28 @@ function entryNamed(text: string, items: HTMLElement[], at: number) {
   );
 }
 
+const menuEntries = '[role^="menuitem"]:not([data-disabled])';
+
+export function pageOption(list: Element | null, at: number, key: string) {
+  if (!list || list.scrollHeight <= list.clientHeight) return;
+  const items = [...list.querySelectorAll(`${menuEntries}, [role="option"]`)];
+  if (!items[at]) return;
+  const top = (item: Element) => item.getBoundingClientRect().top;
+  const step = key === "PageDown" ? 1 : -1;
+  const limit = top(items[at]) + step * list.clientHeight;
+  const next =
+    step > 0
+      ? items.findLastIndex((item) => top(item) <= limit)
+      : items.findIndex((item) => top(item) >= limit);
+  return next === at && items[at + step] ? at + step : next;
+}
+
 function moveAtOnce(event: KeyboardEvent) {
   const { key, timeStamp } = event;
   const from = event.target as HTMLElement;
   const menu = from.closest('[role="menu"]');
   if (!menu || event.ctrlKey || event.metaKey || event.altKey) return;
-  const entries = '[role^="menuitem"]:not([data-disabled])';
-  const items = [...menu.querySelectorAll<HTMLElement>(entries)];
+  const items = [...menu.querySelectorAll<HTMLElement>(menuEntries)];
   const at = items.indexOf(from);
   if (at < 0 && from !== menu) return;
   const typing = typed.menu === menu && timeStamp - typed.at < 1000;
@@ -59,6 +74,8 @@ function moveAtOnce(event: KeyboardEvent) {
     const [up, down] = [items[at - 1], items[at + 1]];
     const moves = { ArrowUp: up, ArrowDown: down, Home: items[0] };
     to = { ...moves, End: items.at(-1) }[key];
+    if (/^Page(Up|Down)$/.test(key))
+      to = items[pageOption(menu, at, key) ?? -1];
   }
   if (!to) return;
   event.preventDefault();

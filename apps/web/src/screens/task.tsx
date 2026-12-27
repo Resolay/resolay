@@ -453,7 +453,7 @@ function TaskDetailView({
           <TaskRelations task={task} project={project} />
         </BlockerOpener>
       </div>
-      <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+      <div className="grid min-w-0 grid-cols-1 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties
           task={task}
           project={project}
@@ -742,7 +742,7 @@ function Properties({
             className={pickerTrigger}
             aria-label={`Assignee: ${assignee}`}
           >
-            <span className="truncate">
+            <span className="truncate" title={assignee}>
               {task.assigneeId === null ? (
                 assignee
               ) : (
@@ -779,7 +779,10 @@ function Properties({
         )}
       <Property label="Delegate">
         <div className="flex flex-wrap items-center gap-1">
-          <span className="min-w-0 grow px-2 text-[13px] [overflow-wrap:anywhere]">
+          <span
+            className="min-w-0 max-w-full grow truncate px-2 text-[13px]"
+            title={task.delegateId ? actorText(task.delegateId) : undefined}
+          >
             {task.delegateId === null ? (
               "None"
             ) : (
@@ -1554,7 +1557,7 @@ function ChangeLine({
   const { byServer, actorId, changes } = item.change;
   const reason = moveReason(changes);
   return (
-    <p>
+    <p className="wrap-anywhere">
       <span className="font-medium">
         {byServer ? serverName : names.actor(actorId)}
       </span>{" "}
