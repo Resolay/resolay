@@ -322,4 +322,49 @@ describe("inboxSentence", () => {
     );
     expect(inboxSentence(moved)).toBe("Resolay changed the status");
   });
+
+  test("adds the present state for completed and canceled tasks, and nothing for an open task", () => {
+    const beacon = { ...actor, displayName: "Beacon" };
+    expect(
+      inboxSentence({
+        actor: beacon,
+        type: "taskStatusChanged",
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Beacon changed the status · now completed");
+    expect(
+      inboxSentence({
+        actor: beacon,
+        type: "taskStatusChanged",
+        task: { statusType: "canceled" },
+      }),
+    ).toBe("Beacon changed the status · now canceled");
+    expect(
+      inboxSentence({
+        actor: beacon,
+        type: "taskStatusChanged",
+        task: { statusType: "started" },
+      }),
+    ).toBe("Beacon changed the status");
+    const pullRequest = {
+      url: "https://github.com/acme/web/pull/128",
+      repository: "acme/web",
+      number: 128,
+    };
+    const done = ActivityStatus.parse({
+      id: "0190f6a0-0000-7000-8000-00000000000b",
+      name: "Done",
+      type: "completed",
+      color: "#4170e9",
+    });
+    expect(
+      inboxSentence({
+        actor: null,
+        type: "taskStatusChanged",
+        pullRequest,
+        status: done,
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Resolay moved it to Done · acme/web#128 · now completed");
+  });
 });

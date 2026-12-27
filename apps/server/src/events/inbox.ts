@@ -1,6 +1,6 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { and, asc, gt, lte, max, sql } from "drizzle-orm";
-import type { Database, Transaction } from "../db/client.ts";
+import type { Database, Queryable, Transaction } from "../db/client.ts";
 import {
   archivedNow,
   readAnsweredMentions,
@@ -70,8 +70,8 @@ export async function fanOutNotifications(db: Database): Promise<number> {
   });
 }
 
-export async function newestEventSeq(tx: Transaction): Promise<number> {
-  const [newest] = await tx.select({ seq: max(event.seq) }).from(event);
+export async function newestEventSeq(db: Queryable): Promise<number> {
+  const [newest] = await db.select({ seq: max(event.seq) }).from(event);
   return newest?.seq ?? 0;
 }
 
@@ -112,7 +112,7 @@ export async function fanOutEventsAfter(
   for (const row of events) {
     if (row.taskId === null) continue;
     const taskId = TaskId.parse(row.taskId);
-    for (const { userId, type } of row.notifications) {
+    for (const { userId, type, commentId = null } of row.notifications) {
       if (!visibleTo(await viewer(userId), row)) continue;
       let headSha: string | null = null;
       if (type === "pullRequestChecksFailed" && row.pullRequestUrl) {
@@ -136,7 +136,7 @@ export async function fanOutEventsAfter(
         commentId:
           row.subject.type === "comment"
             ? CommentId.parse(row.subject.id)
-            : null,
+            : commentId,
         actorId: row.actorKind === "system" ? null : ActorId.parse(row.actorId),
         pullRequestUrl: row.pullRequestUrl,
         pullRequestHeadSha: headSha,
