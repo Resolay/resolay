@@ -67,6 +67,8 @@ jobs:
           for ((i=1; i<=loops; i++)); do
             code=0
             if [[ $SUITE == vitest* ]]; then
+              export RESOLAY_TEST_SEED=$((GITHUB_RUN_NUMBER * 100 + offset + i))
+              echo "RESOLAY_TEST_SEED=$RESOLAY_TEST_SEED"
               "${limit[@]}" pnpm test ${FILTER:+"$FILTER"} --maxWorkers=3 --retry=0 --sequence.shuffle.files --sequence.seed="$((offset+i))" \
                 --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/steadiness/$i.json" "${args[@]}" || code=$?
             else
