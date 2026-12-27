@@ -941,7 +941,7 @@ function Templates({ project }: { project: Project }) {
   const [editing, setEditing] = useState<TaskTemplate | null>();
   const opener = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
-  const changed = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [invalidName, setInvalidName] = useState(false);
   const save = useSettingsWrite(project, async (form: FormData | null) => {
     const body = form && TemplateFields.parse(Object.fromEntries(form));
@@ -977,18 +977,24 @@ function Templates({ project }: { project: Project }) {
   };
   const dismiss = () => {
     if (save.isPending) return;
-    if (!changed.current || window.confirm("Discard template changes?"))
-      close();
+    const fields =
+      formRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input, textarea",
+      ) ?? [];
+    const changed = Array.from(fields).some(
+      ({ value, defaultValue }) => value !== defaultValue,
+    );
+    if (!changed || window.confirm("Discard template changes?")) close();
   };
   const submit = (form: FormData | null) =>
     save.mutate(form, { onSuccess: close });
   function open(button: HTMLButtonElement, item: TaskTemplate | null) {
     opener.current = button;
-    changed.current = false;
     setEditing(item);
   }
   const field = (name: keyof typeof TemplateFields.shape) => ({
     name,
+    readOnly: save.isPending,
     defaultValue: editing?.[name],
     maxLength: TemplateFields.shape[name].maxLength ?? undefined,
   });
@@ -1030,9 +1036,7 @@ function Templates({ project }: { project: Project }) {
           }}
         >
           <form
-            onChange={() => {
-              changed.current = true;
-            }}
+            ref={formRef}
             className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
@@ -1073,7 +1077,9 @@ function Templates({ project }: { project: Project }) {
                   description="Tasks created from this template will stay as they are."
                 />
               )}
-              <Button onClick={close}>Cancel</Button>
+              <Button onClick={dismiss} disabled={disabled}>
+                Cancel
+              </Button>
               <Button type="submit" disabled={disabled} variant="primary">
                 Save
               </Button>

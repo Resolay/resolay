@@ -34,9 +34,11 @@ export function createTabDraftStore<T>(
   function clear(): boolean {
     memory = undefined;
     try {
-      globalThis.sessionStorage?.removeItem(key);
-    } catch {}
-    return true;
+      globalThis.sessionStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   return {
@@ -55,10 +57,7 @@ export function createTabDraftStore<T>(
           memory = undefined;
           return true;
         }
-      } catch {
-        if (!fallback) return false;
-        clear();
-      }
+      } catch {}
       if (fallback) memory = next;
       return false;
     },

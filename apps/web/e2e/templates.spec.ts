@@ -42,7 +42,19 @@ test("a template copies only text and asks before replacing the draft", async ({
   await expect(add).toBeFocused();
   const opener = button("Edit Proof review");
   await opener.click();
+  const openingTitle = page
+    .getByRole("dialog", { name: "Edit template" })
+    .getByLabel("Title");
+  await openingTitle.fill("Temporary title");
+  await openingTitle.fill("Review the cover proof");
+  let asked = false;
+  page.once("dialog", (dialog) => {
+    asked = true;
+    return dialog.accept();
+  });
   await page.keyboard.press("Escape");
+  page.removeAllListeners("dialog");
+  expect(asked).toBe(false);
   await expect(opener).toBeFocused();
   await opener.click();
   await button("Cancel").click();
@@ -63,6 +75,7 @@ test("a template copies only text and asks before replacing the draft", async ({
   await expect(edit.getByRole("alert")).toContainText("Save again");
   await expect(edit.getByLabel("Name")).toHaveValue("Cover review");
   await expect(edit.getByLabel("Title")).toHaveValue("Review the cover proof");
+  page.once("dialog", (dialog) => dialog.accept());
   await button("Cancel").click();
   await expect(opener).toBeFocused();
   await opener.click();

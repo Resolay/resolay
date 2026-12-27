@@ -41,7 +41,9 @@ export function restoreCommentDraft(
   slot: DraftSlot,
   text: string,
 ) {
-  if (keptCommentDraft(user, slot) === "") keepCommentDraft(user, slot, text);
+  return (
+    keptCommentDraft(user, slot) !== "" || keepCommentDraft(user, slot, text)
+  );
 }
 
 export function forgetCommentDrafts(keepForUserId?: string): void {

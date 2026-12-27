@@ -9,7 +9,7 @@ import {
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page, type Route, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ serviceWorkers: "block", colorScheme: "light" });
@@ -137,6 +137,15 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await expect(add).toHaveCount(0);
   await context.setOffline(false);
   await expect(add).toBeVisible();
+  await page.evaluate((taskId) => {
+    const key = "resolay-comment-drafts";
+    const stored = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    const slot = `sub-task/${taskId}`;
+    const draft = JSON.parse(stored.drafts[slot]);
+    draft.labelIds.push(crypto.randomUUID());
+    stored.drafts[slot] = JSON.stringify(draft);
+    sessionStorage.setItem(key, JSON.stringify(stored));
+  }, task.id);
   await page.reload();
   await expect(title).toHaveValue("Check the cover proof");
   await expect(date).toHaveValue("2026-12-30");
@@ -148,7 +157,31 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await expect(title).toHaveValue("");
   await page.goto(url(task.identifier));
   await expect(date).toHaveValue("2026-12-30");
+  const refuse = async (route: Route) => {
+    if (route.request().method() === "POST")
+      await route.fulfill({ status: 500 });
+    else await route.fallback();
+  };
+  await page.route("**/api/v1/tasks", refuse);
   await title.press("Enter");
+  await expect(
+    relations.getByRole("button", { name: "Add again" }),
+  ).toBeVisible();
+  await page.unroute("**/api/v1/tasks", refuse);
+  await page.reload();
+  await expect(title).toHaveValue("Check the cover proof");
+  await expect(date).toHaveValue("2026-12-30");
+  await expect(
+    relations.getByRole("button", { name: label.name }),
+  ).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() === "POST") await release.promise;
+    await route.fallback();
+  });
+  await title.press("Enter");
+  await title.fill("Next proof");
+  release.resolve();
   await expect(
     relations.getByRole("link", { name: /Check the cover proof/ }),
   ).toBeVisible();
@@ -163,6 +196,34 @@ test("a sub-task draft keeps its title, label and native date for its task and p
     },
   ]);
   await page.reload();
+  await expect(title).toHaveValue("Next proof");
+  await title.fill("");
+  await page.reload();
+  await expect(add).toBeVisible();
+  await expect(title).toHaveCount(0);
+  await add.click();
+  await title.fill("Discard this proof");
+  await page.evaluate(() => {
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      if (!document.body.hasAttribute("data-allow-writes"))
+        throw new DOMException("Storage is blocked");
+      remove.call(this, key);
+    };
+  });
+  await title.press("Escape");
+  await expect(relations.getByRole("alert")).toContainText(
+    "This text is not saved",
+  );
+  await page.evaluate(() =>
+    document.body.setAttribute("data-allow-writes", ""),
+  );
+  await add.click();
+  await title.fill("Replacement");
+  await expect(relations.getByRole("alert")).toHaveCount(0);
+  await title.press("Escape");
+  await page.reload();
+  await expect(add).toBeVisible();
   await expect(title).toHaveCount(0);
   for (const broken of ["{", '{"title":"Older draft"}']) {
     await add.click();
@@ -185,6 +246,7 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await signOut();
   await signIn(page, reader.credentials);
   await page.goto(url(task.identifier));
+  await expect(add).toBeVisible();
   await expect(title).toHaveCount(0);
   await add.click();
   await title.fill("Keep within this account");
@@ -193,6 +255,7 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await expect(page).toHaveURL(/\/sign-in/);
   await signIn(page, teammate.credentials);
   await page.goto(url(task.identifier));
+  await expect(add).toBeVisible();
   await expect(title).toHaveCount(0);
   await add.click();
   await expect(title).toHaveValue("");
@@ -225,12 +288,42 @@ test("a draft storage failure announces one warning and typing continues until s
   const warningText =
     "This text is not saved in this browser. It goes away when you close the page.";
   const warning = page.getByRole("alert").filter({ hasText: warningText });
+  await page.evaluate((text) => {
+    let announcements = 0;
+    const containsAlert = (node: Node) =>
+      node instanceof Element &&
+      [node, ...node.querySelectorAll('[role="alert"]')].some(
+        (element) =>
+          element.getAttribute("role") === "alert" &&
+          element.textContent === text,
+      );
+    new MutationObserver((records) => {
+      for (const record of records) {
+        const changed =
+          record.target instanceof Element
+            ? record.target
+            : record.target.parentElement;
+        announcements += [...record.addedNodes].filter(containsAlert).length;
+        if (changed?.closest('[role="alert"]')?.textContent === text)
+          announcements += 1;
+      }
+      document.body.dataset.draftAnnouncements = String(announcements);
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  }, warningText);
   await comment.fill("The proof is ready");
   await expect(warning).toHaveCount(1);
   await comment.press("End");
   await page.keyboard.type(" for review.");
   await expect(comment).toHaveText("The proof is ready for review.");
   await expect(warning).toHaveCount(1);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-draft-announcements",
+    "1",
+  );
   await capture(page, "storage-warning");
   await page.evaluate(() =>
     document.body.setAttribute("data-allow-writes", ""),

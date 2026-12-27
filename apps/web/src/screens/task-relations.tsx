@@ -3,6 +3,7 @@ import {
   CreateTask,
   createTaskRoute,
   type GraphNode,
+  type Label,
   type LabelId,
   type Project,
   type Status,
@@ -41,7 +42,11 @@ import {
   statusesQuery,
   subTasksQuery,
 } from "../api.ts";
-import { keepCommentDraft, keptCommentDraft } from "../comment-draft.ts";
+import {
+  keepCommentDraft,
+  keptCommentDraft,
+  keptDetail,
+} from "../comment-draft.ts";
 import { connectivity } from "../connectivity.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { useActorNames } from "../names.ts";
@@ -173,7 +178,7 @@ export function TaskRelations({ task, project }: Shown) {
   return (
     <section tabIndex={-1} aria-label="Relations" className="mt-6 grid gap-4">
       <RelatedTasks task={task} label="Sub-tasks" />
-      <AddSubtask key={task.id} task={task} project={project} />
+      <AddSubtask task={task} project={project} />
       <RelatedTasks task={task} label="Blocked by" />
       <RelatedTasks task={task} label="Blocks" />
       {task.graph?.truncated && (
@@ -299,22 +304,34 @@ function TaskLink({
 }
 
 type Draft = { title: string; labelIds: LabelId[]; dueOn: string | null };
-type Submission = Draft & { key: string; parent?: TaskDetail };
+type Submission = Draft & {
+  key: string;
+  parent?: TaskDetail;
+  retryKey?: string;
+};
 type Sent = Mutation<unknown, Error, Submission>;
 
 const draftFields = CreateTask.pick({ labelIds: true, dueOn: true }).required();
 
-function readDraft(text: string): Draft | null {
+function readDraft(text: string, labels: readonly Label[]): Draft | null {
   if (!text) return null;
   try {
     const { title, ...fields } = JSON.parse(text);
     const parsed = draftFields.safeParse(fields);
-    return typeof title === "string" && parsed.success
-      ? { title, ...parsed.data }
-      : null;
+    if (typeof title !== "string" || !parsed.success) return null;
+    const labelIds = parsed.data.labelIds.filter((id) =>
+      labels.some((label) => label.id === id),
+    );
+    return { title, ...parsed.data, labelIds };
   } catch {
     return null;
   }
+}
+
+function draftText(draft: Draft | null) {
+  return draft && (draft.title.trim() || draft.labelIds.length || draft.dueOn)
+    ? JSON.stringify(draft, ["title", "labelIds", "dueOn"])
+    : "";
 }
 
 function AddSubtask({ task, project }: Shown) {
@@ -326,17 +343,34 @@ function AddSubtask({ task, project }: Shown) {
   const date = useRef<HTMLInputElement>(null);
   const { data: me } = useSuspenseQuery(meQuery);
   const slot = `sub-task/${task.id}` as const;
+  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const [draft, setDraft] = useState<Draft | null>(() =>
-    readDraft(keptCommentDraft(me.id, slot)),
+    readDraft(keptCommentDraft(me.id, slot), labels),
   );
   const [draftSaved, setDraftSaved] = useState(true);
+  const key = useRef(keptDetail(me.id, slot) || idempotencyKey());
+  const retryRemoval = useRef<string | undefined>(undefined);
+  const remove = (sent?: Submission | null) => {
+    const stored = keptCommentDraft(me.id, slot);
+    const revision = keptDetail(me.id, slot);
+    const matches = revision
+      ? revision === sent?.key
+      : sent && draftText(readDraft(stored, labels)) === draftText(sent);
+    if (sent !== null && !matches && stored !== retryRemoval.current) return;
+    const saved = keepCommentDraft(me.id, slot, "");
+    retryRemoval.current = saved ? undefined : stored;
+    if (!saved || !draftText(draft) || sent === null) setDraftSaved(saved);
+  };
   const save = (next: Draft | null) => {
     setDraft(next);
-    const text = next ? JSON.stringify(next) : "";
-    const saved = keepCommentDraft(me.id, slot, text);
+    const text = draftText(next);
+    if (!text) return remove(null);
+    if (retryRemoval.current !== undefined) remove();
+    key.current = idempotencyKey();
+    const saved = keepCommentDraft(me.id, slot, [text, key.current]);
+    if (saved) retryRemoval.current = undefined;
     setDraftSaved(saved);
   };
-  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const edit = (patch: Partial<Draft>) => draft && save({ ...draft, ...patch });
   const chosen = labels.filter(({ id }) => draft?.labelIds.includes(id));
   const mutationKey = ["add-sub-task", task.id];
@@ -357,12 +391,16 @@ function AddSubtask({ task, project }: Shown) {
         const me = captureSession(queryClient)?.userId;
         const assigneeId = parent.assigneeId === me ? me : null;
         const sub = { projectId, parentId, priority, outcomeId };
-        const headers = { "idempotency-key": sent.key };
-        const { title, labelIds, dueOn } = sent;
+        const headers = { "idempotency-key": sent.retryKey ?? sent.key };
+        const { labelIds, dueOn } = sent;
+        const title = sent.title.trim();
         const body = { ...sub, title, labelIds, dueOn, assigneeId };
         return api.request(createTaskRoute, { headers, body });
       }),
     onMutate: () => captureSession(queryClient),
+    onSettled: (accepted, _, sent, session) => {
+      if (session?.isCurrent()) remove(accepted ? sent : undefined);
+    },
     onSuccess: ({ task: { outcomeId } }, _, session) => {
       if (!session?.isCurrent()) return;
       invalidateOutcomeProgress(queryClient, session, outcomeId);
@@ -382,7 +420,9 @@ function AddSubtask({ task, project }: Shown) {
     const archived = isProblem(mutation.state.error, "outcome-archived");
     const parent = { ...(sent.parent ?? task), outcomeId: null };
     forget(mutation);
-    create.mutate(archived ? { ...sent, parent, key: idempotencyKey() } : sent);
+    create.mutate(
+      archived ? { ...sent, parent, retryKey: idempotencyKey() } : sent,
+    );
   };
   const close = () => {
     save(null);
@@ -394,11 +434,9 @@ function AddSubtask({ task, project }: Shown) {
     if (title === "" && (draft?.labelIds.length || draft?.dueOn))
       return field.current?.focus();
     if (title === "") return create.isPending ? undefined : close();
-    if (draft) save(null);
     flushSync(() => setDraft({ title: "", labelIds: [], dueOn: null }));
     field.current?.focus();
-    if (draft && title)
-      create.mutate({ ...draft, title, key: idempotencyKey() });
+    if (draft && title) create.mutate({ ...draft, key: key.current });
   };
   const add = () => (draft?.title ? field.current?.focus() : press());
   usePageCommands(task.identifier, () =>
@@ -451,7 +489,7 @@ function AddSubtask({ task, project }: Shown) {
           />
         </div>
       )}
-      {draft && <DraftWarning saved={draftSaved} />}
+      <DraftWarning saved={draftSaved} />
       {unsaved.map((sent) => (
         <div key={sent.mutationId} className="wrap-anywhere *:m-1">
           <FormAlert>
@@ -459,7 +497,14 @@ function AddSubtask({ task, project }: Shown) {
             {sent.state.error && problemMessage(sent.state.error)}
           </FormAlert>
           <Button onClick={() => sendAgain(sent)}>Add again</Button>
-          <Button onClick={() => forget(sent)}>Discard</Button>
+          <Button
+            onClick={() => {
+              remove(sent.state.variables);
+              forget(sent);
+            }}
+          >
+            Discard
+          </Button>
         </div>
       ))}
       {editable && (

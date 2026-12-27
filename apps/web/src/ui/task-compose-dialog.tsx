@@ -173,7 +173,9 @@ export function TaskComposeDialog({
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const [draftSaved, setDraftSaved] = useState(true);
-  const [edited, setEdited] = useState(false);
+  const [edited, setEdited] = useState(
+    () => keptComposeDraft(me.id) !== emptyDraft,
+  );
   const [partDate, setPartDate] = useState(false);
   const [queued, setQueued] = useState<SubmitEvent | null>(null);
   const [created, setCreated] = useState("");
@@ -382,8 +384,10 @@ export function TaskComposeDialog({
       const payload = JSON.stringify(body);
       if (retry.current?.body !== payload) {
         retry.current = { body: payload, key: idempotencyKey() };
-        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current });
       }
+      setDraftSaved(
+        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current }),
+      );
       const headers = { "idempotency-key": retry.current.key };
       return api.request(createTaskRoute, { body, headers });
     },

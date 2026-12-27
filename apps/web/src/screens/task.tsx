@@ -1408,6 +1408,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
             if (!write.isPending && !empty) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
+          readOnly={write.isPending}
           defaultValue={noteDraft.current}
           onChange={(note) => {
             noteDraft.current = note;
@@ -2128,7 +2129,8 @@ export function CommentForm({
       keepCommentDraft(me.id, slot, "");
     },
     onError: (_, sent) => {
-      restoreCommentDraft(me.id, slot, sent);
+      const saved = restoreCommentDraft(me.id, slot, sent);
+      if (typed.current === sent) setDraftSaved(saved);
     },
     onSuccess: async (_, sent) => {
       sendKeys.delete(`${slot} ${sent}`);
