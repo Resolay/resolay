@@ -25,8 +25,16 @@ import {
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
+import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
-import { type Browser, expect, type Page, type Route, test } from "./test.ts";
+import {
+  type Browser,
+  expect,
+  fetchFromItsOwnAddress,
+  type Page,
+  type Route,
+  test,
+} from "./test.ts";
 
 test.use({
   serviceWorkers: "block",
@@ -291,6 +299,316 @@ for (const layout of ["list", "board"] as const)
     await expect(page.getByText("No tasks in this view")).toBeVisible();
     await expect(heading(page)).toBeFocused();
   });
+
+test("a new task starts with the conditions of the open view, a column wins, and a closed draft keeps what was chosen", async ({
+  page,
+}) => {
+  const { key, ada, ben, status, bug, task, view } = await seed();
+  await task("Rust on the crane", {
+    statusId: status("In Progress"),
+    priority: 1,
+    assigneeId: ben.user.id,
+    labelIds: [bug.id],
+  });
+  const { id } = await view(ada, "Urgent bugs", {
+    filter: [
+      { field: "status", operator: "is", values: [status("In Progress")] },
+      { field: "priority", operator: "is", values: ["1"] },
+      { field: "assignee", operator: "is", values: ["me"] },
+      ...bugs(bug.id),
+    ],
+    display: { ...display, layout: "board", taskGrouping: "assignee" },
+  });
+  const loose = await view(ada, "Loose", {
+    filter: [
+      { field: "status", operator: "isNot", values: [status("Done")] },
+      { field: "priority", operator: "is", values: ["1", "2"] },
+    ],
+  });
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${loose.id}`);
+  await expect(heading(page)).toHaveText("Loose");
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const chip = (name: "Status" | "Priority" | "Assignee") =>
+    propertyChip(dialog, name);
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  };
+  const expectStart = async (assignee: Reader) => {
+    await expect(chip("Status")).toHaveAccessibleName("Status: In Progress");
+    await expect(chip("Priority")).toHaveAccessibleName("Priority: Urgent");
+    await expect(chip("Assignee")).toHaveAccessibleName(
+      `Assignee: ${assignee.user.displayName}`,
+    );
+    await expect(dialog.getByRole("button", { name: /Bug/ })).toBeVisible();
+  };
+  await page.keyboard.press("c");
+  await expect(chip("Status")).toHaveAccessibleName(/^Status: Default/);
+  await expect(chip("Priority")).toHaveAccessibleName("Priority: No priority");
+  await close();
+
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(heading(page)).toHaveText("Urgent bugs");
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await expectStart(ben);
+  await close();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Create new task");
+  await page.keyboard.press("Enter");
+  await expectStart(ben);
+  await close();
+
+  await page
+    .getByRole("button", { name: `New task in ${ada.user.displayName}` })
+    .click();
+  await expectStart(ada);
+  await dialog.getByLabel("Title").fill("Grease the winch");
+  await close();
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Title")).toHaveValue("Grease the winch");
+  await expectStart(ada);
+  await chooseFromChip(chip("Priority"), "High");
+  await close();
+  await page.keyboard.press("c");
+  await expect(chip("Priority")).toHaveAccessibleName("Priority: High");
+  await expect(chip("Assignee")).toHaveAccessibleName(
+    `Assignee: ${ada.user.displayName}`,
+  );
+  await close();
+
+  const plus = (name: string) =>
+    page.getByRole("button", { name: `New task in ${name}` });
+  const isFor = (name: string) =>
+    expect(chip("Assignee")).toHaveAccessibleName(`Assignee: ${name}`);
+  await plus(ben.user.displayName).click();
+  await isFor(ben.user.displayName);
+  await dialog.getByLabel("Title").fill("Grease the old winch");
+  await close();
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Title")).toHaveValue("Grease the old winch");
+  await isFor(ada.user.displayName);
+  await chooseFromChip(chip("Assignee"), "No assignee");
+  await close();
+  await plus(ada.user.displayName).click();
+  await isFor("No assignee");
+  await dialog.getByLabel("Title").fill("Grease the winch");
+  await close();
+  await page.keyboard.press("c");
+  await isFor("No assignee");
+  await chooseFromChip(chip("Priority"), "Urgent");
+  await chooseFromChip(chip("Assignee"), ben.user.displayName);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(
+    main(page).getByRole("link", { name: /Grease the winch/ }),
+  ).toBeVisible();
+});
+
+for (const [viewType, tab, statusName, shownStatus] of [
+  ["activeTasks", "active", "Todo", "Status: Todo"],
+  ["backlog", "backlog", "Backlog", "Status: Default (Backlog)"],
+] as const)
+  test(`the header, C on a row and the command menu start a task on ${tab} with ${shownStatus}, in a list and in a view`, async ({
+    page,
+  }) => {
+    const { key, ada, status, task, view } = await seed();
+    const row = await task("Coil the rope", {
+      priority: 1,
+      statusId: status(statusName),
+    });
+    const { id } = await view(ada, "Urgent", {
+      viewType,
+      filter: [{ field: "priority", operator: "is", values: ["1"] }],
+    });
+    await signIn(page, ada.credentials);
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const ways = [
+      () => page.getByRole("button", { name: "New task", exact: true }).click(),
+      async () => {
+        await taskLink(page, row).focus();
+        await page.keyboard.press("c");
+      },
+      async () => {
+        await page.keyboard.press("Control+k");
+        await page.getByRole("combobox").fill("Create new task");
+        await page.keyboard.press("Enter");
+      },
+    ];
+    for (const path of [`${tab}?priority=1`, `views/${id}`]) {
+      await page.goto(`/teams/${key}/${path}`);
+      await expect(taskLink(page, row)).toBeVisible();
+      for (const open of ways) {
+        await open();
+        await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+          shownStatus,
+        );
+        await expect(propertyChip(dialog, "Priority")).toHaveAccessibleName(
+          "Priority: Urgent",
+        );
+        await page.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+    }
+  });
+
+test("Create more starts the next task with the values of the page that shows, not of the one where the draft began", async ({
+  page,
+}) => {
+  const { key, ada } = await seed();
+  await signIn(page, ada.credentials);
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const chosen = propertyChip(dialog, "Status");
+  await page.goto(`/teams/${key}/active`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await expect(chosen).toHaveAccessibleName("Status: Todo");
+  await dialog.getByLabel("Title").fill("Coil the rope");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await main(page).getByRole("link", { name: "Backlog", exact: true }).click();
+  await expect(page).toHaveURL(`/teams/${key}/backlog`);
+  await main(page).getByRole("button", { name: "Board", exact: true }).click();
+  await page.getByRole("button", { name: "New task in Backlog" }).click();
+  await expect(dialog.getByLabel("Title")).toHaveValue("Coil the rope");
+  await expect(chosen).toHaveAccessibleName("Status: Backlog");
+  await dialog.getByRole("button", { name: "Create more" }).click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Created " }),
+  ).toBeVisible();
+  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+  await dialog.getByLabel("Title").fill("Sort the hooks");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toHaveCount(0);
+  const backlog = page.getByRole("region", { name: "Backlog" });
+  for (const title of ["Coil the rope", "Sort the hooks"])
+    await expect(
+      backlog.getByRole("link", { name: new RegExp(title) }),
+    ).toBeVisible();
+});
+
+const beforeMidnight = () =>
+  new Date(Date.parse(`${dayIn(farEast)}T00:00:00+14:00`) - 30_000);
+
+test("an open view with a due date reads its tasks again when the day of its time zone starts, and shows the earlier ones meanwhile", async ({
+  browser,
+}) => {
+  const { key, ada, task, view } = await seed();
+  const old = await task("Old rope", { dueOn: dayIn(farEast, -3) });
+  const turning = await task("Rust on the crane", {
+    dueOn: dayIn(farEast, -1),
+  });
+  const { id } = await view(ada, "Overdue", {
+    filter: [{ field: "due", operator: "is", values: ["overdue"] }],
+    timeZone: farEast,
+  });
+  const page = await openAs(browser, ada, "/inbox", { timezoneId: farWest });
+  await page.clock.install({ time: beforeMidnight() });
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  const newDay = Promise.withResolvers<void>();
+  let isNewDay = false;
+  let asked = 0;
+  await page.route(/\/api\/v1\/tasks\?.*view=/, async (route) => {
+    asked += 1;
+    if (isNewDay) {
+      await newDay.promise;
+      return route.fallback();
+    }
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const body = await response.json();
+    const data = body.data.filter((each: Task) => each.id !== turning.id);
+    await route.fulfill({ response, json: { ...body, data } });
+  });
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, old)).toBeVisible();
+  await page.clock.fastForward(10_000);
+  await expect(taskLink(page, turning)).toHaveCount(0);
+  expect(asked).toBe(1);
+
+  isNewDay = true;
+  await page.clock.fastForward(40_000);
+  await expect.poll(() => asked).toBe(2);
+  await expect(taskLink(page, old)).toBeVisible();
+  newDay.resolve();
+  await expect(taskLink(page, turning)).toBeVisible();
+  await expect(main(page).getByRole("listitem")).toHaveCount(2);
+  await page.context().close();
+});
+
+test("the tasks of the day before stay, marked as updating, until the new day is read, and a lost connection says so", async ({
+  browser,
+}) => {
+  const { api, key, ada, task, view } = await seed();
+  const leaving = await task("Old rope", { dueOn: dayIn(farEast, 1) });
+  const entering = await task("Rust on the crane", {
+    dueOn: dayIn(farEast, 7),
+  });
+  const { id } = await view(ada, "Next days", {
+    filter: [{ field: "due", operator: "is", values: ["soon"] }],
+    timeZone: farEast,
+  });
+  const page = await openAs(browser, ada, "/inbox", { timezoneId: farWest });
+  await page.clock.install({ time: beforeMidnight() });
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  const viewRead = /\/api\/v1\/tasks\?.*view=/;
+  const dayBefore = async (route: Route) => {
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const body = await response.json();
+    const data = body.data
+      .filter((each: Task) => each.id === leaving.id)
+      .map((each: Task) => ({ ...each, dueOn: dayIn(farEast, -1) }));
+    await route.fulfill({ response, json: { ...body, data } });
+  };
+  await page.route(viewRead, dayBefore);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await expect(taskLink(page, leaving)).toBeVisible();
+  await expect(taskLink(page, entering)).toHaveCount(0);
+
+  await api.request(updateTaskRoute, {
+    params: { ref: leaving.identifier },
+    body: { dueOn: dayIn(farEast, -1) },
+  });
+  await page.unroute(viewRead, dayBefore);
+  const lost = Promise.withResolvers<void>();
+  const loseIt = async (route: Route) => {
+    await lost.promise;
+    await route.abort("internetdisconnected");
+  };
+  await page.route(viewRead, loseIt);
+  await page.clock.fastForward(40_000);
+  await expect(main(page)).toContainText("Updating");
+  await expect(taskLink(page, leaving)).toBeVisible();
+  lost.resolve();
+  const alert = main(page).getByRole("alert");
+  await expect(alert).toContainText("The latest tasks could not load.");
+  await expect(main(page)).not.toContainText("Updating");
+  await expect(taskLink(page, leaving)).toBeVisible();
+  await page.unroute(viewRead, loseIt);
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(taskLink(page, entering)).toBeVisible();
+  await expect(taskLink(page, leaving)).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
+  await page.context().close();
+});
+
+test("an open team list with a due date filter follows the day", async ({
+  browser,
+}) => {
+  const { key, ada, task } = await seed();
+  const old = await task("Old rope", { dueOn: dayIn(farEast, -3) });
+  const turning = await task("Rust on the crane", {
+    dueOn: dayIn(farEast, -1),
+  });
+  const page = await openAs(browser, ada, "/inbox", { timezoneId: farEast });
+  await page.clock.install({ time: beforeMidnight() });
+  await page.route(/changesOnly=true/, (route) => route.abort());
+  await page.goto(`/teams/${key}?due=overdue`);
+  await expect(taskLink(page, old)).toBeVisible();
+  await expect(taskLink(page, turning)).toHaveCount(0);
+  await page.clock.fastForward("08:00:00");
+  await expect(taskLink(page, turning)).toBeVisible();
+  await expect(main(page).getByRole("listitem")).toHaveCount(2);
+  await page.context().close();
+});
 
 test("a view takes several selected tasks at once, and a card that is dragged to another column", async ({
   page,

@@ -51,6 +51,7 @@ import {
   listTaskSpansRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listTemplatesRoute,
   listTokensRoute,
   listUsersRoute,
   listViewPreferencesRoute,
@@ -100,7 +101,12 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  changesSession,
+  readJson,
+  savedAnswerReasonOf,
+  sessionRefused,
+} from "./offline.ts";
 import {
   outcomeDetailKey,
   outcomeListsKey,
@@ -204,16 +210,21 @@ export const apiFetch: typeof fetch = async (input, init) => {
   );
   startingOver.signal.throwIfAborted();
   if (response.status !== 401 && response.status !== 409) return response;
-  const { type }: { type?: string } = await response
-    .clone()
-    .json()
-    .catch(() => ({}));
+  const type = (await readJson(response))?.type;
   if (type === problemType("session-user-changed"))
     await checkTheSession(request.signal);
-  if (person === undefined || type !== problemType("unauthenticated"))
+  if (
+    person === undefined ||
+    response.status !== 401 ||
+    !sessionRefused(request, type) ||
+    new URL(request.url).origin !== location.origin
+  )
     return response;
-  if (session === currentSession() && !session.ended)
+  if (session === currentSession() && !session.ended) {
+    if (!workerSaves && !changesSession(request))
+      workerWhenSent?.postMessage(type);
     void checkTheSession().catch(() => {});
+  }
   endSession(session);
   if (isWrite) return response;
   await firstAborted([
@@ -440,6 +451,18 @@ const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
   refetchOnReconnect: "always" as const,
 });
 
+export function templatesQuery(team: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", team, "templates"],
+    staleTime: 0,
+    ...readAgain(
+      async ({ signal }) =>
+        (await api.request(listTemplatesRoute, { query: { team }, signal }))
+          .data,
+    ),
+  });
+}
+
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
     queryKey: ["views", "of", team ?? null],
@@ -468,11 +491,12 @@ export function viewQuery(id: string) {
   });
 }
 
-export function viewTasksQuery(view: SavedView) {
+export function viewTasksQuery(view: SavedView, day: string) {
   const { id, version } = view;
   const sort = sortOf[displayOf(view).viewOrdering];
+  const byDay = view.filter.some(({ field }) => field === "due");
   return queryOptions({
-    queryKey: ["tasks", "view", id, version, sort],
+    queryKey: ["tasks", "view", id, version, sort, byDay && day],
     queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
       const tasks = clientFor((answer) => {
         const named = (answer as { view?: Partial<SavedView> } | null)?.view;
