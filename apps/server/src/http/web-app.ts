@@ -36,7 +36,7 @@ export function serveWebApp(app: OpenAPIHono<AppEnv>, webApp: WebApp): void {
       );
       await next();
     },
-    serveStatic({ root: webApp.root }),
+    serveStatic({ root: webApp.root, precompressed: true }),
   );
   app.get("*", (c) =>
     isHashedAsset(c.req.path)
