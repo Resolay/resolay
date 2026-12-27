@@ -207,7 +207,7 @@ async function browser(
         ? { person: searchParams.get("person") }
         : await request.json();
       if (refusedAs !== undefined) {
-        return Response.json({ type: refusedAs }, { status: 401 });
+        return problem(refusedAs);
       }
       server.signedIn = person;
       return Response.json({});
@@ -243,7 +243,7 @@ async function browser(
       return new Response(null, { status: 204 });
     }
     if (pathname === "/api/v1/me") {
-      if (server.signedIn === null) return new Response(null, { status: 401 });
+      if (server.signedIn === null) return problem("unauthenticated");
       return Response.json({ id: server.signedIn, kind: "human" });
     }
     if (pathname === "/api/v1/projects") return Response.json({ data: [] });
@@ -268,6 +268,10 @@ async function browser(
     kept.catch(() => {});
     work.push(kept);
   };
+  const postMessage = vi.fn((data: unknown) =>
+    listeners.get("message")?.({ data, waitUntil }),
+  );
+  const direct: string[] = [];
   const handled = new WeakSet<Request>();
   const send = async (
     input: Request | string,
@@ -287,6 +291,7 @@ async function browser(
       },
       waitUntil,
     });
+    if (!response) direct.push(new URL(request.url).pathname);
     return response ?? answer(request);
   };
 
@@ -298,19 +303,18 @@ async function browser(
   });
   vi.stubGlobal("__PRECACHE__", { name: "precache", urls: [] });
   vi.stubGlobal("caches", caches);
-  const worker = "./sw.ts";
-  await import(worker);
-
   vi.stubGlobal("navigator", {
     onLine: true,
     userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
     ...lockManagers[locks](),
     serviceWorker: {
-      controller: {},
+      controller: { postMessage },
       ready: Promise.resolve(registration),
       getRegistration,
     },
   });
+  const worker = "./sw.ts";
+  await import(worker);
   vi.stubGlobal("location", { href: `${origin}/`, origin });
   vi.stubGlobal("window", { PushManager: {}, Notification: {} });
   vi.stubGlobal("fetch", send);
@@ -333,6 +337,8 @@ async function browser(
     caches,
     server,
     answer,
+    direct,
+    postMessage,
     getRegistration,
     pushManagerOn,
     signIn: (person: string) =>
@@ -353,7 +359,8 @@ async function browser(
     previewTheSignInLink: (method: string, path: string) =>
       send(path, { method }),
     openTheApp: () => send("/api/v1/me"),
-    open: (path: string) => send(path),
+    open: send,
+    shownOffline,
     openProjects: () => send("/api/v1/projects?limit=200"),
     personShownOffline: async (): Promise<string | null> =>
       (await shownOffline("/api/v1/me"))?.id ?? null,
@@ -716,6 +723,38 @@ describe("push when the session changed out of the worker's sight", () => {
     await expectPushToReach(device, "ada");
   });
 
+  test("a single sign-on redirect clears the previous person's offline pages and push", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = "grace";
+    const redirect = Object.defineProperty(Response.error(), "type", {
+      value: "opaqueredirect",
+    });
+    device.answer.mockResolvedValueOnce(redirect);
+
+    expect(await device.open("/api/v1/auth/sso/acme/callback")).toBe(redirect);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBeNull();
+    expect(device.push.endpoint()).toBeNull();
+  });
+
+  test("a 401 from the person request ends the session even when its body breaks off", async () => {
+    const device = await adaWithPush();
+    device.server.signedIn = null;
+    const broken = new ReadableStream({
+      start(controller) {
+        controller.error(offline);
+      },
+    });
+    device.answer.mockResolvedValueOnce(new Response(broken, { status: 401 }));
+
+    expect((await device.openTheApp()).status).toBe(401);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBeNull();
+    expect(device.push.endpoint()).toBeNull();
+  });
+
   test("a 401 ends the subscription and deletes the saved answers", async () => {
     const device = await adaWithPush();
     device.server.signedIn = null;
@@ -947,7 +986,295 @@ describe.each(sessionEnds)("saved answers when $how", ({ endSession }) => {
   });
 });
 
-test("a restarted worker shows the person and their saved answers offline", async () => {
+function problem(slug: string) {
+  return Response.json(
+    { type: `urn:resolay:problem:${slug}` },
+    { status: 401 },
+  );
+}
+
+test.each([
+  ["POST", "/api/v1/me/totp/enrollment", "invalid-credentials"],
+  ["PUT", "/api/v1/me/totp", "invalid-credentials"],
+  ["GET", "/api/v1/auth/sso/provider/callback", "sso-failed"],
+  ["POST", "/api/v1/auth/login", "invalid-credentials"],
+  ["POST", "/api/v1/auth/login", "totp-required"],
+])(
+  "%s %s refused with %s keeps offline pages and push",
+  async (method, path, slug) => {
+    const device = await adaWithPush();
+    device.server.subscriptions = "unreachable";
+    device.answer.mockResolvedValueOnce(problem(slug));
+
+    const { apiFetch } = await import("./api.ts");
+    const { confirmThePerson } = await import("./session-tabs.ts");
+    confirmThePerson("ada");
+    const response = await apiFetch(path, { method });
+    expect(response.status).toBe(401);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBe("ada");
+    expect(device.push.unsubscribe).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  { credentials: "omit" },
+  { headers: { Authorization: "Bearer example" } },
+] satisfies RequestInit[])(
+  "a 401 outside the browser session keeps its pages and push with %j",
+  async (init) => {
+    const device = await adaWithPush();
+    device.server.subscriptions = "unreachable";
+    device.answer.mockResolvedValueOnce(problem("unauthenticated"));
+
+    const { apiFetch } = await import("./api.ts");
+    const { confirmThePerson } = await import("./session-tabs.ts");
+    confirmThePerson("ada");
+    device.answer.mockClear();
+    const response = await apiFetch("/api/v1/projects", {
+      ...init,
+      method: "POST",
+    });
+    expect(response.status).toBe(401);
+    expect(device.postMessage).not.toHaveBeenCalled();
+    expect(device.answer).toHaveBeenCalledTimes(1);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.personShownOffline()).toBe("ada");
+    expect(device.push.unsubscribe).not.toHaveBeenCalled();
+  },
+);
+
+test("an expired sign-in link keeps offline pages and push", async () => {
+  const device = await adaWithPush();
+  device.server.subscriptions = "unreachable";
+  device.answer.mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+  await device.open("/api/v1/auth/sign-in-link", { method: "POST" });
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.personShownOffline()).toBe("ada");
+  expect(device.push.unsubscribe).not.toHaveBeenCalled();
+});
+
+test("the worker leaves live reads and writes to the page", async () => {
+  const device = await adaSignedIn();
+  for (const [path, method] of [
+    ["/api/v1/activity", "GET"],
+    ["/api/v1/tasks", "POST"],
+  ] as const) {
+    device.answer.mockResolvedValueOnce(Response.json({}));
+    await device.open(path, { method });
+    expect(device.direct).toContain(path);
+  }
+});
+
+test("the page reports the end of the session once when two writes are refused and the person request is lost", async () => {
+  const device = await adaWithPush();
+  const { apiFetch } = await import("./api.ts");
+  const { confirmThePerson } = await import("./session-tabs.ts");
+  confirmThePerson("ada");
+  device.server.signedIn = null;
+  device.server.shownOffline = "/api/v1/me";
+  device.answer
+    .mockResolvedValueOnce(problem("unauthenticated"))
+    .mockResolvedValueOnce(problem("unauthenticated"));
+
+  const write = () => apiFetch("/api/v1/tasks", { method: "POST" });
+  const responses = await Promise.all([write(), write()]);
+
+  expect(responses.map(({ status }) => status)).toEqual([401, 401]);
+  expect(device.postMessage).toHaveBeenCalledTimes(1);
+  expect(await device.failures()).toEqual([]);
+  expect(await device.personShownOffline()).toBeNull();
+  expect(device.push.endpoint()).toBeNull();
+});
+
+test("an unauthenticated answer on a saved route ends offline access even when the next person request is lost", async () => {
+  const device = await adaSignedIn();
+  await device.openProjects();
+  await device.failures();
+  device.server.signedIn = null;
+  device.answer.mockResolvedValueOnce(problem("unauthenticated"));
+
+  expect((await device.openProjects()).status).toBe(401);
+
+  expect(await device.personShownOffline()).toBeNull();
+  expect(await device.projectsShownOffline()).toBeNull();
+  expect(await device.failures()).toEqual([]);
+});
+
+test("the team list requested last determines which teams remain offline", async () => {
+  const device = await adaSignedIn();
+  const before = { data: [{ id: "garden" }] };
+  device.answer.mockResolvedValueOnce(Response.json(before));
+  await device.openProjects();
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open("/api/v1/tasks/GAR-1");
+  await device.failures();
+  const late = holdNext(device.answer, async () => Response.json(before));
+  const first = device.openProjects();
+  await late.reached;
+  const newer = bodyThatEndsLater(JSON.stringify({ data: [] }));
+  device.answer.mockResolvedValueOnce(new Response(newer.body));
+  await device.openProjects();
+
+  late.release();
+  await first;
+  newer.end();
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.projectsShownOffline()).toEqual({ data: [] });
+  expect(device.cache.savedOfThePerson()).not.toContain("/api/v1/tasks/GAR-1");
+});
+
+test.each(["/api/v1/me", "/api/v1/projects?limit=200"])(
+  "an interrupted newer response at %s leaves the earlier complete answer in effect",
+  async (path) => {
+    const device = await adaSignedIn();
+    device.answer.mockResolvedValueOnce(
+      Response.json({ data: [{ id: "garden" }] }),
+    );
+    await device.openProjects();
+    await device.failures();
+    const owner = path.endsWith("/me");
+    const complete = owner ? { id: "next", kind: "human" } : { data: [] };
+    const late = holdNext(device.answer, async () => Response.json(complete));
+    const earlier = device.open(path);
+    await late.reached;
+    const broken = new ReadableStream({
+      start(controller) {
+        controller.error(offline);
+      },
+    });
+    device.answer.mockResolvedValueOnce(new Response(broken));
+    await device.open(path);
+
+    late.release();
+    await earlier;
+    await device.failures();
+
+    expect(await device.shownOffline(path)).toEqual(complete);
+  },
+);
+
+test.each([403, 404])(
+  "a %i removes only that task, including answers still arriving",
+  async (status) => {
+    const device = await adaSignedIn();
+    const task = "/api/v1/tasks/ONE-1";
+    const other = "/api/v1/tasks/ONE-10";
+    const paths = [task, `${task}/timeline?limit=20`, `${task}/subscribers`];
+    for (const path of [...paths, other]) {
+      device.answer.mockResolvedValueOnce(Response.json({ path }));
+      await device.open(path);
+    }
+    await device.failures();
+    const late = holdNext(device.answer, async () =>
+      Response.json({ path: task }),
+    );
+    const earlier = device.open(task);
+    await late.reached;
+    device.answer.mockResolvedValueOnce(new Response(null, { status }));
+    expect((await device.open(task)).status).toBe(status);
+    late.release();
+    await earlier;
+
+    expect(await device.failures()).toEqual([]);
+    for (const path of paths)
+      expect(await device.shownOffline(path)).toBeNull();
+    expect(await device.shownOffline(other)).toEqual({ path: other });
+    expect(await device.personShownOffline()).toBe("ada");
+  },
+);
+
+test("the worker retries removing a task when the cache opens again", async () => {
+  const device = await adaSignedIn();
+  const task = "/api/v1/tasks/ONE-1";
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open(task);
+  await device.failures();
+  device.caches.open.mockRejectedValueOnce(cacheUnavailable);
+  device.answer.mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+  await device.open(task);
+  await device.failures();
+
+  expect(await device.shownOffline(task)).toBeNull();
+  expect(await device.personShownOffline()).toBe("ada");
+});
+
+test("a failed comparison after a cleanup retry keeps other answers out", async () => {
+  const device = await adaSignedIn();
+  device.caches.open.mockRejectedValue(cacheUnavailable);
+  device.caches.delete.mockRejectedValue(cacheUndeletable);
+  await device.signIn("grace");
+  await device.failures();
+  device.caches.open.mockReset();
+  device.caches.delete.mockReset();
+  device.cache.match.mockRejectedValueOnce(cacheUnavailable);
+
+  await device.openTheApp();
+  await device.failures();
+  await device.openProjects();
+  await device.failures();
+
+  expect(device.cache.savedOfThePerson()).toEqual([]);
+});
+
+test("a late person answer cannot confirm the person after a newer comparison failed", async () => {
+  const device = await adaSignedIn();
+  const late = holdNext(device.answer, async () =>
+    Response.json({ id: "ada", kind: "human" }),
+  );
+  const first = device.openTheApp();
+  await late.reached;
+  device.server.signedIn = "grace";
+  device.cache.match.mockRejectedValueOnce(cacheUnavailable);
+  await device.openTheApp();
+  await device.failures();
+
+  late.release();
+  await first;
+  await device.failures();
+
+  expect(await device.personShownOffline()).toBeNull();
+});
+
+test("a person signing in during a comparison keeps their first answers", async () => {
+  const device = await adaSignedIn();
+  device.server.signedIn = "grace";
+  const comparing = holdNext(device.cache.match);
+  await device.openTheApp();
+  await comparing.reached;
+
+  await device.signIn("katherine");
+  await device.openTheApp();
+  await device.openProjects();
+  comparing.release();
+
+  expect(await device.failures()).toEqual([]);
+  expect(await device.personShownOffline()).toBe("katherine");
+  expect(await device.projectsShownOffline()).toEqual({ data: [] });
+});
+
+test("the next person is saved while the cache is still available", async () => {
+  const device = await adaSignedIn();
+  device.server.signedIn = "grace";
+  device.caches.open
+    .mockResolvedValueOnce(device.cache)
+    .mockResolvedValueOnce(device.cache)
+    .mockRejectedValueOnce(cacheUnavailable);
+
+  await device.openTheApp();
+  await device.failures();
+  device.caches.open.mockReset();
+
+  expect(await device.personShownOffline()).toBe("grace");
+});
+
+test("a restarted worker shows the person and their saved answers offline without file storage", async () => {
   const device = await adaSignedIn();
   await device.openProjects();
   await device.failures();
@@ -1020,10 +1347,14 @@ test("the person's own answer whose body ends after a later one does not replace
 
 test("an answer whose body ends after a later answer to the same request does not replace it", async () => {
   const device = await adaSignedIn();
-  const earlier = bodyThatEndsLater(JSON.stringify({ data: ["earlier"] }));
+  const earlier = bodyThatEndsLater(
+    JSON.stringify({ data: [{ id: "earlier" }] }),
+  );
   device.answer.mockResolvedValueOnce(new Response(earlier.body));
   await device.openProjects();
-  device.answer.mockResolvedValueOnce(Response.json({ data: ["later"] }));
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data: [{ id: "later" }] }),
+  );
   await device.openProjects();
   await vi.waitFor(() =>
     expect(device.cache.savedOfThePerson()).toContain("/api/v1/projects"),
@@ -1032,7 +1363,9 @@ test("an answer whose body ends after a later answer to the same request does no
   earlier.end();
 
   expect(await device.failures()).toEqual([]);
-  expect(await device.projectsShownOffline()).toEqual({ data: ["later"] });
+  expect(await device.projectsShownOffline()).toEqual({
+    data: [{ id: "later" }],
+  });
 });
 
 test.each([

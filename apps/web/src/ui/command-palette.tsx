@@ -128,6 +128,7 @@ export function CommandPalette({
   title = "Command menu",
   groups,
   views = [],
+  people = [],
   templates = [],
   teamKey,
   onOpenTask,
@@ -136,6 +137,7 @@ export function CommandPalette({
   title?: string;
   groups: () => CommandGroup[];
   views?: Command[];
+  people?: Command[];
   templates?: Command[];
   teamKey?: ProjectKey | undefined;
   onOpenTask: (identifier: TaskIdentifier) => void;
@@ -158,6 +160,8 @@ export function CommandPalette({
     { label: "Templates", commands: templates },
     { label: "Views", commands: views },
   ];
+  const directory = { label: "People and agents", afterTasks: true };
+  if (query.trim()) listed.push({ ...directory, commands: people });
   const matches = matchingCommands(listed, query).map(
     ({ label, commands, afterTasks }) => ({
       label,

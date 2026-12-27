@@ -344,6 +344,49 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "holder"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "me",
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/ActorId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "priority"
                   ]
                 },
@@ -4350,6 +4393,20 @@
           "statusId": {
             "$ref": "#/components/schemas/StatusId"
           },
+          "statusType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null when the status was deleted or belongs to a team that the caller cannot read."
+              }
+            ]
+          },
           "holderId": {
             "allOf": [
               {
@@ -4372,6 +4429,7 @@
           "from",
           "to",
           "statusId",
+          "statusType",
           "holderId",
           "waiting"
         ]
@@ -6821,6 +6879,7 @@
               "statusType",
               "priority",
               "assignee",
+              "holder",
               "activityDate",
               "none"
             ]
@@ -6862,6 +6921,10 @@
           },
           "showEmptyGroupsBoard": {
             "type": "boolean"
+          },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
           },
           "fieldTimeInStatus": {
             "type": "boolean"
@@ -6912,6 +6975,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -6944,6 +7008,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7011,6 +7079,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7043,6 +7112,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7110,6 +7183,7 @@
                       "status",
                       "priority",
                       "assignee",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7142,6 +7216,10 @@
                   },
                   "showEmptyGroupsBoard": {
                     "type": "boolean"
+                  },
+                  "showTimeline": {
+                    "type": "boolean",
+                    "description": "`true` shows the timeline instead of `layout`."
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7201,6 +7279,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7282,6 +7361,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7363,6 +7443,7 @@
                     "enum": [
                       "statusType",
                       "priority",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7445,6 +7526,7 @@
                       "statusType",
                       "priority",
                       "activityDate",
+                      "holder",
                       "none"
                     ]
                   },
@@ -7530,6 +7612,7 @@
                   "statusType",
                   "priority",
                   "assignee",
+                  "holder",
                   "activityDate",
                   "none"
                 ]
@@ -7571,6 +7654,10 @@
               },
               "showEmptyGroupsBoard": {
                 "type": "boolean"
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldTimeInStatus": {
                 "type": "boolean"
@@ -7760,6 +7847,7 @@
               "status",
               "priority",
               "assignee",
+              "holder",
               "none"
             ],
             "default": "status"
@@ -7802,6 +7890,10 @@
           "orderByTimeInStatus": {
             "type": "boolean",
             "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+          },
+          "showTimeline": {
+            "type": "boolean",
+            "description": "`true` shows the timeline instead of `layout`."
           },
           "fieldParent": {
             "type": "boolean"
@@ -7851,6 +7943,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -7893,6 +7986,10 @@
               "orderByTimeInStatus": {
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
               },
               "fieldParent": {
                 "type": "boolean"
@@ -7969,6 +8066,7 @@
                   "status",
                   "priority",
                   "assignee",
+                  "holder",
                   "none"
                 ],
                 "default": "status"
@@ -8012,6 +8110,10 @@
                 "type": "boolean",
                 "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
               },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
+              },
               "fieldParent": {
                 "type": "boolean"
               },
@@ -8025,6 +8127,127 @@
         },
         "additionalProperties": false,
         "description": "Each field that is sent replaces the stored one whole."
+      },
+      "Favorite": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/FavoriteId"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "team",
+              "view",
+              "outcome",
+              "task"
+            ],
+            "description": "`outcome` is a project, as in `/api/v1/outcomes`."
+          },
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name it has now."
+          },
+          "path": {
+            "type": "string",
+            "description": "Its page in the web app, such as `/tasks/ENG-42`."
+          },
+          "status": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/StatusType"
+              },
+              "color": {
+                "$ref": "#/components/schemas/Color"
+              }
+            },
+            "required": [
+              "type",
+              "color"
+            ],
+            "description": "The status of a task, and null for the other types."
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "targetId",
+          "name",
+          "path",
+          "status",
+          "archivedAt"
+        ]
+      },
+      "FavoriteId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "CreateFavorite": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "team",
+              "view",
+              "outcome",
+              "task"
+            ],
+            "description": "`outcome` is a project, as in `/api/v1/outcomes`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "MoveFavorite": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "before": {
+                "$ref": "#/components/schemas/FavoriteId"
+              }
+            },
+            "required": [
+              "before"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "after": {
+                "$ref": "#/components/schemas/FavoriteId"
+              }
+            },
+            "required": [
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "EventsPage": {
         "type": "object",
@@ -24813,25 +25036,21 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
-              "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one)."
-            },
-            "required": false,
-            "description": "With true, add `parentIdentifier`, the current identifier of the readable parent (null without one).",
-            "name": "rowContext",
-            "in": "query"
-          },
-          {
-            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
             "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. Ties break by task ID in the same direction.",
             "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated task IDs, at most 50, to answer these tasks, archived ones too, on one page. Only `since` goes with it. The answer leaves out every ID that is not a task the caller can read."
+            },
+            "required": false,
+            "description": "Comma-separated task IDs, at most 50, to answer these tasks, archived ones too, on one page. Only `since` goes with it. The answer leaves out every ID that is not a task the caller can read.",
+            "name": "ids",
             "in": "query"
           },
           {
@@ -24857,7 +25076,7 @@
         ],
         "responses": {
           "200": {
-            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, which status and holder it had since `since`, oldest first.",
+            "description": "For each task that `GET /api/v1/tasks` answers to the same filters, or that `ids` names, which status and holder it had since `since`, oldest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27435,6 +27654,19 @@
             "sessionCookie": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            },
+            "required": false,
+            "name": "returnId",
+            "in": "query"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -27446,6 +27678,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "An ID from this archive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationId"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived. With `inboxTab`, only the groups in that tab."
           },
@@ -29392,6 +29634,338 @@
           },
           "412": {
             "description": "precondition-failed carries the current version.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/favorites": {
+      "get": {
+        "operationId": "listFavorites",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's own favorites that they can read, in order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Favorite"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createFavorite",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFavorite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It was a favorite already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new last favorite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing with this ID is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "too-many-favorites",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/favorites/{id}": {
+      "patch": {
+        "operationId": "moveFavorite",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFavorite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The moved favorite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "One of the two is not in the caller's list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteFavorite",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller has no such favorite any more."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
             "content": {
               "application/problem+json": {
                 "schema": {

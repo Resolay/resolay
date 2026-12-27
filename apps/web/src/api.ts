@@ -48,6 +48,7 @@ import {
   listProjectsRoute,
   listPushSubscriptionsRoute,
   listStatusesRoute,
+  listTaskSpansRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
   listTemplatesRoute,
@@ -71,7 +72,9 @@ import {
   type Task,
   type TaskDetail,
   TaskField,
+  type TaskId,
   type TaskSort,
+  type TaskSpan,
   type UpdateTask,
   type User,
   updateTaskRoute,
@@ -98,7 +101,12 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  changesSession,
+  readJson,
+  savedAnswerReasonOf,
+  sessionRefused,
+} from "./offline.ts";
 import {
   outcomeDetailKey,
   outcomeListsKey,
@@ -116,6 +124,7 @@ import {
   replaceSession,
   startingOver,
 } from "./session-tabs.ts";
+import { type AxisDays, clock, startOfAxis } from "./task-axis.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import {
   keepingANewerShownTask,
@@ -201,16 +210,21 @@ export const apiFetch: typeof fetch = async (input, init) => {
   );
   startingOver.signal.throwIfAborted();
   if (response.status !== 401 && response.status !== 409) return response;
-  const { type }: { type?: string } = await response
-    .clone()
-    .json()
-    .catch(() => ({}));
+  const type = (await readJson(response))?.type;
   if (type === problemType("session-user-changed"))
     await checkTheSession(request.signal);
-  if (person === undefined || type !== problemType("unauthenticated"))
+  if (
+    person === undefined ||
+    response.status !== 401 ||
+    !sessionRefused(request, type) ||
+    new URL(request.url).origin !== location.origin
+  )
     return response;
-  if (session === currentSession() && !session.ended)
+  if (session === currentSession() && !session.ended) {
+    if (!workerSaves && !changesSession(request))
+      workerWhenSent?.postMessage(type);
     void checkTheSession().catch(() => {});
+  }
   endSession(session);
   if (isWrite) return response;
   await firstAborted([
@@ -378,6 +392,37 @@ export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   });
 }
 
+type SpansBlock = { ids: Set<TaskId>; answer: Promise<TaskSpans> };
+type TaskSpans = ReadonlyMap<string, readonly TaskSpan[]>;
+const openBlocks = new Map<AxisDays, SpansBlock>();
+
+function blockOfSpans(days: AxisDays): SpansBlock {
+  const open = openBlocks.get(days);
+  if (open && open.ids.size < 50) return open;
+  const read = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    if (openBlocks.get(days) === block) openBlocks.delete(days);
+    const since = new Date(startOfAxis(days, clock())).toISOString();
+    const query = { ids: [...block.ids].join(), since };
+    const { data } = await api.request(listTaskSpansRoute, { query });
+    return new Map(data.map(({ taskId, spans }) => [taskId, spans]));
+  };
+  const block: SpansBlock = { ids: new Set(), answer: read() };
+  openBlocks.set(days, block);
+  return block;
+}
+
+export function taskSpansQuery(id: TaskId, days: AxisDays) {
+  return queryOptions({
+    queryKey: ["tasks", "spans", days, id],
+    queryFn: async () => {
+      const { ids, answer } = blockOfSpans(days);
+      ids.add(id);
+      return (await answer).get(id) ?? [];
+    },
+  });
+}
+
 export class ReloadNeeded extends Error {
   override message = "Reload to use this view.";
 }
@@ -446,11 +491,12 @@ export function viewQuery(id: string) {
   });
 }
 
-export function viewTasksQuery(view: SavedView) {
+export function viewTasksQuery(view: SavedView, day: string) {
   const { id, version } = view;
   const sort = sortOf[displayOf(view).viewOrdering];
+  const byDay = view.filter.some(({ field }) => field === "due");
   return queryOptions({
-    queryKey: ["tasks", "view", id, version, sort],
+    queryKey: ["tasks", "view", id, version, sort, byDay && day],
     queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
       const tasks = clientFor((answer) => {
         const named = (answer as { view?: Partial<SavedView> } | null)?.view;

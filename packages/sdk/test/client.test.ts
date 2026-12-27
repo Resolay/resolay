@@ -954,8 +954,13 @@ describe("notifications", () => {
     ]);
   });
 
-  test("archive, read-all, and archive-read post with an Idempotency-Key, read-all and archive-read with upToId, and answer undefined", async () => {
-    const server = fakeServer(noContent(), noContent(), noContent());
+  test("archive, read-all, and archive-read post with an Idempotency-Key and archive-read names the archive", async () => {
+    const server = fakeServer(
+      noContent(),
+      noContent(),
+      noContent(),
+      json(ids.notification),
+    );
     const client = createClient({ fetch: server.fetch });
     const upTo = { body: { upToId: ids.notification } };
 
@@ -970,6 +975,12 @@ describe("notifications", () => {
     expect(
       await client.request(archiveReadNotificationsRoute, upTo),
     ).toBeUndefined();
+    expect(
+      await client.request(archiveReadNotificationsRoute, {
+        ...upTo,
+        query: { returnId: "true" },
+      }),
+    ).toBe(ids.notification);
 
     expect(server.sent).toMatchObject([
       {
@@ -985,6 +996,11 @@ describe("notifications", () => {
       {
         method: "POST",
         url: "/api/v1/notifications/archive-read",
+        body: { upToId: ids.notification },
+      },
+      {
+        method: "POST",
+        url: "/api/v1/notifications/archive-read?returnId=true",
         body: { upToId: ids.notification },
       },
     ]);

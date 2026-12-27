@@ -784,6 +784,7 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
 
   const saved = {
     layout: "list",
+    showTimeline: false,
     taskGrouping: "none",
     viewOrdering: "dateCreated",
     orderByTimeInStatus: false,
@@ -903,6 +904,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
     .poll(() => personalOptions(reader, "allTasks", project))
     .toEqual({
       layout: "list",
+      showTimeline: false,
       taskGrouping: "status",
       showEmptyGroupsList: true,
       showEmptyGroupsBoard: false,
@@ -1014,6 +1016,7 @@ test("Set as default gives another member without options of their own the same 
       fieldTimeInStatus: true,
       fieldTimeWithHolder: true,
       orderByTimeInStatus: false,
+      showTimeline: false,
     });
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
@@ -1039,7 +1042,7 @@ test("Set as default gives another member without options of their own the same 
   await expect(board(other)).toHaveCount(0);
   await expect
     .poll(() => personalOptions(second, "allTasks", project))
-    .toEqual({ layout: "list" });
+    .toEqual({ layout: "list", showTimeline: false });
   await theirs.getByRole("menuitem", { name: "Reset to default" }).click();
   await expect(board(other)).toBeVisible();
   await expect
@@ -1121,7 +1124,7 @@ for (const width of [1280, 390]) {
     await expect(menu).toHaveCount(0);
     await expect
       .poll(() => personalOptions(reader, "activeTasks", project))
-      .toEqual({ layout: "board" });
+      .toEqual({ layout: "board", showTimeline: false });
     const faults = await page.evaluate(reflowFaults);
     expect(
       faults["sideways overflow stays inside a region that scrolls"],
@@ -1328,7 +1331,7 @@ for (const [shape, preferences, message] of [
   });
 }
 
-test("a status that Active or a board column gave a new task does not stay for the next one, and a status the person chose does", async ({
+test("a closed draft comes back elsewhere with the status that Active, a board column or the person gave it, and a task started after it is created or discarded gets the status of the present page", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -1336,44 +1339,54 @@ test("a status that Active or a board column gave a new task does not stay for t
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
+  const title = dialog.getByRole("textbox", { name: "Title" });
   const chosen = propertyChip(dialog, "Status");
-  async function closeAndPressC(view: string) {
-    await dialog.getByRole("textbox", { name: "Title" }).fill("Pot the fern");
+  const newTaskIn = (name: string) =>
+    main(page).getByRole("button", { name, exact: true }).click();
+  const endings = {
+    created: () =>
+      dialog.getByRole("button", { name: "Create task", exact: true }).click(),
+    discarded: () => dialog.getByRole("button", { name: "Discard" }).click(),
+  };
+  async function leaveAndReturn(status: string, end: keyof typeof endings) {
+    await expect(chosen).toHaveAccessibleName(status);
+    await title.fill("Pot the fern");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
-    await teamTab(page, view).click();
-    await expect(teamTab(page, view)).toHaveAttribute("aria-current", "page");
-    await page.keyboard.press("c");
-    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
-      "Pot the fern",
+    await teamTab(page, "Backlog").click();
+    await expect(teamTab(page, "Backlog")).toHaveAttribute(
+      "aria-current",
+      "page",
     );
+    await page.keyboard.press("c");
+    await expect(title).toHaveValue("Pot the fern");
+    await expect(chosen).toHaveAccessibleName(status);
+    await endings[end]();
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("c");
+    await expect(title).toHaveValue("");
+    await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
   }
-  const newTaskButton = main(page).getByRole("button", {
-    name: "New task",
-    exact: true,
-  });
 
-  await page.goto(`/teams/${project.key}/active`);
-  await newTaskButton.click();
-  await expect(chosen).toHaveAccessibleName("Status: Todo");
-  await closeAndPressC("Backlog");
-  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
-  await page.keyboard.press("Escape");
-
-  await teamTab(page, "All").click();
+  await page.goto(`/teams/${project.key}`);
   await layoutButton(page, "Board").click();
-  await page.getByRole("button", { name: "New task in In Progress" }).click();
-  await expect(chosen).toHaveAccessibleName("Status: In Progress");
-  await closeAndPressC("Backlog");
-  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
-  await page.keyboard.press("Escape");
+  for (const end of ["created", "discarded"] as const) {
+    await teamTab(page, "Active").click();
+    await newTaskIn("New task");
+    await leaveAndReturn("Status: Todo", end);
+
+    await teamTab(page, "All").click();
+    await newTaskIn("New task in In Progress");
+    await leaveAndReturn("Status: In Progress", end);
+  }
 
   await teamTab(page, "Active").click();
-  await newTaskButton.click();
+  await newTaskIn("New task");
   await expect(chosen).toHaveAccessibleName("Status: Todo");
-  await chooseFromChip(chosen, "Todo");
-  await closeAndPressC("Backlog");
-  await expect(chosen).toHaveAccessibleName("Status: Todo");
+  await chooseFromChip(chosen, "Done");
+  await leaveAndReturn("Status: Done", "created");
 });
 
 test("at 390 pixels the longest team name without a break wraps in an empty view", async ({
@@ -1433,12 +1446,13 @@ test("view=board and view=list in the address override the layout for that visit
   await expect(board(page)).toBeVisible();
   await expect
     .poll(() => personalOptions(reader, "allTasks", project))
-    .toEqual({ layout: "board" });
+    .toEqual({ layout: "board", showTimeline: false });
   await page.goto(`/projects/${project.key}?view=list`);
   await expect(page.getByRole("link", { name: task.identifier })).toBeVisible();
   await expect(board(page)).toHaveCount(0);
   expect(await personalOptions(reader, "allTasks", project)).toEqual({
     layout: "board",
+    showTimeline: false,
   });
 
   const menuAgain = await openDisplay(page);
@@ -1475,7 +1489,7 @@ test("List and Board next to Display show and change the layout of the Display m
   await expectLayout(onBoard, list);
   await expect
     .poll(() => personalOptions(reader, "allTasks", project))
-    .toEqual({ layout: "board" });
+    .toEqual({ layout: "board", showTimeline: false });
   const menu = await openDisplay(page);
   await expect(option(menu, "Layout", "Board")).toHaveAttribute(
     "aria-checked",
@@ -1486,13 +1500,14 @@ test("List and Board next to Display show and change the layout of the Display m
   await expectLayout(list, onBoard);
   await expect
     .poll(() => personalOptions(reader, "allTasks", project))
-    .toEqual({ layout: "list" });
+    .toEqual({ layout: "list", showTimeline: false });
 
   await page.goto(`/teams/${project.key}?view=board`);
   await expect(board(page)).toBeVisible();
   await expectLayout(onBoard, list);
   expect(await personalOptions(reader, "allTasks", project)).toEqual({
     layout: "list",
+    showTimeline: false,
   });
   await onBoard.focus();
   await page.keyboard.press("Enter");
@@ -1501,7 +1516,7 @@ test("List and Board next to Display show and change the layout of the Display m
   await expect(onBoard).toBeFocused();
   await expect
     .poll(() => personalOptions(reader, "allTasks", project))
-    .toEqual({ layout: "board" });
+    .toEqual({ layout: "board", showTimeline: false });
 });
 
 test("a project whose tasks span two pages lists each task once in priority order with ties by ID, a superseded ordering never replaces the current one, Back returns to the opened row and its scroll position, and each project keeps its own options", async ({
@@ -1823,7 +1838,7 @@ test("at 390 pixels a layout chosen offline says Not saved next to the switch wh
   await expect(notSaved).toHaveCount(0);
   await expect
     .poll(() => personalOptions(reader, "backlog", project))
-    .toEqual({ layout: "list" });
+    .toEqual({ layout: "list", showTimeline: false });
 
   const faults = await page
     .getByRole("group", { name: "Layout" })

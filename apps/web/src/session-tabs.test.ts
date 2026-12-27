@@ -99,6 +99,7 @@ beforeEach(() => {
   answersMayArrive = Promise.resolve();
   answerOfMe = (session) => Response.json(session);
   roots.length = 0;
+  globalThis.sessionStorage?.clear();
   vi.stubGlobal("navigator", { onLine: true });
   vi.stubGlobal("document", { getElementById: () => ({}) });
   vi.stubGlobal(
@@ -203,7 +204,8 @@ const readTeams = (tab: Tab) => tab.api.request(listProjectsRoute);
 const write = (tab: Tab) =>
   tab.api.request(updateWorkspaceRoute, { body: { name: "Unsaved" } });
 
-const draftTitle = (tab: Tab) => tab.keptComposeDraft(ada.id as never).title;
+const draftTitle = (tab: Tab, person = ada) =>
+  tab.keptComposeDraft(person.id as never).title;
 
 const staysOpen = (tab: Tab) =>
   !tab.window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
@@ -340,6 +342,12 @@ for (const [query, read] of [
     const tab = await openTab();
     await expect(readMe(tab)).resolves.toEqual(grace);
     await expect(readMe(tab)).resolves.toEqual(grace);
+    tab.keepComposeDraft(grace.id as never, {
+      ...tab.emptyDraft,
+      title: "Unsaved",
+    });
+    expect(draftTitle(tab, grace)).toBe("Unsaved");
+    expect(sessionStorage.getItem("resolay-compose-draft")).not.toBeNull();
     expect(reload).not.toHaveBeenCalled();
     expect(tab.unmount).not.toHaveBeenCalled();
     signedIn = ada;
@@ -348,7 +356,8 @@ for (const [query, read] of [
     expect(replace).not.toHaveBeenCalled();
     expect(tab.unmount).toHaveBeenCalledTimes(1);
     expect(tab.client.getQueryCache().getAll()).toEqual([]);
-    expect(draftTitle(tab)).toBe("");
+    expect(sessionStorage.getItem("resolay-compose-draft")).toBeNull();
+    expect(draftTitle(tab, grace)).toBe("");
     expect(staysOpen(tab)).toBe(false);
     await expect(write(tab)).rejects.toMatchObject(aborted);
     expect(requested).toEqual(Array(4).fill("GET /api/v1/me"));
@@ -368,6 +377,12 @@ test("a request names the person once /me has named one", async () => {
 test("a write and a read refused for another person start the page over once without its page, data and compose draft", async () => {
   const tab = await openTab();
   await readMe(tab);
+  tab.keepComposeDraft(grace.id as never, {
+    ...tab.emptyDraft,
+    title: "Unsaved",
+  });
+  expect(draftTitle(tab, grace)).toBe("Unsaved");
+  expect(sessionStorage.getItem("resolay-compose-draft")).not.toBeNull();
   signedIn = ada;
   const release = holdAnswers();
   const dropped = Promise.all([
@@ -381,7 +396,8 @@ test("a write and a read refused for another person start the page over once wit
   expect(replace).not.toHaveBeenCalled();
   expect(tab.unmount).toHaveBeenCalledTimes(1);
   expect(tab.client.getQueryCache().getAll()).toEqual([]);
-  expect(draftTitle(tab)).toBe("");
+  expect(sessionStorage.getItem("resolay-compose-draft")).toBeNull();
+  expect(draftTitle(tab, grace)).toBe("");
   expect(staysOpen(tab)).toBe(false);
   await expect(write(tab)).rejects.toMatchObject(aborted);
   expect(requested).toEqual([
@@ -397,6 +413,10 @@ test("a write and a read refused for another person start the page over once wit
 test("a refusal that arrives when the session is the shown person's again fails the request and leaves the page, its data and its compose draft", async () => {
   const tab = await openTab();
   await readMe(tab);
+  tab.keepComposeDraft(grace.id as never, {
+    ...tab.emptyDraft,
+    title: "Unsaved",
+  });
   signedIn = ada;
   const release = holdAnswers();
   const refused = expect(write(tab)).rejects.toMatchObject({
@@ -410,7 +430,7 @@ test("a refusal that arrives when the session is the shown person's again fails 
   expect(reload).not.toHaveBeenCalled();
   expect(tab.unmount).not.toHaveBeenCalled();
   expect(tab.client.getQueryData(teams)).toEqual(["Ada's team"]);
-  expect(draftTitle(tab)).toBe("Unsaved");
+  expect(draftTitle(tab, grace)).toBe("Unsaved");
   expect(staysOpen(tab)).toBe(true);
   await write(tab);
   expect(requested.at(-1)).toBe("PATCH /api/v1/workspace");
@@ -459,6 +479,10 @@ test.each<[string, (session: typeof ada) => Response]>([
   async (_, answer) => {
     const tab = await openTab();
     await readMe(tab);
+    tab.keepComposeDraft(grace.id as never, {
+      ...tab.emptyDraft,
+      title: "Unsaved",
+    });
     signedIn = ada;
     answerOfMe = answer;
     await expect(write(tab)).rejects.toMatchObject({
@@ -467,7 +491,7 @@ test.each<[string, (session: typeof ada) => Response]>([
     expect(requested.at(-1)).toBe("GET /api/v1/me");
     expect(reload).not.toHaveBeenCalled();
     expect(tab.unmount).not.toHaveBeenCalled();
-    expect(draftTitle(tab)).toBe("Unsaved");
+    expect(draftTitle(tab, grace)).toBe("Unsaved");
   },
 );
 
