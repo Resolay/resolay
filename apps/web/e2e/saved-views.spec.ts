@@ -2800,3 +2800,84 @@ test("personal choices survive a visit to a link with its own display", async ({
   await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
   expect(await mine()).toMatchObject({ layout: "board" });
 });
+
+test("a personal layout alone can be copied from Display or with the shortcut", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Original");
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await button(page, "Board").click();
+  await expect
+    .poll(async () => (await storedView(ben, id)).personalDisplay)
+    .toMatchObject({ layout: "board" });
+  await expect(bar(page)).toHaveCount(0);
+  const name = "Save as new view";
+  const dialog = page.getByRole("dialog", { name });
+  await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await displayAction(page, name);
+  await dialog.getByLabel("Name").fill("My board");
+  await dialog.getByRole("button", { name }).click();
+  await expect(heading(page)).toHaveText("My board");
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  expect((await storedView(ada, id)).display.layout).toBe("list");
+});
+
+test("a refused publish keeps a failed personal choice and the stored display", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "Docks");
+  await signIn(page, ben.credentials);
+  await page.goto(`/teams/${key}/views/${id}`);
+  await button(page, "Timeline").click();
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  await expect.poll(mine).toMatchObject({ showTimeline: true });
+  await page.route(oneView, (route) =>
+    route.request().method() === "PATCH" ? route.abort() : route.fallback(),
+  );
+  await button(page, "Board").click();
+  const warning = main(page).getByText("Not saved", { exact: true });
+  await expect(warning).toBeVisible();
+  const refused = page.waitForEvent(
+    "requestfailed",
+    (request) =>
+      request.method() === "PATCH" && !!request.postDataJSON().display,
+  );
+  await displayAction(page, "Save for everyone");
+  await refused;
+  await expect(warning).toBeVisible();
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  expect(await mine()).toMatchObject({ showTimeline: true });
+  expect((await storedView(ada, id)).display.layout).toBe("list");
+});
+
+test("a display link keeps its layout when the shared view matches it", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id, version } = await view(ada, "Docks");
+  const path = `/teams/${key}/views/${id}`;
+  await signIn(page, ben.credentials);
+  await page.goto(path);
+  await button(page, "Timeline").click();
+  const mine = async () => (await storedView(ben, id)).personalDisplay;
+  await expect.poll(mine).toMatchObject({ showTimeline: true });
+  const board = { ...display, layout: "board" as const };
+  await ada.api.request(updateViewRoute, {
+    params: { id },
+    body: { display: board },
+  });
+  await page.goto(withDraft(path, { version, filter: [], display: board }));
+  await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Reset").click();
+  await expect(button(page, "Timeline")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await mine()).toMatchObject({ showTimeline: true });
+});

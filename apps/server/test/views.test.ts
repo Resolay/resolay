@@ -1014,3 +1014,65 @@ test("a personal display survives a filter save from an older page until the wri
       .personalDisplay,
   ).toEqual({});
 });
+
+test("a personal display survives equivalent defaults and hidden layout and ordering changes", async () => {
+  const { lead, mia, eng } = await world();
+  for (const [stored, sent] of [
+    [{ showTimeline: false }, {}],
+    [{}, { fieldParent: true }],
+    [{ showTimeline: true }, { showTimeline: true, layout: "board" }],
+    [
+      { orderByTimeInStatus: true },
+      { orderByTimeInStatus: true, viewOrdering: "dateCreated" },
+    ],
+    [
+      { orderByRecentlyFinished: true },
+      { orderByRecentlyFinished: true, orderByTimeInStatus: true },
+    ],
+  ]) {
+    const { id, version } = result(
+      await lead.create({ teamId: eng.id, shared: true, display: stored }),
+      201,
+    );
+    const personalDisplay = { fieldLabels: false };
+    result(await mia.edit(id, { personalDisplay }));
+    expect(result(await mia.edit(id, { display: sent }))).toMatchObject({
+      personalDisplay,
+      version,
+    });
+    const filter = [{ field: "priority", operator: "is", values: ["1"] }];
+    expect(result(await mia.edit(id, { filter, display: sent }))).toMatchObject(
+      { personalDisplay, filter },
+    );
+  }
+});
+
+test("a personal display keeps unrecognized choices when a different field changes", async () => {
+  const { workspace, lead, mia, eng } = await world();
+  const { id } = result(
+    await lead.create({ teamId: eng.id, shared: true }),
+    201,
+  );
+  result(await mia.edit(id, { personalDisplay: { fieldPriority: false } }));
+  const unknown = {
+    futureDensity: "dense",
+    layout: "other",
+    viewOrdering: "other",
+  };
+  await workspace.pool.query(
+    "UPDATE view_display SET preferences = $1 WHERE view_id = $2",
+    [unknown, id],
+  );
+  const personalDisplay = { fieldLabels: false };
+  expect(
+    result(await mia.edit(id, { personalDisplay })).personalDisplay,
+  ).toEqual(personalDisplay);
+  expect(
+    (
+      await workspace.pool.query(
+        "SELECT preferences FROM view_display WHERE view_id = $1",
+        [id],
+      )
+    ).rows,
+  ).toEqual([{ preferences: { ...unknown, ...personalDisplay } }]);
+});

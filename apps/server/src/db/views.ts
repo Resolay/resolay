@@ -159,10 +159,8 @@ function ownDisplay(viewId: ViewId, userId: ActorId) {
 
 async function forReader(db: Queryable, caller: Caller, view: SavedView) {
   if (caller.actor.kind !== "human") return view;
-  const [row] = await db
-    .select()
-    .from(viewDisplay)
-    .where(ownDisplay(view.id, caller.actor.id));
+  const key = ownDisplay(view.id, caller.actor.id);
+  const [row] = await db.select().from(viewDisplay).where(key);
   const personalDisplay = acceptedPreferences(view.viewType, row?.preferences);
   return SavedView.parse({ ...view, personalDisplay });
 }
@@ -173,10 +171,9 @@ const orderOf = (d: Display) =>
     ? "finished"
     : d.orderByTimeInStatus || d.viewOrdering;
 
-function choices(view: SavedView, changes: Display): Display {
+function choices(view: SavedView, changes: Display = {}, next: Display = {}) {
   if (!Object.keys(changes).length) return {};
   const base = { ...optionalDefaults, ...view.display };
-  const next = { ...view.personalDisplay };
   function apply(choice: Display, same: boolean) {
     const keys = Object.keys(choice) as (keyof Display)[];
     if (!keys.some((key) => key in changes)) return;
@@ -315,22 +312,24 @@ export async function updateView(
     return { refusal: { problem: "precondition-failed", version } };
   if (unknown.length)
     return { refusal: { problem: "validation", errors: unknown } };
-  const before = await forReader(tx, caller, one(await shown(tx, [row])));
-  if (
-    personalDisplay ||
-    (patch.display && !isDeepStrictEqual(patch.display, before.display))
-  ) {
+  const before = one(await shown(tx, [row]));
+  if (patch.display) {
+    const display = { ...optionalDefaults, ...patch.display };
+    if (!Object.keys(choices(before, display)).length) delete patch.display;
+  }
+  if (personalDisplay || patch.display) {
     const userId = caller.actor.id;
-    const preferences = choices(before, personalDisplay ?? {});
-    await tx.delete(viewDisplay).where(ownDisplay(id, userId));
+    const key = ownDisplay(id, userId);
+    const [old] = await tx.delete(viewDisplay).where(key).returning();
+    const preferences = choices(before, personalDisplay, old?.preferences);
     if (Object.keys(preferences).length)
       await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });
-    if (personalDisplay) before.personalDisplay = preferences;
   }
   const changed = Object.entries(patch).some(
     ([key, value]) => !isDeepStrictEqual(value, before[key as keyof SavedView]),
   );
-  if (!changed) return { result: before, events: [] };
+  if (!changed)
+    return { result: await forReader(tx, caller, before), events: [] };
   const updated = await tx
     .update(savedView)
     .set({

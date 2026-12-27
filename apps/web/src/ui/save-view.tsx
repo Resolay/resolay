@@ -92,7 +92,9 @@ type Shown = TeamView & { filters: TaskFilters; display: Display };
 export const goneText = (gone: string[]) =>
   `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`;
 
-export function SaveView(p: Shown & { label?: string }) {
+export function SaveView(
+  p: Shown & { label?: string; ref?: React.Ref<HTMLButtonElement> },
+) {
   const { project, viewType, filters, display, label = "Save view" } = p;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -168,6 +170,7 @@ export function SaveView(p: Shown & { label?: string }) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
+        ref={p.ref}
         aria-keyshortcuts="Alt+V"
         title={`${label} (Alt+V)`}
         onClick={() => open()}

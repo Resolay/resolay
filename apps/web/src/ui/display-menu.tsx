@@ -305,6 +305,9 @@ export function DisplayMenu({
                 Set as default
               </MenuItem>
             )}
+            {options.saveAsNew && (
+              <MenuItem onSelect={options.saveAsNew}>Save as new view</MenuItem>
+            )}
             {options.saveForEveryone && (
               <MenuItem onSelect={options.saveForEveryone}>
                 Save for everyone

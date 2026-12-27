@@ -18,7 +18,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   api,
   managesProject,
@@ -104,7 +104,7 @@ function ViewsPage({
   children,
 }: {
   project: Project;
-  children: ReactNode;
+  children: React.ReactNode;
 }) {
   return (
     <div className="px-4 py-6">
@@ -385,19 +385,19 @@ function ViewTasks({ project, view, draft }: At) {
   const { copyLink, said } = useLinkCopy(project);
   const save = useViewChange(view.id);
   const personal = useViewChange(view.id);
-  const local = personal.isSuccess
-    ? undefined
-    : personal.variables?.body?.personalDisplay;
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const [local, setLocal] = useState<ViewDisplay>();
+  const confirmed = () => setLocal(undefined);
   function remember(changes?: Partial<Display>) {
-    const personalDisplay = {
-      ...(changes && local),
-      ...changes,
-    } as ViewDisplay;
-    personal.mutate({ view, body: { personalDisplay } });
+    const next = changes ? { ...local, ...changes } : {};
+    const body = { personalDisplay: next as ViewDisplay };
+    setLocal(body.personalDisplay);
+    personal.mutate({ view, body }, { onSuccess: confirmed });
   }
   const isSaved = (at: unknown) =>
     !save.isPending &&
     isKnownDraft(at) &&
+    (!at?.display || !view.personalDisplay || !!save.data) &&
     [view, save.data ?? view].some((now) => at && !isChanged(now, at));
   const isLeft = isSaved(draft);
   const change = isLeft ? undefined : draft;
@@ -463,7 +463,9 @@ function ViewTasks({ project, view, draft }: At) {
       ...(legacy && { display: asDisplay(display) }),
     };
     if (!save.isPending) save.reset();
-    show(save.isPending || isChanged(view, next) ? { draft: next } : {});
+    const linked = change?.display && view.personalDisplay;
+    const keep = save.isPending || linked || isChanged(view, next);
+    show(keep ? { draft: next } : {});
   };
   const onChange = (next: TaskFilters) => edit(next, display);
   const options: DisplayOptions = {
@@ -486,24 +488,22 @@ function ViewTasks({ project, view, draft }: At) {
   const failed = asks ? null : save.error;
   const alert = isGone ? goneText(gone) : failed && problemMessage(failed);
   const joined = project.myRole !== null || me.workspaceRole === "owner";
-  function publish() {
-    const body = { display: asDisplay(display) };
-    personal.mutate(
-      { view, body },
-      {
-        onSuccess(saved) {
-          if (!saved || !change) return;
-          const search = (at: { draft?: unknown }) =>
-            isKnownDraft(at.draft) && at.draft?.version === view.version
-              ? { draft: { ...at.draft, version: saved.version } }
-              : at;
-          void navigate({ to: ".", search, replace: true, resetScroll: false });
-        },
-      },
-    );
+  function published(saved: typeof personal.data) {
+    confirmed();
+    if (!saved || !change) return;
+    const search = (at: { draft?: unknown }) =>
+      isKnownDraft(at.draft) && at.draft?.version === view.version
+        ? { draft: { ...at.draft, version: saved.version } }
+        : at;
+    void navigate({ to: ".", search, replace: true, resetScroll: false });
   }
   if (joined && view.shared && options.hasPersonal && !save.isPending)
-    options.saveForEveryone = publish;
+    options.saveForEveryone = () => {
+      const body = { display: asDisplay(display) };
+      personal.mutate({ view, body }, { onSuccess: published });
+    };
+  if (options.hasPersonal || change)
+    options.saveAsNew = () => copyButton.current?.click();
   const small = "h-7 px-2 text-xs aria-disabled:opacity-50";
   const saveAsNew = (
     <SaveView
@@ -512,6 +512,7 @@ function ViewTasks({ project, view, draft }: At) {
       filters={ownFilters}
       display={displayOf(own)}
       label="Save as new view"
+      ref={copyButton}
     />
   );
   const bar = change && (
@@ -556,6 +557,7 @@ function ViewTasks({ project, view, draft }: At) {
           <LayoutSwitch options={options} />
           <TaskFilterMenu {...props} statuses={shown} tasks={found} saved />
           <DisplayMenu options={options} />
+          {!change && options.hasPersonal && <div hidden>{saveAsNew}</div>}
         </>
       )}
       conditions={(_, count) => (
