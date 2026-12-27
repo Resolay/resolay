@@ -1,6 +1,5 @@
 import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { lazyRouteComponent } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -13,6 +12,7 @@ import {
   projectsQuery,
 } from "../api.ts";
 import { shownName } from "../names.ts";
+import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
@@ -38,11 +38,6 @@ import {
 import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
 import { rowAt, type TaskSelection } from "./use-task-selection.ts";
-
-const HandoffForm = lazyRouteComponent(
-  () => import("../screens/task.tsx"),
-  "HandoffForm",
-);
 
 type Choice = Exclude<TaskKey, "take"> | "due";
 

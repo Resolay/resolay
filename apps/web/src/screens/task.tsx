@@ -617,9 +617,22 @@ function Properties({
   const write = useTaskWrite(task, project);
   const above = useTaskWrite(task, project);
   const titled = underTitle ? above : write;
+  const [pending, setPending] = useState<Picker[]>([]);
+  const set = async (name: Picker, change: UpdateTask) => {
+    if (pending.includes(name)) return;
+    setPending((all) => [...all, name]);
+    await titled.record(change, () => change);
+    setPending((all) => all.filter((item) => item !== name));
+  };
+  const trigger = (name: Picker) => ({
+    "aria-busy": pending.includes(name),
+    "aria-disabled": pending.includes(name),
+    className: `${pickerTrigger} aria-busy:cursor-progress aria-busy:transition-opacity aria-busy:delay-300 aria-busy:opacity-50`,
+  });
   const pickerState = (name: Picker) => ({
     open: picker === name,
     onOpenChange: (open: boolean) => {
+      if (open && pending.includes(name)) return;
       if (open) (document.activeElement as HTMLElement).blur();
       setPicker(open ? name : null);
     },
@@ -646,22 +659,9 @@ function Properties({
     members.some(
       ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
     );
-  const [pending, setPending] = useState<UpdateTask[]>([]);
-  const set = async (change: UpdateTask) => {
-    setPending((all) => [...all, change]);
-    await titled.record(change, () => change);
-    setPending((all) => all.filter((item) => item !== change));
-  };
-  const trigger = (field: keyof UpdateTask) => {
-    const busy = pending.some((change) => field in change);
-    return {
-      "aria-busy": busy,
-      disabled: busy,
-      className: `${pickerTrigger} disabled:cursor-progress disabled:opacity-50`,
-    };
-  };
-  const take = () => set({ assigneeId: me.id });
+  const take = () => set("assignee", { assigneeId: me.id });
   const openPicker = (name: Picker) => {
+    if (pending.includes(name)) return;
     const moved = ["status", "priority", "assignee"].includes(name);
     if (!underTitle || !moved) flushSync(() => setExpanded(true));
     const property = name === "hand-back" ? "delegate" : name;
@@ -738,7 +738,7 @@ function Properties({
       >
         <Menu {...pickerState("status")}>
           <MenuTrigger
-            {...trigger("statusId")}
+            {...trigger("status")}
             aria-label={`Status: ${statusName}`}
           >
             <StatusDot status={status} />
@@ -748,7 +748,7 @@ function Properties({
             <StatusChoices
               statuses={statuses}
               current={task.statusId}
-              onChoose={(statusId) => set({ statusId })}
+              onChoose={(statusId) => set("status", { statusId })}
             />
           </MenuContent>
         </Menu>
@@ -765,7 +765,7 @@ function Properties({
           <MenuContent align="start">
             <PriorityChoices
               current={task.priority}
-              onChoose={(priority) => set({ priority })}
+              onChoose={(priority) => set("priority", { priority })}
             />
           </MenuContent>
         </Menu>
@@ -792,7 +792,7 @@ function Properties({
       >
         <Menu {...pickerState("assignee")}>
           <MenuTrigger
-            {...trigger("assigneeId")}
+            {...trigger("assignee")}
             aria-label={`Assignee: ${assignee}`}
           >
             <span className="truncate" title={assignee}>
@@ -813,7 +813,7 @@ function Properties({
               current={task.assigneeId}
               emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => set({ assigneeId })}
+              onChoose={(assigneeId) => set("assignee", { assigneeId })}
             />
           </MenuContent>
         </Menu>

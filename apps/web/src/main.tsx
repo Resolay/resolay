@@ -76,9 +76,6 @@ window.addEventListener("online", () =>
 
 if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 
-window.addEventListener("vite:preloadError", () =>
-  document.getElementById("server-update")?.removeAttribute("hidden"),
-);
 const reload = document.getElementById("reload");
 if (reload) reload.onclick = () => location.reload();
 const root = document.getElementById("root");

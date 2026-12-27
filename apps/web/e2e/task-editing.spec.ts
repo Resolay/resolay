@@ -961,7 +961,7 @@ test.describe("without the service worker", () => {
   });
 });
 
-test("a property shows the pending save until the task answers", async ({
+test("keyboard priority saves keep focus and ignore repeated presses", async ({
   page,
 }) => {
   await page.setViewportSize(narrow);
@@ -972,16 +972,53 @@ test("a property shows the pending save until the task answers", async ({
     `**/api/v1/tasks/${task.identifier}`,
   );
   const priority = page.getByRole("button", { name: /^Priority:/ });
-  await priority.click();
-  await page.getByRole("menuitem", { name: "High" }).click();
+  await priority.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "High" }).press("Enter");
   await save.arrived;
   try {
+    await expect(priority).toBeFocused();
     await expect(priority).toHaveAttribute("aria-busy", "true");
-    await expect(priority).toBeDisabled();
+    await expect(priority).toHaveAttribute("aria-disabled", "true");
+    await expect(priority).toHaveCSS("opacity", "0.5");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Status:/ })).toBeEnabled();
   } finally {
     save.release();
   }
   await expect(priority).toHaveAccessibleName("Priority: High");
   await expect(priority).toBeEnabled();
+  await expect(priority).toBeFocused();
+});
+
+test("a quick priority save stays opaque and a refused save clears the mark", async ({
+  page,
+}) => {
+  const { task } = await openedTask(page, "Choose priority");
+  const priority = page.getByRole("button", { name: /^Priority:/ });
+  await priority.evaluate((button) => {
+    const observer = new MutationObserver(() => {
+      if (button.getAttribute("aria-busy") === "true") {
+        button.setAttribute(
+          "data-first-opacity",
+          getComputedStyle(button).opacity,
+        );
+        observer.disconnect();
+      }
+    });
+    observer.observe(button, {
+      attributes: true,
+      attributeFilter: ["aria-busy"],
+    });
+  });
+  await chooseFrom(page, "Priority: No priority", "High");
+  await expect(priority).toHaveAttribute("data-first-opacity", "1");
+  await expect(priority).toHaveAccessibleName("Priority: High");
+  await refuseTitles(page, task);
+  await chooseFrom(page, "Priority: High", "Low");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(priority).toHaveAttribute("aria-busy", "false");
+  await expect(priority).toBeEnabled();
+  await expect(priority).toHaveAccessibleName("Priority: High");
 });

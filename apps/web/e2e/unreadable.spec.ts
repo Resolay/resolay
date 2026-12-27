@@ -2,7 +2,6 @@ import { createTaskRoute } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
-import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test("My tasks asks for a reload only when a live answer is unreadable", async ({
   page,
@@ -92,29 +91,4 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
   expect((await response.json()).data[0].pullRequestState).toBe("later");
   await expect(page.getByText("Not available offline")).toBeVisible();
   await expect(warning.getByRole("button", { name: "Reload" })).toHaveCount(0);
-});
-
-test.describe("without a saved copy of the app", () => {
-  test.use({ serviceWorkers: "block" });
-  test("an update while My tasks is open offers a reload for the new settings page", async ({
-    page,
-  }) => {
-    const { api, project } = await workspace();
-    const reader = await newReader(api, project);
-    await signIn(page, reader.credentials);
-    await page.route(
-      "**/assets/settings-*.js",
-      (route) => route.fulfill({ status: 404 }),
-      { times: 1 },
-    );
-    const menu = await openWorkspaceMenu(page);
-    await menu.getByRole("menuitem", { name: "Settings" }).click();
-    const reload = page.getByRole("button", { name: "Reload", exact: true });
-    await expect(reload).toBeVisible();
-    await reload.click();
-    await expect(
-      page.getByRole("heading", { name: "Notifications", exact: true }),
-    ).toBeVisible();
-    await expect(reload).toBeHidden();
-  });
 });

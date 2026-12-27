@@ -33,9 +33,9 @@ function webBuild(): Plugin {
         if (
           file.type === "chunk" &&
           file.isEntry &&
-          gzipSync(file.code).length > 390_000
+          gzipSync(file.code).length > 445_000
         )
-          this.error("The compressed entry script exceeds 390 kB.");
+          this.error("The compressed entry script exceeds 445 kB.");
         version.update(file.fileName);
         version.update(file.type === "chunk" ? file.code : file.source);
       }
