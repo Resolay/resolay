@@ -232,15 +232,16 @@ const summary = z.strictObject({
   finishedAt: time.nullable(),
   closer: z.union([ActivityActor, z.null()]),
 });
+const times = { openMs: elapsed, agentMs: elapsed, waitMs: elapsed };
+export const taskReportLimit = 5000;
 export const TaskReport = z
   .strictObject({
     asOf: time,
     lastSeq: z.int().nonnegative(),
     pruned: z.boolean(),
     view: SavedView.pick({ id: true, name: true, version: true }).optional(),
-    rows: z.array(
-      summary.extend({ openMs: elapsed, agentMs: elapsed, waitMs: elapsed }),
-    ),
+    quietOpen: z.int().nonnegative(),
+    rows: z.array(summary.extend(times)).max(taskReportLimit),
   })
   .openapi("TaskReport");
 export type TaskReport = z.infer<typeof TaskReport>;
@@ -254,7 +255,7 @@ export const listActivityTasksRoute = createRoute({
     ...listTasksRoute.responses,
     200: {
       description:
-        "Unarchived tasks still open or closed since the start, with approximate elapsed milliseconds. Unknown durations are null.",
+        "Tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
       content: { "application/json": { schema: TaskReport } },
     },
   },

@@ -500,10 +500,14 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       projectId: project.id,
       statusId,
     });
-    await newTask(workspace, workspace.admin, {
+    const quiet = await newTask(workspace, workspace.admin, {
       title: "Later",
       projectId: project.id,
     });
+    await workspace.pool.query(
+      "update task set updated_at=now()-interval '1 day',created_at=now()-interval '1 day' where id=$1",
+      [quiet.id],
+    );
     const saved = await send(workspace.app, "POST", "/api/v1/views", {
       as: reader.credentials,
       body: { teamId: project.id, name: "My report", shared: false },
@@ -551,6 +555,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         view: { id: view, name: "My report", version: 1 },
         asOf: expect.any(String),
         notice: expect.stringContaining("Approximate"),
+        quietOpen: 0,
         counts: { open: 0, completed: 1, canceled: 0 },
       });
       expect(body?.rows).toEqual([
@@ -566,6 +571,22 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       expect(result.content).toEqual([
         { type: "text", text: JSON.stringify(body) },
       ]);
+      for (const outcome of ["open", "closed", "all"]) {
+        const match = await call(client, name, {
+          since,
+          joined: false,
+          view,
+          outcome,
+        });
+        const open = outcome === "closed" ? 0 : 1;
+        expect(match.structuredContent).toMatchObject({
+          quietOpen: open,
+          counts: { open, completed: outcome === "open" ? 0 : 2, canceled: 0 },
+        });
+        expect(match.structuredContent?.rows).toHaveLength(
+          outcome === "open" ? 0 : 2,
+        );
+      }
       expect((await call(client, name, { ...args, after: 0 })).isError).toBe(
         true,
       );

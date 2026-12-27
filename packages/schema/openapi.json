@@ -15893,6 +15893,10 @@
               "version"
             ]
           },
+          "quietOpen": {
+            "type": "integer",
+            "minimum": 0
+          },
           "rows": {
             "type": "array",
             "items": {
@@ -16002,13 +16006,15 @@
                 "waitMs"
               ],
               "additionalProperties": false
-            }
+            },
+            "maxItems": 5000
           }
         },
         "required": [
           "asOf",
           "lastSeq",
           "pruned",
+          "quietOpen",
           "rows"
         ],
         "additionalProperties": false
@@ -35636,7 +35642,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Unarchived tasks still open or closed since the start, with approximate elapsed milliseconds. Unknown durations are null.",
+            "description": "Tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
             "content": {
               "application/json": {
                 "schema": {

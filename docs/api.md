@@ -212,7 +212,9 @@ Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `c
 
 Use `GET /api/v1/activity/tasks?mode=report&since={instant}` with `read` for a snapshot of unarchived tasks. Supply a start within 90 days, with `Z` or an offset. The default covers teams you joined. Use `joined=false` for all teams you can read or to apply a saved `view` by ID. Check its name and version in the response. An unavailable view returns `404`.
 
-Count `rows` by `outcome`. Each task appears once if it is open at `asOf` or its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open (`openMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers. The final span uses the current waiting state. Unknown times are null.
+An open task gets a row if its `updatedAt` is at or after `since`, its status type is `started`, it has a delegate, or it waits for a person. Add `quietOpen` to the number of open rows to count all open tasks. Above 5,000 rows the request returns `400`. Choose a saved view or a later start.
+
+A closed task appears once if its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open (`openMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers. The final span uses the current waiting state. Unknown times are null.
 
 ## Since when, and for whom a task waits
 

@@ -354,7 +354,7 @@ export function createMcpServer(
     "get_task_report",
     {
       description:
-        "Report tasks still open or closed since an instant in the last 90 days. Use joined=false with a view. Filter by closing actor ID with completed or canceled.",
+        "Report tasks still open or closed since an instant in the last 90 days. quietOpen counts open tasks without a row. Use joined=false with a view. Filter by closing actor ID with completed or canceled.",
       inputSchema: z.strictObject({
         since: ActivityTasksQuery.shape.since,
         joined: z.boolean().default(true),
@@ -373,7 +373,9 @@ export function createMcpServer(
           query: { mode: "report", since, joined: flag(joined), view },
           signal,
         });
-        const counts = { completed: 0, canceled: 0, open: 0 };
+        const includeOpen = filter === "all" || filter === "open";
+        const quietOpen = includeOpen ? report.quietOpen : 0;
+        const counts = { completed: 0, canceled: 0, open: quietOpen };
         const rows = [];
         for (const row of report.rows) {
           const { outcome, closer, openMs, agentMs, waitMs } = row;
@@ -386,7 +388,7 @@ export function createMcpServer(
         }
         const scope = { since, joined, view: report.view, asOf: report.asOf };
         const notice = "Approximate milliseconds. Unknown times are null.";
-        return { ...scope, counts, notice, rows };
+        return { ...scope, counts, quietOpen, notice, rows };
       });
     },
   );

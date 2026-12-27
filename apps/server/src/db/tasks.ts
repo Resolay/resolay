@@ -27,6 +27,7 @@ import {
   type TaskSort,
   type TeamViewType,
   taskIdentifierPattern,
+  taskReportLimit,
   type UpdateTask,
   type ValidationIssue,
   ViewFilter,
@@ -2074,7 +2075,7 @@ type ReportItem = Omit<
 > &
   Pick<Task, "holderId" | "createdAt" | "statusId">;
 
-export function inReport(
+export async function inReport(
   tx: Transaction,
   reader: Caller,
   joined: boolean,
@@ -2086,7 +2087,11 @@ export function inReport(
   const iso = (column: SQL) =>
     sql`to_char(${column} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
   const finish = sql`coalesce(task.completed_at, task.canceled_at)`;
-  return tx.execute<ReportItem>(sql`
+  const scope = sql`from task join project on project.id=task.project_id join status on status.id=task.status_id
+    where ${and(unarchivedTasks, visible, filter)}`;
+  const quiet = sql`(${openTasks} and task.updated_at < ${start} and status.type <> 'started'
+    and task.delegate_id is null and not (${isWaitingColumn} and exists(select 1 from actor where id = task.holder_id and kind = 'human')))`;
+  const { rows } = await tx.execute<ReportItem>(sql`
     select json_build_object('id', task.id, 'identifier', project.key || '-' || task.number,
       'title', task.title, 'projectId', task.project_id) as task,
       json_build_object('id', status.id, 'name', status.name, 'type', status.type, 'color', status.color) as status,
@@ -2095,10 +2100,11 @@ export function inReport(
       ${iso(sql`task.created_at`)} as "createdAt",
       ${isBlockedColumn} as "isBlocked", ${isWaitingColumn} as "isWaiting",
       ${iso(finish)} as "finishedAt"
-    from task join project on project.id=task.project_id join status on status.id=task.status_id
-    where ${and(unarchivedTasks, visible, filter)} and (${openTasks} or
-      (${finish} >= ${start} and ${finish} < ${end}))
-    order by coalesce(${finish}, task.updated_at) desc, task.id desc`);
+    ${scope} and not ${quiet} and (${openTasks} or (${finish} >= ${start} and ${finish} < ${end}))
+    order by coalesce(${finish}, task.updated_at) desc, task.id desc limit ${taskReportLimit + 1}`);
+  const totals = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n ${scope} and ${quiet}`);
+  return { rows, quietOpen: totals.rows[0]?.n ?? 0 };
 }
 
 export function listTasks(

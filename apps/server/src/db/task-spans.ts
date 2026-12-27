@@ -89,15 +89,22 @@ export function listActivityTasks(
     if (error) return error;
     const saved = view && (await readView(tx, current, view, end));
     if (saved?.problem) return { problem: saved.problem } as const;
+    const filter = saved?.matching;
+    const page = await inReport(tx, current, joined, start, end, filter);
+    if (page.rows.length > schema.taskReportLimit) {
+      const detail = `Report exceeds ${schema.taskReportLimit} rows. Use a saved view or a later start.`;
+      const errors = [{ in: "query" as const, pointer: "/since", detail }];
+      return { problem: "validation", errors } as const;
+    }
     const result: schema.TaskReport = {
+      quietOpen: page.quietOpen,
       asOf: end.toISOString(),
       lastSeq: await headSeq(tx),
       pruned: false,
       ...(saved && { view: { ...saved.shown, name: saved.name } }),
       rows: [],
     };
-    const filter = saved?.matching;
-    const { rows } = await inReport(tx, current, joined, start, end, filter);
+    const { rows } = page;
     if (!rows.length) return result;
     const history = await spanReader(tx, current);
     const { rows: directory } = await tx.execute<schema.ActivityActor>(sql`

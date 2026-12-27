@@ -65,6 +65,90 @@ async function team() {
   return { w, projectId, todo, done, create, write };
 }
 
+async function ageTasks(w: Workspace, minutes = -1) {
+  await w.pool.query(
+    "update task set created_at=$1, updated_at=$2, status_since=$1, holder_since=case when holder_id is not null then $1::timestamptz end",
+    [at(-60), at(minutes)],
+  );
+  await w.pool.query("update task_change set created_at=$1", [at(-60)]);
+}
+
+test("quiet open tasks have only a count even when an agent waits or a person already acted", async () => {
+  const { w, create } = await team();
+  const helper = await addAgent(w, "helper");
+  await setMember(w, "ENG", helper.id);
+  await create();
+  await create({ assigneeId: helper.id });
+  await create({ assigneeId: await adminId(w) });
+  await ageTasks(w);
+  expect(await report(w)).toMatchObject({ quietOpen: 3, rows: [] });
+});
+
+test.each(["updated", "started", "delegated", "waiting for a person"])(
+  "an open task gets a row when it is %s",
+  async (reason) => {
+    const { w, create, todo } = await team();
+    const holder = await addUser(w, "reader");
+    await setMember(w, "ENG", holder.id);
+    const task = await create({
+      statusId:
+        reason === "started" ? await statusIdOf(w, "ENG", "started") : todo,
+      ...(reason === "delegated" && { delegateId: await adminId(w) }),
+      ...(reason === "waiting for a person" && { assigneeId: holder.id }),
+    });
+    await ageTasks(w, reason === "updated" ? 0 : -1);
+    expect(await report(w)).toMatchObject({
+      quietOpen: 0,
+      rows: [
+        { task: { id: task.id }, isWaiting: reason === "waiting for a person" },
+      ],
+    });
+  },
+);
+
+test("the report rejects 5001 rows and returns all 5000 when one task becomes quiet", async () => {
+  const { w, projectId, todo } = await team();
+  await w.pool.query(
+    `with ids as (
+       insert into task_alias (project_id,number,task_id)
+       select $1,n,uuidv7() from generate_series(1,5001)n returning *
+     )
+     insert into task (id,project_id,number,creator_id,title,status_id)
+     select task_id,project_id,number,$2,'Draft',$3 from ids`,
+    [projectId, await adminId(w), todo],
+  );
+  const response = await send(w.app, "GET", `${path}?${query}`, {
+    as: w.admin,
+  });
+  expect(response.status).toBe(400);
+  expect(response.body).toMatchObject({
+    errors: [
+      {
+        in: "query",
+        pointer: "/since",
+        detail: expect.stringContaining("Use a saved view or a later start"),
+      },
+    ],
+  });
+  const key = await personalToken(w, w.admin, ["read"]);
+  const mcp = await postMcp(
+    w.app,
+    "/mcp/readonly",
+    key,
+    toolCall("get_task_report", { since }),
+  );
+  expect(await mcp.json()).toMatchObject({
+    result: { isError: true, structuredContent: { status: 400 } },
+  });
+  await w.pool.query(
+    "update task set created_at=$1, updated_at=$1 where number=1",
+    [at(-1)],
+  );
+  const result = await report(w);
+  expect(result.rows).toHaveLength(5000);
+  expect(result.quietOpen).toBe(1);
+});
+
 test("joined and all teams follow task list access for sessions, keys, agents and both MCP routes", async () => {
   const { w, create } = await team();
   const member = await addUser(w, "reader");
@@ -73,10 +157,17 @@ test("joined and all teams follow task list access for sessions, keys, agents an
   const agentKey = await agentToken(w, agent);
   for (const user of [member, manager, agent])
     await setMember(w, "ENG", user.id);
-  const joined = await create();
+  await create();
   const other = await addUser(w, "creator");
   const visited = await createProject(w, other.credentials, "VIS");
   const hidden = await createProject(w, other.credentials, "HID");
+  for (const project of [visited, hidden])
+    await newTask(w, other.credentials, {
+      title: "Quiet",
+      projectId: project.id,
+    });
+  await ageTasks(w);
+  const joined = await create();
   for (const project of [visited, hidden])
     await newTask(w, other.credentials, {
       title: project.key,
@@ -92,29 +183,31 @@ test("joined and all teams follow task list access for sessions, keys, agents an
   ]);
   const limited = await personalToken(w, w.admin, ["read"]);
   const read = await personalToken(w, member.credentials, ["read"]);
-  const expected = ["ENG-1", "VIS-1"];
-  const all = ["ENG-1", "HID-1", "VIS-1"];
+  const expected = ["ENG-2", "VIS-2"];
+  const all = ["ENG-2", "HID-2", "VIS-2"];
   for (const [as, keys] of [
     [w.admin, all],
     [elevated, all],
     [manager.credentials, expected],
     [adminKey, expected],
     [member.credentials, expected],
-    [limited, ["ENG-1"]],
-    [read, ["ENG-1"]],
-    [agentKey, ["ENG-1"]],
+    [limited, ["ENG-2"]],
+    [read, ["ENG-2"]],
+    [agentKey, ["ENG-2"]],
   ] as const) {
-    expect((await report(w, as)).rows.map((r) => r.task.id)).toEqual([
-      joined.id,
-    ]);
+    expect(await report(w, as)).toMatchObject({
+      quietOpen: 1,
+      rows: [{ task: { id: joined.id } }],
+    });
     const list = await send(w.app, "GET", "/api/v1/tasks", { as });
-    const actual = (await report(w, as, "&joined=false")).rows
-      .map((r) => r.task.identifier)
-      .sort();
+    const result = await report(w, as, "&joined=false");
+    expect(result.quietOpen).toBe(keys.length);
+    const actual = result.rows.map((r) => r.task.identifier).sort();
     expect(actual).toEqual(keys);
     expect(actual).toEqual(
       (list.body as { data: { identifier: string }[] }).data
         .map((t) => t.identifier)
+        .filter((id) => id.endsWith("-2"))
         .sort(),
     );
   }
@@ -129,20 +222,32 @@ test("joined and all teams follow task list access for sessions, keys, agents an
       expect(await result.json()).toMatchObject({
         result: {
           structuredContent: {
-            counts: { open: 1, completed: 0, canceled: 0 },
-            rows: [{ identifier: "ENG-1" }],
+            quietOpen: 1,
+            counts: { open: 2, completed: 0, canceled: 0 },
+            rows: [{ identifier: "ENG-2" }],
           },
         },
       });
     }
   await act(w, w.admin, "DELETE", `/api/v1/projects/ENG/members/${member.id}`);
-  expect((await report(w, read, "&joined=false")).rows).toEqual([]);
+  expect(await report(w, read, "&joined=false")).toMatchObject({
+    quietOpen: 0,
+    rows: [],
+  });
 });
 
 test("a saved view uses the current reader, base types and version and hides other readers' private views", async () => {
   const { w, create, projectId, done } = await team();
   const member = await addUser(w, "reader");
   await setMember(w, "ENG", member.id);
+  await create();
+  await newTask(w, member.credentials, {
+    title: "Assigned",
+    projectId,
+    statusId: await statusIdOf(w, "ENG", "unstarted"),
+    assigneeId: member.id,
+  });
+  await ageTasks(w);
   const mine = await create({ assigneeId: member.id });
   await create({ assigneeId: member.id, statusId: done });
   await create();
@@ -163,10 +268,14 @@ test("a saved view uses the current reader, base types and version and hides oth
   const view = await save(true);
   const filters = `&joined=false&view=${view}`;
   expect(await report(w, member.credentials, filters)).toMatchObject({
+    quietOpen: 1,
     view: { id: view, version: 1, name: "Assigned" },
     rows: [{ task: { id: mine.id } }],
   });
-  expect((await report(w, w.admin, filters)).rows).toEqual([]);
+  expect(await report(w, w.admin, filters)).toMatchObject({
+    quietOpen: 0,
+    rows: [],
+  });
   const key = await personalToken(w, member.credentials, ["read"]);
   for (const id of [await save(false), randomUUID()]) {
     const response = await send(
