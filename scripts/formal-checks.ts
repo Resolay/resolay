@@ -140,8 +140,14 @@ export const inventory = {
     invariants: ["oneMessageAtATime"],
   },
   "inbox-archive-read": {
-    actions: ["archiveElsewhere", "archiveRead", "undoArchiveRead"],
-    invariants: ["undoMatchesBulkArchive"],
+    actions: [
+      "archiveElsewhere",
+      "makeIneligible",
+      "beginArchiveRead",
+      "archiveRead",
+      "undoArchiveRead",
+    ],
+    invariants: ["undoMatchesBulkArchive", "archiveReadKeepsIneligible"],
   },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
@@ -1258,8 +1264,14 @@ export const checks = {
   "formal/mutants/inbox-archive-read-cached-row.tla.ts": mutant(
     "inbox-archive-read",
     "undoMatchesBulkArchive",
-    "archiveElsewhere(1) archiveRead undoArchiveRead",
+    "archiveElsewhere(1) beginArchiveRead archiveRead undoArchiveRead",
     valueIs("wrongUndo", true),
+  ),
+  "formal/mutants/inbox-archive-read-stale-eligibility.tla.ts": mutant(
+    "inbox-archive-read",
+    "archiveReadKeepsIneligible",
+    "beginArchiveRead makeIneligible(*) archiveRead",
+    valueIs("archivedIneligible", true),
   ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",
