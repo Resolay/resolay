@@ -1922,7 +1922,7 @@ test("an empty project opens New task with the project selected, an empty board 
     route.abort(),
   );
   await page.goto(`/projects/${project.key}`);
-  await expect(page.getByText("Something went wrong")).toBeVisible({
+  await expect(page.getByText("Not available offline")).toBeVisible({
     timeout: 15_000,
   });
   await expect(page.getByText("No tasks yet")).toHaveCount(0);

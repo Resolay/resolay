@@ -1,4 +1,4 @@
-import { type Project, removeProjectMemberRoute } from "@resolay/schema";
+import type { Project } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   useMutation,
@@ -7,17 +7,15 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { api, meQuery } from "../api.ts";
+import { meQuery, removeMember } from "../api.ts";
 import { focusTeam } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
-import { useOnline } from "../ui/use-online.ts";
 
 export function LeaveTeam({ team }: { team: Project }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const online = useOnline();
   const [confirming, setConfirming] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const left = useRef(false);
@@ -26,10 +24,7 @@ export function LeaveTeam({ team }: { team: Project }) {
   const staysVisible =
     team.visibility === "public" || me.workspaceRole === "owner";
   const leave = useMutation({
-    mutationFn: () =>
-      api.request(removeProjectMemberRoute, {
-        params: { key: team.key, actorId: me.id },
-      }),
+    mutationFn: () => removeMember(team.key, me.id),
     onSuccess: async () => {
       if (!staysVisible) await navigate({ to: "/teams" });
       queryClient.removeQueries({ type: "inactive" });
@@ -64,9 +59,8 @@ export function LeaveTeam({ team }: { team: Project }) {
           <button
             ref={trigger}
             type="button"
-            className="min-h-7 w-6 rounded-md text-ink-muted not-disabled:hover:bg-hover not-disabled:hover:text-ink disabled:opacity-50"
+            className="min-h-7 w-6 rounded-md text-ink-muted hover:bg-hover hover:text-ink"
             aria-label={`${team.name} actions`}
-            disabled={!online}
           >
             ⋯
           </button>

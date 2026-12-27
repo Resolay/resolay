@@ -14,6 +14,7 @@ import {
   loginRoute,
   type Project,
   removeProjectMemberRoute,
+  setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
@@ -169,7 +170,7 @@ function savingOf(page: Page) {
       url: response.url(),
       headers: new Headers(request.headers()),
     });
-    if (response.ok() && savable !== null && savable.kind !== "teamList") {
+    if (response.ok() && savable !== null && savable.kind !== "team") {
       answered.add(pathAndQuery(response.url()));
     }
   });
@@ -544,112 +545,6 @@ test("offline, Assigned ordered by time in status starts with Waiting for you, a
   await expect(group).toHaveCount(0);
 });
 
-const hullTasks = ["Caulk", "Sand", "Prime", "Paint", "Launch"];
-
-async function readerOfAHull() {
-  const { api } = await workspace();
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
-  const project = await api.request(createProjectRoute, {
-    body: { key: `HULL${suffix}`, name: "Hull", visibility: "private" },
-  });
-  for (const title of hullTasks)
-    await api.request(createTaskRoute, {
-      body: {
-        projectId: project.id,
-        title: `${title} the hull`,
-        priority: title === "Paint" ? 1 : 0,
-      },
-    });
-  return { api, project, reader: await newReader(api, project) };
-}
-
-async function openTheHull(page: Page, { key }: Project) {
-  await page.context().route(
-    ({ pathname, searchParams }) =>
-      pathname === "/api/v1/tasks" && searchParams.get("project") === key,
-    (route) =>
-      route.fallback({
-        url: route.request().url().replace("limit=200", "limit=2"),
-      }),
-  );
-  await page.goto(`/teams/${key}`);
-  await expect(hullRows(page)).toHaveCount(hullTasks.length);
-  await expect
-    .poll(async () =>
-      (await savedApiAnswersInFull(page))
-        .filter((saved) => saved.key.includes(`tasks?project=${key}&`))
-        .map(({ body }) => JSON.parse(body).data.length),
-    )
-    .toEqual([hullTasks.length]);
-}
-
-const hullRows = (page: Page) =>
-  page.getByRole("main").getByRole("link", { name: /the hull$/ });
-
-test("a team list of three pages opens whole in a new tab offline, where its filters work and nothing can be changed", async ({
-  page,
-  context,
-  browserName,
-}) => {
-  skipWhereTheWorkerCannotGoOffline(browserName);
-  const { project, reader } = await readerOfAHull();
-  await signInWithTheWorker(page, reader.credentials);
-  await openTheHull(page, project);
-
-  await context.setOffline(true);
-  const tab = await context.newPage();
-  await tab.goto(`/teams/${project.key}`);
-  await expect(offlineBanner(tab)).toBeVisible();
-  await expect(hullRows(tab)).toHaveCount(hullTasks.length);
-  await tab.getByRole("button", { name: "Filter", exact: true }).click();
-  await tab.getByRole("menuitem", { name: "Priority" }).hover();
-  await tab.getByRole("menuitemcheckbox", { name: "Urgent" }).click();
-  await tab.keyboard.press("Escape");
-  await tab.keyboard.press("Escape");
-  await expect(hullRows(tab)).toHaveText(["Paint the hull"]);
-  const main = tab.getByRole("main");
-  const changes = [
-    main.getByRole("button", { name: "Save view" }),
-    main.getByRole("button", { name: "Add to favorites" }),
-    main.getByRole("button", { name: `${project.name} actions` }),
-    main.getByRole("button", { name: "Priority: Urgent" }),
-  ];
-  for (const change of changes) await expect(change).toBeDisabled();
-
-  await context.setOffline(false);
-  await expect(offlineBanner(tab)).toBeHidden();
-  for (const change of changes) await expect(change).toBeEnabled();
-});
-
-test("a team that the person lost while offline shows its saved list until the next connection, and then nothing of it stays", async ({
-  page,
-  context,
-  browserName,
-}) => {
-  skipWhereTheWorkerCannotGoOffline(browserName);
-  const { api, project, reader } = await readerOfAHull();
-  await signInWithTheWorker(page, reader.credentials);
-  await openTheHull(page, project);
-
-  await context.setOffline(true);
-  await api.request(removeProjectMemberRoute, {
-    params: { key: project.key, actorId: reader.user.id },
-  });
-  await page.reload();
-  await expect(hullRows(page)).toHaveCount(hullTasks.length);
-
-  await context.setOffline(false);
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  await expect
-    .poll(async () => JSON.stringify(await savedApiAnswersInFull(page)))
-    .not.toContain(project.key);
-  await context.setOffline(true);
-  await page.reload();
-  await expect(offlineBanner(page)).toBeVisible();
-  await expect(hullRows(page)).toHaveCount(0);
-});
-
 test("a recently opened task page opens offline with its comments", async ({
   page,
   context,
@@ -794,6 +689,261 @@ test("a page whose list is refused because the session ended clears the person's
 
 test("signing out clears the person's saved data", async ({ page }) => {
   await signOutLeavingNothingOfThePersonSaved(page);
+});
+
+const hullTasks = ["Caulk", "Sand", "Prime", "Paint", "Launch"];
+
+async function hullTeam(
+  visibility: "private" | "public" = "private",
+  titles = hullTasks,
+) {
+  const { api } = await workspace();
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  const project = await api.request(createProjectRoute, {
+    body: { key: `HULL${suffix}`, name: `Hull ${suffix}`, visibility },
+  });
+  for (const title of titles)
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `${title} the hull ${suffix}`,
+        priority: title === "Paint" ? 1 : 0,
+      },
+    });
+  return project;
+}
+
+async function readerOf(projects: Project[]) {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, projects[0] ?? project);
+  for (const { key } of projects.slice(1))
+    await api.request(setProjectMemberRoute, {
+      params: { key, actorId: reader.user.id },
+      body: { role: "member" },
+    });
+  return { api, reader };
+}
+
+const hullRows = (page: Page, { key }: Project) =>
+  page
+    .getByRole("main")
+    .getByRole("link", { name: `the hull ${key.replace("HULL", "")}` });
+
+async function storedLists(page: Page) {
+  const saved = await savedApiAnswersInFull(page);
+  const lists = saved.filter(({ key }) => key.includes("/tasks?project="));
+  return lists.map(({ key, body }) => [
+    key.match(/project=(\w+)/)?.[1],
+    JSON.parse(body).data.length,
+  ]);
+}
+
+async function openTheHull(page: Page, project: Project, tasks: number) {
+  await page.goto(`/teams/${project.key}`);
+  await expect(hullRows(page, project)).toHaveCount(tasks);
+  await expect
+    .poll(() => storedLists(page))
+    .toContainEqual([project.key, tasks]);
+}
+
+const notAvailable = (page: Page) => page.getByText("Not available offline");
+
+test("a team list that the server gives in three pages opens whole in a new tab offline, where its filters work, and pages that are not stored say so", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const project = await hullTeam();
+  const { reader } = await readerOf([project]);
+  await signInWithTheWorker(page, reader.credentials);
+  const pagesAskedFor: (string | null)[] = [];
+  await context.route(
+    ({ pathname, searchParams }) =>
+      pathname === "/api/v1/tasks" &&
+      searchParams.get("project") === project.key,
+    async (route) => {
+      const url = new URL(route.request().url());
+      pagesAskedFor.push(url.searchParams.get("cursor"));
+      url.searchParams.set("limit", "2");
+      await route.fallback({ url: url.href });
+    },
+  );
+  await openTheHull(page, project, hullTasks.length);
+  expect(pagesAskedFor).toEqual([null, expect.any(String), expect.any(String)]);
+
+  await context.setOffline(true);
+  const tab = await context.newPage();
+  await tab.goto(`/teams/${project.key}`);
+  await expect(offlineBanner(tab)).toBeVisible();
+  await expect(hullRows(tab, project)).toHaveCount(hullTasks.length);
+  await tab.getByRole("button", { name: "Filter", exact: true }).click();
+  await tab.getByRole("menuitem", { name: "Priority" }).hover();
+  await tab.getByRole("menuitemcheckbox", { name: "Urgent" }).click();
+  await tab.keyboard.press("Escape");
+  await tab.keyboard.press("Escape");
+  await expect(hullRows(tab, project)).toHaveText([/^Paint/]);
+
+  for (const path of ["backlog", "views"]) {
+    await tab.goto(`/teams/${project.key}/${path}`);
+    await expect(notAvailable(tab)).toBeVisible();
+    await expect(tab.getByText("Failed to fetch")).toHaveCount(0);
+  }
+  await context.setOffline(false);
+  await tab.getByRole("button", { name: "Try again" }).click();
+  await expect(tab.getByText("No views yet.")).toBeVisible();
+});
+
+test("a link that the pointer only touched neither stores a sixth team nor takes away one of the five", async ({
+  page,
+}) => {
+  const teams = await Promise.all(
+    Array.from({ length: 6 }, () => hullTeam("private", ["Sand"])),
+  );
+  const { reader } = await readerOf(teams);
+  await signInWithTheWorker(page, reader.credentials);
+  const five = teams.slice(0, 5);
+  for (const team of five) await openTheHull(page, team, 1);
+  const sixth = teams[5]?.key;
+
+  const read = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/v1/tasks?") &&
+      response.url().includes(`project=${sixth}`),
+  );
+  await page.locator(`a[href="/teams/${sixth}"]`).first().hover();
+  await (await read).finished();
+  await page.getByRole("link", { name: "Inbox" }).click();
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+
+  expect((await storedLists(page)).toSorted()).toEqual(
+    five.map(({ key }) => [key, 1]).toSorted(),
+  );
+});
+
+test("a list that was first read for the suggestions of an editor is stored when the person opens the team", async ({
+  page,
+}) => {
+  const project = await hullTeam("private", ["Sand"]);
+  const { reader } = await readerOf([project]);
+  await signInWithTheWorker(page, reader.credentials);
+  let lists = 0;
+  page.on("request", (request) => {
+    if (request.url().includes(`tasks?project=${project.key}`)) lists += 1;
+  });
+  await page.goto(`/tasks/${project.key}-1`);
+  await expect.poll(() => lists).toBe(1);
+  await page.waitForLoadState("networkidle");
+  expect(await storedLists(page)).toEqual([]);
+
+  await page.locator(`a[href="/teams/${project.key}"]`).first().click();
+
+  await expect(hullRows(page, project)).toHaveCount(1);
+  await expect.poll(() => storedLists(page)).toEqual([[project.key, 1]]);
+  expect(lists).toBe(1);
+});
+
+async function leave(page: Page, { name }: Project) {
+  await page.getByRole("button", { name: `${name} actions` }).click();
+  await page.getByRole("menuitem", { name: "Leave team…" }).click();
+  await page.getByRole("button", { name: "Leave team" }).click();
+}
+
+test("leaving a public team takes its stored list away at once, and the other pages still open offline", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const left = await hullTeam("public");
+  const kept = await hullTeam();
+  const { reader } = await readerOf([left, kept]);
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await openTheHull(page, kept, hullTasks.length);
+  await openTheHull(page, left, hullTasks.length);
+
+  await leave(page, left);
+  await expect(page.getByRole("button", { name: "Join" })).toBeVisible();
+
+  await expect
+    .poll(() => storedLists(page))
+    .toEqual([[kept.key, hullTasks.length]]);
+  await context.setOffline(true);
+  await page.goto(`/teams/${kept.key}`);
+  await expect(hullRows(page, kept)).toHaveCount(hullTasks.length);
+  await page.goto("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(notAvailable(page)).toHaveCount(0);
+});
+
+test("when the connection is lost right after the person left a private team, nothing of it opens", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const left = await hullTeam();
+  const kept = await hullTeam();
+  const { reader } = await readerOf([left, kept]);
+  await signInWithTheWorker(page, reader.credentials);
+  await openTheHull(page, kept, hullTasks.length);
+  await page.goto(`/tasks/${left.key}-1`);
+  await openTheHull(page, left, hullTasks.length);
+  await context.route(/\/members\/[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    await context.setOffline(true);
+    await route.fulfill({ response });
+  });
+
+  await leave(page, left);
+
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect
+    .poll(async () =>
+      (await savedApiAnswersInFull(page))
+        .filter(({ key }) => /^\/api\/v1\/(?!me$)/.test(key))
+        .filter((saved) => JSON.stringify(saved).includes(left.key)),
+    )
+    .toEqual([]);
+  for (const path of [`/teams/${left.key}`, `/tasks/${left.key}-1`]) {
+    await page.goto(path);
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(page.getByText(/the hull/)).toHaveCount(0);
+  }
+  await page.goto(`/teams/${kept.key}`);
+  await expect(hullRows(page, kept)).toHaveCount(hullTasks.length);
+});
+
+test("a team that the person lost while offline shows its saved list until the next connection, and then nothing of it stays", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const project = await hullTeam();
+  const { api, reader } = await readerOf([project]);
+  await signInWithTheWorker(page, reader.credentials);
+  await openTheHull(page, project, hullTasks.length);
+
+  await context.setOffline(true);
+  await api.request(removeProjectMemberRoute, {
+    params: { key: project.key, actorId: reader.user.id },
+  });
+  await page.reload();
+  await expect(hullRows(page, project)).toHaveCount(hullTasks.length);
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect
+    .poll(async () => JSON.stringify(await savedApiAnswersInFull(page)))
+    .not.toContain(project.key);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(hullRows(page, project)).toHaveCount(0);
 });
 
 test("after signing out, the next visit offline shows none of the person's tasks", async ({

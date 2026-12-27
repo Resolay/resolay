@@ -15,7 +15,6 @@ import { ErrorAlert } from "../ui/form-alert.tsx";
 import { PrivateTeamIcon, TeamTile } from "../ui/icons.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
-import { useOnline } from "../ui/use-online.ts";
 import { LeaveTeam } from "./leave-team.tsx";
 
 type ListedTeam = Pick<JoinableTeam, "key" | "name" | "visibility">;
@@ -23,7 +22,6 @@ type ListedTeam = Pick<JoinableTeam, "key" | "name" | "visibility">;
 export function JoinTeam({ team }: { team: ListedTeam }) {
   const [confirming, setConfirming] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const online = useOnline();
   const join = useInvalidatingWrite(
     [
       projectsQuery.queryKey,
@@ -56,7 +54,7 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
       <Button
         ref={trigger}
         aria-label={`Join ${team.name}`}
-        disabled={join.isPending || !online}
+        disabled={join.isPending}
         onClick={() => (asksFirst ? setConfirming(true) : void submit())}
       >
         Join

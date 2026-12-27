@@ -81,12 +81,14 @@ A visible page shows what other people and agents change within 10 seconds, with
 
 ## Without a connection
 
-Without a connection, the app opens with the data that this browser loaded last, also in a new tab. A line at the top says so, and tasks cannot be changed until the connection is back. These pages open:
+Without a connection, the app opens with the data that this browser stored last, also in a new tab. A line at the top says so, and tasks cannot be changed until the connection is back. In a browser that you use for the first time, this works from the second visit on. These pages open:
 
 - **Assigned** in My tasks, the Inbox, and the 50 tasks you opened last.
-- The pages of the five teams you opened last, as a list or a board, with working filters. **All**, **Active** and **Backlog** each open if you opened them while connected. A list opens once all its tasks had loaded, and only up to 2,000 tasks.
+- The lists and boards of the five teams you opened last, with working filters. Each of **All**, **Active** and **Backlog** opens if you opened it with a connection and all its tasks had loaded. The browser stores the list at that moment and again when you hide or leave the page. The list of a team with more than 2,000 tasks is not stored.
 
-Saved views, the timeline, and lists that show **Last hand-off** need a connection. Signing out deletes the stored data, and so does another person signing in. When you leave a team or can no longer read it, its tasks are deleted from the browser as soon as it is connected again.
+Saved views, the timeline, and lists that show **Last hand-off** need a connection. A page that is not stored says **Not available offline**.
+
+Signing out deletes the stored data, and so does another person signing in. When you leave a team, the browser deletes its list and tasks at once. When someone else removes you from a team that you can then no longer read, the browser deletes the stored data of your teams and tasks the next time the app is open with a connection.
 
 ## Activity
 
