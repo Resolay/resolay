@@ -14,7 +14,11 @@ import {
   type WebhookCustomHeadersInput,
   type WebhookSubscription,
 } from "@resolay/schema";
-import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useSuspenseQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
@@ -25,7 +29,10 @@ import {
   agentTokensQuery,
   agentWebhookQuery,
   api,
+  managesProject,
+  membersQuery,
   meQuery,
+  projectsQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
@@ -205,6 +212,20 @@ function NewAgent() {
 }
 
 function AgentDetail({ agent }: { agent: Agent }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: teams } = useSuspenseQuery(projectsQuery);
+  const members = useSuspenseQueries({
+    queries: teams.map(({ key }) => membersQuery(key)),
+  });
+  const joined = teams.filter((_, index) =>
+    members[index]?.data.some(({ actor }) => actor.id === agent.id),
+  );
+  const manage = teams.find(
+    (team) => managesProject(team, me) && !joined.includes(team),
+  );
+  const names = joined.map(({ name }) => name).join(", ");
+  const add =
+    !agent.deactivatedAt && manage && `/teams/${manage.key}/settings#members`;
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header className="grid gap-3">
@@ -234,6 +255,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
           </p>
         </div>
       </header>
+      <Section title="Teams">
+        <p>{names || "This agent belongs to no teams you can see."}</p>
+        {add && <a href={add}>Add to {manage.name}</a>}
+      </Section>
       <ClientId agent={agent} />
       <Tokens agent={agent} />
       <Connections agent={agent} />

@@ -211,6 +211,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     actors.data ?? [],
     me.id,
   );
+  const hasAgent = delegable.members.some((a) => a.kind === "agent");
   const canDelegate = ({ id }: { id: ActorId }) =>
     eligible.some(
       ({ members, others }, index) =>
@@ -348,7 +349,6 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             {...(same("assigneeId")
               ? { current: task?.assigneeId ?? null }
               : {})}
-            emptyLabel="No assignee"
             onChoose={(assigneeId) => choose({ assigneeId })}
           />
         ) : (
@@ -376,6 +376,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
               others: delegable.others.filter(canDelegate),
             }}
             isPublic={isPublic}
+            teamWithoutAgents={oneTeam && !hasAgent ? teams[0] : undefined}
             mentions={{
               people: [...delegable.members, ...delegable.others].map((a) => ({
                 handle: a.handle,

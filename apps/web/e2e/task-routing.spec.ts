@@ -137,8 +137,8 @@ test("a single agent holder starts a delegated task and warns about excluded tas
   await expect(owner).toContainText(reader.user.displayName);
   await expect(delegate).toHaveValue(agent.id);
   await expect(dialog.getByText(/will not appear/)).toBeVisible();
-  await chooseFromChip(owner, "No assignee");
-  await expect(owner).toContainText("No assignee");
+  await chooseFromChip(owner, "Unassigned");
+  await expect(owner).toContainText("Unassigned");
   await expect(dialog.getByText(/will not appear/)).toHaveCount(0);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Delegate only");
   await dialog

@@ -191,7 +191,7 @@ test("on a task page keys, the command menu and Undo work, the text of a field k
   expect((await stored(task)).assigneeId).toBe(me.user.id);
 
   await undoButton(page).press("Enter");
-  await expect(property(page, "Assignee")).toHaveText("No assignee");
+  await expect(property(page, "Assignee")).toHaveText("Unassigned");
   await expect(page.locator("main h1")).toBeFocused();
 
   await page.keyboard.press("Control+k");

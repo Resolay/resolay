@@ -941,7 +941,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
     "Priority: High",
   );
 
-  await chooseFromChip(assignee, "No assignee");
+  await chooseFromChip(assignee, "Unassigned");
   await expect(
     dialog.getByRole("button", { name: "Create task" }),
   ).toBeEnabled();
@@ -1229,9 +1229,9 @@ test.describe(() => {
       held = false;
       release.resolve();
     }
-    await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+    await expect(assignee).toHaveAccessibleName("Assignee: Unassigned");
     await expect(assignee).toHaveAccessibleDescription(
-      "Choose another assignee or No assignee.",
+      "Choose another assignee or select Unassigned.",
     );
     await expect(title).toBeFocused();
     await expect(title).toHaveValue("Count the tools");
@@ -1239,7 +1239,7 @@ test.describe(() => {
     await page.keyboard.press("Control+Shift+Enter");
     await expect(assignee).toBeFocused();
     await expect(title).toHaveValue("Count the tools");
-    await chooseFromChip(assignee, "No assignee");
+    await chooseFromChip(assignee, "Unassigned");
     await more.click();
     await expect(
       dialog.getByRole("status").filter({ hasText: "Created " }),
@@ -1339,7 +1339,7 @@ test("changing the project clears a status and an assignee the new project does 
   const assignee = propertyChip(dialog, "Assignee");
   const offered = await openChip(assignee);
   await expect(offered.getByRole("menuitem")).toContainText([
-    "No assignee",
+    "Unassigned",
     gardener.user.displayName,
   ]);
   await page.keyboard.press("Escape");
@@ -1350,7 +1350,7 @@ test("changing the project clears a status and an assignee the new project does 
   await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
     "Status: Default (Backlog)",
   );
-  await expect(assignee).toHaveAccessibleName("Assignee: No assignee");
+  await expect(assignee).toHaveAccessibleName("Assignee: Unassigned");
   await openChip(assignee);
   await expect(
     offered.getByRole("menuitem", { name: reader.user.displayName }),
@@ -1388,7 +1388,7 @@ test("the property chips of New task open their menus by keyboard, Escape gives 
   for (const [property, current, choice] of [
     ["Status", "Default (Backlog)", "Todo"],
     ["Priority", "No priority", "High"],
-    ["Assignee", "No assignee", reader.user.displayName],
+    ["Assignee", "Unassigned", reader.user.displayName],
   ] as const) {
     const chip = propertyChip(dialog, property);
     await expect(chip).toBeEnabled();
@@ -2230,6 +2230,9 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
   await header.getByRole("button", { name: "Create new task" }).click();
   const dialog = composer(page);
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
+  const team = dialog.getByRole("combobox", { name: "Team" });
+  await expect(team).toHaveValue(garden.id);
+  await team.selectOption("");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog.getByText("Choose a team.")).toBeVisible();
   const sideways = () =>

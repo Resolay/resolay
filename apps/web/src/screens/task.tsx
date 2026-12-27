@@ -57,6 +57,7 @@ import {
   everyActorQuery,
   invalidateOutcomeProgress,
   labelsQuery,
+  managesProject,
   membersQuery,
   meQuery,
   offlineMessage,
@@ -631,6 +632,7 @@ function Properties({
   const statusName = status?.name ?? "Unknown";
   const priorityLabel = priorityOf(task.priority).label;
   const assigneeGroups = useTeamActors(project, members);
+  const hasAgent = assigneeGroups.members.some((a) => a.kind === "agent");
   const canDelegate = (actor: { id: ActorId }) =>
     actor.id !== task.assigneeId && actor.id !== task.delegateId;
   const { data: me } = useSuspenseQuery(meQuery);
@@ -701,7 +703,7 @@ function Properties({
   const holderTime = <HolderTime row={row} inWords className="px-2" />;
   const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
-    task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
+    task.assigneeId === null ? "Unassigned" : actorText(task.assigneeId);
   return (
     <DetailDisclosure
       label="Properties"
@@ -798,7 +800,6 @@ function Properties({
               actors={assigneeGroups.members}
               others={assigneeGroups.others}
               current={task.assigneeId}
-              emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
               onChoose={(assigneeId) => set({ assigneeId })}
             />
@@ -863,6 +864,7 @@ function Properties({
             others: assigneeGroups.others.filter(canDelegate),
           }}
           dialog={pickerState("delegate")}
+          teamWithoutAgents={hasAgent ? undefined : project}
           isPublic={project.visibility === "public"}
         />
       </div>
@@ -1338,6 +1340,7 @@ type HandoffProps = {
   title: string;
   mentions: MentionSource;
   many?: boolean;
+  teamWithoutAgents?: Project | undefined;
   onCloseAutoFocus?: (event: Event) => void;
   onSent?: () => void;
 } & (
@@ -1385,7 +1388,7 @@ export function HandoffForm(
     onDone: () => void;
   },
 ) {
-  const { task, slot, initialDraft: draft } = props;
+  const { task, slot, initialDraft: draft, teamWithoutAgents: team } = props;
   const [save] = useState(() => task && handOffOnce(task));
   const write = useTaskWrite(task, undefined, false, save);
   const send = async (change: UpdateTask) => {
@@ -1400,6 +1403,10 @@ export function HandoffForm(
   const over = "over" in props && props.over;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
+  const manage = team && managesProject(team, me);
+  const members = team && `/teams/${team.key}/settings#members`;
+  const how = "Add an agent under Members in team settings.";
+  const agentHelp = manage ? <a href={members}>{how}</a> : how;
   const candidates = "candidates" in props ? props.candidates : null;
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
@@ -1511,6 +1518,7 @@ export function HandoffForm(
             {group("Agents", agents)}
           </SelectField>
         )}
+        {team && <p className="[&_a]:underline">{agentHelp}</p>}
         <MarkdownField
           onSubmit={() => {
             if (!blocked) formRef.current?.requestSubmit();

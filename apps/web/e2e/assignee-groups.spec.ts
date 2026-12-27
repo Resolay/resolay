@@ -302,7 +302,7 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   await dialog.getByRole("button", { name: "Discard" }).click();
   await expect(dialog).toHaveCount(0);
   await inNone.click();
-  await isFor("No assignee");
+  await isFor("Unassigned");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 

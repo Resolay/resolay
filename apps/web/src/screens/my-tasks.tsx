@@ -273,6 +273,8 @@ function MyTasksResults({
   );
   const named = groups.some(({ key }) => key === "mentions");
   const { empty } = myTasksViews[view];
+  const noTeam = projects.every(({ myRole }) => myRole === null);
+  const browse = <Link to="/teams">Browse teams</Link>;
   return (
     <>
       {problem}
@@ -280,7 +282,9 @@ function MyTasksResults({
         <p className="px-2 text-sm">Mentions from agents:{more}</p>
       )}
       {groups.length === 0 ? (
-        <EmptyState title={empty.title}>{empty.body}</EmptyState>
+        <EmptyState title={noTeam ? "You belong to no teams yet" : empty.title}>
+          {noTeam ? <u>{browse}</u> : empty.body}
+        </EmptyState>
       ) : (
         <TaskList
           groups={groups.map((group) =>

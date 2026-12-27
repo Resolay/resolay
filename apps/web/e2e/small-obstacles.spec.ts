@@ -535,7 +535,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   await page.getByRole("button", { name: "Clear filters" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
   await page.getByRole("button", { name: "New task", exact: true }).click();
-  await chips(["Default (Backlog)", "No priority", "No assignee"]);
+  await chips(["Default (Backlog)", "No priority", "Unassigned"]);
   await expect(labels).toHaveAccessibleName("Labels");
   await dialog.getByLabel("Title").fill("Fix the ladder");
   await page.keyboard.press("Escape");
@@ -545,7 +545,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   await expect(page).toHaveURL(/label=/);
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Title")).toHaveValue("Fix the ladder");
-  await chips(["Default (Backlog)", "No priority", "No assignee"]);
+  await chips(["Default (Backlog)", "No priority", "Unassigned"]);
   await expect(labels).toHaveAccessibleName("Labels");
   await dialog.getByRole("button", { name: "Discard" }).click();
 
@@ -596,7 +596,7 @@ test("Create more gives each next task the values of the filtered list", async (
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.keyboard.press("c");
   };
-  const byLabel = ["Default (Backlog)", "No priority", "No assignee"];
+  const byLabel = ["Default (Backlog)", "No priority", "Unassigned"];
 
   await open(`label=${label.id}`);
   await shows(byLabel, "Labels: Bug");
@@ -795,9 +795,7 @@ test("filter values that nobody edited go when the team of a new task changes, a
     await expect(chip("Priority")).toHaveAccessibleName(
       `Priority: ${steps === "edited" ? "High" : "No priority"}`,
     );
-    await expect(chip("Assignee")).toHaveAccessibleName(
-      "Assignee: No assignee",
-    );
+    await expect(chip("Assignee")).toHaveAccessibleName("Assignee: Unassigned");
     await dialog.getByRole("button", { name: "Discard" }).click();
     await expect(dialog).toHaveCount(0);
   }

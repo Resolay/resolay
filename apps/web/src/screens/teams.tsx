@@ -1,5 +1,5 @@
 import { type JoinableTeam, joinTeamRoute } from "@resolay/schema";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -93,6 +93,16 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
 }
 
 function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
+  const { data } = useQuery({ ...membersQuery(team.key), enabled: opens });
+  const people = data?.filter(
+    ({ actor }) => actor.kind === "human" && !actor.deactivatedAt,
+  );
+  const owners = people
+    ?.filter(({ role }) => role === "admin")
+    .map(({ actor }) => actor.displayName);
+  const count = opens ? people?.length : undefined;
+  const lead = owners?.length ? ` · Led by ${owners.join(", ")}` : "";
+  const info = `${count} ${count === 1 ? "person" : "people"}${lead}`;
   return (
     <>
       <TeamTile name={team.name} />
@@ -112,6 +122,7 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
       {team.visibility === "private" ? (
         <PrivateTeamIcon label="Private" />
       ) : null}
+      {count !== undefined && <span className="order-last w-full">{info}</span>}
     </>
   );
 }
@@ -129,9 +140,12 @@ export function TeamsScreen() {
         ) : (
           <ul className={rows}>
             {joined.map((team) => (
-              <li key={team.id} className={row}>
+              <li key={team.id} className={`${row} flex-wrap gap-y-1`}>
                 <TeamName team={team} opens />
-                <span className="ml-auto">
+                <span className="ml-auto flex items-center gap-2">
+                  <Link to="/teams/$key" params={team}>
+                    Open
+                  </Link>
                   <LeaveTeam team={team} />
                 </span>
               </li>
@@ -140,12 +154,13 @@ export function TeamsScreen() {
         )}
       </Section>
       <Section title="Teams you can join">
+        <p>Ask a team owner to add you to their private team.</p>
         {joinable.length === 0 ? (
           <p className="text-ink-muted">There is no other team to join.</p>
         ) : (
           <ul className={rows}>
             {joinable.map((team) => (
-              <li key={team.id} className={row}>
+              <li key={team.id} className={`${row} flex-wrap gap-y-1`}>
                 <TeamName
                   team={team}
                   opens={teams.some(({ id }) => id === team.id)}

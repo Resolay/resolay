@@ -112,7 +112,8 @@ function openingDraft(
   const wanted = isKept ? last : (context?.projectId ?? last);
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public") ??
+    projects.find((a) => !isKept && a.myRole);
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
@@ -139,7 +140,7 @@ export function useTemplates(open: boolean, context: ComposeContext | null) {
   return list?.isSuccess && list.data.length;
 }
 
-const unavailableAssignee = "Choose another assignee or No assignee.";
+const unavailableAssignee = "Choose another assignee or select Unassigned.";
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
 
@@ -993,7 +994,7 @@ function PropertyRow({
         }
         value={
           allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
-          "No assignee"
+          "Unassigned"
         }
         disabled={membersError}
         problem={problems.assigneeId}
@@ -1003,7 +1004,6 @@ function PropertyRow({
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
           current={draft.assigneeId}
-          emptyLabel="No assignee"
           emptyMessage="No active people can be assigned here."
           onChoose={(assigneeId) => edit({ assigneeId })}
         />
