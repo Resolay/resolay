@@ -198,7 +198,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           count={count}
           onChange={setFilters}
         >
-          <SaveView {...view} filters={filters} display={options.display} />
+          <SaveView {...view} filters={filters} display={saved.persisted} />
         </TaskFilterChips>
       )}
     />

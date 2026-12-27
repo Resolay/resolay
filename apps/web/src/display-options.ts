@@ -69,6 +69,14 @@ export const teamLayouts = [
   { value: "timeline", label: "Timeline" },
 ] as const;
 
+export function layoutFor(
+  narrow: boolean,
+  linked: boolean,
+  choice?: ShownLayout,
+) {
+  return narrow && !linked ? (choice ?? "list") : undefined;
+}
+
 type LayoutKeys = Pick<Display, "layout" | "showTimeline">;
 
 export const shownLayout = (display: LayoutKeys): ShownLayout =>
