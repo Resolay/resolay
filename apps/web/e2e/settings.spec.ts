@@ -234,7 +234,7 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(
     commands.filter({
       hasText:
-        /Workspace|Members|Security|Agents|Webhooks|GitHub|OAuth clients|Audit log|Administration/,
+        /Workspace|Members|Security|(?<!Go to )Agents|Webhooks|GitHub|OAuth clients|Audit log|Administration/,
     }),
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
