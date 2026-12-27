@@ -933,9 +933,27 @@ test("Esc after F returns to the Filter button when the row is gone", async ({
   const release = await holdChange(page, task);
   await page.keyboard.press("f");
   await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
+  const read = Promise.withResolvers<void>();
+  const list = new RegExp(`/api/v1/tasks\\?project=${project.key}&`);
+  const listing = page.waitForRequest(list);
+  await page.route(list, async (route) => {
+    await read.promise;
+    await route.fallback();
+  });
   release();
   await expect(linkOf(page, task)).toHaveCount(0);
+  await listing;
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
   await page.keyboard.press("Escape");
+  const refreshed = page.waitForResponse(list);
+  read.resolve();
+  await refreshed;
+  await expect(
+    page.locator('a[data-row]:focus, button[aria-label="Filter"]:focus'),
+  ).toHaveCount(1);
+  await page.clock.resume();
   await expect(
     page.getByRole("button", { name: "Filter", exact: true }),
   ).toBeFocused();

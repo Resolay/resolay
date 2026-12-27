@@ -30,7 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, inboxQuery, offlineMessage } from "../api.ts";
+import { api, inboxQuery, offlineMessage, pendingInboxReads } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
   everyItemHasATab,
@@ -137,7 +137,14 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
       queryClient.setQueryData(inboxQuery.queryKey, (items) =>
         items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
       );
-      send(() => update(id, { read }));
+      const pending = pendingInboxReads.get(queryClient) ?? new Map();
+      pendingInboxReads.set(queryClient, pending);
+      const latest = { readAt };
+      pending.set(id, latest);
+      const clear = () => {
+        if (pending.get(id) === latest) pending.delete(id);
+      };
+      send(() => update(id, { read }).finally(clear));
     },
     snooze: (
       { id, task, snoozedUntilAt }: Notification,
