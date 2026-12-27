@@ -51,6 +51,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { toSnakeCase } from "drizzle-orm/casing";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
 import {
@@ -63,6 +64,7 @@ import {
   blockedState,
   type Dependent,
   type GraphNode,
+  isResolved,
   noChildren,
   type ParentNode,
 } from "../domain/graph.ts";
@@ -81,6 +83,8 @@ import {
   type Departure,
   departurePatch,
   mentionedHandles,
+  noGraph,
+  statusAfterMove,
   statusForStage,
   type TaskContext,
   type TaskGraphContext,
@@ -311,8 +315,15 @@ export function readableBy(reader: TeamReader): SQL<boolean> {
   return sql<boolean>`${visibleTo(reader)}`;
 }
 
-export async function taskById(db: Queryable, id: TaskId): Promise<Task> {
-  return toTask(one(await tasksQuery(db).where(eq(task.id, id))));
+export async function taskById(
+  db: Queryable,
+  id: TaskId,
+  childCounts?: ChildCounts,
+): Promise<Task> {
+  const extra = childCounts && {
+    childCounts: sql<ChildCounts>`${JSON.stringify(childCounts)}::jsonb`,
+  };
+  return toTask(one(await tasksQuery(db, extra).where(eq(task.id, id))));
 }
 
 export async function readTasks(
@@ -401,15 +412,51 @@ async function withDependencyEdits(
   located: DependencyEdits,
   written: { result: TaskWrite; events: NewEvent[] },
   movedEvents: readonly NewEvent[] = [],
+  movedIds: readonly TaskId[] = [],
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const edited = await editDependencies(tx, caller, edgeEdits(taskId, located));
   if ("refusal" in edited) return edited;
   const later = [...movedEvents, ...edited.events];
-  if (later.length === 0) return written;
-  return {
-    result: { ...written.result, task: await taskById(tx, taskId) },
-    events: [...written.events, ...later],
-  };
+  if (later.length === 0 && movedIds.length === 0) return written;
+  const countsInTeam = childCountsOf(sql`child.project_id = ${task.projectId}`);
+  const rows =
+    movedIds.length === 0
+      ? []
+      : await tx
+          .select({
+            id: task.id,
+            projectId: task.projectId,
+            childCounts: sql<Partial<ChildCounts>>`${countsInTeam}`,
+          })
+          .from(task)
+          .where(sql`${task.id} = any(${sql.param(movedIds)}::uuid[])`);
+  const moved = new Map(
+    rows.map(({ id, projectId, childCounts }) => [
+      id,
+      { projectId, childCounts: { ...noChildren, ...childCounts } },
+    ]),
+  );
+  const events = [...written.events, ...later];
+  for (const event of events) {
+    const destination = event.taskId && moved.get(event.taskId);
+    if (
+      destination &&
+      destination.projectId === event.projectId &&
+      "object" in event.data &&
+      "childCounts" in event.data.object
+    ) {
+      event.data.object.childCounts = destination.childCounts;
+    }
+  }
+  const childCounts = moved.get(taskId)?.childCounts;
+  const current =
+    later.length > 0
+      ? await taskById(tx, taskId, childCounts)
+      : {
+          ...written.result.task,
+          childCounts: childCounts ?? written.result.task.childCounts,
+        };
+  return { result: { ...written.result, task: current }, events };
 }
 
 async function lineOf(tx: Transaction, parentId: TaskId): Promise<TaskId[]> {
@@ -518,16 +565,17 @@ export async function lockTaskRows(
 const allActiveChildrenIn = (parentId: SQLWrapper, team: SQLWrapper) =>
   sql`NOT EXISTS (SELECT 1 FROM ${task} AS sibling WHERE sibling.parent_id = ${parentId} AND sibling.archived_at IS NULL AND sibling.project_id <> ${team})`;
 
+const moveChildCounts = (destination: ProjectId) =>
+  childCountsOf(
+    sql`(child.project_id = ${destination} or (child.archived_at is null and ${allActiveChildrenIn(task.id, task.projectId)}))`,
+  );
+
 async function loadTask(
   tx: Transaction,
   id: TaskId,
   destination?: ProjectId,
 ): Promise<LoadedTask> {
-  const childCounts =
-    destination &&
-    childCountsOf(
-      sql`(child.project_id = ${destination} or (child.archived_at is null and ${allActiveChildrenIn(task.id, task.projectId)}))`,
-    );
+  const childCounts = destination && moveChildCounts(destination);
   const query = tasksQuery(tx, childCounts && { childCounts });
   return toLoaded(one(await query.where(eq(task.id, id))));
 }
@@ -585,15 +633,16 @@ function membershipsOf(teamId: ProjectId, actorIds?: readonly ActorId[]) {
 async function allocatePlace(
   tx: Transaction,
   projectId: ProjectId,
+  count = 1,
 ): Promise<TaskPlace> {
   const { key, number } = one(
     await tx
       .update(project)
-      .set({ nextNumber: sql`${project.nextNumber} + 1` })
+      .set({ nextNumber: sql`${project.nextNumber} + ${count}` })
       .where(eq(project.id, projectId))
       .returning({
         key: project.key,
-        number: sql<number>`${project.nextNumber} - 1`,
+        number: sql<number>`${project.nextNumber} - ${count}`,
       }),
   );
   return {
@@ -603,12 +652,11 @@ async function allocatePlace(
   };
 }
 
-const NewRowIds = z.object({
-  task: TaskId,
+const MoveRowIds = z.object({
   change: TaskChangeId,
-  comment: CommentId,
   at: z.coerce.number().transform((ms) => new Date(ms).toISOString()),
 });
+const NewRowIds = MoveRowIds.extend({ task: TaskId, comment: CommentId });
 type NewRowIds = z.infer<typeof NewRowIds>;
 
 async function newRowIds(tx: Transaction): Promise<NewRowIds> {
@@ -624,6 +672,7 @@ export async function actorRefs(
 ): Promise<Map<ActorId, ActorRef>> {
   const wanted = [...new Set(ids)].flatMap((id) => (id ? [id] : []));
   if (wanted.length === 0) return new Map();
+  const wantedIds = sql`${actor.id} = any(${sql.param(wanted)}::uuid[])`;
   const rows = await tx
     .select({
       id: actor.id,
@@ -632,7 +681,7 @@ export async function actorRefs(
       displayName: actor.displayName,
     })
     .from(actor)
-    .where(and(inArray(actor.id, wanted), ne(actor.kind, "system")));
+    .where(and(wantedIds, ne(actor.kind, "system")));
   return new Map(
     rows.map((row) => [ActorId.parse(row.id), ActorRef.parse(row)]),
   );
@@ -677,7 +726,7 @@ async function labelPlacements(
       groupId: label.groupId,
     })
     .from(label)
-    .where(inArray(label.id, [...new Set(ids)]))
+    .where(sql`${label.id} = any(${sql.param([...new Set(ids)])}::uuid[])`)
     .orderBy(asc(label.id));
   const rows = lock === "lock" ? await query.for("key share") : await query;
   return new Map(
@@ -969,7 +1018,7 @@ async function writeEachTask(
   return events;
 }
 
-async function moveSubTasks(
+async function moveSubTasksInOrder(
   tx: Transaction,
   ids: readonly TaskId[],
   by: Writer,
@@ -995,6 +1044,158 @@ async function moveSubTasks(
     );
   }
   return events;
+}
+
+const subTaskMoveFields = new Set([
+  "projectId",
+  "identifier",
+  "statusId",
+  "outcomeId",
+  "assigneeId",
+  "delegateId",
+  "labelIds",
+]);
+
+async function saveSubTaskMoves(tx: Transaction, writes: readonly TaskWrite[]) {
+  const rows = writes.map(({ task: after, standing, change }) => {
+    const unsupported = Object.keys(change?.changes ?? {}).find(
+      (key) => !subTaskMoveFields.has(key),
+    );
+    if (unsupported)
+      throw new Error(`Unsupported sub-task move field: ${unsupported}`);
+    return {
+      id: after.id,
+      project_id: after.projectId,
+      number: after.number,
+      status_id: after.statusId,
+      outcome_id: after.outcomeId,
+      assignee_id: after.assigneeId,
+      delegate_id: after.delegateId,
+      version: after.version,
+      updated_at: after.updatedAt,
+      completed_at: after.completedAt,
+      canceled_at: after.canceledAt,
+      status_since: standing.statusSince,
+      holder_since: standing.holderSince,
+      awaits_holder: standing.awaitsHolder,
+    };
+  });
+  const moved = sql`jsonb_populate_recordset(null::task, ${JSON.stringify(rows)}::jsonb)`;
+  await tx.execute(sql`insert into ${taskAlias} (project_id, number, task_id)
+    select project_id, number, id from ${moved}`);
+  await tx.execute(sql`update ${task} set
+    project_id = moved.project_id, number = moved.number, status_id = moved.status_id,
+    outcome_id = moved.outcome_id, assignee_id = moved.assignee_id, delegate_id = moved.delegate_id,
+    version = moved.version, updated_at = moved.updated_at, completed_at = moved.completed_at,
+    canceled_at = moved.canceled_at, status_since = moved.status_since,
+    holder_since = moved.holder_since, awaits_holder = moved.awaits_holder
+    from ${moved} as moved where ${task.id} = moved.id`);
+  const removed = writes.flatMap(({ task: after, change }) =>
+    (change?.changes.labelIds?.from ?? [])
+      .filter((id) => !after.labelIds.includes(id))
+      .map((labelId) => ({ task_id: after.id, label_id: labelId })),
+  );
+  if (removed.length > 0) {
+    await tx.execute(sql`with removed as materialized (
+      select old.task_id, old.label_id from ${taskLabel} as old join
+      jsonb_populate_recordset(null::task_label, ${JSON.stringify(removed)}::jsonb) with ordinality as wanted
+      using (task_id, label_id) order by wanted.ordinality for update of old
+    ) delete from ${taskLabel} using removed
+      where ${taskLabel.taskId} = removed.task_id and ${taskLabel.labelId} = removed.label_id`);
+  }
+  const changes = writes.flatMap(({ change }) => (change ? toRow(change) : []));
+  await tx.execute(sql`insert into ${taskChange} (id, task_id, actor_id, changes, created_at)
+    select id, task_id, actor_id, changes, created_at
+    from jsonb_populate_recordset(null::task_change, ${JSON.stringify(changes)}::jsonb)`);
+}
+
+const toRow = (value: object) =>
+  Object.fromEntries(
+    Object.entries(value).map(([key, field]) => [toSnakeCase(key), field]),
+  );
+
+async function moveSubTasks(
+  tx: Transaction,
+  ids: readonly TaskId[],
+  by: Writer,
+  members: ReadonlySet<ActorId>,
+  destinationId: ProjectId,
+  outcomes: ReadonlyMap<OutcomeId, TaskContext["outcome"]>,
+): Promise<NewEvent[]> {
+  if (ids.length === 0) return [];
+  const rows = await tasksQuery(tx, {
+    childCounts: moveChildCounts(destinationId),
+  })
+    .where(inArray(task.id, [...ids]))
+    .orderBy(sql`array_position(${sql.param(ids)}::uuid[], ${task.id})`);
+  const source = rows[0]?.projectId;
+  if (!source || rows.length !== ids.length)
+    throw new Error("A moving sub-task was not loaded");
+  const statuses = await tx
+    .select({
+      id: sql`${status.id}`.mapWith(StatusId.parse),
+      projectId: status.projectId,
+      name: status.name,
+      type: status.type,
+    })
+    .from(status)
+    .where(inArray(status.projectId, [destinationId, source]))
+    .orderBy(asc(status.position), asc(status.id));
+  const options = statuses.filter((row) => row.projectId === destinationId);
+  const mover = members.has(by.id) ? "member" : "outsider";
+  const chosen = new Set(rows.map((row) => row.statusId));
+  const resolves = statuses.some(
+    (from) =>
+      chosen.has(from.id) &&
+      !isResolved(from.type) &&
+      isResolved(statusAfterMove(from, options, mover)?.type ?? from.type),
+  );
+  if (resolves)
+    return moveSubTasksInOrder(tx, ids, by, members, destinationId, outcomes);
+  const labels = await labelPlacements(
+    tx,
+    rows.flatMap((row) => row.labelIds.map((id) => LabelId.parse(id))),
+    "read",
+  );
+  const actors = await actorRefs(
+    tx,
+    rows.flatMap((row) => [row.assigneeId, row.delegateId]),
+  );
+  const place = await allocatePlace(tx, destinationId, ids.length);
+  const key = place.identifier.slice(0, place.identifier.lastIndexOf("-"));
+  const { rows: stamps } = await tx.execute(
+    sql`SELECT uuidv7() AS change, (extract(epoch from date_trunc('milliseconds', clock_timestamp())) * 1000)::bigint AS at FROM generate_series(1, ${ids.length})`,
+  );
+  const writes = rows.map((row, index) => {
+    const { waitsOnBlocker, ...before } = toLoaded(row);
+    const number = place.number + index;
+    const destination = {
+      projectId: destinationId,
+      number,
+      identifier: TaskIdentifier.parse(`${key}-${number}`),
+    };
+    const { at, ...rowIds } = MoveRowIds.parse(stamps[index]);
+    const target = { kind: "update" as const, ...before, destination };
+    const write = applyTaskPatch(target, {}, by, members, {
+      statuses,
+      labels,
+      actors,
+      at,
+      ids: rowIds,
+      outcome: (row.outcomeId && outcomes.get(row.outcomeId)) ?? null,
+      handoffMentions: [],
+      newDescriptionMentions: [],
+      graph: { ...noGraph, waitsOnBlocker },
+    });
+    if ("problem" in write) {
+      throw new Error(
+        `The server's own write to ${before.task.identifier} was refused: ${write.problem}`,
+      );
+    }
+    return write;
+  });
+  await saveSubTaskMoves(tx, writes);
+  return writes.flatMap((write) => write.events);
 }
 
 export function moveTasksOfStatus(
@@ -1231,6 +1432,7 @@ export async function updateTask(
     dependencyIds,
     written,
     subTaskEvents,
+    moves ? [located.id, ...subTasks] : [],
   );
 }
 

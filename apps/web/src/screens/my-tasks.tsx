@@ -1,7 +1,12 @@
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { useSuspenseQueries, useSuspenseQuery } from "@tanstack/react-query";
 import {
+  useQueryErrorResetBoundary,
+  useSuspenseQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import {
+  CatchBoundary,
   type ErrorComponentProps,
   Link,
   Outlet,
@@ -9,7 +14,13 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { createContext, Suspense, useContext, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   everyActorQuery,
@@ -76,12 +87,34 @@ export async function loadMyTasks(
   );
 }
 
-const Header = createContext<HTMLElement | null>(null);
+const DisplayContext = createContext<Display | null>(null);
+
+function MyTasksDisplay({
+  viewType,
+  controls,
+  children,
+}: {
+  viewType: (typeof myTasksViews)[MyTasksView]["viewType"];
+  controls: HTMLElement | null;
+  children: ReactNode;
+}) {
+  const options = useDisplayOptions({ viewType });
+  return (
+    <>
+      {controls && createPortal(<DisplayMenu options={options} />, controls)}
+      <DisplayContext value={options.display}>{children}</DisplayContext>
+    </>
+  );
+}
 
 export function MyTasksLayout() {
   const { pathname } = useLocation();
-  const current = myTasksTabs.find((tab) => tab.path === pathname);
+  const normalized = pathname.replace(/\/+$/, "");
+  const current = myTasksTabs.find((tab) => tab.path === normalized);
   const [controls, setControls] = useState<HTMLElement | null>(null);
+  const view =
+    !current || current.tab === "assigned" ? "assigneeOrDelegate" : current.tab;
+  const { viewType } = myTasksViews[view];
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -107,9 +140,17 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
-      <Header value={controls}>
-        <Outlet />
-      </Header>
+      <CatchBoundary getResetKey={() => viewType} errorComponent={MyTasksError}>
+        <Suspense fallback={<LoadingRows />}>
+          <MyTasksDisplay
+            key={viewType}
+            viewType={viewType}
+            controls={controls}
+          >
+            <Outlet />
+          </MyTasksDisplay>
+        </Suspense>
+      </CatchBoundary>
     </div>
   );
 }
@@ -131,35 +172,40 @@ function OnlyWhatIHold({ on }: { on: boolean }) {
   );
 }
 
-export function MyTasksError({ error }: ErrorComponentProps) {
+export function MyTasksError({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
+  const { reset: resetQueries } = useQueryErrorResetBoundary();
   const online = useOnline();
+  const retry = () => {
+    resetQueries();
+    reset();
+    void router.invalidate();
+  };
   if (!online) {
     return (
       <div className="grid justify-items-center">
         <EmptyState title="Not available offline">
           Only the tasks in Assigned are saved for offline use.
         </EmptyState>
-        <Button className="mt-4" onClick={() => router.invalidate()}>
+        <Button className="mt-4" onClick={retry}>
           Try again
         </Button>
       </div>
     );
   }
   if (isProblem(error, "not-found")) return <NotFound />;
-  return <LoadError error={error} onRetry={() => router.invalidate()} />;
+  return <LoadError error={error} onRetry={retry} />;
 }
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
   const { viewType } = myTasksViews[view];
-  const options = useDisplayOptions({ viewType });
-  const controls = useContext(Header);
+  const display = useContext(DisplayContext);
+  if (display === null) return null;
   return (
     <>
-      {controls && createPortal(<DisplayMenu options={options} />, controls)}
       {viewType === "myTasks" && <OnlyWhatIHold on={view === "holder"} />}
       <Suspense fallback={<LoadingRows />}>
-        <MyTasksResults view={view} display={options.display} />
+        <MyTasksResults view={view} display={display} />
       </Suspense>
     </>
   );
@@ -184,7 +230,11 @@ function MyTasksResults({
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
-  const rows = taskRows(shown, statuses, me.id);
+  const rows = taskRows(shown, statuses, me.id).filter(
+    (row) =>
+      display.showCompletedTasks !== "none" ||
+      (row.status?.type !== "completed" && row.status?.type !== "canceled"),
+  );
   const grouped = (some: typeof rows) =>
     groupRows(some, display.taskGrouping, {
       statuses,

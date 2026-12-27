@@ -504,11 +504,10 @@ for (const width of [1280, 390])
     await choose("Done");
     await expect(group).toHaveCount(0);
     await expect(row(newer)).toHaveCount(0);
-    await expect(row(backlog)).toBeFocused();
-    await row(oldest).focus();
+    await expect(row(oldest)).toBeFocused();
     await choose("Done");
     await expect(row(oldest)).toHaveCount(0);
-    await expect(row(backlog)).toBeFocused();
+    await expect(row(blocked)).toBeFocused();
   });
 
 test("a task that somebody hands over shows in Waiting for you within one reading, also when the list of changes names nothing", async ({
@@ -538,4 +537,121 @@ test("a task that somebody hands over shows in Waiting for you within one readin
   await expect(waitingGroup(page).getByRole("listitem")).toContainText([
     task.title,
   ]);
+});
+
+test("setting a task to a finished status by key focuses the next row, or the one before when there is no next one", async ({
+  page,
+}) => {
+  const { reader, give } = await ownTeam();
+  const first = await give("First active", "started", { priority: 1 });
+  const second = await give("Second active", "started", { priority: 2 });
+  const third = await give("Third todo", "unstarted", { priority: 3 });
+  const fourth = await give("Fourth todo", "unstarted", { priority: 4 });
+  await signIn(page, reader.credentials);
+  await page.goto("/my-tasks/assigned");
+  const linkOf = (id: string) =>
+    page.getByRole("main").getByRole("link", { name: id });
+  await expect(linkOf(first.identifier)).toBeVisible();
+
+  let hold: PromiseWithResolvers<void> | null = null;
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    if (hold) await hold.promise;
+    await route.continue();
+  });
+
+  const finish = async (gone: string, next: string) => {
+    hold = Promise.withResolvers<void>();
+    try {
+      await page.keyboard.press("s");
+      await page
+        .getByRole("menuitem", { name: "Done", exact: true })
+        .press("Enter");
+      await expect(linkOf(gone)).toHaveCount(0);
+      await expect(linkOf(next)).toBeFocused();
+    } finally {
+      hold.resolve();
+      hold = null;
+    }
+    await expect(linkOf(next)).toBeFocused();
+  };
+
+  await linkOf(first.identifier).focus();
+  await finish(first.identifier, second.identifier);
+  await finish(second.identifier, third.identifier);
+  await linkOf(fourth.identifier).focus();
+  await finish(fourth.identifier, third.identifier);
+});
+
+test("an open Display menu stays open with its focus when a tab finishes loading", async ({
+  page,
+}) => {
+  const { reader, give } = await ownTeam();
+  await give("Assigned task", "started");
+  await signIn(page, reader.credentials);
+  await page.goto("/my-tasks/assigned");
+  await expect(rows(page)).toHaveCount(1);
+
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    if (new URL(route.request().url()).searchParams.has("creator"))
+      await release.promise;
+    await route.continue();
+  });
+
+  try {
+    await tabs(page).getByRole("link", { name: "Created" }).click();
+    await page.getByRole("button", { name: "Display options" }).click();
+    const priority = page
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority" });
+    await priority.focus();
+    await expect(priority).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+
+  await expectTab(page, "Created", "/my-tasks/created");
+  await expect(page.getByText("No tasks you created")).toBeVisible();
+  await expect(
+    page
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority" }),
+  ).toBeFocused();
+});
+
+test("a trailing slash on a My tasks tab still selects that tab and uses its Display options", async ({
+  page,
+}) => {
+  const { reader } = await ownTeam();
+  await reader.api.request(createViewPreferencesRoute, {
+    body: {
+      type: "user",
+      viewType: "myTasksCreatedByMe",
+      preferences: { taskGrouping: "priority" },
+    },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto("/my-tasks/created/");
+  await expect(
+    tabs(page).getByRole("link", { name: "Created" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(breadcrumb(page)).toHaveText("My tasks›Created");
+  await page.getByRole("button", { name: "Display options" }).click();
+  await expect(
+    page
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority" }),
+  ).toBeChecked();
+  const saved = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().includes("/api/v1/view-preferences"),
+  );
+  await page
+    .getByRole("group", { name: "Grouping" })
+    .getByRole("menuitemradio", { name: "Status" })
+    .click();
+  expect((await saved).postDataJSON()).toMatchObject({
+    viewType: "myTasksCreatedByMe",
+  });
 });

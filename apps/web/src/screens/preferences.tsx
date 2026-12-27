@@ -21,6 +21,7 @@ function subscribe(changed: () => void) {
 export function PreferencesScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
   const [name, setName] = useState(me.displayName);
+  const [appearanceSaved, setAppearanceSaved] = useState(true);
   const input = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
   const update = useMutation({
@@ -77,12 +78,19 @@ export function PreferencesScreen() {
           subscribe,
           () => document.documentElement.dataset.appearance,
         )}
-        onChange={(event) => setAppearance(event.currentTarget.value)}
+        onChange={(event) =>
+          setAppearanceSaved(setAppearance(event.currentTarget.value))
+        }
       >
         <option value="system">Same as the system</option>
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </SelectField>
+      {appearanceSaved ? null : (
+        <p role="status" className="-mt-8 text-xs text-ink-muted">
+          Could not save this choice. It applies to this page only.
+        </p>
+      )}
     </div>
   );
 }

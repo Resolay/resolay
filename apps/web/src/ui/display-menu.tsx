@@ -107,12 +107,14 @@ export function Segments<Value extends string | number>({
   value: chosen,
   choices,
   onChoose,
+  padding = "px-2",
   children,
 }: {
   label: string;
   value: Value;
   choices: readonly { value: Value; label: string }[];
   onChoose: (value: Value) => void;
+  padding?: string;
   children?: ReactNode;
 }) {
   return (
@@ -128,7 +130,7 @@ export function Segments<Value extends string | number>({
             type="button"
             aria-pressed={chosen === value}
             onClick={() => onChoose(value)}
-            className="min-h-6.5 min-w-0 rounded px-2 text-[13px] font-medium text-ink-muted [overflow-wrap:anywhere] hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4"
+            className={`min-h-6.5 min-w-0 rounded text-[13px] font-medium text-ink-muted [overflow-wrap:anywhere] hover:bg-hover hover:text-ink aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-4 ${padding}`}
           >
             {label}
           </button>
@@ -148,6 +150,7 @@ export function LayoutSwitch({
       label="Layout"
       value={shownLayout(display)}
       choices={teamLayouts}
+      padding="px-2 md:max-lg:px-1"
       onChoose={(chosen) => change(layoutChange(chosen, display))}
     >
       <p role="status" className="text-xs text-ink-muted empty:sr-only">

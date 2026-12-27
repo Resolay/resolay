@@ -112,8 +112,8 @@ function openingDraft(
     project.id,
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
-  const filter = context?.start;
-  return isKept ? draft : { ...draft, start: filter, filter };
+  const start = { ...context?.start, ...context?.column };
+  return isKept ? draft : { ...draft, start };
 }
 
 const unavailableAssignee = "Choose another assignee or No assignee.";
@@ -139,10 +139,11 @@ export function TaskComposeDialog({
   const [ownDraft, setDraft] = useState(() =>
     openingDraft(queryClient, me.id, projects, context),
   );
-  const draft = { ...ownDraft, ...ownDraft.start };
   if (context?.projectId !== ownDraft.projectId) context = null;
-  const [startingStatusId, setStartingStatusId] = useState(context?.statusId);
-  const [columnAssignee, setColumnAssignee] = useState(context?.assigneeId);
+  const [column, setColumn] = useState(context?.column);
+  const given = Object.entries({ ...ownDraft.start, ...column });
+  const unchosen = given.filter(([field]) => !ownDraft.chosen?.includes(field));
+  const draft = { ...ownDraft, ...Object.fromEntries(unchosen) };
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -152,7 +153,7 @@ export function TaskComposeDialog({
   const [created, setCreated] = useState("");
   const [carriedAssignee, setCarriedAssignee] = useState<ActorId | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const retry = useRef<{ body: string; key: string }>(null);
+  const retry = useRef(ownDraft.retry ?? null);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -176,11 +177,8 @@ export function TaskComposeDialog({
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
-    statuses?.data?.find(
-      ({ id }) => id === (startingStatusId ?? draft.statusId),
-    )?.id ?? null;
-  const chosenAssigneeId =
-    columnAssignee === undefined ? draft.assigneeId : columnAssignee;
+    statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
+  const chosenAssigneeId = draft.assigneeId;
   const carriesAssignee =
     carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
   const actors = useQuery(actorsQuery);
@@ -231,7 +229,6 @@ export function TaskComposeDialog({
       setProblems({ projectId: "Choose a team again." });
     }
     if (
-      columnAssignee !== undefined ||
       !members?.isSuccess ||
       checkingAssignee ||
       actorsFailed ||
@@ -250,7 +247,6 @@ export function TaskComposeDialog({
         : current,
     );
   }, [
-    columnAssignee,
     project,
     sessionIsCurrent,
     carriesAssignee,
@@ -305,11 +301,9 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    if ("statusId" in patch) setStartingStatusId(undefined);
-    if ("assigneeId" in patch) setColumnAssignee(undefined);
-    setDraft(({ start = {}, ...current }) => {
-      const left = Object.entries(start).filter(([name]) => !(name in patch));
-      return { ...current, ...patch, start: Object.fromEntries(left) };
+    setDraft(({ chosen = [], retry: _, ...current }) => {
+      const fields = new Set([...chosen, ...Object.keys(patch)]);
+      return { ...current, ...patch, chosen: [...fields] };
     });
     clearProblems(Object.keys(patch));
   };
@@ -319,8 +313,7 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    setStartingStatusId(undefined);
-    setColumnAssignee(undefined);
+    setColumn(undefined);
     setCarriedAssignee(null);
     setDraft((current) => inProject(current, projectId));
     clearProblems(["projectId", "statusId", "assigneeId", "outcomeId"]);
@@ -331,11 +324,11 @@ export function TaskComposeDialog({
     mutationFn: ({ body }: { body: CreateTask; more: boolean }) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
-      if (teamLabels?.isSuccess && body.labelIds)
-        body.labelIds = chosenLabels.map(({ id }) => id);
       const payload = JSON.stringify(body);
-      if (retry.current?.body !== payload)
+      if (retry.current?.body !== payload) {
         retry.current = { body: payload, key: idempotencyKey() };
+        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current });
+      }
       const headers = { "idempotency-key": retry.current.key };
       return api.request(createTaskRoute, { body, headers });
     },
@@ -358,13 +351,10 @@ export function TaskComposeDialog({
       forgetComposeDraft();
       if (!more) return onCreated(task.identifier);
       setEdited(false);
-      setStartingStatusId(undefined);
-      setColumnAssignee(undefined);
-      setDraft(({ filter }) => {
-        const { assigneeId: _, ...start } = filter ?? {};
-        const { projectId, assigneeId } = task;
-        return { ...emptyDraft, projectId, assigneeId, start, filter };
-      });
+      setColumn(undefined);
+      const { assigneeId: _, ...start } = context?.start ?? {};
+      const { projectId, assigneeId } = task;
+      setDraft({ ...emptyDraft, projectId, assigneeId, start });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
       focusField("title");
@@ -446,7 +436,15 @@ export function TaskComposeDialog({
     create.mutate({
       more: sent.submitter === moreButton.current,
       body: createBody(
-        { ...draft, projectId: project.id, statusId, assigneeId },
+        {
+          ...draft,
+          projectId: project.id,
+          statusId,
+          assigneeId,
+          labelIds: teamLabels?.isSuccess
+            ? chosenLabels.map(({ id }) => id)
+            : draft.labelIds,
+        },
         eligibleOutcomes ?? [],
       ),
     });

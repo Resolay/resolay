@@ -958,7 +958,7 @@ export function TaskList({
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => (
     <ul
-      className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_minmax(0,max-content)_20.5rem]" : ""}`}
+      className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_minmax(0,max-content)_min(20.5rem,50%)]" : ""}`}
     >
       {presentation.axis && (
         <AxisMarks days={presentation.axis.days} className={rowPadding} />

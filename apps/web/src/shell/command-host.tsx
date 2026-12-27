@@ -417,7 +417,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           run: () =>
             close({
               kind: "ranPageCommand",
-              run: () => setAppearance(mode.toLowerCase()),
+              run: () => void setAppearance(mode.toLowerCase()),
             }),
         })),
       },
