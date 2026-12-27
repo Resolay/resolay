@@ -818,6 +818,16 @@ export const inboxQuery = queryOptions({
     }),
 });
 
+export const holderMentionsQuery = queryOptions({
+  queryKey: ["notifications", "holder-mentions"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
+      query: { unreadOnly: "true", holderMentionOnly: "true", limit: 200 },
+      signal,
+    }),
+  refetchInterval: 30_000,
+});
+
 export const unreadInboxBadgeQuery = queryOptions({
   queryKey: ["notifications", "unread-count"],
   queryFn: async ({ client, signal }) => {
