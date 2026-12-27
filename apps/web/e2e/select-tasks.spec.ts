@@ -439,11 +439,13 @@ test("offline the bar says so and nothing is sent", async ({
     "Assignee",
     "Labels",
     "Due date",
+    "Delegate to…",
     "Archive",
   ])
     await expect(bar(page).getByRole("button", { name })).toBeDisabled();
-  for (const key of ["s", "p", "a", "l"]) await page.keyboard.press(key);
+  for (const key of ["s", "p", "a", "l", "d"]) await page.keyboard.press(key);
   await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expectSelected(page, tasks);
   expect(sent).toEqual([]);
   await context.setOffline(false);
@@ -611,6 +613,7 @@ test("the command menu and the bar set and clear the due date of the selected ta
     "Change assignee…",
     "Change labels…",
     "Change due date…",
+    "Delegate to…",
     "Archive",
   ]);
   await page.keyboard.press("Escape");
