@@ -4,7 +4,6 @@ import type {
   TaskDetail,
   TimelineItem,
 } from "@resolay/schema";
-import { idempotencyKey } from "@resolay/sdk";
 import { saveChange, unconfirmed } from "./api.ts";
 
 export const isFinished = (task: TaskDetail) =>
@@ -35,19 +34,16 @@ const holding = (task: TaskDetail) =>
   `${task.holderSince} ${task.assigneeId} ${task.delegateId} ${isFinished(task)}`;
 
 export function handOffOnce(opened: TaskDetail): typeof saveChange {
-  let last: { seen: TaskDetail; text: string; key: string } | null = null;
+  let last: { seen: TaskDetail; text: string } | null = null;
   return async (_, change) => {
     const text = JSON.stringify(change);
-    const keyOf = (from: TaskDetail) => {
-      if (last?.seen !== from || last.text !== text)
-        last = { seen: from, text, key: idempotencyKey() };
-      return last.key;
-    };
     const changeOf = (now: TaskDetail) =>
       holding(now) === holding(opened) ? change : null;
     try {
       const again = last?.text === text ? last.seen : opened;
-      return await saveChange(again, change, changeOf, keyOf);
+      return await saveChange(again, change, changeOf, (seen) => {
+        last = { seen, text };
+      });
     } catch (error) {
       if (!unconfirmed(error)) last = null;
       throw error;
