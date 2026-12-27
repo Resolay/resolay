@@ -1,5 +1,9 @@
 import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useQueries,
+  useSuspenseQueries,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { everyActorQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
@@ -13,22 +17,26 @@ import {
   hasFilters,
   isFilterKey,
   type TaskFilters,
+  textOf,
   toggleFilter,
 } from "../task-filters.ts";
 import { duplicateNames, type EligibleActor } from "../team-actors.ts";
 import { ClippedName } from "./actor-name.tsx";
 import { Button, buttonStyles } from "./button.tsx";
 import { Chevron } from "./chevron.tsx";
+import { Dialog, DialogContent } from "./dialog.tsx";
 import {
   Menu,
   MenuCheckboxItem,
   MenuContent,
+  MenuItem,
   MenuLabel,
   MenuTrigger,
   menuItem,
   menuSurface,
 } from "./menu.tsx";
 import { priorities, priorityOf } from "./priority.tsx";
+import { TextField } from "./text-field.tsx";
 
 const dueText: Record<string, string> = {
   overdue: "Overdue",
@@ -52,9 +60,9 @@ const fields: readonly [FilterKey, string][] = [
   ["pullRequest", "Pull request"],
 ];
 type Props = {
-  projectKey: ProjectKey;
+  projectKey?: ProjectKey;
   filters: TaskFilters;
-  statuses: readonly Status[];
+  statuses?: readonly Status[];
   onChange: (next: TaskFilters) => void;
   saved?: boolean;
   start?: string;
@@ -76,17 +84,27 @@ const actorLabel = (a: EligibleActor | undefined, dupes: Set<string>) =>
       ? `${shownName(a)} @${a.handle}`
       : shownName(a);
 
-const useLabels = (k: ProjectKey) =>
-  useQuery({ ...labelsQuery(k), refetchOnReconnect: true }).data;
+const useLabels = (k?: ProjectKey) =>
+  useQueries({
+    queries: k ? Array.of({ ...labelsQuery(k), refetchOnReconnect: true }) : [],
+  })[0]?.data;
 
-export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
-  const { projectKey, filters, statuses, onChange, tasks } = p;
+const useActors = (k?: ProjectKey) =>
+  useSuspenseQueries({ queries: k ? Array.of(everyActorQuery) : [] })[0]
+    ?.data ?? [];
+
+export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
+  const { projectKey, filters, statuses = [], onChange, tasks = [] } = p;
   const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: members } = useSuspenseQuery(membersQuery(projectKey));
-  const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const members =
+    useSuspenseQueries({
+      queries: projectKey ? Array.of(membersQuery(projectKey)) : [],
+    })[0]?.data ?? [];
+  const actors = useActors(projectKey);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
+  const [editing, edit] = useState(false);
   const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
   const narrow =
     open &&
@@ -139,6 +157,36 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
   };
   return (
     <Menu modal={false} open={open} onOpenChange={setOpen}>
+      <Dialog open={editing} onOpenChange={edit}>
+        <DialogContent
+          title="Text"
+          description="List links include this text. Readers of a shared view can see its text filter."
+          onCloseAutoFocus={focusFilterButton}
+        >
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const q = textOf(new FormData(event.currentTarget).get("text"));
+              onChange({ ...filters, q });
+              edit(false);
+            }}
+          >
+            <TextField
+              label="Text"
+              name="text"
+              defaultValue={filters.q}
+              onInput={({ currentTarget: input }) => {
+                const long = input.value.trim().length > 200;
+                input.setCustomValidity(
+                  long ? "Use up to 200 characters." : "",
+                );
+              }}
+            />
+            <Button type="submit">Apply</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
       <MenuTrigger
         aria-label="Filter"
         title="Filter"
@@ -179,7 +227,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
           scrollTo(0, back.y);
         }}
       >
-        {fields.map(([k, label]) => (
+        {(projectKey ? fields : []).map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
               {filters.not.includes(k) ? `${label} is not` : label}
@@ -215,14 +263,18 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
             </DropdownMenu.Portal>
           </DropdownMenu.Sub>
         ))}
+        <MenuItem onSelect={() => edit(true)}>Text</MenuItem>
       </MenuContent>
     </Menu>
   );
 }
 
-export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
+export function useFilterWords(
+  key?: ProjectKey,
+  statuses: readonly Status[] = [],
+) {
   const labels = useLabels(key);
-  const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const actors = useActors(key);
   const dupes = duplicateNames(actors);
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
     status: (v) => statuses.find((s) => s.id === v)?.name,
@@ -254,7 +306,8 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
       .map(
         ([k, label]) =>
           `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
-      );
+      )
+      .concat(f.q ? [`Text is ${f.q}`] : []);
   const goneIn = (f: TaskFilters) =>
     fields.flatMap(([k]) =>
       f[k].some((v) => nameOf[k](v) === undefined) ? `Unknown ${k}` : [],
@@ -277,6 +330,20 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       className="mx-auto mt-3 flex max-w-248 flex-wrap items-center gap-1.5 px-2 text-xs"
     >
       {p.start}
+      {filters.q && (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-ink">
+          <span className="shrink-0 text-ink-muted">Text</span>
+          <span className="min-w-0 wrap-anywhere">{filters.q}</span>
+          <button
+            type="button"
+            aria-label="Remove Text filter"
+            onClick={() => update({ ...filters, q: undefined })}
+            className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
+          >
+            ×
+          </button>
+        </span>
+      )}
       {fields
         .filter(([k]) => filters[k].length > 0)
         .map(([k, label]) => (
@@ -307,17 +374,15 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
-        hidden={!hasFilters(filters)}
+        hidden={!projectKey || !hasFilters(filters)}
         onClick={() => update(filtersFromSearch({}))}
       >
         Clear filters
       </Button>
       {p.children}
-      {count === undefined ? null : (
-        <span role="status" className="sr-only">
-          {`${count} ${count === 1 ? "task" : "tasks"}`}
-        </span>
-      )}
+      <span role="status" className="sr-only">
+        {count !== undefined && `${count} ${count === 1 ? "task" : "tasks"}`}
+      </span>
     </section>
   );
 }

@@ -49,6 +49,7 @@ import {
   sameFilter,
   type ViewDraft,
   viewFilterOf,
+  viewTextOf,
 } from "../saved-view.ts";
 import {
   usePageCommands,
@@ -75,6 +76,7 @@ import {
   type DisplayOptions,
   useListLayout,
 } from "../ui/use-display-options.ts";
+import { useOnline } from "../ui/use-online.ts";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useToday } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -428,24 +430,27 @@ function ViewTasks({ project, view, draft }: At) {
     linked?.layout !== undefined || linked?.showTimeline !== undefined;
   const presented = layout.display(display, hasLinkedLayout);
   const refiltered = !sameFilter(view, shown);
+  const q = viewTextOf(shown);
+  const canRead = useOnline() || !q;
   const today = useToday(view.timeZone);
   const [day, setDay] = useState(today);
   const saved = refiltered ? view : shown;
   const viewTasks = viewTasksQuery(saved, today);
-  const ofView = useQuery({ ...viewTasks, enabled: !refiltered });
+  const ofView = useQuery({ ...viewTasks, enabled: canRead && !refiltered });
   const ofDay = useQuery({ ...viewTasksQuery(saved, day), enabled: false });
   if (ofView.data && day !== today) setDay(today);
   const list = projectTasksQuery(
     project.key,
     sortOf[display.viewOrdering],
     showsHandoffLine(presented),
+    q,
   );
-  const ofTeam = useQuery({ ...list, enabled: refiltered });
+  const ofTeam = useQuery({ ...list, enabled: canRead && refiltered });
   const [wanted, other] = refiltered
     ? [ofTeam, ofDay]
     : [ofView, day === today ? ofTeam : ofDay];
   const mayHold = wanted.isPending || (!refiltered && !wanted.data);
-  const isHeld = mayHold && !!other.data?.length;
+  const isHeld = mayHold && q === viewTextOf(view) && !!other.data?.length;
   const tasks = isHeld ? other : wanted;
   const copy = { id: "copy-view-link", label: "Copy view link" };
   const link = () => copyLink(view.id, change && location.search);
