@@ -981,19 +981,26 @@ test("a list with a display that the page does not know asks for a reload, and o
   page,
 }) => {
   const { key, ada, view } = await seed();
-  await view(ada, "Everything");
+  const saved = await view(ada, "Everything");
+  await rereading(page);
   await signIn(page, ada.credentials);
   const list = /\/api\/v1\/views\?/;
-  const eachView = (change: Json) => (answer: Json) => ({
-    ...answer,
-    data: (answer.data as Json[]).map((view) => ({ ...view, ...change })),
-  });
-  await answering(page, list, eachView({ display: { layout: "timeline" } }));
+  let change: Json = { display: { layout: "timeline" } };
+  await page.route(list, (route) =>
+    route.fulfill({
+      json: { data: [{ ...saved, ...change }], nextCursor: null },
+    }),
+  );
   await page.goto(`/teams/${key}/views`);
   await expect(page.getByText("Reload to see these views.")).toBeVisible();
-  await page.unroute(list);
-  const filter = [{ ...condition, field: "estimate" }];
-  await answering(page, list, eachView({ filter }));
+  page.once("framenavigated", () => {
+    change = { filter: [{ ...condition, field: "estimate" }] };
+  });
+  const reread = page.waitForResponse(list);
+  await page.clock.fastForward(31_000);
+  expect(await (await reread).json()).toMatchObject({
+    data: [{ display: { layout: "timeline" } }],
+  });
   await button(page, "Reload").click();
   await expect(main(page).getByRole("listitem")).toHaveText(
     /^EverythingReload to use this view\./,
