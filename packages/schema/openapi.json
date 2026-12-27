@@ -5257,6 +5257,27 @@
                 "type": "boolean",
                 "description": "With `include=comments`: true when the task has discussion comments older than those in `comments`."
               },
+              "currentHandoff": {
+                "type": "object",
+                "properties": {
+                  "actorId": {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "actorId",
+                  "at",
+                  "body"
+                ],
+                "description": "With `include=comments`: who handed the task to the caller, when, and the whole note in Markdown. Present only while the task waits for the caller as its holder and that hand-off still has a note."
+              },
               "pullRequests": {
                 "type": "array",
                 "items": {

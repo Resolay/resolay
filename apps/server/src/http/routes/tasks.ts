@@ -45,6 +45,7 @@ import {
 } from "../../db/tasks.ts";
 import {
   changeItemsOf,
+  currentHandoffOf,
   latestDiscussion,
   timelineOf,
 } from "../../db/timeline.ts";
@@ -195,7 +196,12 @@ export function registerTaskRoutes(
             ),
           }
         : {}),
-      ...(discussion !== undefined ? discussion : {}),
+      ...(discussion !== undefined
+        ? {
+            ...discussion,
+            ...(await currentHandoffOf(db, found.id, auth.caller)),
+          }
+        : {}),
       ...(include.has("pullRequests")
         ? { pullRequests: linksInOrder(await linksOf(db, found.id)) }
         : {}),
