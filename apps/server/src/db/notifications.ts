@@ -42,6 +42,7 @@ import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
 import {
+  actor,
   comment,
   event,
   notification,
@@ -99,21 +100,21 @@ function inADigestNotYetSent(userId: ActorId | undefined): SQL {
   );
 }
 
+function lockInIdOrder(db: Queryable, where: SQL | undefined) {
+  return db
+    .select({ id: notification.id })
+    .from(notification)
+    .where(where)
+    .orderBy(asc(notification.id))
+    .for("update");
+}
+
 export function updateInIdOrder(
   db: Queryable,
   where: SQL | undefined,
   change: PgUpdateSetSource<typeof notification>,
 ) {
-  const locked = db
-    .$with("locked")
-    .as(
-      db
-        .select({ id: notification.id })
-        .from(notification)
-        .where(where)
-        .orderBy(asc(notification.id))
-        .for("update"),
-    );
+  const locked = db.$with("locked").as(lockInIdOrder(db, where));
   return db
     .with(locked)
     .update(notification)
@@ -184,7 +185,9 @@ export async function inboxGroups(
       SELECT g.*, CASE WHEN g.snoozed THEN g.unread_any ELSE g.unread_awake END AS unread
       FROM grouped g
     )
-    SELECT a.id, a.type, s.inbox_tab, a.task_id, a.comment_id, a.actor_id, a.pull_request_url, a.created_at,
+    SELECT a.id, a.type, s.inbox_tab, a.task_id,
+      coalesce(a.comment_id, CASE WHEN a.type IN ('taskDelegatedToYou', 'taskReturnedToYou') THEN (SELECT (e.data -> 'handoff' ->> 'id')::uuid FROM ${event} e WHERE e.seq = a.event_seq) END) AS comment_id,
+      a.actor_id, a.pull_request_url, a.created_at,
       a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.mention_comment_id, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
@@ -490,6 +493,28 @@ function shownUpTo(
   );
 }
 
+export async function readTaskNotifications(
+  db: Queryable,
+  reader: Reader,
+  taskId: TaskId,
+  eventSeq: number,
+): Promise<void> {
+  await updateInIdOrder(
+    db,
+    and(
+      shownUpTo(reader, eventSeq, undefined),
+      eq(notification.taskId, taskId),
+      isNull(notification.readAt),
+      sql`NOT (${inArray(notification.type, mentionTypes)} AND EXISTS (
+        SELECT 1 FROM ${task} JOIN ${actor} ON ${actor.id} = ${task.holderId}
+        WHERE ${task.id} = ${notification.taskId}
+          AND ${actor.kind} = 'agent'
+          AND ${notification.actorId} = ${actor.id}))`,
+    ),
+    { readAt: sql`now()` },
+  );
+}
+
 export async function readAllUpTo(
   db: Queryable,
   reader: Reader,
@@ -504,14 +529,13 @@ export async function readAllUpTo(
 }
 
 export async function archiveReadUpTo(
-  db: Queryable,
+  db: Database,
   reader: Reader,
   eventSeq: number,
   tab: InboxTab | undefined,
 ): Promise<{ id: NotificationId }[]> {
-  return updateInIdOrder(
-    db,
-    and(
+  return db.transaction(async (tx) => {
+    const eligible = and(
       shownUpTo(reader, eventSeq, tab),
       sql`NOT EXISTS (
           SELECT 1 FROM ${notification} other
@@ -521,9 +545,16 @@ export async function archiveReadUpTo(
             AND other.archived_at IS NULL
             AND other.read_at IS NULL
             AND ${awake(sql.raw("other.snoozed_until_at"))})`,
-    ),
-    archivedNow,
-  ).returning({ id: notification.id });
+    );
+    const locked = await lockInIdOrder(tx, eligible);
+    if (!locked.length) return [];
+    const ids = sql.param(locked.map(({ id }) => id));
+    return tx
+      .update(notification)
+      .set(archivedNow)
+      .where(and(eligible, sql`${notification.id} = ANY(${ids}::uuid[])`))
+      .returning({ id: notification.id });
+  });
 }
 
 export async function storedSettings(

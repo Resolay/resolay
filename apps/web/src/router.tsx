@@ -30,6 +30,7 @@ import {
   viewsQuery,
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
+import { favoritesQuery } from "./favorites.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
@@ -237,8 +238,11 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: signInFirst,
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(projectsQuery),
+  loader: ({ context: { queryClient }, location }) => {
+    if (!location.pathname.startsWith("/settings"))
+      void queryClient.prefetchQuery(favoritesQuery);
+    return queryClient.ensureQueryData(projectsQuery);
+  },
   component: AppShell,
   notFoundComponent: NotFound,
 });

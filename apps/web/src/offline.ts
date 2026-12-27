@@ -1,6 +1,21 @@
+import type { ProblemType } from "@resolay/schema";
+
 export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
+
+export function readJson(response: Response) {
+  const copy = response.clone();
+  return copy.json().catch(() => null);
+}
+
+export const unauthenticated: ProblemType<"unauthenticated"> =
+  "urn:resolay:problem:unauthenticated";
+
+export const sessionRefused = (request: Request, type: unknown) =>
+  type === unauthenticated &&
+  request.credentials !== "omit" &&
+  !request.headers.has("authorization");
 
 export const liveOnlyHeader = "resolay-live-only";
 
@@ -26,7 +41,7 @@ const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
   { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
   {
-    path: /^\/api\/v1\/(?:projects|notifications|actors|labels)$/,
+    path: /^\/api\/v1\/(?:projects|favorites|notifications|actors|labels)$/,
     ruleOf: () => personal,
   },
   {

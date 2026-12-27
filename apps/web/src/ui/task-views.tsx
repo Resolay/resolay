@@ -432,6 +432,18 @@ export function DueDate({
   );
 }
 
+export function BlockedSign() {
+  return (
+    <span
+      title="Blocked"
+      className="relative z-10 flex shrink-0 items-center text-danger"
+    >
+      <BlockedIcon />
+      <span className="sr-only">Blocked</span>
+    </span>
+  );
+}
+
 export function TaskPropertySummary({
   id,
   row: { task, status },
@@ -450,15 +462,7 @@ export function TaskPropertySummary({
           {status.name}
         </span>
       )}
-      {task.isBlocked ? (
-        <span
-          title="Blocked"
-          className="relative z-10 flex shrink-0 items-center text-danger"
-        >
-          <BlockedIcon />
-          <span className="sr-only">Blocked</span>
-        </span>
-      ) : null}
+      {task.isBlocked ? <BlockedSign /> : null}
       {task.dueOn === null ? null : (
         <DueDate dueOn={task.dueOn} status={status} timeZone={timeZone} />
       )}
@@ -769,7 +773,10 @@ function dropStateOf(drop: CardDrop | null | undefined, over: boolean) {
 }
 
 function TaskCard(
-  props: ItemProps & { active: boolean; onDrag: (on: boolean) => void },
+  props: ItemProps & {
+    active: boolean;
+    onDrag: ((on: boolean) => void) | null;
+  },
 ) {
   const { row, presentation, write, selection, peek, active, onDrag } = props;
   const selected = selection.ids?.has(row.task.id);
@@ -778,12 +785,12 @@ function TaskCard(
   const context = rowContext(ids.context, props);
   return (
     <li
-      draggable={write.available}
+      draggable={write.available && !!onDrag}
       data-dragging={active ? "" : undefined}
       data-selected={selected || undefined}
       onDragStart={(e) => {
         const src = e.target;
-        if (!write.available || !(src instanceof Element)) return;
+        if (!onDrag || !write.available || !(src instanceof Element)) return;
         if (src !== e.currentTarget && !src.matches("a[data-row]")) return;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && sel.containsNode(src, true)) return;
@@ -793,7 +800,7 @@ function TaskCard(
         e.dataTransfer.setData("text/plain", url);
         onDrag(true);
       }}
-      onDragEnd={() => onDrag(false)}
+      onDragEnd={() => onDrag?.(false)}
       className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint ${context ? "pb-8" : ""}`}
     >
       <span id={ids.selected} hidden>
@@ -849,7 +856,7 @@ function useHeadingLabel(): (heading: GroupHeading) => string {
   const actorText = useActorText();
   return (heading) => {
     if (heading.kind === "status") return heading.status.name;
-    if (heading.kind !== "assignee" || !heading.actorId) return heading.label;
+    if (!("actorId" in heading) || !heading.actorId) return heading.label;
     const text = actorText(heading.actorId);
     return heading.handle ? `${text} @${heading.handle}` : text;
   };
@@ -866,7 +873,7 @@ function GroupTitle({
   accessibleName?: string | undefined;
   handle?: string | undefined;
 }) {
-  const shownHandle = heading.kind === "assignee" ? heading.handle : handle;
+  const shownHandle = "actorId" in heading ? heading.handle : handle;
   return (
     <h2
       aria-label={accessibleName}
@@ -879,7 +886,7 @@ function GroupTitle({
       <span className="min-w-0 truncate text-ink">
         {heading.kind === "status" ? (
           heading.status.name
-        ) : heading.kind === "assignee" && heading.actorId ? (
+        ) : "actorId" in heading && heading.actorId ? (
           <ActorName id={heading.actorId} />
         ) : (
           heading.label
@@ -910,7 +917,7 @@ type NewTaskStart = { statusId: StatusId } | { assigneeId: ActorId | null };
 
 function startOf(heading: GroupHeading): NewTaskStart | null {
   if (heading.kind === "status") return { statusId: heading.status.id };
-  return heading.kind === "assignee" && heading.startable
+  return "actorId" in heading && heading.startable
     ? { assigneeId: heading.actorId }
     : null;
 }
@@ -1141,6 +1148,8 @@ export function TaskBoard({
         >
           <div ref={lanesRef} className="flex w-max items-start gap-3">
             {shown.map((group) => {
+              const dragCard =
+                group.heading?.kind === "holder" ? null : onCardDrag;
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
               const start = group.heading && startOf(group.heading);
@@ -1202,7 +1211,7 @@ export function TaskBoard({
                         selection={selection}
                         peek={peek}
                         active={dragging?.task.id === row.task.id}
-                        onDrag={onCardDrag(row.task.id, group.key)}
+                        onDrag={dragCard?.(row.task.id, group.key) ?? null}
                       />
                     ))}
                   </ul>

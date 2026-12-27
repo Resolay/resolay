@@ -19,6 +19,7 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 | `list_outcomes`      | `GET /api/v1/outcomes`, with `team`, `state`, `archived`, `cursor`, and `limit` filters.                                                                                         |
 | `get_outcome`        | `GET /api/v1/outcomes/{id}`, with the Project ID in `id`.                                                                                                                        |
 | `save_outcome`       | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                           |
+| `list_templates`     | Pass the Team key as `team` to find [task templates](api.md#task-templates). Copy the text you want into `save_task`.                                                            |
 | `list_views`         | `GET /api/v1/views`, with `team`, `cursor`, and `limit`.                                                                                                                         |
 | `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                          |
 | `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                           |
@@ -41,7 +42,9 @@ Pass `"rowContext": true` in `list_tasks` to add `parentIdentifier` to full and 
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
-When a person must act on a task, hand it over with `save_task` and say in `handoffNote` what you need: set `delegateId` to `null` when that person is the assignee, and otherwise to that person. A review status alone names nobody. `list_tasks` with `{ "holder": "<person ID>", "waiting": true, "sort": "holderSince" }` lists what [waits for that person](api.md#since-when-and-for-whom-a-task-waits), the longest first. With `compact`, each task keeps `holderSince` and `isWaiting`.
+When you stop and a person must act on a task, hand it over with `save_task`: set `delegateId` to `null` when that person is the assignee, and otherwise to that person, and start `handoffNote` with the reason and what you need. To ask while you keep working, mention the person in a `save_comment` of type `comment`, which may stay unanswered. Report progress with type `agent_progress` and no mention. An agent without a webhook [finds the answer in three steps](agents.md#find-an-answer-without-a-webhook).
+
+`list_tasks` with `{ "holder": "<person ID>", "waiting": true, "sort": "holderSince" }` lists what [waits for that person](api.md#since-when-and-for-whom-a-task-waits), the longest first. With `compact`, each task keeps `holderSince` and `isWaiting`.
 
 ### Safe task updates and retries
 
@@ -229,7 +232,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves only the tools that read:
 
-`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
+`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 

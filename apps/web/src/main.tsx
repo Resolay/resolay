@@ -39,6 +39,7 @@ const queryClient: QueryClient = new QueryClient({
         const userId = (data as { id: string }).id;
         forgetAuditDenialForOtherUser(queryClient, userId);
         forgetCommentDrafts(userId);
+        forgetComposeDraft(userId);
       }
     },
     onError: (error, query) => {
@@ -63,7 +64,7 @@ const queryClient: QueryClient = new QueryClient({
 startOverWhenTold((nextPerson) => {
   app.unmount();
   queryClient.clear();
-  forgetComposeDraft();
+  forgetComposeDraft(nextPerson);
   forgetCommentDrafts(nextPerson);
 }, checkTheSession);
 

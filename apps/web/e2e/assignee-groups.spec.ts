@@ -316,6 +316,136 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   await expect.poll(() => assigneeOf(identifier)).toBe(bea.id);
 });
 
+test("Holder groups and filters follow delegated work across team layouts and saved views", async ({
+  page,
+}) => {
+  const { project, reader, bea, coder, newTask, tasks } = await setupTeam();
+  const delegated = await newTask(
+    `Check the seedlings with ${coder.displayName}`,
+    {
+      assigneeId: reader.user.id,
+      delegateId: coder.id,
+    },
+  );
+  const agent = `${coder.displayName} · agent of Ada Admin`;
+  await signIn(page, reader.credentials);
+  await page.goto(`/teams/${project.key}?view=board`);
+  await grouping(await openDisplay(page), "Holder").click();
+  await page.keyboard.press("Escape");
+
+  const agentCard = card(page, column(page, agent), delegated.identifier);
+  await expect(agentCard).toHaveAttribute("draggable", "false");
+  await expect(headings(page).last()).toHaveText(headingText("No one", 1));
+  await expect(
+    column(page, agent).getByRole("button", { name: /^New task in/ }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: `New task in ${bea.displayName}` })
+    .click();
+  const composer = page.getByRole("dialog", { name: "New task" });
+  await expect(propertyChip(composer, "Assignee")).toHaveAccessibleName(
+    `Assignee: ${bea.displayName}`,
+  );
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Time shown" })).toBeVisible();
+  await expect(page.getByRole("region", { name: agent })).toContainText(
+    delegated.title,
+  );
+  const filters = page.getByRole("region", { name: "Active filters" });
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Holder", exact: true }).hover();
+  await expect(page.getByText("Who has the task now")).toBeVisible();
+  await page.getByRole("menuitemcheckbox", { name: "Me", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(filters).toContainText("Holder is Me");
+  await expect(page.getByRole("region", { name: agent })).toHaveCount(0);
+
+  const command = async (search: string) => {
+    await page.getByRole("button", { name: "Command menu" }).click();
+    const menu = page.getByRole("dialog", { name: "Command menu" });
+    await menu.getByRole("combobox").fill(search);
+    return menu;
+  };
+  const actorCommand = `Tasks of ${coder.displayName} in ${project.name}`;
+  const results = (await command(coder.displayName)).getByRole("option");
+  await expect(results.first()).toContainText(delegated.title);
+  await results.filter({ hasText: actorCommand }).click();
+  const main = page.getByRole("main");
+  await expect(filters).toContainText(`Holder is ${coder.displayName}`);
+  await expect(
+    main.getByRole("link", { name: delegated.identifier }),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("link", { name: tasks.mine.identifier }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Time shown" })).toHaveCount(0);
+  await filters
+    .getByRole("button", { name: "Holder is, switch to is not" })
+    .click();
+  await expect(
+    main.getByRole("link", { name: tasks.mine.identifier }),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("link", { name: delegated.identifier }),
+  ).toHaveCount(0);
+  await filters
+    .getByRole("button", { name: "Holder is not, switch to is" })
+    .click();
+
+  await page.getByRole("button", { name: "Save view", exact: true }).click();
+  const save = page.getByRole("dialog", { name: "Save view" });
+  await save.getByRole("textbox", { name: "Name" }).fill("Seed work");
+  await save.getByRole("button", { name: "Save view", exact: true }).click();
+  await expect(
+    main.getByRole("heading", { name: "Seed work", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("region", { name: agent })).toContainText(
+    delegated.title,
+  );
+
+  const options = await command("theme");
+  await expect(options.getByRole("option")).toHaveText([
+    "System appearance",
+    "Light appearance",
+    "Dark appearance",
+  ]);
+  await options.getByRole("combobox").fill("dark");
+  await options.getByRole("option", { name: "Dark appearance" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "dark");
+  await (await command("light"))
+    .getByRole("option", { name: "Light appearance" })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-appearance",
+    "light",
+  );
+  await (await command("appearance"))
+    .getByRole("option", { name: "System appearance" })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-appearance",
+    "system",
+  );
+  await (await command("views"))
+    .getByRole("option", { name: `Views of ${project.name}`, exact: true })
+    .click();
+  await expect(main.getByRole("link", { name: "Seed work" })).toBeVisible();
+
+  await page.goto("/my-tasks/assigned");
+  await grouping(await openDisplay(page), "Holder").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: agent })).toContainText(
+    delegated.title,
+  );
+  await (await command(coder.displayName))
+    .getByRole("option", { name: actorCommand, exact: true })
+    .click();
+  await expect(filters).toContainText(`Holder is ${coder.displayName}`);
+});
+
 test.describe("at 390 pixels by touch", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -379,4 +509,14 @@ test("two people with the same display name have headings, columns and + buttons
       lane.getByRole("button", { name: `New task in ${label}`, exact: true }),
     ).toBeVisible();
   }
+  await page.getByRole("button", { name: "Command menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill(name);
+  for (const { user } of [reader, other])
+    await expect(
+      menu.getByRole("option", {
+        name: `Tasks of ${name} @${user.handle} in ${team.name}`,
+        exact: true,
+      }),
+    ).toBeVisible();
 });

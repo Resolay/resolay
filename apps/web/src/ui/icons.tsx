@@ -48,6 +48,16 @@ const views =
   "M8 2.5 13.5 5.5 8 8.5 2.5 5.5zM2.5 8.5l5.5 3 5.5-3M2.5 11l5.5 3 5.5-3";
 export const ViewsIcon = () => <LineIcon className="size-3.5" d={views} />;
 
+const star =
+  "m8 2 1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.45 4.3 13.4l.7-4.13-3-2.92 4.15-.6z";
+export const StarIcon = ({ filled }: { filled: boolean }) => (
+  <LineIcon className={filled ? "[&>path]:fill-current" : ""} d={star} />
+);
+
+const target =
+  "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4";
+export const OutcomeIcon = () => <LineIcon className="size-3.5" d={target} />;
+
 const branch =
   "M4.5 5.5v5m0-5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z";
 const unmerged = `${branch}m7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0-3`;

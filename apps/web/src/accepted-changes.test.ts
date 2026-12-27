@@ -263,7 +263,7 @@ test("a saved task changes neither a newer row nor when its list is read again, 
 test("a saved task leaves cached arrays without the task untouched", () => {
   const client = signedIn();
   const { queryKey } = timelineQuery("ENG-1");
-  client.setQueryData(queryKey, []);
+  client.setQueryData(queryKey, { data: [] });
   const before = client.getQueryState(queryKey);
   showSavedTask(client, task(2, "Saved"), captureSession(client));
   expect(client.getQueryState(queryKey)).toBe(before);

@@ -1,5 +1,7 @@
+import { createTaskRoute } from "@resolay/schema";
 import { authMarkThemes, expectAuthMark } from "./auth-mark.ts";
 import { admin } from "./instance.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
@@ -202,4 +204,106 @@ test("without storage the app opens and follows the system", async ({
   await page.goto(settings);
   await expect(appearance(page)).toHaveValue("system");
   expect(errors).toEqual([]);
+});
+
+for (const mode of ["blocked", "full"] as const) {
+  test(`when browser storage is ${mode}, a choice applies for the open page and says it could not be saved`, async ({
+    page,
+  }) => {
+    const errors: Error[] = [];
+    page.on("pageerror", (error) => errors.push(error));
+    if (mode === "blocked") {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "localStorage", {
+          get() {
+            throw new DOMException(
+              "The storage is not available",
+              "SecurityError",
+            );
+          },
+        });
+      });
+    } else {
+      await page.addInitScript(() => {
+        Storage.prototype.setItem = () => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        };
+      });
+    }
+    await signIn(page, admin);
+    await page.goto(settings);
+    await appearance(page).selectOption("dark");
+    await expect(appearance(page)).toHaveValue("dark");
+    await expectLook(page, "dark");
+    await expect(
+      page.getByText(
+        "Could not save this choice. It applies to this page only.",
+      ),
+    ).toBeVisible();
+    await appearance(page).selectOption("light");
+    await expect(appearance(page)).toHaveValue("light");
+    await expectLook(page, "light");
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a task opened from the inbox renders without failing when browser storage is blocked", async ({
+  page,
+}) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Check inbox without storage",
+      assigneeId: reader.user.id,
+    },
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("The storage is not available", "SecurityError");
+      },
+    });
+  });
+  await signIn(page, reader.credentials);
+  await page.goto("/inbox");
+  await page.getByRole("link", { name: new RegExp(task.identifier) }).click();
+  await expect(
+    page.getByRole("button", { name: "Archive notification" }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("when storage refuses a choice, another stored key or a system scheme change does not revert it", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await store(page, "dark");
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+  });
+  await page.goto(settings);
+  await expectLook(page, "dark");
+  await appearance(page).selectOption("light");
+  await expectLook(page, "light");
+
+  await page.evaluate(() => {
+    dispatchEvent(
+      new StorageEvent("storage", {
+        key: "resolay.single-key-shortcuts.off",
+        newValue: null,
+      }),
+    );
+  });
+  await expect(appearance(page)).toHaveValue("light");
+  await expectLook(page, "light");
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(appearance(page)).toHaveValue("light");
+  await expectLook(page, "light");
 });
