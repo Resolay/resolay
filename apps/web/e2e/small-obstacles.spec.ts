@@ -458,9 +458,20 @@ for (const layout of ["list", "board"] as const)
     const inGroup = (task: Task, name: string) =>
       section(name).locator(`a[href="/tasks/${task.identifier}"]`);
     await expect(inGroup(first, "Backlog")).toBeVisible();
+    const todo = page.locator('section[aria-label="Todo"]');
+    if (layout === "board") {
+      await expect(todo.locator("a[data-row]")).toHaveCount(8);
+      await expect(todo.getByRole("heading")).toHaveText("Todo24");
+    }
 
     await linkOf(page, first).focus();
+    const other = linkOf(page, second);
+    const box = await other.boundingBox();
+    if (!box) throw new Error("The second task is missing");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    expect(await other.evaluate((link) => link.matches(":hover"))).toBe(true);
     await page.keyboard.press("s");
+    await expect(todo.locator("a[data-row]")).toHaveCount(24);
     await page.keyboard.type("Done");
     await expect(page.locator('[role="menuitem"]:focus')).toHaveText("Done");
     await page.keyboard.press("Enter");

@@ -1464,7 +1464,7 @@ export function TaskBoard({
                     <div className="flex items-center justify-between gap-2">
                       <GroupTitle
                         heading={group.heading}
-                        count={Math.min(limit, group.rows.length)}
+                        count={group.rows.length}
                       />
                       {start && onNewTaskIn ? (
                         <NewTaskIn
