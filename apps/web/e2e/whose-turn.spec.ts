@@ -213,6 +213,41 @@ test("Waiting for you orders by the current timeline span and shows its oldest a
   }
 });
 
+test("a newly unblocked task joins the end of Waiting for you when the pointer leaves", async ({
+  page,
+}) => {
+  const { api, reader, status, create } = await pressroom();
+  const blocker = await create("Approve the cover", "backlog");
+  const blocked = await create("Print the cover", "unstarted", {
+    blockedBy: [blocker.id],
+  });
+  const ready = await create("Check the binding", "unstarted");
+  await page.clock.install();
+  await signIn(page, reader.credentials);
+  const rows = waiting(page).locator("a[data-row]");
+  await expect(rows).toHaveText([ready.title]);
+  await expect(row(page, blocker)).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === "/api/v1/tasks",
+    async (route) => {
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  await api.request(updateTaskRoute, {
+    params: { ref: blocker.identifier },
+    body: { statusId: status("completed") },
+  });
+  await page.clock.fastForward(5000);
+  await row(page, ready).hover();
+  release.resolve();
+  await expect(page.getByText("No longer in view")).toBeVisible();
+  await expect(rows).toHaveText([ready.title]);
+  await page.mouse.move(0, 0);
+  await expect(rows).toHaveText([ready.title, blocked.title]);
+});
+
 test("a read hand-back in Inbox shows the current holder in place of its old question", async ({
   page,
 }) => {
