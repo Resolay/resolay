@@ -592,6 +592,15 @@ function ViewTasks({ project, view, draft }: At) {
               This week
             </Link>
           )}
+          {!change && (
+            <Link
+              to="/agents"
+              search={{ view: view.id }}
+              className="text-sm underline"
+            >
+              Agents
+            </Link>
+          )}
           {!change && options.hasPersonal && <div hidden>{saveAsNew}</div>}
         </>
       )}
