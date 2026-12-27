@@ -396,6 +396,7 @@ function useRowIds() {
   return {
     identifier: `${base}identifier`,
     title: `${base}title`,
+    excerpt: `${base}excerpt`,
     priority: `${base}priority`,
     status: `${base}status`,
     summary: `${base}summary`,
@@ -792,7 +793,8 @@ function TaskRow(item: ItemProps) {
   const context = rowContext(ids.context, item, true);
   const handoff =
     !axis && presentation.fields.fieldLastHandoff && task.lastHandoff;
-  const description = describedBy(ids, row, presentation);
+  const description =
+    describedBy(ids, row, presentation) + (excerpt ? ` ${ids.excerpt}` : "");
   const titleWidth =
     presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
   const handoffColumns = presentation.fields.fieldPriority
@@ -852,12 +854,14 @@ function TaskRow(item: ItemProps) {
         >
           <span
             dir="auto"
-            id={ids.title}
+            id={excerpt ? undefined : ids.title}
             className={`min-w-0 max-w-full truncate max-md:@max-[20rem]/rows:whitespace-normal max-md:@max-[20rem]/rows:wrap-anywhere ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
           >
-            {task.title}
+            {excerpt ? <span id={ids.title}>{task.title}</span> : task.title}
             {excerpt && (
-              <small className="block truncate text-ink-muted">{excerpt}</small>
+              <small id={ids.excerpt} className="block truncate text-ink-muted">
+                {excerpt}
+              </small>
             )}
           </span>
           {context}
