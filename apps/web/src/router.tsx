@@ -31,7 +31,7 @@ import {
   viewsQuery,
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
-import { favoritesCount, favoritesQuery } from "./favorites.ts";
+import { favoritesQuery } from "./favorites.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
@@ -240,16 +240,11 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: signInFirst,
   loader: ({ context: { queryClient }, location }) => {
-    const me = queryClient.getQueryData(meQuery.queryKey);
-    const favs =
-      !location.pathname.startsWith("/settings") &&
-      queryClient.prefetchQuery(favoritesQuery);
+    const aside = !location.pathname.startsWith("/settings");
     return Promise.all([
       queryClient.ensureQueryData(projectsQuery),
-      queryClient.prefetchQuery(actorsQuery),
-      favs &&
-        favoritesCount(me?.id) === null &&
-        Promise.race([favs, new Promise((r) => setTimeout(r, 500))]),
+      aside && queryClient.prefetchQuery({ ...actorsQuery, retry: false }),
+      aside && queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
     ]);
   },
   component: AppShell,

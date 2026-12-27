@@ -83,7 +83,7 @@ import { StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
-import { hasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
+import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 import { everyTenSeconds, ShortWhen } from "./when.tsx";
@@ -335,6 +335,7 @@ function RowPicker({ id, kind, row, write }: PickerProps) {
         type="button"
         disabled={!write.available || (isStatus && !row.statusChoices.length)}
         aria-haspopup="menu"
+        aria-expanded={false}
         aria-label={label}
         onClick={(e) => write.pick?.(kind, row, e.currentTarget)}
         onKeyDown={(e) => {
@@ -460,7 +461,8 @@ export function TaskPropertySummary({
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
         <span
-          className={`min-w-0 truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "shrink @min-[44rem]/rows:shrink-0"}`}
+          title={status.name}
+          className={`min-w-0 truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "max-w-48 shrink-[2999] @min-[44rem]/rows:shrink"}`}
         >
           {status.name}
         </span>
@@ -505,7 +507,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32 md:shrink-[999]" : "w-32"}`}
       >
         <ClippedName
           label={
@@ -523,7 +525,7 @@ function Holder({
     <span
       id={id}
       title={`Delegated to ${name}`}
-      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
+      className={`flex h-4 min-w-0 flex-row-reverse flex-wrap overflow-hidden text-xs text-ink-muted ${inRow ? `md:order-1 md:max-w-48 md:shrink-[999] lg:max-w-56 ${holder === "name" ? "md:max-lg:w-32" : ""}` : ""}`}
     >
       <span className="order-2 shrink-0 whitespace-nowrap">Delegated to</span>
       <span className="order-1 grow basis-0.5 overflow-hidden whitespace-pre">
@@ -614,6 +616,7 @@ type ItemProps = {
   onOpen: ReturnType<typeof useReturnFocus>;
   selection: TaskSelection;
   peek: ReturnType<typeof useTaskPeek>;
+  set?: readonly [number, number] | undefined;
 };
 
 function openOrSelect({ row: { task }, onOpen, selection }: ItemProps) {
@@ -629,7 +632,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow
-    ? "min-w-0 max-w-28 shrink-[999] overflow-hidden md:max-w-48 lg:max-w-64"
+    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 lg:max-w-64"
     : "min-w-12";
   return (
     <span id={id} className={`h-4 text-xs ${size}`}>
@@ -755,13 +758,15 @@ function TaskRow(item: ItemProps) {
   const titleWidth =
     presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
   const handoffColumns = presentation.fields.fieldPriority
-    ? "grid-cols-[auto_auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_auto_[title]_minmax(0,1fr)_[properties]_minmax(0,auto)]"
-    : "grid-cols-[auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_[title]_minmax(0,1fr)_[properties]_minmax(0,auto)]";
+    ? "grid-cols-[auto_auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_auto_[title]_minmax(8rem,1fr)_[properties]_minmax(0,auto)]"
+    : "grid-cols-[auto_auto_minmax(0,1fr)] md:grid-cols-[auto_auto_[title]_minmax(8rem,1fr)_[properties]_minmax(0,auto)]";
   const titleContext = context
     ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2"
     : "";
   return (
     <li
+      aria-posinset={item.set?.[0]}
+      aria-setsize={item.set?.[1]}
       data-selected={selected || undefined}
       className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
@@ -805,7 +810,7 @@ function TaskRow(item: ItemProps) {
         }
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
+        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
           className={
@@ -836,7 +841,7 @@ function TaskRow(item: ItemProps) {
         className="absolute top-2 right-2 max-xl:bg-surface"
       />
       <div
-        className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
+        className={`flex w-full min-w-0 items-center gap-2 ${handoff ? "col-span-full row-start-3 overflow-hidden md:col-start-[properties] md:row-start-1" : "md:contents"} ${axis ? "@min-[60rem]/rows:col-start-5 @min-[60rem]/rows:flex @min-[60rem]/rows:justify-end" : ""}`}
       >
         <span
           className={`contents ${holderInSpans(task, axis) ? "max-md:hidden" : ""}`}
@@ -891,6 +896,8 @@ function TaskCard(
   const context = rowContext(ids.context, props);
   return (
     <li
+      aria-posinset={props.set?.[0]}
+      aria-setsize={props.set?.[1]}
       draggable={write.available && !!onDrag}
       data-dragging={active ? "" : undefined}
       data-selected={selected || undefined}
@@ -1075,11 +1082,13 @@ function useProgressiveLimit(
   sel: boolean,
 ) {
   const restored = Boolean(useContext(UndoNotice)?.restored);
-  const full = hasSavedFocus() || restored || sel || window.scrollY > 0;
+  const full = useHasSavedFocus() || restored || sel || window.scrollY > 0;
   const [limit, setLimit] = useState(() =>
     full || total <= init ? Number.POSITIVE_INFINITY : init,
   );
-  const shown = full || limit >= total ? total : limit;
+  if (full && limit !== Number.POSITIVE_INFINITY)
+    setLimit(Number.POSITIVE_INFINITY);
+  const shown = full || limit >= total ? Number.POSITIVE_INFINITY : limit;
   useEffect(() => {
     if (shown >= total) return;
     const stop = new AbortController();
@@ -1128,6 +1137,7 @@ export function TaskList({
   );
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
   let left = useProgressiveLimit(total, 25, 120, selection.rows.length > 0);
+  const partial = left < total;
   const peek = useTaskPeek(groups);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
@@ -1145,10 +1155,11 @@ export function TaskList({
           <AxisMarks days={presentation.axis.days} className={rowPadding} />
         )}
         <RowActorLookup value={lookup}>
-          {shown.map((row) => (
+          {shown.map((row, index) => (
             <TaskRow
               key={row.task.id}
               row={row}
+              set={partial ? [index + 1, group.rows.length] : undefined}
               labels={labelsOf(row.task)}
               presentation={presentation}
               write={write}
@@ -1220,6 +1231,7 @@ export function TaskBoard({
   const selection = useTaskSelection(groups, (task) => write.followFocus(task));
   const longest = Math.max(0, ...groups.map((g) => g.rows.length));
   const limit = useProgressiveLimit(longest, 8, 30, selection.rows.length > 0);
+  const partial = limit < longest;
   const peek = useTaskPeek(groups);
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -1363,10 +1375,11 @@ export function TaskBoard({
                   )}
                   <ul className="grid gap-2">
                     <RowActorLookup value={lookup}>
-                      {group.rows.slice(0, limit).map((row) => (
+                      {group.rows.slice(0, limit).map((row, i) => (
                         <TaskCard
                           key={row.task.id}
                           row={row}
+                          set={partial ? [i + 1, group.rows.length] : undefined}
                           labels={labelsOf(row.task)}
                           presentation={presentation}
                           write={row.task.id in moves ? lockedWrite : write}

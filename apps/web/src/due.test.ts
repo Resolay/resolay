@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { calendarDay, dueOf, shortDay } from "./due.ts";
 
 describe("calendarDay", () => {
@@ -16,6 +16,18 @@ describe("calendarDay", () => {
     const early = new Date("2027-01-01T03:00:00Z");
     expect(calendarDay(early, "America/New_York")).toBe("2026-12-31");
     expect(calendarDay(early, "Asia/Kolkata")).toBe("2027-01-01");
+  });
+
+  test("follows a change of the local time zone", () => {
+    const early = new Date("2027-01-01T02:00:00Z");
+    try {
+      vi.stubEnv("TZ", "UTC");
+      expect(calendarDay(early)).toBe("2027-01-01");
+      vi.stubEnv("TZ", "America/Los_Angeles");
+      expect(calendarDay(early)).toBe("2026-12-31");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

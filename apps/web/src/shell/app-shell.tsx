@@ -45,7 +45,6 @@ import {
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import {
-  favoritesCount,
   favoritesQuery,
   followOtherTabs,
   useFavoriteChange,
@@ -488,19 +487,9 @@ const keepFocus = (row: HTMLElement | null) => () => {
 };
 
 function FavoritesNav() {
-  const { id: me } = useSuspenseQuery(meQuery).data;
-  const { data: favorites = [], isPending } = useQuery(favoritesQuery);
+  const { data: favorites = [] } = useQuery(favoritesQuery);
   const { error, mutate } = useFavoriteChange("order");
   const openTeam = `/teams/${useOpenTeam()}`;
-  const kept = isPending ? (favoritesCount(me) ?? 0) : 0;
-  if (kept > 0)
-    return (
-      <div
-        aria-hidden
-        className="mt-4 shrink-0"
-        style={{ height: `calc(${kept * 2 + 1.75}rem + ${kept}px)` }}
-      />
-    );
   if (favorites.length === 0) return null;
   const rowOf = ({ id, name, path, ...favorite }: Favorite, at: number) => {
     const [above, below] = [favorites[at - 1]?.id, favorites[at + 1]?.id];

@@ -1,6 +1,6 @@
 export type Due = "overdue" | "soon" | "later";
 
-const localDay = new Intl.DateTimeFormat("sv-SE");
+const pad = (n: number) => `${n}`.padStart(2, "0");
 const short = (year?: "numeric") =>
   new Intl.DateTimeFormat(undefined, {
     timeZone: "UTC",
@@ -13,7 +13,7 @@ const [sameYear, otherYear] = [short(), short("numeric")];
 export const calendarDay = (now: Date, timeZone?: string): string =>
   timeZone
     ? now.toLocaleDateString("sv-SE", { timeZone })
-    : localDay.format(now);
+    : `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
 export function dueOf(dueOn: string, today: string, finished: boolean): Due {
   const days = (Date.parse(dueOn) - Date.parse(today)) / 86_400_000;

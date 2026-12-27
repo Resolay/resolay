@@ -22,7 +22,7 @@ export function useAgentMentions(enabled = true) {
   const failed = enabled && list.isError;
   return {
     byTask: new Map(mentions.map((mention) => [mention.task.id, mention])),
-    isPending: enabled && list.isPending,
+    isPending: enabled && list.isPending && !list.failureCount,
     problem: (
       <div className="mx-2 mt-2 flex items-center gap-2 text-sm empty:hidden">
         <ErrorAlert error={inbox.error} />

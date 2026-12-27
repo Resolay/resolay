@@ -70,28 +70,32 @@ export async function loadMyTasks(
   view: MyTasksView,
 ): Promise<void> {
   const { viewType } = myTasksViews[view];
-  if (view === "assigneeOrDelegate") {
-    void queryClient.prefetchQuery(holderMentionsQuery);
-  }
+  const mentions =
+    view === "assigneeOrDelegate" &&
+    queryClient
+      .ensureQueryData({ ...holderMentionsQuery, retry: false })
+      .catch(() => {});
+  let showLabels = false;
   const [tasks, projects] = await Promise.all([
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType }))
-      .then((records) =>
-        queryClient.ensureQueryData(
-          myTasksQuery(
-            view,
-            resolveDisplay(viewType, storedDisplay(records), untouched),
-          ),
-        ),
-      ),
+      .then((records) => {
+        const d = resolveDisplay(viewType, storedDisplay(records), untouched);
+        showLabels = d.fieldLabels;
+        return queryClient.ensureQueryData(myTasksQuery(view, d));
+      }),
     queryClient.ensureQueryData(projectsQuery),
   ]);
-  await Promise.all(
-    projectKeysOf(tasks, projects).flatMap((key) => [
+  await Promise.all([
+    mentions,
+    ...projectKeysOf(tasks, projects).flatMap((key) => [
       queryClient.ensureQueryData(statusesQuery(key)),
-      queryClient.ensureQueryData(labelsQuery(key)),
+      showLabels &&
+        queryClient
+          .ensureQueryData({ ...labelsQuery(key), retry: false })
+          .catch(() => {}),
     ]),
-  );
+  ]);
 }
 
 const DisplayContext = createContext<Display | null>(null);
@@ -234,11 +238,7 @@ function MyTasksResults({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
-  const { byTask, isPending, problem } = useAgentMentions(
-    view === "assigneeOrDelegate",
-  );
-  const atWaiting = useLocation().hash === "waiting";
-  if (isPending) return <LoadingRows />;
+  const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
@@ -265,6 +265,7 @@ function MyTasksResults({
     },
     ...grouped(others.filter(({ task }) => !byTask.has(task.id))),
   ];
+  const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"
       ? waitingFirst(rows, me.id, mentionsFirst, atWaiting)

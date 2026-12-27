@@ -102,7 +102,7 @@ function AgentGroups() {
   const agents = actors
     .filter(({ kind }) => kind === "agent")
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const mentions = useAgentMentions();
+  const { byTask, isPending, problem } = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
@@ -127,15 +127,12 @@ function AgentGroups() {
   const labelQueries = useQueries({ queries: keys.map(queries.labelsQuery) });
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
-  const all = [
-    waiting,
-    mentions,
-    ...results,
-    ...statusQueries,
-    ...labelQueries,
-  ];
+  const side = [waiting, ...statusQueries, ...labelQueries];
   const ready = useRef(false);
-  ready.current ||= !all.some((q) => q.isPending);
+  ready.current ||=
+    !isPending &&
+    !results.some((q) => q.isPending) &&
+    !side.some((q) => q.isPending && !q.failureCount);
   if (!ready.current) return <LoadingRows />;
   const idle: string[] = [];
   const groups = agents.flatMap((agent, index) => {
@@ -174,7 +171,7 @@ function AgentGroups() {
           : name,
         rows: taskRows(tasks, statuses, me).map((row) => ({
           ...row,
-          mention: mentions.byTask.get(row.task.id),
+          mention: byTask.get(row.task.id),
         })),
         footer: (result.isError || more) && (
           <div key={id} className="mt-2 flex gap-2 text-sm">
@@ -204,7 +201,7 @@ function AgentGroups() {
           {waiting.isSuccess ? ` (${waiting.data})` : ""}
         </Link>
       )}
-      {mentions.problem}
+      {problem}
       {failedStatuses.length > 0 && (
         <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
           Could not load team statuses

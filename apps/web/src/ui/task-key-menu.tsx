@@ -1,7 +1,7 @@
 import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   actorsQuery,
   labelsQuery,
@@ -103,6 +103,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     setOpened((now) =>
       now && now === opened ? { ...now, closed: true, draft: undefined } : now,
     );
+  const trigger = open && opened?.from === opened?.anchor ? opened?.from : null;
+  useLayoutEffect(() => {
+    trigger?.setAttribute("aria-expanded", "true");
+    return () => trigger?.setAttribute("aria-expanded", "false");
+  }, [trigger]);
+  useLayoutEffect(() => {
+    if (trigger?.isConnected === false) close();
+  });
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {

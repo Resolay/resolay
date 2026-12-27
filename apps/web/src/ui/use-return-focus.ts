@@ -2,15 +2,16 @@ import { useLocation } from "@tanstack/react-router";
 import { type MouseEvent, type RefObject, useEffect } from "react";
 
 const openedRows = new Map<string, string>();
+const entryOf = (l: { state: { __TSR_key?: string }; href: string }) =>
+  l.state.__TSR_key ?? l.href;
 
-export const hasSavedFocus = () => openedRows.size > 0;
+export const useHasSavedFocus = () =>
+  openedRows.has(useLocation({ select: entryOf }));
 export const linkTo = (opened: string) =>
   `:is([href$="/${opened}"], [href*="/${opened}#"])`;
 
 export function useReturnFocus(region?: RefObject<HTMLElement | null>) {
-  const entry = useLocation({
-    select: (location) => location.state.__TSR_key ?? location.href,
-  });
+  const entry = useLocation({ select: entryOf });
   useEffect(() => {
     const opened = openedRows.get(entry);
     if (opened === undefined) return;

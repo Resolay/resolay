@@ -1,30 +1,16 @@
-import { type ActorId, listFavoritesRoute } from "@resolay/schema";
+import { listFavoritesRoute } from "@resolay/schema";
 import {
   type QueryClient,
   queryOptions,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api, meQuery } from "./api.ts";
-
-export function favoritesCount(id?: ActorId, n?: number) {
-  try {
-    if (id && n !== undefined)
-      localStorage.setItem(`resolay.favs.${id}`, `${n}`);
-    const saved = id ? localStorage.getItem(`resolay.favs.${id}`) : null;
-    return saved === null ? null : Number(saved);
-  } catch {
-    return null;
-  }
-}
+import { api } from "./api.ts";
 
 export const favoritesQuery = queryOptions({
   queryKey: ["favorites"],
-  queryFn: async ({ client, signal }) => {
-    const { data } = await api.request(listFavoritesRoute, { signal });
-    favoritesCount(client.getQueryData(meQuery.queryKey)?.id, data.length);
-    return data;
-  },
+  queryFn: async ({ signal }) =>
+    (await api.request(listFavoritesRoute, { signal })).data,
   refetchInterval: 30_000,
 });
 
