@@ -278,10 +278,10 @@ A saved view keeps a filter and display options of one team's task list under a 
 | `GET /views`            | A page of the shared views and your own, newest first. Filter by `team` using a current or earlier key.                                                                                                                                                  |
 | `POST /views`           | Creates a view and returns it with status `201`. Send `teamId` and `name`. You can also send `shared`, `viewType`, `filter`, `display` and `timeZone`. The defaults are a personal view of `allTasks` with no condition, the standard display and `UTC`. |
 | `GET /views/{id}`       | The view and its `ETag`.                                                                                                                                                                                                                                 |
-| `PATCH /views/{id}`     | Replaces `name`, `shared`, `filter` or `display`, each one whole. A display option that you leave out gets its default.                                                                                                                                  |
+| `PATCH /views/{id}`     | Replaces any supplied `name`, `shared`, `filter` or `display` in full. Omitted display options take their defaults.                                                                                                                                      |
 | `DELETE /views/{id}`    | Deletes the view and returns `204`. Tasks stay as they are.                                                                                                                                                                                              |
 
-For a person, `GET` and `PATCH /views/{id}` also return `personalDisplay`. Apply these options over `display`. Send `{"personalDisplay":{"layout":"board","showTimeline":false}}` to change only your layout or `{"personalDisplay":{}}` to reset all your choices. Send `viewOrdering`, `orderByTimeInStatus` and `orderByRecentlyFinished` together to change the order. Each PATCH applies again on retry. Personal choices leave the view's version and edit time alone. Changing the view's display clears only the writer's choices.
+For a person, `GET` and `PATCH /views/{id}` also return `personalDisplay`. Apply these options over `display`. Send `{"personalDisplay":{"layout":"board","showTimeline":false}}` to change only your layout or `{"personalDisplay":{}}` to reset all your choices. Send `viewOrdering`, `orderByTimeInStatus` and `orderByRecentlyFinished` together to change the order. Each PATCH applies again on retry. Personal choices leave the view's version and edit time alone. A display change clears only the writer's personal choices. Sending the same effective display alone keeps those choices and the view's version.
 
 | Action                                                    | Who                                                        |
 | --------------------------------------------------------- | ---------------------------------------------------------- |
@@ -340,9 +340,9 @@ The limit of 50 holds when you add a favorite, and only those that you can read 
 
 ## Inbox
 
-`GET /api/v1/tasks/{ref}/timeline` returns `lastSeq`, the newest event sequence number read before the entries, so every event up to `lastSeq` is in `data`.
+`GET /api/v1/tasks/{ref}/timeline` returns a workspace event watermark in `lastSeq`. Pass it as `upToEventSeq` to leave notifications from later events untouched. The entries cover only the requested task, or only its relay trail with `relay=true`, and can reflect events after the watermark.
 
-`POST /api/v1/tasks/{ref}/notifications/read` (for people, requiring `tasks:write`) takes `{ "upToEventSeq": <number> }` and marks the caller's unread, unarchived, awake notifications on that task with an event sequence number up to `upToEventSeq` as read, except mentions by the agent currently holding the task. Snoozed notifications stay snoozed. Repeating the call with the same `upToEventSeq` changes nothing.
+`POST /api/v1/tasks/{ref}/notifications/read` (for people with `tasks:write`) takes `{ "upToEventSeq": <number> }`. If the caller has an unarchived notification on the task with no active snooze, the request marks their unread, unarchived notifications on that task through `upToEventSeq` as read, including snoozed ones. Mentions by the agent currently holding the task stay unread. Snooze times stay the same. A repeat with the same watermark can mark more notifications if eligibility changes.
 
 Resolving a thread marks the mentions of the caller in that thread as read, and nobody else's. Reopening it changes no notification.
 
