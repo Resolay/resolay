@@ -1793,19 +1793,40 @@ test.describe("a comment in the Inbox", () => {
     await untilInbox(reader, [
       { title: "Book the venue", type: "taskNewComment" },
     ]);
+    const badge = Promise.withResolvers<void>();
+    const badgeWaiting = Promise.withResolvers<void>();
+    await page.route(/notifications\?unreadOnly=true&limit=/, async (route) => {
+      const response = await route.fetch();
+      badgeWaiting.resolve();
+      await badge.promise;
+      await route.fulfill({ response });
+    });
     await page.reload();
+    await badgeWaiting.promise;
     await expect(row("Book the venue")).toContainText("Any date works.");
     await expect(label).toBeVisible();
     const answer = Promise.withResolvers<void>();
+    const writing = Promise.withResolvers<void>();
     await page.route("**/api/v1/notifications/*", async (route) => {
+      writing.resolve();
       await answer.promise;
       await route.fallback();
     });
-    const saved = markedReadOrUnread(page);
+
     await row("Book the venue").focus();
     await page.keyboard.press("KeyU");
     await expect(row("Book the venue")).not.toContainText("Unread");
     await expect(label).toHaveCount(0);
+    await writing.promise;
+    await assign("Hire the caterer");
+    await untilInbox(reader, [
+      { title: "Hire the caterer", type: "taskAssignedToYou" },
+      { title: "Book the venue", type: "taskNewComment" },
+    ]);
+    badge.resolve();
+    await expect(row("Hire the caterer")).toBeVisible();
+    await expect(row("Book the venue")).not.toContainText("Unread");
+    const saved = markedReadOrUnread(page);
     answer.resolve();
     await saved;
     await expect(label).toHaveCount(0);

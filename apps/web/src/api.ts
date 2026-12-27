@@ -955,13 +955,21 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
+type InboxReads = Map<string, { readAt: string | null }>;
+export const pendingInboxReads = new WeakMap<QueryClient, InboxReads>();
+
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listNotificationsRoute, {
+  queryFn: async ({ client, signal }) => {
+    const items = await api.requestAll(listNotificationsRoute, {
       query: { includeSnoozed: "true", limit: 200 },
       signal,
-    }),
+    });
+    const pending = pendingInboxReads.get(client);
+    return pending?.size
+      ? items.map((item) => ({ ...item, ...pending.get(item.id) }))
+      : items;
+  },
 });
 
 export const holderMentionsQuery = queryOptions({
