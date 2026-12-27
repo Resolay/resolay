@@ -315,6 +315,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       run: () => closeAndNavigate(() => navigate({ to })),
     });
     const last = ({ label }: CommandGroup) => Number(label === "Relations");
+    const first = ({ id }: Command) => Number(id === "rename");
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
@@ -325,6 +326,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
         })),
       })),
     ).sort((a, b) => last(a) - last(b));
+    for (const { commands } of fromPage)
+      commands.sort((a, b) => first(b) - first(a));
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
