@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
   createAgentRoute,
+  createDependencyRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
@@ -11,6 +12,7 @@ import {
   type StatusType,
   setProjectMemberRoute,
   type Task,
+  updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { withDatabase } from "./acceptance/world.ts";
@@ -211,6 +213,102 @@ test("Waiting for you orders by the current timeline span and shows its oldest a
     await page.setViewportSize({ width: 390, height: 844 });
     await shot(page, "waiting");
   }
+});
+
+test("Assigned, By task and Agents agree on the oldest active wait", async ({
+  page,
+}) => {
+  const { api, reader, status, create } = await pressroom();
+  const moved = await create("Prepare the press", "unstarted");
+  const oldest = await create("Check the ink stock", "unstarted");
+  const blocker = await create("Approve the ink order", "backlog");
+  const asleep = await create("Count the sleeves", "unstarted");
+  await api.request(createDependencyRoute, {
+    params: { ref: oldest.id },
+    body: { blockerId: blocker.id },
+  });
+  await api.request(updateTaskRoute, {
+    params: { ref: blocker.id },
+    body: { statusId: status("completed") },
+  });
+  await api.request(updateTaskRoute, {
+    params: { ref: moved.id },
+    body: { statusId: status("started") },
+  });
+  const inbox = async () =>
+    (await reader.api.request(listNotificationsRoute, { query: {} })).data.find(
+      ({ task }) => task.id === asleep.id,
+    );
+  await expect.poll(async () => (await inbox())?.id).toBeDefined();
+  const notification = await inbox();
+  if (!notification) throw new Error("Expected an assignment notification");
+  const now = Date.now();
+  const hoursAgo = (hours: number) =>
+    new Date(now - hours * 3600_000).toISOString();
+  await reader.api.request(updateNotificationRoute, {
+    params: { id: notification.id },
+    body: { snoozedUntilAt: hoursAgo(-8) },
+  });
+  await withDatabase(async (db) => {
+    for (const [task, held, statusSince] of [
+      [moved, 12, 1.5],
+      [oldest, 10, 10],
+      [blocker, 13, 2.5],
+      [asleep, 20, 20],
+    ] as const) {
+      await db.query(
+        `update task set created_at=$2, holder_since=$2, status_since=$3,
+           updated_at=$3, completed_at=case when completed_at is not null then $3::timestamptz end
+         where id=$1`,
+        [task.id, hoursAgo(held), hoursAgo(statusSince)],
+      );
+      await db.query(
+        `update task_change set created_at=case
+           when changes #> '{title,from}' = 'null'::jsonb then $2::timestamptz
+           else $3::timestamptz end where task_id=$1`,
+        [task.id, hoursAgo(held), hoursAgo(statusSince)],
+      );
+    }
+    await db.query("update dependency set created_at=$2 where blocked_id=$1", [
+      oldest.id,
+      hoursAgo(8),
+    ]);
+  });
+
+  await page.clock.install({ time: now });
+  await signIn(page, reader.credentials);
+  const assigned = waiting(page);
+  await expect(assigned.locator("a[data-row]")).toContainText([
+    oldest.title,
+    moved.title,
+    asleep.title,
+  ]);
+  await expect(assigned.getByRole("heading")).toContainText("2 · oldest 2 h");
+  await expect(assigned.getByText(/^Snoozed until/)).toBeVisible();
+
+  await page.goto("/activity?group=task");
+  const byTask = page
+    .getByRole("heading", { name: "Waiting for you" })
+    .locator("..");
+  await expect(byTask.locator("[data-row]")).toHaveCount(2);
+  await expect(byTask.locator("[data-row]")).toContainText([
+    /Check the ink stock.*Waiting 2 h/,
+    /Prepare the press.*Waiting 1 h/,
+  ]);
+
+  await page.goto("/agents");
+  const agents = page.getByRole("link", {
+    name: /^Waiting for you · 2 · oldest/,
+  });
+  await expect(agents).toHaveText("Waiting for you · 2 · oldest 2 h");
+  await expect(agents).toHaveAttribute("href", "/my-tasks/assigned#waiting");
+  await page.clock.fastForward(3600_000);
+  await expect(agents).toHaveText("Waiting for you · 2 · oldest 3 h");
+  await agents.click();
+  await expect(assigned.locator("a[data-row]").first()).toContainText(
+    oldest.title,
+  );
+  await expect(assigned.getByRole("heading")).toContainText("2 · oldest 3 h");
 });
 
 test("a newly unblocked task joins the end of Waiting for you when the pointer leaves", async ({

@@ -350,11 +350,7 @@ function List(data: Exclude<Snapshot, TaskReport>) {
               const held =
                 !finishedAt && holderSince && `Held ${age(holderSince)}`;
               const details = [
-                waiting
-                  ? wait
-                    ? `Waiting ${wait === "90 days" ? "at least 90 days" : wait}`
-                    : "Waiting"
-                  : held,
+                waiting ? (wait ? `Waiting ${wait}` : "Waiting") : held,
                 r.archivedAt && action !== "archived" && "Archived",
                 r.snoozed && "Snoozed",
                 last,

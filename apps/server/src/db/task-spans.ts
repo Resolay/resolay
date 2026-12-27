@@ -154,7 +154,6 @@ export function listActivityTasks(
     const changed: schema.ChangedTasks = { ...snapshot, rows: [] };
     if (!rows.length) return changes ? changed : result;
     const me = current.actor.id;
-    const floor = +end - schema.taskSpanDays * 86400000;
     const history = await spanReader(tx, current);
     const { rows: directory } = await tx.execute<schema.ActivityActor>(sql`
       select id, kind, case when kind = 'system' then 'Resolay' when deactivated_at is null then display_name
@@ -162,12 +161,10 @@ export function listActivityTasks(
     const actors = new Map(directory.map((a) => [a.id, a]));
     for (let i = 0; i < rows.length; i += 500) {
       const batch = rows.slice(i, i + 500);
-      const needed = batch.filter(
-        (r) => !changes || r.finishedAt || (r.isWaiting && r.holderId === me),
-      );
+      const needed = changes ? batch.filter((r) => r.finishedAt) : batch;
       const historyOf = await history(needed.map((r) => r.task.id));
       for (const row of batch) {
-        const { createdAt, statusId, holderId, waitingSince: _, ...item } = row;
+        const { createdAt, statusId, holderId, waitingSince, ...item } = row;
         const timeline = historyOf(item.task.id);
 
         const { type } = item.status;
@@ -206,24 +203,14 @@ export function listActivityTasks(
         const author = actors.get(note ? change.giver : change.author);
         const actor = actors.get(change.writer);
         if (!actor) throw new Error("Activity entry has no actor");
-        let waitingSince: string | undefined;
-        if (item.isWaiting && holderId === me && item.holderSince) {
-          const since = new Date(Math.max(floor, Date.parse(item.holderSince)));
-          const { spans, consistent } = spansOf(row, timeline, since);
-          if (consistent && spans.every((s) => s.statusType)) {
-            for (const span of spans.reverse()) {
-              if (!span.waiting || span.holderId !== me) break;
-              waitingSince = span.from;
-            }
-          }
-        }
         const facts = {
           at: new Date(change.at).toISOString(),
           action,
           actor,
           snoozed,
           unreadComments,
-          waitingSince,
+          waitingSince:
+            holderId === me ? (waitingSince ?? undefined) : undefined,
         };
         changed.rows.push({
           ...common,
@@ -233,16 +220,18 @@ export function listActivityTasks(
       }
     }
     if (!changes) return result;
-    const rank = (r: (typeof changed.rows)[number]) =>
-      r.isWaiting && !r.snoozed && r.holder?.id === me
-        ? Date.parse(r.holderSince ?? r.at)
-        : Infinity;
-    changed.rows.sort(
-      (a, b) =>
-        rank(a) - rank(b) ||
-        b.at.localeCompare(a.at) ||
-        b.task.id.localeCompare(a.task.id),
-    );
+    const awake = (r: (typeof changed.rows)[number]) =>
+      r.snoozed ? undefined : r.waitingSince;
+    changed.rows.sort((a, b) => {
+      const first = awake(a);
+      const second = awake(b);
+      if (first && second)
+        return (
+          first.localeCompare(second) || a.task.id.localeCompare(b.task.id)
+        );
+      if (first || second) return first ? -1 : 1;
+      return b.at.localeCompare(a.at) || b.task.id.localeCompare(a.task.id);
+    });
     return changed;
   }, readSnapshot);
 }

@@ -540,13 +540,33 @@ function blockOfSpans(days: AxisDays): SpansBlock {
   return block;
 }
 
-export function taskSpansQuery(id: TaskId, days: AxisDays) {
+export function taskSpansQuery(
+  task: ListedTask,
+  days: AxisDays,
+  byAgent: boolean,
+) {
+  const { id, holderId, statusId } = task;
   return queryOptions({
-    queryKey: ["tasks", "spans", days, id],
-    queryFn: async () => {
-      const { ids, answer } = blockOfSpans(days);
-      ids.add(id);
-      return (await answer).get(id) ?? [];
+    queryKey: ["tasks", "spans", days, id, byAgent && task.version],
+    retry: byAgent ? false : shouldRetry,
+    queryFn: async ({ client }) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { ids, answer } = blockOfSpans(days);
+        ids.add(id);
+        const spans = (await answer).get(id) ?? [];
+        const last = spans.at(-1);
+        if (
+          !byAgent ||
+          (last?.holderId === holderId && last.statusId === statusId)
+        )
+          return spans;
+        if (!attempt)
+          await client.refetchQueries(
+            { queryKey: ["tasks", "agent-work", holderId], type: "active" },
+            { cancelRefetch: false },
+          );
+      }
+      throw new Error("The task and its history do not match.");
     },
   });
 }
