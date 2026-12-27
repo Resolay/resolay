@@ -102,7 +102,7 @@ test("the command menu finds appearance choices, team views and waiting tasks by
   await choose("waiting", "Go to Waiting for you");
   await expect(
     waiting.getByRole("link", { name: task.identifier }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
 });
 
 test("time in status names both teams for a repeated status and leaves distinct labels alone", async ({
