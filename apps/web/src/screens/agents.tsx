@@ -20,7 +20,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { createElement, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   actorsQuery,
   agentOAuthGrantsQuery,
@@ -223,12 +223,21 @@ function AgentDetail({ agent }: { agent: Agent }) {
     const member = roster.data.some(({ actor }) => actor.id === agent.id);
     if (!member && (agent.deactivatedAt || !managesProject(team, me))) continue;
     const items = member ? joined : add;
-    const href = `/teams/${team.key}${member ? "" : "/settings#members"}`;
+    const to = member ? "/teams/$key" : "/teams/$key/settings";
+    const link = { to, params: team, hash: member ? "" : "members" } as const;
     if (items.length) items.push(", ");
-    const link = { key: href, href, className: "text-ink underline" };
-    items.push(createElement("a", link, team.name));
+    items.push(
+      <Link key={team.id} {...link}>
+        {team.name}
+      </Link>,
+    );
   }
+  const loading = members.some((query) => query.isPending || query.isFetching);
+  const failed = members.filter((query) => query.isError);
+  const retry = () => failed.forEach((query) => void query.refetch());
   const empty = "This agent belongs to no teams you can see.";
+  const noMemberships = !joined.length && !failed.length;
+  const notice = loading ? "Loading…" : noMemberships && empty;
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header className="grid gap-3">
@@ -259,8 +268,17 @@ function AgentDetail({ agent }: { agent: Agent }) {
         </div>
       </header>
       <Section title="Teams">
-        <p className="text-ink-muted">{joined.length ? joined : empty}</p>
-        {add.length > 0 && <p>Add to: {add}</p>}
+        <div className="wrap-anywhere [&_a]:underline">
+          {joined.length > 0 && <p>{joined}</p>}
+          {add.length > 0 && <p>Add to: {add}</p>}
+        </div>
+        {notice && (
+          <p role="status" className="text-ink-muted">
+            {notice}
+          </p>
+        )}
+        {failed.length > 0 && <p>Could not load every team.</p>}
+        {failed.length > 0 && <Button onClick={retry}>Try again</Button>}
       </Section>
       <ClientId agent={agent} />
       <Tokens agent={agent} />

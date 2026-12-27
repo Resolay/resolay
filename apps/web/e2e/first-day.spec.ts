@@ -52,35 +52,86 @@ test("a person without a team can browse teams from empty My tasks", async ({
   await expect(page).toHaveURL("/teams");
 });
 
-for (const publicTeam of [false, true]) {
-  test(`New task from Assigned assigns it to me and defaults to the ${publicTeam ? "public" : "private"} team`, async ({
+for (const choice of ["public", "private", "revoked"] as const) {
+  test(`New task from Assigned shows me before reading members and handles ${choice} membership`, async ({
     page,
   }) => {
     const { api, project } = await workspace();
     const reader = await newReader(api, project);
-    const expected = publicTeam
-      ? await reader.api.request(createTeamRoute, {
-          body: { ...teamInput("P"), visibility: "public" },
-        })
-      : project;
-    if (publicTeam) publicTeams.push(expected.key);
+    const expected =
+      choice === "public"
+        ? await reader.api.request(createTeamRoute, {
+            body: { ...teamInput("P"), visibility: "public" },
+          })
+        : project;
+    if (choice === "public") publicTeams.push(expected.key);
+    if (choice === "revoked") {
+      await api.request(updateUserRoute, {
+        params: { id: reader.user.id },
+        body: { workspaceRole: "owner" },
+      });
+    }
     await signIn(page, reader.credentials);
-    await page.getByRole("button", { name: "Create new task" }).click();
-    const dialog = page.getByRole("dialog", { name: "New task" });
-    await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
-      expected.id,
+    const roster = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === `/api/v1/projects/${expected.key}/members`,
+      async (route) => {
+        await roster.promise;
+        await route.fallback();
+      },
     );
-    await expect(propertyChip(dialog, "Assignee")).toHaveText(
-      reader.user.displayName,
-    );
-    const title = `Plan the planting ${suffix()}`;
-    await dialog.getByRole("textbox", { name: "Title" }).fill(title);
-    await dialog.getByRole("button", { name: "Create task" }).click();
-    await expect(page.getByRole("main").getByText(title)).toBeVisible();
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/api/v1/tasks"
+      )
+        writes.push(request.url());
+    });
+    try {
+      await page.getByRole("button", { name: "Create new task" }).click();
+      const dialog = page.getByRole("dialog", { name: "New task" });
+      await expect(dialog.getByRole("combobox", { name: "Team" })).toHaveValue(
+        expected.id,
+      );
+      const title = `Plan the planting ${suffix()}`;
+      const field = dialog.getByRole("textbox", { name: "Title" });
+      await field.fill(title);
+      await expect(propertyChip(dialog, "Assignee")).toHaveText(
+        reader.user.displayName,
+      );
+      await field.press("Enter");
+      await expect(
+        dialog
+          .getByRole("status")
+          .filter({ hasText: "Your task will be created" }),
+      ).toBeVisible();
+      expect(writes).toHaveLength(0);
+      if (choice === "revoked") {
+        await api.request(removeProjectMemberRoute, {
+          params: { key: project.key, actorId: reader.user.id },
+        });
+        roster.resolve();
+        await expect(
+          propertyChip(dialog, "Assignee"),
+        ).toHaveAccessibleDescription(
+          "Choose another assignee or select Unassigned.",
+        );
+        await field.press("Enter");
+        await expect(propertyChip(dialog, "Assignee")).toBeFocused();
+        expect(writes).toHaveLength(0);
+      } else {
+        roster.resolve();
+        await expect(page.getByRole("main").getByText(title)).toBeVisible();
+        expect(writes).toHaveLength(1);
+      }
+    } finally {
+      roster.resolve();
+    }
   });
 }
 
-test("Browse teams shows leaders and people only for readable teams and offers Open after joining", async ({
+test("Browse teams opens a joined team without reading any team members", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -113,9 +164,6 @@ test("Browse teams shows leaders and people only for readable teams and offers O
     available.getByText("Ask a team owner to add you to their private team."),
   ).toBeVisible();
   await expect(
-    publicRow.getByText(`1 person · Led by ${admin.displayName}`),
-  ).toBeVisible();
-  await expect(
     hiddenRow.getByRole("button", { name: `Join ${hiddenTeam.name}` }),
   ).toBeVisible();
   await expect(hiddenRow.getByText(/\d+ (person|people)|Led by/)).toHaveCount(
@@ -126,14 +174,19 @@ test("Browse teams shows leaders and people only for readable teams and offers O
     .click();
   const joined = page.getByRole("region", { name: "Your teams" });
   const row = joined.getByRole("listitem").filter({ hasText: publicTeam.name });
+  const open = row.getByRole("link", {
+    name: `Open ${publicTeam.name}`,
+    exact: true,
+  });
+  await expect(open).toBeVisible();
   await expect(
-    row.getByText(`2 people · Led by ${admin.displayName}`),
-  ).toBeVisible();
-  await row.getByRole("link", { name: "Open", exact: true }).click();
-  await expect(page).toHaveURL(`/teams/${publicTeam.key}`);
-  expect(membersRequested).not.toContain(
-    `/api/v1/projects/${hiddenTeam.key}/members`,
+    row.getByRole("link", { name: publicTeam.name, exact: true }),
+  ).toBeFocused();
+  expect(membersRequested.filter((path) => /\/members$/.test(path))).toEqual(
+    [],
   );
+  await open.click();
+  await expect(page).toHaveURL(`/teams/${publicTeam.key}`);
 });
 
 test("Assignee puts people before a separate group of agents and keeps every choice", async ({
@@ -160,9 +213,6 @@ test("Assignee puts people before a separate group of agents and keeps every cho
   await page.getByRole("button", { name: "Assignee: Unassigned" }).click();
   const menu = page.getByRole("menu");
   await expect(menu.getByText("Agents", { exact: true })).toBeVisible();
-  await expect(
-    menu.getByText("Assignee owns the task. Delegate to… hands it off."),
-  ).toHaveCount(0);
   await expect(menu.getByRole("menuitem")).toHaveText([
     /Unassigned/,
     owner.user.displayName,
@@ -188,6 +238,9 @@ test("Delegate explains how to add an agent and links team managers to Members",
       assigneeId: member.user.id,
     },
   });
+  await api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Plant the border" },
+  });
   const membersPath = `/teams/${team.key}/settings#members`;
   const hint = "Add an agent under Members in team settings.";
   await signIn(page, admin);
@@ -198,6 +251,25 @@ test("Delegate explains how to add an agent and links team managers to Members",
     "href",
     membersPath,
   );
+
+  const note = dialog.getByRole("textbox", { name: "Hand-off note" });
+  await note.fill("Plant the taller seedlings first.");
+  await dialog.getByRole("link", { name: hint }).click();
+  const heading = page.getByRole("heading", { name: "Members", exact: true });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Delegate to…" }).click();
+  await expect(note).toHaveText("Plant the taller seedlings first.");
+
+  await page.goto(`/teams/${team.key}?view=list`);
+  const links = page.locator("main a[data-row]");
+  await expect(links).toHaveCount(2);
+  await links.first().focus();
+  await page.keyboard.press("Control+a");
+  await page.getByRole("button", { name: "Delegate to…" }).click();
+  await expect(dialog.getByText(hint)).toBeVisible();
+  await expect(dialog.getByRole("link", { name: hint })).toHaveCount(0);
 
   const visitor = await browser.newPage({
     baseURL: new URL(page.url()).origin,
@@ -241,33 +313,32 @@ test("agent settings names its teams and opens Members for a team manager", asyn
   });
   await signIn(page, manager.credentials);
   const memberPath = `/api/v1/projects/${unavailable.key}/members`;
+  const firstRead = Promise.withResolvers<void>();
+  let reject = true;
   await page.route(
     (url) => url.pathname === memberPath,
-    (route) =>
-      route.fulfill({
-        status: 404,
-        json: { slug: "not-found", title: "Not found", status: 404 },
-      }),
-  );
-  const browseRead = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === memberPath,
-  );
-  await page.goto("/teams");
-  expect((await browseRead).status()).toBe(404);
-  const row = page
-    .getByRole("region", { name: "Your teams" })
-    .getByRole("listitem")
-    .filter({ hasText: unavailable.name });
-  await expect(
-    row.getByRole("link", { name: unavailable.name, exact: true }),
-  ).toBeVisible();
-  await expect(row.getByText(/\d+ (person|people)|Led by/)).toHaveCount(0);
-  const settingsRead = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === memberPath,
+    async (route) => {
+      await firstRead.promise;
+      if (reject) {
+        reject = false;
+        await route.fulfill({
+          status: 404,
+          json: { slug: "not-found", title: "Not found", status: 404 },
+        });
+      } else await route.fallback();
+    },
   );
   await page.goto(`/settings/admin/agents/${agent.id}`);
-  expect((await settingsRead).status()).toBe(404);
   const teams = page.getByRole("region", { name: "Teams" });
+  const empty = teams.getByText("This agent belongs to no teams you can see.");
+  try {
+    await expect(teams.getByRole("status")).toHaveText("Loading…");
+    await expect(empty).toHaveCount(0);
+  } finally {
+    firstRead.resolve();
+  }
+  await expect(teams.getByText("Could not load every team.")).toBeVisible();
+  await expect(empty).toHaveCount(0);
   const joined = teams.getByRole("link", { name: project.name, exact: true });
   await expect(joined).toHaveAttribute("href", `/teams/${project.key}`);
   const choices = teams.getByText("Add to:", { exact: false });
@@ -277,10 +348,14 @@ test("agent settings names its teams and opens Members for a team manager", asyn
   await expect(teams.getByRole("link", { name: unavailable.name })).toHaveCount(
     0,
   );
+  await teams.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    choices.getByRole("link", { name: unavailable.name }),
+  ).toBeVisible();
+  await expect(teams.getByText("Could not load every team.")).toHaveCount(0);
   await choices.getByRole("link", { name: team.name }).click();
   await expect(page).toHaveURL(`/teams/${team.key}/settings#members`);
-  const members = page.getByRole("region", { name: "Members", exact: true });
-  await expect(
-    members.getByRole("option", { name: new RegExp(agent.handle) }),
-  ).toHaveCount(1);
+  const members = page.getByRole("heading", { name: "Members", exact: true });
+  await expect(members).toBeFocused();
+  await expect(members).toBeInViewport();
 });

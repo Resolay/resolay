@@ -1404,7 +1404,8 @@ export function HandoffForm(
   const over = "over" in props && props.over;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
-  const manage = team && managesProject(team, me);
+  const [draftSaved, setDraftSaved] = useState(true);
+  const manage = team && slot && draftSaved && managesProject(team, me);
   const members = team && `/teams/${team.key}/settings#members`;
   const how = "Add an agent under Members in team settings.";
   const agentHelp = manage ? <a href={members}>{how}</a> : how;
@@ -1416,7 +1417,6 @@ export function HandoffForm(
   const all = [...people, ...others, ...agents];
   const empty = candidates !== null && all.length === 0;
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
-  const [draftSaved, setDraftSaved] = useState(true);
   const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(
     slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),

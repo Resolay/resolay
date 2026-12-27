@@ -1,5 +1,5 @@
 import { type JoinableTeam, joinTeamRoute } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -93,28 +93,24 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
 }
 
 function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
-  const q = useQuery({ ...membersQuery(team.key), enabled: opens });
-  const people = q.data?.filter(
-    ({ actor }) => actor.kind === "human" && !actor.deactivatedAt,
-  );
-  const owners = people?.filter((m) => m.role === "admin");
-  const names = owners?.map((m) => m.actor.displayName).join(", ");
-  const count = opens && q.isSuccess ? people?.length : undefined;
-  const info = `${count} ${count === 1 ? "person" : "people"}${names ? ` · Led by ${names}` : ""}`;
-  const link = {
-    to: "/teams/$key" as const,
-    params: team,
-    "data-team": team.key,
-  };
   return (
     <>
       <TeamTile name={team.name} />
-      <span className="min-w-0 wrap-anywhere font-medium [&_a:hover]:underline">
-        {opens ? <Link {...link}>{team.name}</Link> : team.name}
-      </span>
+      {opens ? (
+        <Link
+          to="/teams/$key"
+          params={{ key: team.key }}
+          data-team={team.key}
+          preload={false}
+          className="min-w-0 wrap-anywhere font-medium hover:underline"
+        >
+          {team.name}
+        </Link>
+      ) : (
+        <span className="min-w-0 wrap-anywhere font-medium">{team.name}</span>
+      )}
       <span className="font-mono text-xs text-ink-muted">{team.key}</span>
       {team.visibility === "private" && <PrivateTeamIcon label="Private" />}
-      {count !== undefined && <span className="order-last w-full">{info}</span>}
     </>
   );
 }
@@ -133,10 +129,15 @@ export function TeamsScreen() {
         ) : (
           <ul className={rows}>
             {joined.map((team) => (
-              <li key={team.id} className={`${row} flex-wrap gap-y-1`}>
+              <li key={team.id} className={row}>
                 <TeamName team={team} opens />
                 <span className="ml-auto flex items-center gap-2">
-                  <Link to="/teams/$key" params={team}>
+                  <Link
+                    to="/teams/$key"
+                    params={team}
+                    aria-label={`Open ${team.name}`}
+                    preload={false}
+                  >
                     Open
                   </Link>
                   <LeaveTeam team={team} />
@@ -153,7 +154,7 @@ export function TeamsScreen() {
         ) : (
           <ul className={rows}>
             {joinable.map((team) => (
-              <li key={team.id} className={`${row} flex-wrap gap-y-1`}>
+              <li key={team.id} className={row}>
                 <TeamName
                   team={team}
                   opens={teams.some(({ id }) => id === team.id)}

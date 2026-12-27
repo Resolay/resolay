@@ -220,8 +220,10 @@ export function TaskComposeDialog({
   const statusId =
     statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
   const chosenAssigneeId = draft.assigneeId;
+  const assignedToMe = chosenAssigneeId === me.id;
   const carriesAssignee =
-    carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
+    assignedToMe ||
+    (carriedAssignee !== null && carriedAssignee === chosenAssigneeId);
   const actors = useQuery(actorsQuery);
   const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const assigneeOutsideMembers =
@@ -236,6 +238,7 @@ export function TaskComposeDialog({
   const checkingAssignee =
     (chosenAssigneeId !== null || !!draft.delegateId) &&
     (members?.isPending || members?.isFetching || checkingActors);
+  const checkingName = assignedToMe && checkingAssignee ? me.displayName : null;
   const assigneeId =
     members?.isSuccess &&
     [...assigneeGroups.members, ...assigneeGroups.others].some(
@@ -645,6 +648,7 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
+              checkingName={checkingName}
               draft={resolved}
               problems={problems}
               edit={edit}
@@ -913,6 +917,7 @@ function DescriptionEditor({
 function PropertyRow({
   statuses,
   assigneeGroups,
+  checkingName,
   draft,
   problems,
   edit,
@@ -924,6 +929,7 @@ function PropertyRow({
 }: {
   statuses: readonly Status[];
   assigneeGroups: ReturnType<typeof useTeamActors>;
+  checkingName: string | null;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
@@ -993,6 +999,7 @@ function PropertyRow({
           </svg>
         }
         value={
+          checkingName ??
           allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "Unassigned"
         }
