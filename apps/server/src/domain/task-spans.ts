@@ -10,7 +10,12 @@ type Kept = Pick<Task, "assigneeId" | "delegateId" | "archivedAt">;
 export function spansOf(
   task: Pick<
     Task,
-    "statusId" | "holderId" | "createdAt" | "isWaiting" | "archivedAt"
+    | "statusId"
+    | "holderId"
+    | "createdAt"
+    | "isWaiting"
+    | "waitingSince"
+    | "archivedAt"
   >,
   entries: readonly { by: Writer; at: string; changes: TaskChanges }[],
   types: ReadonlyMap<string, StatusType>,
