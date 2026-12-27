@@ -182,6 +182,7 @@ export const inventory = {
       "resolveNotificationId",
       "applyInboxChange",
       "expireSnoozes",
+      "undoGiveBack",
     ],
     invariants: [
       "newArrivalsStayUnread",
@@ -192,6 +193,7 @@ export const inventory = {
       "unreadCountMatchesRows",
       "newestNotificationPerTask",
       "snoozedGroupsFollowAwakeRows",
+      "undoneGiveBackIsRead",
     ],
   },
   "oauth-grant": {
@@ -1514,6 +1516,12 @@ export const checks = {
     valueIs("groups", false, 0, "snoozed"),
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
+  ),
+  "formal/mutants/inbox-late-undone-return.tla.ts": mutant(
+    "inbox",
+    "undoneGiveBackIsRead",
+    "undoGiveBack commitNotificationFanOut",
+    valueIs("rows", false, 1, "read"),
   ),
   "formal/mutants/repeated-writes-no-comparison.tla.ts": mutant(
     "repeated-writes",

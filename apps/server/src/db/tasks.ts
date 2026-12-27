@@ -109,6 +109,7 @@ import {
 import { editDependencies } from "./dependencies.ts";
 import { holdEachTeam } from "./held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "./locks.ts";
+import { readUndoneHandoffs } from "./notifications.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
@@ -136,6 +137,7 @@ import {
   comment,
   dependency,
   label,
+  notification,
   outcome,
   outcomeTeam,
   project,
@@ -1426,6 +1428,19 @@ export async function updateTask(
     },
   );
   if ("refusal" in written) return written;
+  if (
+    by.kind === "human" &&
+    patch.handoffNote === undefined &&
+    before.task.holderId &&
+    before.task.holderId !== by.id &&
+    written.result.change?.changes.delegateId &&
+    written.result.task.holderId === by.id
+  )
+    await readUndoneHandoffs(
+      tx,
+      sql`SELECT id, ${by.id}::uuid, version, assignee_id::text FROM ${task} WHERE id = ${located.id}`,
+      sql`${notification.userId} = ${before.task.holderId} AND ${notification.taskId} = ${located.id}`,
+    );
   await saveLinks(tx, written.result, by, pullRequestIds);
   const subTaskEvents = await moveSubTasks(
     tx,
