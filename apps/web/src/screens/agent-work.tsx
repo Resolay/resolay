@@ -12,7 +12,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Suspense, useId } from "react";
+import { Suspense, useId, useRef } from "react";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
@@ -113,7 +113,7 @@ export function AgentWorkScreen() {
       </header>
       {closed && <RecentClosures />}
       <Suspense fallback={<LoadingRows />}>
-        {online ? <AgentGroups only={agent} /> : offline}
+        {online ? <AgentGroups key={agent} only={agent} /> : offline}
       </Suspense>
     </div>
   );
@@ -126,7 +126,7 @@ function AgentGroups({ only }: { only: string | undefined }) {
   const agents = actors
     .filter(({ kind, id }) => kind === "agent" && (!only || id === only))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const { byTask, problem } = useAgentMentions();
+  const { byTask, isPending, problem } = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
@@ -145,13 +145,21 @@ function AgentGroups({ only }: { only: string | undefined }) {
   const snoozed = useSnoozed(true);
   const awake = waiting.data?.filter(({ id }) => !snoozed.get(id)).length;
   const shown = results.flatMap(({ data }) => data?.tasks ?? []);
+  const keys = projectKeysOf(shown, projects);
   const statusQueries = useQueries({
-    queries: projectKeysOf(shown, projects).map(queries.statusesQuery),
+    queries: keys.map(queries.statusesQuery),
   });
+  const labelQueries = useQueries({ queries: keys.map(queries.labelsQuery) });
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
-  const pending = results.some(({ isPending }) => isPending);
+  const side = [waiting, ...statusQueries, ...labelQueries];
+  const ready = useRef(false);
   if (only && !agents.length) return <EmptyState title="Agent not found" />;
+  ready.current ||=
+    !isPending &&
+    !results.some((q) => q.isPending) &&
+    !side.some((q) => q.isPending && !q.failureCount);
+  if (!ready.current) return <LoadingRows />;
   const idle: React.ReactNode[] = [];
   const groups = agents.flatMap((agent, index) => {
     const result = results[index];
@@ -242,12 +250,8 @@ function AgentGroups({ only }: { only: string | undefined }) {
           statusInHeading: false,
           holder: "group",
         }}
-        empty={
-          !pending &&
-          !idle.length && <EmptyState title="No visible open tasks" />
-        }
+        empty={!idle.length && <EmptyState title="No visible open tasks" />}
       />
-      {pending && <LoadingRows />}
       {idle.length > 0 && (
         <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle}
