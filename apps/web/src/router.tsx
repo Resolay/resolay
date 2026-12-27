@@ -313,10 +313,12 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
 const agentWorkRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/agents",
-  validateSearch: (s): { agent?: string; closed?: true } => ({
+  validateSearch: (s): { agent?: string; closed?: true; blocked?: true } => ({
     ...(typeof s.agent === "string" && { agent: s.agent }),
     ...(!s.agent &&
       (s.closed === true || s.closed === "true") && { closed: true }),
+    ...(!s.agent &&
+      (s.blocked === true || s.blocked === "true") && { blocked: true }),
   }),
   component: AgentWorkScreen,
 });

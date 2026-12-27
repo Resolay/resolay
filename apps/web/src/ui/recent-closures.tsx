@@ -2,6 +2,7 @@ import type { ListedTask, TaskListPage } from "@resolay/schema";
 import { listTasksRoute } from "@resolay/schema";
 import {
   infiniteQueryOptions,
+  type QueryClient,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -61,6 +62,9 @@ const options = infiniteQueryOptions({
   retry: false,
   staleTime: 600_000,
 });
+
+export const forgetClosures = (client: QueryClient) =>
+  client.removeQueries({ queryKey: options.queryKey });
 
 const statusOf = (n: number) =>
   n ? `${n} ${n === 1 ? "task" : "tasks"} closed in the last 24 hours` : empty;

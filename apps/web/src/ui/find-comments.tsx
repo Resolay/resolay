@@ -68,7 +68,7 @@ export function FindComments({
         <Button
           className="justify-self-start"
           aria-expanded={open}
-          onClick={() => setQuery(query ?? "")}
+          onClick={() => setQuery(open ? null : "")}
         >
           Find in comments
         </Button>
