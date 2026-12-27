@@ -43,7 +43,7 @@ export function CommentThread({
 }: {
   first: DiscussionComment;
   replies: readonly DiscussionComment[];
-  anchor?: string | null;
+  anchor?: string | { id: string } | null;
   names: Names;
   mentions: MentionSource;
   identifier: string;
@@ -58,8 +58,9 @@ export function CommentThread({
   const resolved =
     resolvable && first.resolvedAt !== null && first.resolvedById !== null;
   const all = [first, ...replies];
+  const target = typeof anchor === "object" ? anchor?.id : anchor;
   const hasAnchor = Boolean(
-    anchor && all.some((c) => !c.deletedAt && anchor === `comment-${c.id}`),
+    target && all.some((c) => !c.deletedAt && target === `comment-${c.id}`),
   );
   const hasEditDraft = () =>
     all.some((c) =>
