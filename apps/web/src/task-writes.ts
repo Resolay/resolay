@@ -77,6 +77,20 @@ export function keepingNewerShownTasks<Key extends QueryKey>(
   return async (context: QueryFunctionContext<Key>) => {
     const fetched = await fetchTasks(context);
     const shown = context.client.getQueryData<ListedTask[]>(context.queryKey);
-    return withNewerVersions(fetched, shown ?? [], "id", "version");
+    return withNewerVersions(fetched, shown ?? [], "id", "version").map(
+      (row, index) => {
+        const current = fetched[index];
+        return !current || row === current
+          ? row
+          : {
+              ...row,
+              parentIdentifier:
+                current.parentId === row.parentId
+                  ? current.parentIdentifier
+                  : undefined,
+              childCounts: current.childCounts,
+            };
+      },
+    );
   };
 }

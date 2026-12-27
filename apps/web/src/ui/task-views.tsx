@@ -49,7 +49,7 @@ import { inTurn, notChanged, withASlot } from "../task-writes.ts";
 import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
 import { HolderTime, heldSince, StatusTime, Total } from "./elapsed.tsx";
 import { FormAlert } from "./form-alert.tsx";
-import { BlockedIcon, DueIcon, PullRequestIcon } from "./icons.tsx";
+import { BlockedIcon, DueIcon, MenuIcon, PullRequestIcon } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
@@ -353,6 +353,7 @@ function useRowIds() {
     priority: `${base}priority`,
     status: `${base}status`,
     summary: `${base}summary`,
+    context: `${base}context`,
     holder: `${base}holder`,
     held: `${base}held`,
     since: `${base}since`,
@@ -375,6 +376,7 @@ function describedBy(
     fields.fieldPriority ? ids.priority : null,
     ids.status,
     ids.summary,
+    ids.context,
     fields.fieldLabels ? ids.labels : null,
     ids.since,
     ids.held,
@@ -509,6 +511,44 @@ const heldInRow =
 const sinceInRow =
   "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
 
+function rowContext(
+  id: string,
+  { row, presentation }: ItemProps,
+  inRow = false,
+) {
+  const { task } = row;
+  const { fields } = presentation;
+  if (task.parentIdentifier === undefined) return null;
+  const parent = fields.fieldParent && task.parentIdentifier;
+  const { completed, canceled } = task.childCounts;
+  const total = Object.values(task.childCounts).reduce(
+    (sum, count) => sum + count,
+    0,
+  );
+  const finished = completed + canceled;
+  const ratio = `${finished}/${total}`;
+  const words = `${finished} of ${total} sub-tasks done${canceled ? `, ${canceled} canceled` : ""}`;
+  if (!parent && (!fields.fieldSubTasks || !total)) return null;
+  return (
+    <span
+      id={id}
+      className={`flex h-4 min-w-0 max-w-full shrink-0 flex-wrap content-start gap-2 overflow-hidden whitespace-nowrap text-xs text-ink-muted ${inRow ? "max-md:absolute max-md:inset-x-2 max-md:left-5 max-md:bottom-1 md:@max-[44rem]/rows:sr-only md:@min-[44rem]/rows:flex-row-reverse md:@min-[44rem]/rows:justify-end md:@min-[44rem]/rows:before:order-first md:@min-[44rem]/rows:before:h-4 md:@min-[44rem]/rows:before:w-px md:@min-[44rem]/rows:before:shrink-0 md:@min-[44rem]/rows:before:-mr-2 md:@min-[44rem]/rows:before:content-['']" : "absolute inset-x-2.5 bottom-2.5"}`}
+    >
+      {parent && <span className="shrink-0">Parent {parent}</span>}
+      {fields.fieldSubTasks && total > 0 && (
+        <span
+          className={`flex shrink-0 items-center gap-0.5 pointer-fine:relative pointer-fine:z-10 ${inRow ? "md:@min-[44rem]/rows:-order-1" : ""}`}
+          title={words}
+        >
+          <MenuIcon />
+          <span aria-hidden>{ratio}</span>
+          <span className="sr-only">{words}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function HeldTime({
   id,
   row,
@@ -555,11 +595,14 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   const { row, labels, presentation } = item;
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
+  const single = row.task.labelIds.length === 1;
   const size = inRow
     ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64"
     : "min-w-12";
   const names = inRow
-    ? "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
+    ? single
+      ? "text-[0px] @min-[5rem]:text-xs"
+      : "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
     : "";
   return (
     <span id={id} className={`@container h-4 text-xs ${size}`}>
@@ -568,7 +611,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
       </span>
       <span
         aria-hidden
-        className={`flex gap-1 ${inRow ? "@max-[3rem]:hidden md:justify-end" : ""}`}
+        className={`flex gap-1 ${inRow ? `md:justify-end ${single ? "@max-[0.5rem]:hidden" : "@max-[3rem]:hidden"}` : ""}`}
       >
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
@@ -598,10 +641,13 @@ function TaskRow(item: ItemProps) {
   const selected = selection.ids?.has(row.task.id) ?? false;
   const { task } = row;
   const ids = useRowIds();
+  const context = rowContext(ids.context, item, true);
+  const titleWidth =
+    presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16";
   return (
     <li
       data-selected={selected || undefined}
-      className="group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover"
+      className={`group/row relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b pr-2 pl-5 any-pointer-coarse:md:pr-10 md:@min-[44rem]/rows:pr-10 xl:pr-10 data-selected:bg-tint py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -641,14 +687,15 @@ function TaskRow(item: ItemProps) {
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`flex w-full min-w-0 items-center md:w-auto ${presentation.holder === "role" ? "md:min-w-24" : "md:min-w-16"} md:grow md:shrink md:basis-60 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto ${titleWidth} ${context ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2 md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink md:basis-60 ${stretchedLink}`}
       >
         <span
           id={ids.title}
-          className={`min-w-0 flex-1 truncate ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+          className={`min-w-0 max-w-full truncate ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
         >
           {task.title}
         </span>
+        {context}
       </Link>
       <PeekButton
         task={task}
@@ -687,6 +734,7 @@ function TaskCard(
   const selected = selection.ids?.has(row.task.id);
   const { task } = row;
   const ids = useRowIds();
+  const context = rowContext(ids.context, props);
   return (
     <li
       draggable={write.available}
@@ -705,7 +753,7 @@ function TaskCard(
         onDrag(true);
       }}
       onDragEnd={() => onDrag(false)}
-      className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint"
+      className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted data-dragging:opacity-40 data-selected:border-focus data-selected:bg-tint ${context ? "pb-8" : ""}`}
     >
       <span id={ids.selected} hidden>
         {selected && "Selected"}
@@ -734,6 +782,7 @@ function TaskCard(
         <span id={ids.title} className="line-clamp-2">
           {task.title}
         </span>
+        {context}
       </Link>
       {taskLabels(ids.labels, props)}
       <div className="flex flex-wrap items-center gap-1.5">
