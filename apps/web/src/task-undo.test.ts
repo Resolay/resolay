@@ -241,6 +241,7 @@ test("after a network failure the message says so, and a second try sends only w
     /^1 of 2 tasks not changed \(ENG-2\)\. /,
   );
   networkFails = [];
+  await apiFetch("/api/v1/me");
   await undo.request();
   expect(writes.map(([identifier]) => identifier)).toEqual(["ENG-1", "ENG-2"]);
   expect(undo.problem).toBeNull();
