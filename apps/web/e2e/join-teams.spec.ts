@@ -44,7 +44,9 @@ test("a workspace owner finds a private team under Teams, joins it after the not
   await sidebar.getByRole("link", { name: "Browse teams" }).click();
   await expect(page).toHaveURL("/teams");
   const joined = page.getByRole("region", { name: "Your teams" });
-  await expect(joined.getByRole("link", { name: project.name })).toBeVisible();
+  await expect(
+    joined.getByRole("link", { name: project.name, exact: true }),
+  ).toBeVisible();
   await expect(joined.getByText(team.name)).toHaveCount(0);
   const row = page
     .getByRole("region", { name: "Teams you can join" })
@@ -117,7 +119,7 @@ test("a workspace owner finds a private team under Teams, joins it after the not
 
   await sidebar.getByRole("link", { name: "Browse teams" }).click();
   await expect(row).toHaveCount(0);
-  await joined.getByRole("link", { name: team.name }).click();
+  await joined.getByRole("link", { name: team.name, exact: true }).click();
   await main.getByRole("link", { name: "Settings" }).click();
   const role = main.getByRole("combobox", {
     name: `Role of ${admin.user.displayName}`,
