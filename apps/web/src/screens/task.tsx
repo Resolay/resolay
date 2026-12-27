@@ -2284,9 +2284,10 @@ export function CommentForm({
       keepCommentDraft(me.id, slot, "");
     },
     onError: (_, sent) => {
+      const inBox = form.current && typed.current.includes(sent);
+      if (!inBox) sendKeys.delete(`${slot} ${sent}`);
       if (!form.current) return;
-      if (typed.current.includes(sent))
-        forgetText(sendKeys.get(`${slot} ${sent}`) ?? "");
+      if (inBox) forgetText(sendKeys.get(`${slot} ${sent}`) ?? "");
       else comment.reset();
       if (typed.current === sent)
         setDraftSaved(restoreCommentDraft(me.id, slot, sent));

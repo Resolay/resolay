@@ -257,9 +257,15 @@ test("a copy of the tab sends the same texts, and each is saved once", async () 
   const copy = new Map(storage);
   tab.reconnect();
   await vi.waitFor(() => expect(tab.states()).toEqual([]));
+  const key = server.writes[0]?.headers.get("idempotency-key");
+  expect(key).toBeTruthy();
   storage = copy;
   const other = await openTab();
   await vi.waitFor(() => expect(other.states()).toEqual([]));
+  const comments = server.writes.filter(({ method }) => method === "POST");
+  expect(comments.map(({ headers }) => headers.get("idempotency-key"))).toEqual(
+    [key, key],
+  );
   expect(server.saved).toEqual(["comment: One", "title: Mend the gate"]);
 });
 
@@ -429,4 +435,16 @@ test("a waiting text says when its request runs", async () => {
   vi.stubGlobal("navigator", { onLine: false });
   const after = await openTab();
   expect(after.unsent.unsentTexts()[0]?.running).toBe(false);
+});
+
+test("a second answer cannot replace the first answer to the same hand-back", async () => {
+  const tab = await openTab();
+  server.network = "down";
+  tab.note("First");
+  await vi.waitFor(() => expect(tab.states()).toEqual(["First: waiting"]));
+  tab.note("Second");
+  expect(tab.states()).toEqual(["First: waiting"]);
+  tab.reconnect();
+  await vi.waitFor(() => expect(tab.states()).toEqual([]));
+  expect(server.saved).toEqual(["delegateId: First"]);
 });

@@ -188,7 +188,7 @@ test("an agent that is the assignee gets its task back only with a note", async 
   await handed(page)
     .getByRole("button", { name: "Give back to Cobalt…" })
     .click();
-  await expect(dialog(page)).toContainText("Write a note");
+  await expect(dialog(page)).toContainText("Add a note to notify them.");
   await expect(giveBack(page)).toBeDisabled();
   await note(page).click();
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -541,4 +541,42 @@ test("a deleted note does not wait for the Markdown file, and a file that cannot
   await expect(page.getByRole("region", { name: "Activity" })).toContainText(
     "**Oak** or pine?",
   );
+});
+
+test("one answer waits per hand-back until it is discarded", async ({
+  page,
+  context,
+}) => {
+  const seeded = await seed();
+  const { agent, newTask } = seeded;
+  const task = await newTask();
+  await task.change(agent.api, { delegateId: null, handoffNote: "Look." });
+  await open(page, seeded, task.identifier);
+  const name = "Give back to Cobalt…";
+  const start = handed(page).getByRole("button", { name });
+  await start.click();
+  await note(page).fill("Oak.");
+  await context.setOffline(true);
+  await giveBack(page).click();
+  const waiting = page.getByRole("region", { name: "Unsent note" });
+  await expect(waiting).toContainText("Oak.");
+  await expect(start).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("give back");
+  await expect(page.getByRole("option", { name })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 403 })
+      : route.fallback(),
+  );
+  await context.setOffline(false);
+  await expect(waiting.getByRole("alert")).toBeVisible();
+  await expect(start).toHaveCount(0);
+  await waiting.getByRole("button", { name: "Discard" }).click();
+  await expect(start).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("give back");
+  await page.getByRole("option", { name }).click();
+  await expect(note(page)).toHaveText("");
 });

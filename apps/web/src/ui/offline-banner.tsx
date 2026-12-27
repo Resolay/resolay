@@ -2,7 +2,8 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { offlineMessage, serverNotRespondingMessage } from "../api.ts";
 import type { Connectivity } from "../connectivity.ts";
-import { useUnsent } from "../unsent.ts";
+import { textsStored, useUnsent } from "../unsent.ts";
+import { DraftWarning } from "./form-alert.tsx";
 import { useConnectivity } from "./use-online.ts";
 
 export function Banner({ children }: { children: ReactNode }) {
@@ -20,7 +21,8 @@ const bannerText: Record<Connectivity, string | null> = {
 };
 
 export function OfflineBanner() {
-  const unsent = useUnsent().filter(({ state }) => state);
+  const all = useUnsent();
+  const unsent = all.filter(({ state }) => state);
   const stopped = unsent.filter(({ state }) => state === "stopped").length;
   const waiting = unsent.length - stopped;
   const text = [
@@ -34,6 +36,7 @@ export function OfflineBanner() {
     .join(" ");
   return (
     <div role="status">
+      <DraftWarning saved={textsStored || all.length === 0} />
       {text && (
         <Banner>
           {unsent.length === 0 ? (

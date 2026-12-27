@@ -8,6 +8,7 @@ import { useTeamActors } from "../team-actors.ts";
 import { useActorLookup } from "../ui/actor-name.tsx";
 import { loadMarkdownView, type MentionSource } from "../ui/markdown.tsx";
 import { ShortWhen } from "../ui/when.tsx";
+import { useUnsent } from "../unsent.ts";
 import { Handoff } from "./task.tsx";
 
 export const markdownViewQuery = queryOptions({
@@ -68,7 +69,11 @@ export function HandedBackBox({ task, mentions, returned, onSent }: Props) {
   const shown = giving ?? returned;
   const title = `Give back to ${shown?.name}…`;
   const start = { id: "give-back", label: title, run: () => setGiving(shown) };
-  usePageCommands(task.identifier, () => (shown?.canGiveBack ? [start] : []));
+  const pending = useUnsent().some(
+    ({ slot }) => slot === `${task.id}/${shown?.item.change.id}/give`,
+  );
+  const available = shown?.canGiveBack && !pending;
+  usePageCommands(task.identifier, () => (available ? [start] : []));
   if (!shown) return null;
   const { name, item } = shown;
   const { id, actorId, createdAt } = item.change;
@@ -90,7 +95,7 @@ export function HandedBackBox({ task, mentions, returned, onSent }: Props) {
       {item.handoff?.deletedAt
         ? "The note was deleted."
         : item.handoff && <Note source={item.handoff.body} />}
-      {shown.canGiveBack ? (
+      {giving || available ? (
         <div>
           <Handoff
             {...{ task, mentions, title, description, returned: id, over }}
@@ -99,7 +104,7 @@ export function HandedBackBox({ task, mentions, returned, onSent }: Props) {
             dialog={{ open: giving !== null, onOpenChange }}
           />
         </div>
-      ) : shown.canReturn ? (
+      ) : shown.canReturn && !pending ? (
         <p className="text-ink-muted">
           {name} can no longer take this task. Use Delegate to… to give it to
           someone else.

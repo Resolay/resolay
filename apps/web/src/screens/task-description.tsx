@@ -154,6 +154,7 @@ function descriptionSync({
     left: () => void setTimeout(() => sessionEnded() || receive(latest)),
     edited: (markdown: string) => {
       text = markdown;
+      if (!hasUnsaved()) forgetText(slot);
       clearTimeout(timer);
       timer = setTimeout(() => void flush(), idleBeforeSave);
     },

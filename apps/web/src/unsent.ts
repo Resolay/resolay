@@ -62,7 +62,8 @@ export const changedSince = ({ identifier }: { identifier: string }) =>
     `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
   );
 
-const store = createTabDraftStore<Unsent[]>("resolay-unsent-texts", true);
+const store = createTabDraftStore<Unsent[]>("resolay-unsent-texts");
+export let textsStored = true;
 const watchers = new Set<() => void>();
 const answers = new Map<string, PromiseWithResolvers<Task | null>>();
 let kept: { person?: string; texts: Unsent[] } = { texts: [] };
@@ -95,7 +96,8 @@ function keep(texts: Unsent[]) {
   const person = confirmedPerson();
   if (!person) return;
   kept = { person, texts };
-  store.write(person, texts.length > 0 ? texts : undefined);
+  textsStored = store.write(person, texts.length > 0 ? texts : undefined);
+  if (!textsStored) store.forget();
   for (const changed of watchers) changed();
 }
 
@@ -130,6 +132,8 @@ async function saveField(
   if (seen[field] === text) return seen;
   if (!over?.includes(seen[field]))
     throw new Error(`The ${field} changed while you were editing.`);
+  if (connectivity.current() !== "offline" && !over.includes(text))
+    change(unsent.id, (now) => [{ ...now, over: [...over, text] }]);
   try {
     return (await saveChange(seen, { [field]: text })).task;
   } catch (error) {
@@ -191,8 +195,7 @@ async function attempt(client: QueryClient, id: string) {
       throw new Error(
         "This may have been sent already. Look for it on the task before you send it again.",
       );
-    const known = over && { over: [...new Set([...over, text])] };
-    change(id, (now) => [{ ...now, ...known, running: true, tried }]);
+    change(id, (now) => [{ ...now, running: true, tried }]);
     const saved = await deliver(client, unsent);
     pause = 1000;
     if (saved) showSavedTask(client, saved, session);
@@ -244,6 +247,7 @@ export function sendText(client: QueryClient, confirmed: Confirmed) {
   const before = unsentTexts().find(({ id, slot, parentId }) =>
     parentId === undefined ? slot === confirmed.slot : id === confirmed.id,
   );
+  if (before?.answer && !confirmed.id) return Promise.resolve(null);
   const open = before?.over && before.state !== "stopped";
   if (open && before.text === confirmed.text) return answerTo(before.id);
   const next: Unsent = open

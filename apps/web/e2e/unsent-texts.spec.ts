@@ -6,13 +6,18 @@ import {
   getTaskTimelineRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { breakGlassLink } from "./break-glass.ts";
+import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
-async function openedTask(page: Page) {
+test.use(unrecorded);
+
+async function openedTask(page: Page, asAdmin = false) {
   const { api } = await workspace();
   const suffix = randomBytes(3).toString("hex").toUpperCase();
   const newTeam = (key: string) =>
@@ -26,7 +31,7 @@ async function openedTask(page: Page) {
     body: { projectId: team.id, title },
   });
   const params = { ref: task.identifier };
-  await signIn(page, reader.credentials);
+  await signIn(page, asAdmin ? admin : reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(titleField(page)).toHaveValue(title);
   return {
@@ -260,19 +265,20 @@ test("a refused description that the person takes back leaves nothing behind", a
   await expect(alert).toHaveText("Not allowed here");
   const decide = line(page, "1 change needs your decision.");
   await expect(decide).toBeVisible();
-  await description.press("ControlOrMeta+a");
-  await description.press("Delete");
-  await expect(alert).toHaveCount(0);
-  await expect(decide).toHaveCount(0);
-
   await page.unroute(path);
   const written: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "PATCH") written.push(request.url());
   });
+  await description.press("ControlOrMeta+z");
+  await expect(description).toHaveText("");
+  expect(await storedTexts(page)).toBeNull();
+  await expect(alert).toHaveCount(0);
+  await expect(decide).toHaveCount(0);
   await page.reload();
   await expect(titleField(page)).toHaveValue(task.title);
   await expect(description).toHaveText("");
+  await expect(alert).toHaveCount(0);
   await goToMyTasks(page);
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expect(decide).toHaveCount(0);
@@ -352,4 +358,93 @@ test("a waiting comment cannot be discarded while it is being sent", async ({
   held.resolve();
   await expect(unsent).toHaveCount(0);
   expect(await comments()).toEqual(["Bring nails."]);
+});
+
+function storedTexts(page: Page) {
+  return page.evaluate(() => sessionStorage.getItem("resolay-unsent-texts"));
+}
+
+test("offline edits keep one description and warn if storage fills up", async ({
+  page,
+  context,
+}) => {
+  const { stored, task } = await openedTask(page);
+  const description = page.getByRole("textbox", { name: "Description" });
+  await context.setOffline(true);
+  const edit = async (text: string) => {
+    await description.fill(text);
+    await titleField(page).focus();
+  };
+  await edit("First");
+  await expect(line(page, "1 change is waiting")).toBeVisible();
+  await edit("Second");
+  await expect.poll(() => storedTexts(page)).toContain("Second");
+  expect.soft(await storedTexts(page)).not.toContain("First");
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key === "resolay-unsent-texts")
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await edit("Third");
+  const warning = page.getByText("This text is not saved in this browser.", {
+    exact: false,
+  });
+  await expect(warning).toBeVisible();
+  expect(await storedTexts(page)).toBeNull();
+  await context.setOffline(false);
+  await expect.poll(async () => (await stored()).description).toBe("Third");
+  await expect(warning).toHaveCount(0);
+  const held = await holdRefusal(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  await edit("Fourth");
+  await held.arrived;
+  try {
+    await expect(warning).toBeVisible();
+  } finally {
+    held.release();
+  }
+});
+
+test("the same person keeps a waiting comment through a sign-in link", async ({
+  page,
+  context,
+}) => {
+  const { comments } = await openedTask(page, true);
+  const connect = await loseWrites(page);
+  await comment(page, "Bring nails.");
+  await expect(line(page, "1 change is waiting")).toBeVisible();
+  await context.clearCookies();
+  await page.goto(await breakGlassLink(admin.email));
+  await page.getByRole("button", { name: /Sign in as/ }).click();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expect(line(page, "1 change is waiting")).toBeVisible();
+  await connect();
+  await expect.poll(comments).toEqual(["Bring nails."]);
+});
+
+test("after Send again the same words can be posted as a new comment", async ({
+  page,
+}) => {
+  const { task, comments } = await openedTask(page);
+  const path = `**/api/v1/tasks/${task.identifier}/comments`;
+  const refusal = await holdRefusal(page, "POST", path);
+  await commentBox(page).fill("OK");
+  await commentBox(page).press("ControlOrMeta+Enter");
+  await refusal.arrived;
+  await commentBox(page).fill("Another");
+  refusal.release();
+  const retry = page.getByRole("button", { name: "Send again" });
+  await expect(retry).toBeVisible();
+  await page.unroute(path);
+  await retry.click();
+  await expect.poll(comments).toEqual(["OK"]);
+  await commentBox(page).fill("OK");
+  await commentBox(page).press("ControlOrMeta+Enter");
+  await expect.poll(comments).toEqual(["OK", "OK"]);
 });

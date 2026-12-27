@@ -257,7 +257,7 @@ The search covers two titles and three requests. The model leaves out refusals b
 
 `confirmText` models a title, a description, a comment, a reply or an answer to a hand-back that the person confirms on the page of a task. `sendText` is the request for the first text in line, with the key made when the text was confirmed. `reachServer` applies a request, which can happen after its answer was given up. `loseAnswer` ends a request without an answer from the server, also when a proxy answers in its place, and `reloadTab` starts the page over during one. `forgetKeys` is the server dropping its keys after a day. A text that was tried before that leaves the line and waits for a decision. `copyTab` is a second tab that starts with the same line. `signInAsOther` replaces the session of the browser, and `noticeOther` is the tab finding that out and starting over. [Unsent texts](../apps/web/src/unsent.ts), [unit tests](../apps/web/src/unsent.test.ts), [browser tests](../apps/web/e2e/unsent-texts.spec.ts)
 
-The search covers two texts of one task, two tabs, three requests, one reload, one change of person and one day that passes. The model leaves out a second tab that sleeps through that day, refusals, which save nothing and take the text out of the line, and texts that the person discards.
+The model covers separate confirmed texts, each with its own key, and leaves out repeated edits of the same field and a full tab store. The search covers two texts of one task, two tabs, three requests, one reload, one change of person and one day that passes. The model leaves out a second tab that sleeps through that day, refusals, which save nothing and take the text out of the line, and texts that the person discards.
 
 ## Task updates
 

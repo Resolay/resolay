@@ -206,16 +206,21 @@ test("a reply whose answer was lost is posted once without sending it again", as
   await open(page, discussion);
   await replyButton(page).click();
   await page.keyboard.type(text);
+  const keys: (string | undefined)[] = [];
   await page.route(
     `**/api/v1/tasks/${discussion.task.identifier}/comments`,
     async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length > 1) return route.fallback();
       const answer = await fetchFromItsOwnAddress(route, context);
       expect(answer.status()).toBe(201);
       await route.abort();
     },
-    { times: 1 },
   );
   await send(page).click();
+  await expect.poll(() => keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
   await expect(replyBox(page)).toHaveCount(0);
   await expect(replies(page)).toContainText([text]);
   await expect(page.getByRole("region", { name: "Unsent reply" })).toHaveCount(
