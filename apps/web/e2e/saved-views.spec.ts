@@ -2222,7 +2222,16 @@ test("the saved result stays, marked as updating, until the whole list for a cha
     if (!url.searchParams.has("view")) await release.promise;
     await route.continue();
   });
+  const reordered = page.waitForResponse((response) => {
+    const { pathname, searchParams } = new URL(response.url());
+    return (
+      pathname === "/api/v1/tasks" &&
+      searchParams.get("view") === id &&
+      searchParams.get("sort") === "-createdAt"
+    );
+  });
   await displayBy(page, "Ordering", "Newest created");
+  await reordered;
   await expect(taskLink(page, shown)).toBeVisible();
   expect(asked.map((url) => url.searchParams.get("view"))).toEqual([id]);
   await button(page, "Labels is, switch to is not").focus();

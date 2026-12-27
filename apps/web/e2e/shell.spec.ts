@@ -5,7 +5,7 @@ import {
   getTaskRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, serverUrl } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn, signInElsewhere } from "./sign-in.ts";
@@ -411,6 +411,7 @@ test.describe("with live task and session reads", () => {
 
   test("a description typed on a page that shows one person after another person signed in elsewhere is not saved, and the page loads again for that person", async ({
     page,
+    browser,
   }) => {
     const { first, second, title, savedDescription, path } =
       await twoPeopleAndATaskOfTheSecond();
@@ -424,7 +425,13 @@ test.describe("with live task and session reads", () => {
       await checkSession.promise;
       await route.fallback();
     });
-    await signInElsewhere(page, second.credentials);
+    const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+    try {
+      await signInElsewhere(await elsewhere.newPage(), second.credentials);
+      await page.context().addCookies(await elsewhere.cookies());
+    } finally {
+      await elsewhere.close();
+    }
 
     const asked = questionsBeforeLeaving(page);
     const loadedAgain = page.waitForEvent("load");
