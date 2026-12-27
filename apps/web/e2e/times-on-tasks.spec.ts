@@ -215,6 +215,7 @@ test("Time in status orders a team's list and My tasks longest first, both times
         {
           viewOrdering: "priority",
           orderByTimeInStatus: true,
+          orderByRecentlyFinished: false,
           fieldTimeInStatus: false,
           fieldTimeWithHolder: false,
         },
