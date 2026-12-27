@@ -1,5 +1,4 @@
 import {
-  ActorId,
   accountSecurityPath,
   IdentityLinkResult,
   oauthConsentPagePath,
@@ -296,10 +295,8 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
 const agentWorkRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/agents",
-  validateSearch: (s): { agent?: ActorId } => {
-    const agent = ActorId.safeParse(s.agent).data;
-    return agent ? { agent } : {};
-  },
+  validateSearch: (s): { agent?: string } =>
+    typeof s.agent === "string" ? { agent: s.agent } : {},
   component: AgentWorkScreen,
 });
 

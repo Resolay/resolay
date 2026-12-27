@@ -6,10 +6,11 @@ import {
   createTemplateRoute,
   listStatusesRoute,
   listTasksRoute,
+  removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
-import { propertyChip } from "./property-chips.ts";
+import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -87,6 +88,12 @@ test("delegation keeps the writer and agent through reload and Create more", asy
   await compose();
   await expect(delegate).toHaveValue(agent.id);
   await expect(title).toHaveValue("Check page numbers");
+  await expect
+    .soft(delegate.locator("option:checked"))
+    .toHaveText(`Delegate: ${agent.displayName}`);
+  await expect(
+    dialog.getByRole("textbox", { name: "Description" }),
+  ).toContainText("Review the print proof.");
   await capture(page, "delegate");
   await dialog.getByRole("button", { name: "Create more" }).click();
   await expect(title).toHaveValue("");
@@ -109,8 +116,79 @@ test("a single agent holder starts a delegated task and warns about excluded tas
   await expect(delegate).toHaveValue(agent.id);
   await expect(dialog.getByText(/will not appear/)).toBeVisible();
   await capture(page, "filters");
-  await delegate.selectOption("");
+  await chooseFromChip(owner, "No assignee");
   await expect(owner).toContainText("No assignee");
+  await expect(dialog.getByText(/will not appear/)).toHaveCount(0);
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Delegate only");
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  const tasks = await reader.api.requestAll(listTasksRoute, {
+    query: { delegate: agent.id },
+  });
+  expect(tasks).toMatchObject([{ assigneeId: null, delegateId: agent.id }]);
+});
+
+test("an assignee change clears the same delegate permanently", async ({
+  page,
+}) => {
+  const { compose, delegate, agent, owner, reader } = await setup(page);
+  await compose();
+  await delegate.selectOption(agent.id);
+  await chooseFromChip(owner, agent.displayName);
+  await expect(delegate).toHaveValue("");
+  await chooseFromChip(owner, reader.user.displayName);
+  await expect(delegate).toHaveValue("");
+});
+
+test("a draft loses a former delegate in the fields, list warning and request", async ({
+  page,
+}) => {
+  const { compose, delegate, agent, dialog, team, api, reader } =
+    await setup(page);
+  const filter = `?holder=${agent.id}`;
+  await compose(filter);
+  await expect(delegate).toHaveValue(agent.id);
+  await dialog
+    .getByRole("textbox", { name: "Title" })
+    .fill("Check the print run");
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+  });
+  await compose(filter);
+  await expect(delegate).toHaveValue("");
+  await expect(dialog.getByText(/will not appear/)).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  expect(
+    await reader.api.requestAll(listTasksRoute, {
+      query: { project: team.key },
+    }),
+  ).toMatchObject([{ delegateId: null }]);
+});
+
+test("Create more carries the owner to another team and warns about the original list", async ({
+  page,
+}) => {
+  const { compose, owner, reader, team, api, dialog } = await setup(page);
+  const other = await api.request(createProjectRoute, {
+    body: { key: `B${team.key}`, name: "Binding" },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: other.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  await compose("?holder=me");
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await title.fill("Prepare the proofs");
+  await dialog.getByRole("button", { name: "Create more" }).click();
+  await expect(title).toHaveValue("");
+  await dialog.getByRole("combobox", { name: "Team" }).selectOption(other.id);
+  await expect.soft(owner).toContainText(reader.user.displayName);
+  await expect(dialog.getByText(/will not appear/)).toBeVisible();
 });
 
 test("a single person holder starts as assignee", async ({ page }) => {
@@ -121,6 +199,9 @@ test("a single person holder starts as assignee", async ({ page }) => {
 
 test("mention suggestions put word prefixes first", async ({ page }) => {
   const { compose, dialog, api, team } = await setup(page);
+  await page.addInitScript(() =>
+    Object.defineProperty(RegExp, "escape", { value: undefined }),
+  );
   await newReader(api, team, "Amber Winter");
   await newReader(api, team, "North Terrace");
   await compose();
@@ -165,8 +246,17 @@ for (const mine of [false, true])
     await order("Recently finished");
     await expect(rows).toHaveText(["Done sample", "Backlog sample"]);
     await capture(page, mine ? "my-tasks" : "team");
+    if (mine) {
+      await page.getByRole("button", { name: "Display options" }).click();
+      const completed = page.getByRole("group", { name: "Completed tasks" });
+      await expect
+        .soft(completed.getByRole("menuitemradio", { name: "All" }))
+        .toBeChecked();
+      await completed.getByRole("menuitemradio", { name: "None" }).click();
+      await page.keyboard.press("Escape");
+      await expect(rows).toHaveText(["Backlog sample"]);
+    }
     await order("Priority");
-    if (mine) await expect(rows).toHaveText(["Backlog sample"]);
   });
 
 test("agent links open a persistent view of one agent", async ({ page }) => {
@@ -184,9 +274,22 @@ test("agent links open a persistent view of one agent", async ({ page }) => {
       handle: `copy-${team.key.toLowerCase()}`,
     },
   });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: other.id },
+    body: { role: "member" },
+  });
+  await api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Read the index", assigneeId: other.id },
+  });
   await page.goto("/agents");
-  const idle = page.getByRole("link", { name: other.displayName, exact: true });
-  await expect(idle).toBeVisible();
+  await expect(
+    page.locator("main a[data-row]").filter({ hasText: "Read the index" }),
+  ).toBeVisible();
+  const otherLink = page.getByRole("link", {
+    name: other.displayName,
+    exact: true,
+  });
+  await expect(otherLink).toBeVisible();
   const link = page
     .getByRole("main")
     .getByRole("link", { name: agent.displayName });
@@ -201,8 +304,16 @@ test("agent links open a persistent view of one agent", async ({ page }) => {
   await expect(page.locator("main a[data-row]")).toHaveText([
     "Review type sizes",
   ]);
-  await expect(idle).toHaveCount(0);
+  await expect(otherLink).toHaveCount(0);
   await capture(page, "agent");
+  await page.getByRole("link", { name: "All agents" }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+});
+
+test("an unavailable agent has a way back", async ({ page }) => {
+  const { reader } = await setup(page);
+  await page.goto(`/agents?agent=${reader.user.id}`);
+  await expect(page.getByText("Agent not found")).toBeVisible();
   await page.getByRole("link", { name: "All agents" }).click();
   await expect(page).toHaveURL(/\/agents$/);
 });

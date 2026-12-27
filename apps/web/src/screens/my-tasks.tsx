@@ -234,7 +234,6 @@ function MyTasksResults({
   );
   const rows = taskRows(shown, statuses, me.id).filter(
     (row) =>
-      display.orderByRecentlyFinished ||
       display.showCompletedTasks !== "none" ||
       (row.status?.type !== "completed" && row.status?.type !== "canceled"),
   );

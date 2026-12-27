@@ -243,8 +243,10 @@ export function TeamTasks({
   const { data: actors } = useSuspenseQuery(actorsQuery);
   if (resolved.holder.length === 1 && !resolved.not.includes("holder")) {
     const holder = actors.find((a) => a.id === resolved.holder[0]);
-    if (holder?.kind === "agent") start.delegateId = holder.id;
-    else if (holder) start.assigneeId = holder.id;
+    if (holder?.kind === "agent") {
+      start.delegateId = holder.id;
+      start.assigneeId ??= me.id;
+    } else if (holder) start.assigneeId = holder.id;
   }
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
   if (status && !filterHasStatus) start.statusId = status.id;
@@ -253,6 +255,7 @@ export function TeamTasks({
     projectId: project.id,
     start,
     hidden(draft) {
+      if (draft.projectId !== project.id) return true;
       const statusId = draft.statusId ?? defaultStatusOf(statuses)?.id;
       if (!statusId) return false;
       const holderId = draft.delegateId ?? draft.assigneeId;

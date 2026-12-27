@@ -102,6 +102,7 @@ export type GroupHeading =
       startable: boolean;
       assignable: boolean;
     }
+  | { kind: "agent"; label: string; link: React.ReactNode }
   | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
@@ -111,6 +112,7 @@ export function cardDropWrite(
   h: GroupHeading | null,
 ): CardDrop {
   if (!h || h.kind === "text" || h.kind === "holder") return "refused";
+  if (h.kind === "agent") return "refused";
   if (h.kind === "priority")
     return h.priority === task.priority ? "same" : { priority: h.priority };
   if ("actorId" in h)

@@ -16,7 +16,6 @@ import { Suspense, useId } from "react";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
-import { useLoadedActorNames } from "../names.ts";
 import { taskRows } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
@@ -77,18 +76,15 @@ function agentTasks(holder: ActorId, visit: string, former: boolean) {
 export function AgentWorkScreen() {
   const online = useOnline();
   const { agent } = useSearch({ from: "/app/agents" });
-  const names = useLoadedActorNames();
-  const title = agent ? names(agent) : "Agents";
+  const { data } = useQuery(queries.everyActorQuery);
+  const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
+  const title = selected?.displayName ?? "Agents";
   const offline = <EmptyState title="Not available offline" />;
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 [&>a]:underline">
         <h1 className="text-base font-semibold">{title}</h1>
-        {agent && (
-          <Link to="/agents" className="underline">
-            All agents
-          </Link>
-        )}
+        {agent && <Link to="/agents">All agents</Link>}
         <Link
           to="/activity"
           search={{ teams: "all", kind: "status" }}
@@ -104,7 +100,7 @@ export function AgentWorkScreen() {
   );
 }
 
-function AgentGroups({ only }: { only: ActorId | undefined }) {
+function AgentGroups({ only }: { only: string | undefined }) {
   const actors = useSuspenseQuery(queries.everyActorQuery).data;
   const projects = useSuspenseQuery(queries.projectsQuery).data;
   const me = useSuspenseQuery(queries.meQuery).data.id;
@@ -135,6 +131,7 @@ function AgentGroups({ only }: { only: ActorId | undefined }) {
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
   const pending = results.some(({ isPending }) => isPending);
+  if (only && !agents.length) return <EmptyState title="Agent not found" />;
   const idle: React.ReactNode[] = [];
   const groups = agents.flatMap((agent, index) => {
     const result = results[index];
@@ -169,8 +166,7 @@ function AgentGroups({ only }: { only: ActorId | undefined }) {
     return [
       {
         key: id,
-        heading: { kind: "text" as const, label: name },
-        title: !only && link,
+        heading: { kind: "agent" as const, label, link: only ? name : link },
         count: result.isSuccess ? count : "",
         accessibleName: result.isSuccess
           ? `${name}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
