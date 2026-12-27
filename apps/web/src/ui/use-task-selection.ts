@@ -81,11 +81,15 @@ export function useTaskSelection(
   const change = async (write: TaskWrite, body: TaskChange) => {
     const tasks = rows.map(({ task }) => task);
     const changed = await write.change(tasks, body);
-    if (changed.size < tasks.length) {
-      range.current = null;
-      setIds((now) => new Set(now).difference(changed));
-    }
-    return changed.size === tasks.length;
+    if (changed.size === tasks.length || !ids) return null;
+    const refused = ids.difference(changed);
+    setIds((now) => {
+      const kept = new Set(now).difference(changed);
+      const same = refused.size === kept.size && refused.isSubsetOf(kept);
+      return same ? refused : kept;
+    });
+    range.current = null;
+    return refused;
   };
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || composing(event)) return;

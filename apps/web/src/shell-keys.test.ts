@@ -39,6 +39,7 @@ describe("shellKeyOf", () => {
     ["p", {}, "priority"],
     ["a", {}, "assignee"],
     ["l", {}, "labels"],
+    ["d", {}, "delegate"],
     ["I", {}, "take"],
     ["x", {}, "select"],
     [" ", {}, "peek"],
@@ -132,6 +133,7 @@ describe("shellKeyOf", () => {
         "priority",
         "assignee",
         "labels",
+        "delegate",
         "take",
       ]),
     );

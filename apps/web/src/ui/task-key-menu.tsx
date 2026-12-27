@@ -1,4 +1,4 @@
-import type { Label, LabelId } from "@resolay/schema";
+import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
@@ -11,12 +11,15 @@ import {
   projectById,
   projectsQuery,
 } from "../api.ts";
+import { shownName } from "../names.ts";
+import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { eligibleActors } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
+import { Dialog } from "./dialog.tsx";
 import { LabelChoices, toggledLabel } from "./label-choices.tsx";
 import {
   Menu,
@@ -40,9 +43,11 @@ type Choice = Exclude<TaskKey, "take"> | "due";
 
 type Opened = {
   key: Choice;
-  row?: TaskRowData;
+  row?: TaskRowData | undefined;
   anchor: Element | null;
   from?: Element | null;
+  closed?: boolean;
+  draft?: UpdateTask | undefined;
 };
 
 type Props = {
@@ -91,9 +96,13 @@ function DueChoices({
 export function TaskKeyMenu({ groups, write, selection }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
-  const [closed, setClosed] = useState<Opened | null>(null);
-  const open = opened !== closed;
-  const close = () => setClosed(opened);
+  const retry = useRef(new WeakMap<ReadonlySet<string>, UpdateTask>());
+  const key = opened?.closed ? undefined : opened?.key;
+  const open = key !== undefined;
+  const close = () =>
+    setOpened((now) =>
+      now && now === opened ? { ...now, closed: true, draft: undefined } : now,
+    );
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {
@@ -122,8 +131,13 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     ),
   );
   const oneTeam = teams.length === 1;
-  const openForSelected = (key: Choice, from = document.activeElement) =>
-    setOpened({ key, anchor: bar.current, from });
+  const openForSelected = (key: Choice, from = document.activeElement) => {
+    const ids = key === "delegate" ? selection.ids : null;
+    const draft = ids ? retry.current.get(ids) : undefined;
+    if (ids) retry.current.delete(ids);
+    const row = ids?.size === 1 ? selection.rows[0] : undefined;
+    setOpened({ key, anchor: bar.current, from, draft, row });
+  };
   const actions = (
     [
       ["status", "Status", oneTeam],
@@ -131,11 +145,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       ["assignee", "Assignee", true],
       ["labels", "Labels", oneTeam],
       ["due", "Due date", true],
+      ["delegate", "Delegate to…", true],
     ] as const
   ).map(([id, label, fit]) => ({
     id,
     label,
-    command: `Change ${label.toLowerCase()}…`,
+    command: id === "delegate" ? label : `Change ${label.toLowerCase()}…`,
     on: write.available && fit,
     run: (from?: Element | null) => openForSelected(id, from),
   }));
@@ -166,25 +181,21 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      return setOpened({ key, row, anchor: link.closest("li") });
+      return setOpened({ key, row, anchor: link.closest("li"), from: link });
     }
     const canTake = team.visibility === "public" || team.myRole !== null;
     if (canTake && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
-  const key = open ? opened?.key : undefined;
+  const assignable = key === "assignee" || key === "delegate" ? teams : [];
   const members = useQueries({
-    queries: teams.map((team) => ({
-      ...membersQuery(team.key),
-      enabled: key === "assignee",
-    })),
+    queries: assignable.map((team) => membersQuery(team.key)),
   });
   const labels = useQuery({
     ...labelsQuery(teams[0]?.key ?? ("" as never)),
     enabled: key === "labels",
   });
   const actors = useQuery(actorsQuery);
-  const assignable = key === "assignee" ? teams : [];
   const eligible = assignable.map(({ visibility }, index) => {
     const team = members[index]?.data?.map(({ actor }) => actor) ?? [];
     return eligibleActors(visibility, team, actors.data ?? [], me.id);
@@ -193,6 +204,25 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     eligible.every((team) =>
       [...team.members, ...team.others].some((actor) => actor.id === id),
     );
+  const isPublic = assignable.some((t) => t.visibility === "public");
+  const delegable = eligibleActors(
+    isPublic ? "public" : "private",
+    eligible.flatMap((team) => team.members),
+    actors.data ?? [],
+    me.id,
+  );
+  const canDelegate = ({ id }: { id: ActorId }) =>
+    eligible.some(
+      ({ members, others }, index) =>
+        [...members, ...others].some((actor) => actor.id === id) &&
+        rows.some(
+          ({ task: t }) =>
+            t.projectId === assignable[index]?.id &&
+            id !== t.assigneeId &&
+            id !== t.delegateId,
+        ),
+    );
+  const peopleReady = Boolean(actors.data && members.every(({ data }) => data));
   const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
     ids.includes(label.id) === on
       ? ids
@@ -209,11 +239,18 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     rows.every((row) => row.task[field] === task?.[field]);
   const choose = async (body: TaskChange) => {
     if (typeof body !== "function") close();
-    const saved =
+    const refused =
       one && task
-        ? (await write.change([task], body)).size > 0
+        ? (await write.change([task], body)).size === 0
         : await selection.change(write, body);
-    if (!saved) close();
+    if (refused) close();
+    if (
+      refused instanceof Set &&
+      typeof body === "object" &&
+      "delegateId" in body
+    )
+      retry.current.set(refused, body);
+    return !refused;
   };
   const chooseLabel = async (label: Label) => {
     const ids = new Set<string>(rows.map(({ task }) => task.id));
@@ -233,7 +270,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     if (task) write.followFocus(task);
   };
   return (
-    <Menu open={open && key !== "due"} onOpenChange={close}>
+    <Menu
+      open={open && key !== "due" && !(key === "delegate" && peopleReady)}
+      onOpenChange={close}
+    >
       <div
         ref={bar}
         className={
@@ -301,9 +341,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             mixed={shown.flat().filter((id) => !onAll.includes(id))}
             onToggle={chooseLabel}
           />
-        ) : key === "assignee" &&
-          actors.data &&
-          members.every(({ data }) => data) ? (
+        ) : key === "assignee" && peopleReady ? (
           <ActorChoices
             actors={eligible[0]?.members.filter(fits) ?? []}
             others={eligible[0]?.others.filter(fits) ?? []}
@@ -321,6 +359,48 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           </MenuItem>
         )}
       </MenuContent>
+      <Dialog open={key === "delegate" && peopleReady} onOpenChange={close}>
+        {key === "delegate" && peopleReady ? (
+          <HandoffForm
+            title="Delegate to…"
+            task={one?.task}
+            slot={
+              one && opened?.anchor !== bar.current
+                ? `${one.task.id}/to`
+                : undefined
+            }
+            initialDraft={opened?.draft}
+            many={rows.length > 1}
+            candidates={{
+              members: delegable.members.filter(canDelegate),
+              others: delegable.others.filter(canDelegate),
+            }}
+            isPublic={isPublic}
+            mentions={{
+              people: [...delegable.members, ...delegable.others].map((a) => ({
+                handle: a.handle,
+                name: a.displayName,
+              })),
+              tasks: all.map((r) => r.task),
+              projectKeys: projects.map((p) => p.key),
+              personName: (h) => {
+                const found = actors.data?.find(
+                  (a) => a.handle === h.toLowerCase(),
+                );
+                return found && shownName(found);
+              },
+            }}
+            onSend={choose}
+            onRetry={(change) => {
+              const { ids } = selection;
+              if (ids && change) retry.current.set(ids, change);
+              else if (ids) retry.current.delete(ids);
+            }}
+            onDone={close}
+            onCloseAutoFocus={returnFocus}
+          />
+        ) : null}
+      </Dialog>
       <Popover.Root modal open={key === "due"} onOpenChange={close}>
         <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />
         <Popover.Portal>
