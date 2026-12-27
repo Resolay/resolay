@@ -16,7 +16,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"${compose[@]}" up --detach --no-build --wait --wait-timeout 120
+../scripts/ci-download.sh "${compose[@]}" pull --policy missing db
+"${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120
 
 readiness=$(curl --silent --show-error --fail "$base/readyz")
 echo "readyz: $readiness"

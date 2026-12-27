@@ -18,7 +18,10 @@ up() {
   RESOLAY_SETUP_TOKEN=${RESOLAY_SETUP_TOKEN:-agent-e2e-$(random_hex 16)}
   export POSTGRES_PASSWORD RESOLAY_SECRET_KEY RESOLAY_SETUP_TOKEN
   "${compose[@]}" down --volumes
-  "${compose[@]}" up --detach --no-build --pull missing --wait --wait-timeout 120
+  local image=${AGENT_E2E_IMAGE:-ghcr.io/resolay/resolay:latest}
+  docker image inspect "$image" >/dev/null 2>&1 || "$root/scripts/ci-download.sh" docker pull --quiet "$image"
+  "$root/scripts/ci-download.sh" "${compose[@]}" pull --policy missing db
+  "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120
   local receiver_url=${AGENT_E2E_RECEIVER_URL:-http://$RESOLAY_EGRESS_ALLOW:4401/}
   echo "Resolay $("${compose[@]}" exec -T resolay resolay-server version) is up at $RESOLAY_PUBLIC_URL."
   echo "Setup token: $RESOLAY_SETUP_TOKEN"

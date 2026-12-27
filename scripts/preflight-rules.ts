@@ -46,6 +46,7 @@ const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
 const browserRun = [
   "scripts/e2e.sh",
+  "scripts/ci-*.sh",
   "docker/e2e.*",
   "scripts/clean-run.ts",
   "scripts/clean-run-direct.ts",
@@ -175,9 +176,10 @@ export const checks: Record<CheckId, Check> = {
     ciCommands: [
       "scripts/install-cosign.sh",
       "cosign version",
-      "[[ $(docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]",
+      "[[ $(scripts/ci-download.sh docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]",
       "unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)",
       '[ -z "$unpublished" ]',
+      'scripts/ci-image-base.sh node:26-slim "$RUNNER_TEMP/node-base" linux/amd64,linux/arm64',
       "scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64",
       "arm64=(docker run --rm --platform linux/arm64)",
       `version=$("\${arm64[@]}" resolay:linux-arm64 version)`,
@@ -192,6 +194,7 @@ export const checks: Record<CheckId, Check> = {
     inputs: [
       ...productSources,
       "docker/**",
+      "scripts/ci-*.sh",
       ".dockerignore",
       migrationFiles,
       "scripts/install-cosign.sh",
@@ -236,6 +239,7 @@ export const checks: Record<CheckId, Check> = {
 };
 
 const runnerSetup = [
+  "npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0",
   "npm install --global pnpm@12.26.0",
   "pnpm install --frozen-lockfile",
 ];

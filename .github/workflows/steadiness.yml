@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc }
       - if: startsWith(matrix.suite, 'vitest')
-        run: npm install --global pnpm@12.26.0 && pnpm install --frozen-lockfile && pnpm typecheck
+        run: npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0 && pnpm install --frozen-lockfile && pnpm typecheck
       - name: Run tests
         timeout-minutes: 110
         env:
@@ -118,7 +118,7 @@ jobs:
           EXPECTED: ${{ needs.trials.outputs.expected }}
           RESULT: ${{ needs.trials.result }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          scripts/ci-download.sh gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
           shopt -s nullglob
           jq -nr --slurpfile api jobs.json -f scripts/steadiness-summary.jq reports/*/counts.json > steadiness.md
           awk -F'|' 'NR <= 2 || $5 != " 0 " || length($7) > 2' steadiness.md >> "$GITHUB_STEP_SUMMARY"
