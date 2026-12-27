@@ -15864,6 +15864,164 @@
         ],
         "description": "A discussion comment or agent progress update."
       },
+      "TaskReport": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pruned": {
+            "type": "boolean"
+          },
+          "view": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ViewId"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "version"
+            ]
+          },
+          "quietOpen": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "$ref": "#/components/schemas/ActivityTask"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ActivityStatus"
+                },
+                "holder": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActivityActor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "holderSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "isBlocked": {
+                  "type": "boolean"
+                },
+                "isWaiting": {
+                  "type": "boolean"
+                },
+                "archivedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "canceled",
+                    "open"
+                  ]
+                },
+                "finishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "closer": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActivityActor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "openMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "agentMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "waitMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "task",
+                "status",
+                "holder",
+                "holderSince",
+                "isBlocked",
+                "isWaiting",
+                "archivedAt",
+                "updatedAt",
+                "outcome",
+                "finishedAt",
+                "closer",
+                "openMs",
+                "agentMs",
+                "waitMs"
+              ]
+            },
+            "maxItems": 5000
+          }
+        },
+        "required": [
+          "asOf",
+          "lastSeq",
+          "pruned",
+          "quietOpen",
+          "rows"
+        ]
+      },
       "OAuthTokenResponse": {
         "type": "object",
         "properties": {
@@ -35415,6 +35573,129 @@
           },
           "403": {
             "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/activity/tasks": {
+      "get": {
+        "operationId": "listActivityTasks",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "report"
+              ]
+            },
+            "required": true,
+            "name": "mode",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
+            },
+            "required": true,
+            "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "true"
+            },
+            "required": false,
+            "name": "joined",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": false,
+            "name": "view",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team, outcome, view, or task named by a filter is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -63,6 +63,7 @@ import {
 const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
 const toolFields = {
+  get_task_report: ["since", "joined", "view", "outcome", "by"],
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
   list_tasks: [...fieldsOf(TaskListInput), "compact"],
   save_task: [
@@ -182,6 +183,7 @@ describe("the MCP server", () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
         "get_task",
+        "get_task_report",
         "list_tasks",
         "save_task",
         "update_tasks",

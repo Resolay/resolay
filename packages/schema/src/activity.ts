@@ -14,10 +14,13 @@ import {
   BooleanQuery,
   CommentId,
   CommentType,
+  listTasksRoute,
   TaskChanges,
   TaskId,
   TaskIdentifier,
+  TaskSpansQuery,
 } from "./tasks.ts";
+import { SavedView } from "./views.ts";
 
 export const ActivityKind = z
   .enum(["created", "status", "assignment", "comment", "other"])
@@ -109,6 +112,7 @@ const ActivityBase = z.object({
       description: "The task's current title, identifier, and project.",
     }),
 });
+export const ActivityTask = ActivityBase.shape.task;
 
 const Handoff = z
   .object({ id: CommentId, excerpt: Excerpt })
@@ -197,5 +201,62 @@ export const listActivityRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
+  },
+});
+
+export const ActivityTasksQuery = z
+  .strictObject({
+    mode: z.literal("report"),
+    since: TaskSpansQuery.shape.since,
+    joined: BooleanQuery.default(true).openapi({ default: "true" }),
+    view: SavedView.shape.id.optional(),
+  })
+  .refine((q) => !q.view || !q.joined, {
+    path: ["view"],
+    message: "Use joined=false with a view.",
+  });
+export type ActivityTasksQuery = z.infer<typeof ActivityTasksQuery>;
+
+const time = z.iso.datetime();
+const elapsed = z.int().nonnegative().nullable();
+const summary = z.object({
+  task: ActivityTask,
+  status: ActivityStatus,
+  holder: z.union([ActivityActor, z.null()]),
+  holderSince: time.nullable(),
+  isBlocked: z.boolean(),
+  isWaiting: z.boolean(),
+  archivedAt: time.nullable(),
+  updatedAt: time,
+  outcome: z.enum(["completed", "canceled", "open"]),
+  finishedAt: time.nullable(),
+  closer: z.union([ActivityActor, z.null()]),
+});
+const times = { openMs: elapsed, agentMs: elapsed, waitMs: elapsed };
+export const taskReportLimit = 5000;
+export const TaskReport = z
+  .object({
+    asOf: time,
+    lastSeq: z.int().nonnegative(),
+    pruned: z.boolean(),
+    view: SavedView.pick({ id: true, name: true, version: true }).optional(),
+    quietOpen: z.int().nonnegative(),
+    rows: z.array(summary.extend(times)).max(taskReportLimit),
+  })
+  .openapi("TaskReport");
+export type TaskReport = z.infer<typeof TaskReport>;
+
+export const listActivityTasksRoute = createRoute({
+  ...listTasksRoute,
+  path: "/api/v1/activity/tasks",
+  operationId: "listActivityTasks",
+  request: { query: ActivityTasksQuery },
+  responses: {
+    ...listTasksRoute.responses,
+    200: {
+      description:
+        "Tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+      content: { "application/json": { schema: TaskReport } },
+    },
   },
 });
