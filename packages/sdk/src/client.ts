@@ -165,7 +165,10 @@ function refuseOtherView(answer: unknown, asked: string) {
 
 async function problemOf(response: Response): Promise<ProblemError> {
   const contentType = response.headers.get("content-type") ?? "";
-  const retryAfter = Number(response.headers.get("retry-after")) || null;
+  const header = response.headers.get("retry-after");
+  const date = header === null ? NaN : Date.parse(header);
+  const retryAfter =
+    Number(header) || Math.max(0, (date - Date.now()) / 1000) || null;
   if (contentType.startsWith(problemMediaType)) {
     const parsed = Problem.safeParse(await response.json().catch(() => null));
     if (parsed.success) return new ProblemError(parsed.data, retryAfter);

@@ -16,6 +16,7 @@ import {
   myTasksQuery,
   showSavedTask,
 } from "./api.ts";
+import { connectivity } from "./connectivity.ts";
 import { displayViews } from "./display-options.ts";
 import {
   changesQuery,
@@ -422,7 +423,7 @@ test("an offline tab asks nothing and asks at once when it is online again", asy
 
 test("after an error the next question comes after a minute, and then every five seconds again", async () => {
   await followAndSettle();
-  answer = unavailable;
+  answer = () => new Response("Forbidden", { status: 403 });
   await pass(5);
   await pass(59);
   expect(asked).toHaveLength(1);
@@ -433,6 +434,46 @@ test("after an error the next question comes after a minute, and then every five
   await pass(5);
   expect(asked).toEqual(["7", "7", "7", "7"]);
 });
+
+test.each([
+  [502, undefined, 5],
+  [503, "2", 5],
+  [504, undefined, 5],
+  [503, "12", 12],
+  [503, "90", 60],
+  [503, "invalid", 5],
+  [503, new Date("2026-01-01T00:00:17Z").toUTCString(), 7],
+] as const)(
+  "a proxy response %i with Retry-After %s is retried in %i seconds",
+  async (status, retryAfter, seconds) => {
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    await followAndSettle();
+    answer = () =>
+      new Response("<html>Unavailable</html>", {
+        status,
+        headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter },
+      });
+    await pass(5);
+    answer = null;
+    await pass(seconds - 0.001);
+    if (seconds > 5) {
+      connectivity.observe({
+        kind: "network-failure",
+        request: connectivity.requestSent(),
+      });
+      connectivity.observe({ kind: "browser-online" });
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      await pass(0);
+    }
+    expect(asked).toEqual(["7"]);
+    await pass(0.001);
+    expect(asked).toEqual(["7", "7"]);
+    expect(client.getQueryState(changesQuery.queryKey)?.status).toBe("success");
+  },
+);
 
 test("an unreadable proxy response keeps the one-minute interval", async () => {
   await followAndSettle();
