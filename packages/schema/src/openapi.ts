@@ -46,6 +46,8 @@ import {
   createCommentRoute,
   deleteCommentRoute,
   listCommentsRoute,
+  reopenCommentRoute,
+  resolveCommentRoute,
   updateCommentRoute,
 } from "./comments.ts";
 import { getActorRoute, listActorsRoute } from "./directory.ts";
@@ -428,6 +430,8 @@ export const contractRoutes = [
   createCommentRoute,
   updateCommentRoute,
   deleteCommentRoute,
+  resolveCommentRoute,
+  reopenCommentRoute,
   listTaskSubscribersRoute,
   subscribeToTaskRoute,
   unsubscribeFromTaskRoute,
