@@ -44,8 +44,8 @@ import {
   type ProjectRefusal,
   projectFor,
   projectKeyIs,
+  pullRequestRulesOf,
   pullRequestStatusesColumn,
-  pullRequestStatusesOf,
   readsTeam,
   reserveProjectKey,
   savePullRequestStatuses,
@@ -263,7 +263,7 @@ export function registerProjectRoutes(
         result: toProject({
           row,
           myRole,
-          pullRequestStatuses: await pullRequestStatusesOf(tx, row.id),
+          ...(await pullRequestRulesOf(tx, row.id)),
         }),
         events:
           Object.keys(previous).length === 0
