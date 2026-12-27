@@ -128,7 +128,12 @@ import {
   readOutcomes,
 } from "./outcome-cache.ts";
 import { pendingTeams, retirePendingTeams } from "./pending-teams.ts";
-import { displayOf, isKnownList, isKnownView } from "./saved-view.ts";
+import {
+  displayOf,
+  isKnownList,
+  isKnownView,
+  viewTextOf,
+} from "./saved-view.ts";
 import {
   confirmedPerson,
   confirmThePerson,
@@ -198,7 +203,8 @@ export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const session = currentSession();
   const request = requestAsSent(input, init);
-  if (new URL(request.url).searchParams.get("handoffLine") === "true")
+  const { searchParams } = new URL(request.url);
+  if (searchParams.get("handoffLine") === "true" || searchParams.has("q"))
     request.headers.set(liveOnlyHeader, "true");
   const person = confirmedPerson();
   if (person !== undefined && !request.url.endsWith(logoutRoute.path))
@@ -389,10 +395,10 @@ const withoutArchived = (rows: ListedTask[]) =>
   rows.filter((task) => task.archivedAt === null);
 
 const handed = { holder: "me", waiting: "true", handoffLine: "true" } as const;
-const handedToMe = (signal: AbortSignal) =>
+const handedToMe = (signal: AbortSignal, q?: string) =>
   api
     .request(listTasksRoute, {
-      query: { ...handed, sort: "holderSince", limit: 200, rowContext },
+      query: { ...handed, sort: "holderSince", limit: 200, rowContext, q },
       signal,
     })
     .then(({ data }) =>
@@ -403,14 +409,14 @@ const handedToMe = (signal: AbortSignal) =>
     )
     .catch(() => []);
 
-export function myTasksQuery(view: MyTasksView, display: Display) {
-  const requests = myTasksRequests(view, display);
+export function myTasksQuery(view: MyTasksView, display: Display, q?: string) {
+  const requests = myTasksRequests(view, display, q);
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
     queryKey: [...myTasksQueryKey, requests],
     queryFn: keepingNewerShownTasks(async ({ signal }) => {
       const lists = await Promise.all([
-        ...(requests.length > 1 ? [handedToMe(signal)] : []),
+        ...(requests.length > 1 ? [handedToMe(signal, q)] : []),
         ...requests.map((query) =>
           api.requestAll(listTasksRoute, {
             query: { ...query, limit: 200, rowContext },
@@ -443,20 +449,22 @@ export function projectTasksQuery(
   key: ProjectKey,
   sort: TaskSort,
   withHandoff = false,
+  q?: string,
 ) {
   const handoffLine = withHandoff ? "true" : undefined;
+  const scope = q ? [key, sort, q] : [key, sort];
   return queryOptions({
-    ...taskListKey(["tasks", "project", key, sort, handoffLine]),
+    ...taskListKey(["tasks", "project", ...scope, handoffLine]),
     ...(withHandoff && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal, queryKey }) => {
       const reading = { began: Date.now(), session: currentSession() };
       const rows = uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200, rowContext, handoffLine },
+          query: { project: key, sort, limit: 200, rowContext, handoffLine, q },
           signal,
         }),
       );
-      listReadings.set(hashKey(queryKey), reading);
+      if (!q) listReadings.set(hashKey(queryKey), reading);
       return rows;
     }),
     select: withoutArchived,
@@ -547,9 +555,10 @@ export class ReloadNeeded extends Error {
   override message = "Reload to use this view.";
 }
 
-const clientFor = (understands: (answer: unknown) => boolean) =>
+const clientFor = (understands: (answer: unknown) => boolean, live = false) =>
   createClient({
     onMismatch,
+    ...(live && { headers: { [liveOnlyHeader]: "true" } }),
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (!response.ok) return response;
@@ -617,6 +626,7 @@ export function viewTasksQuery(view: SavedView, day: string) {
   const sort = sortOf[display.viewOrdering];
   const handoffLine = showsHandoffLine(display) ? "true" : undefined;
   const byDay = view.filter.some(({ field }) => field === "due");
+  const q = viewTextOf(view);
   const key = ["tasks", "view", id, version, sort, byDay && day, handoffLine];
   return queryOptions({
     ...taskListKey(key),
@@ -627,8 +637,8 @@ export function viewTasksQuery(view: SavedView, day: string) {
         if (named?.id !== id) return false;
         if (named.version !== version)
           void client.invalidateQueries(viewQuery(id));
-        return true;
-      });
+        return !q || named.version === version;
+      }, !!q);
       return uniqueById(
         await tasks.requestAll(listTasksRoute, {
           query: { view: id, sort, limit: 200, rowContext, handoffLine },
@@ -763,9 +773,6 @@ export async function saveChange(
   const params = { ref: seen.identifier };
   const send = async (from: TaskDetail, body: UpdateTask) => {
     const { id, version } = from;
-    const headers = { "if-match": `"${version}"` };
-    if (!("delegateId" in body))
-      return api.request(updateTaskRoute, { params, headers, body });
     const ownKey = onAttempt?.(from);
     const slot = `${id}:${version}:${JSON.stringify(body)}`;
     const key = ownKey ?? changeKeys.get(slot) ?? idempotencyKey();
@@ -774,7 +781,8 @@ export async function saveChange(
       const headers = { "idempotency-key": key, "if-match": `"${version}"` };
       const sent = () =>
         api.request(updateTaskRoute, { params, headers, body });
-      const answer = await (onAttempt ? sent() : confirmWrite(sent));
+      const queued = onAttempt || "title" in body || "description" in body;
+      const answer = await (queued ? sent() : confirmWrite(sent));
       changeKeys.delete(slot);
       return answer;
     } catch (error) {
@@ -955,13 +963,21 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
+type InboxReads = Map<string, { readAt: string | null }>;
+export const pendingInboxReads = new WeakMap<QueryClient, InboxReads>();
+
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listNotificationsRoute, {
+  queryFn: async ({ client, signal }) => {
+    const items = await api.requestAll(listNotificationsRoute, {
       query: { includeSnoozed: "true", limit: 200 },
       signal,
-    }),
+    });
+    const pending = pendingInboxReads.get(client);
+    return pending?.size
+      ? items.map((item) => ({ ...item, ...pending.get(item.id) }))
+      : items;
+  },
 });
 
 export const holderMentionsQuery = queryOptions({

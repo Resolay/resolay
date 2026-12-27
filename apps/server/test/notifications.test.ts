@@ -10,7 +10,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { fanOut, pruneExpired } from "../src/events/dispatcher.ts";
-import { inboxCap } from "../src/events/inbox.ts";
+import { fanOutEventsAfter, inboxCap } from "../src/events/inbox.ts";
 import { type Credentials, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
@@ -83,6 +83,14 @@ async function inbox(
   query = "",
 ): Promise<Notification[]> {
   await fanOut(database(workspace.pool));
+  return readInbox(workspace, as, query);
+}
+
+async function readInbox(
+  workspace: Workspace,
+  as: Credentials,
+  query = "",
+): Promise<Notification[]> {
   const sent = await send(
     workspace.app,
     "GET",
@@ -2365,6 +2373,186 @@ test("the inbox keeps its next page when a task of a full page moved to a privat
 }, 30000);
 
 describe("handoff notes, status changes, and reading a task's notifications", () => {
+  test.each(["before", "after"] as const)(
+    "Undo clears a Give back delivered %s it, and a later Give back is unread",
+    async (delivery) => {
+      const { workspace, project, bob, cal } = await team();
+      const db = database(workspace.pool);
+      const task = await newTask(workspace, bob.credentials, {
+        projectId: engId(workspace),
+        statusId: project.statuses.started,
+        title: "Review export",
+        assigneeId: bob.id,
+      });
+      await update(workspace, bob.credentials, task.id, { delegateId: cal.id });
+      await fanOut(db);
+      const giveBack = (note: string) =>
+        update(workspace, cal.credentials, task.id, {
+          delegateId: null,
+          handoffNote: note,
+        });
+      const undo = async ({ version }: Task) =>
+        written(
+          await patchTask(
+            workspace,
+            cal.credentials,
+            task.id,
+            { delegateId: cal.id },
+            { "If-Match": `"${version}"` },
+          ),
+        ).task;
+      const returned = await giveBack("First review");
+      const returnEvent = (await eventsOf(workspace, task.id)).find(
+        (each) => each.type === "task.delegated" && each.actor.id === cal.id,
+      );
+      if (!returnEvent) throw new Error("The Give back event was not saved");
+      let oldId: string | undefined;
+      if (delivery === "before") {
+        const [notice] = await inbox(
+          workspace,
+          bob.credentials,
+          "unreadOnly=true",
+        );
+        expect(notice).toMatchObject({
+          type: "taskReturnedToYou",
+          comment: { text: "First review" },
+          readAt: null,
+          waitingForYou: true,
+        });
+        oldId = notice?.id;
+      }
+      expect((await undo(returned)).holderId).toBe(cal.id);
+      if (delivery === "after") {
+        await db.transaction(async (tx) => {
+          await fanOutEventsAfter(tx, returnEvent.seq - 1, 1);
+        });
+      }
+      expect(
+        await readInbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toEqual([]);
+      const [cleared] = await readInbox(workspace, bob.credentials);
+      expect(cleared).toMatchObject({
+        type: "taskReturnedToYou",
+        readAt: expect.any(String),
+        waitingForYou: false,
+      });
+      if (oldId) expect(cleared?.id).toBe(oldId);
+
+      await giveBack("Second review");
+      const [fresh] = await inbox(
+        workspace,
+        bob.credentials,
+        "unreadOnly=true",
+      );
+      expect(fresh).toMatchObject({
+        type: "taskReturnedToYou",
+        comment: { text: "Second review" },
+        readAt: null,
+        waitingForYou: true,
+      });
+      expect(fresh?.id).not.toBe(cleared?.id);
+      await update(workspace, bob.credentials, task.id, { delegateId: cal.id });
+      expect(
+        await inbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toMatchObject([{ id: fresh?.id, readAt: null, waitingForYou: false }]);
+
+      if (delivery === "before") {
+        const third = await giveBack("Third review");
+        const [notice] = await inbox(workspace, bob.credentials);
+        const path = `/api/v1/notifications/${notice?.id}`;
+        const snoozedUntilAt = "2099-01-01T00:00:00.000Z";
+        const changed = await act(workspace, bob.credentials, "PATCH", path, {
+          read: true,
+          snoozedUntilAt,
+        });
+        expect(changed.status).toBe(200);
+        const { readAt } = Notification.parse(changed.body);
+        expect(readAt).not.toBeNull();
+        await undo(third);
+        expect(await readInbox(workspace, bob.credentials)).toEqual([]);
+        expect(
+          await readInbox(workspace, bob.credentials, "includeSnoozed=true"),
+        ).toMatchObject([{ id: notice?.id, readAt, snoozedUntilAt }]);
+
+        const fourth = await giveBack("Fourth review");
+        const [latest] = await inbox(workspace, bob.credentials);
+        const archived = await act(
+          workspace,
+          bob.credentials,
+          "POST",
+          `/api/v1/notifications/${latest?.id}/archive`,
+        );
+        expect(archived.status).toBe(204);
+        const beforeUndo = await rowsOf(workspace, bob.id);
+        await undo(fourth);
+        expect(await rowsOf(workspace, bob.id)).toEqual(beforeUndo);
+        expect(
+          await readInbox(workspace, bob.credentials, "includeSnoozed=true"),
+        ).toEqual([]);
+      }
+    },
+  );
+
+  test.each(["unassigned", "assigned to the giver"] as const)(
+    "Undo also clears a Give back to the former delegate when the task was %s",
+    async (assignment) => {
+      const { workspace, project, bob, cal } = await team();
+      const assigneeId = assignment === "unassigned" ? null : cal.id;
+      const task = await newTask(workspace, cal.credentials, {
+        projectId: project.id,
+        statusId: project.statuses.started,
+        title: "Review export",
+        assigneeId,
+      });
+      const delegateId = assigneeId === null ? cal.id : null;
+      if (delegateId) {
+        await update(workspace, bob.credentials, task.id, { delegateId });
+      } else {
+        await update(workspace, cal.credentials, task.id, {
+          delegateId: bob.id,
+        });
+        const [delegation] = await inbox(workspace, bob.credentials);
+        const read = await act(
+          workspace,
+          bob.credentials,
+          "PATCH",
+          `/api/v1/notifications/${delegation?.id}`,
+          { read: true },
+        );
+        expect(read.status).toBe(200);
+        await update(workspace, bob.credentials, task.id, { delegateId });
+      }
+      const returned = await update(workspace, cal.credentials, task.id, {
+        assigneeId: cal.id,
+        delegateId: bob.id,
+        handoffNote: "Please review again",
+      });
+      const [notice] = await inbox(
+        workspace,
+        bob.credentials,
+        "unreadOnly=true",
+      );
+      expect(notice).toMatchObject({
+        type: "taskDelegatedToYou",
+        readAt: null,
+      });
+      expect(
+        written(
+          await patchTask(
+            workspace,
+            cal.credentials,
+            task.id,
+            { assigneeId, delegateId },
+            { "If-Match": `"${returned.version}"` },
+          ),
+        ).task.holderId,
+      ).toBe(cal.id);
+      expect(
+        await readInbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toEqual([]);
+    },
+  );
+
   test("a hand-back or delegation carries its handoff note on one line, and leaves comment null without one", async () => {
     const { workspace, ada, bob, cal } = await team();
     const withNote = await newTask(workspace, bob.credentials, {
@@ -2625,6 +2813,82 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(item?.type).toBe("taskNewComment");
     expect(item?.readAt).toBeNull();
   });
+
+  test.each([false, true])(
+    "a task visit preserves a snoozed mention unless explicitly read (%s)",
+    async (read) => {
+      const { workspace, ada, bob } = await team();
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title: "Check the timetables",
+        assigneeId: bob.id,
+      });
+      await comment(workspace, ada.credentials, task.id, "Please check @bob");
+      const [mention] = await inbox(workspace, bob.credentials);
+      expect(mention?.type).toBe("taskCommentMention");
+      const snooze = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/notifications/${mention?.id}`,
+        {
+          as: bob.credentials,
+          body: {
+            snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString(),
+          },
+        },
+      );
+      expect(snooze.status).toBe(200);
+      if (read) {
+        const marked = await act(
+          workspace,
+          bob.credentials,
+          "PATCH",
+          `/api/v1/notifications/${mention?.id}`,
+          { read: true },
+        );
+        expect(marked.status).toBe(200);
+      }
+      await comment(
+        workspace,
+        ada.credentials,
+        task.id,
+        "There is a new schedule.",
+      );
+      expect(await inbox(workspace, bob.credentials)).toMatchObject([
+        { type: "taskNewComment", readAt: null },
+      ]);
+      const timeline = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/tasks/${task.identifier}/timeline`,
+        { as: bob.credentials },
+      );
+      expect(timeline.status).toBe(200);
+      const { lastSeq } = timeline.body as { lastSeq: number };
+      const visit = await send(
+        workspace.app,
+        "POST",
+        `/api/v1/tasks/${task.identifier}/notifications/read`,
+        { as: bob.credentials, body: { upToEventSeq: lastSeq } },
+      );
+      expect(visit.status).toBe(204);
+      expect(
+        await inbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toEqual([]);
+
+      await workspace.pool.query(
+        "UPDATE notification SET snoozed_until_at = now() - interval '1 second' WHERE id = $1",
+        [mention?.id],
+      );
+      expect(
+        await inbox(workspace, bob.credentials, "unreadOnly=true"),
+      ).toMatchObject(
+        read
+          ? []
+          : [{ task: { id: task.id }, readAt: null, unreadMention: true }],
+      );
+    },
+  );
 });
 
 describe("the unread mention by the agent that holds the task", () => {

@@ -7,6 +7,7 @@ import {
   setProjectMemberRoute,
   updateProjectRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
@@ -116,6 +117,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
 }) => {
   const { project, reader, colleague } = await seedTeam();
   await signIn(page, reader.credentials);
+  await stopFollowingChanges(page);
   await open(page, `/teams/${project.key}`);
   await expect(rowsOf(page)).toHaveCount(4);
 
@@ -134,6 +136,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
     "Labels",
     "Due date",
     "Pull request",
+    "Text",
   ]);
 
   await menu.getByRole("menuitem", { name: "Assignee" }).hover();
@@ -742,6 +745,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
     "Labels",
     "Due date",
     "Pull request",
+    "Text",
   ]);
   await filterMenu.getByRole("menuitem", { name: "Priority is not" }).hover();
   await expect(

@@ -1,9 +1,10 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
-import { and, asc, gt, lte, max, sql } from "drizzle-orm";
+import { and, asc, gt, inArray, lte, max, sql } from "drizzle-orm";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import {
   archivedNow,
   readAnsweredMentions,
+  readUndoneHandoffs,
   updateInIdOrder,
 } from "../db/notifications.ts";
 import {
@@ -169,6 +170,17 @@ export async function fanOutEventsAfter(
         })),
     );
   }
+  const handoffs = inserted.flatMap(({ type, id }) =>
+    type === "taskReturnedToYou" || type === "taskDelegatedToYou" ? [id] : [],
+  );
+  if (handoffs.length)
+    await readUndoneHandoffs(
+      tx,
+      sql`SELECT task_id, actor_id, (data #>> '{object,version}')::int, data #>> '{object,assigneeId}'
+        FROM ${event} WHERE type = 'task.delegated' AND actor_kind = 'human'
+          AND data #>> '{object,holderId}' = actor_id::text AND data #>> '{handoff,id}' IS NULL`,
+      inArray(notification.id, handoffs),
+    );
   if (rows.length > 0) {
     await archivePastCap(tx, [...new Set(rows.map((row) => row.userId))]);
   }

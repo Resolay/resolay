@@ -5,7 +5,6 @@ import {
   getTaskRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
 import { admin } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -407,34 +406,50 @@ for (const [how, leave, arrive] of [
   });
 }
 
-test("a description typed on a page that shows one person after another person signed in elsewhere is not saved, and the page loads again for that person", async ({
-  page,
-}) => {
-  const { first, second, title, savedDescription, path } =
-    await twoPeopleAndATaskOfTheSecond();
-  await signIn(page, first.credentials);
-  const visited = page.waitForResponse(/\/notifications\/read$/);
-  await stopFollowingChanges(page);
-  await page.goto(path);
-  await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await visited;
-  await signInElsewhere(page, second.credentials);
+test.describe("with live task and session reads", () => {
+  test.use({ serviceWorkers: "block" });
 
-  const asked = questionsBeforeLeaving(page);
-  const loadedAgain = page.waitForEvent("load");
-  const description = page.getByRole("region", { name: "Description" });
-  await description.getByRole("textbox").click();
-  await page.keyboard.type("Typed by the first person.");
-  await loadedAgain;
+  test("a description typed on a page that shows one person after another person signed in elsewhere is not saved, and the page loads again for that person", async ({
+    page,
+  }) => {
+    const { first, second, title, savedDescription, path } =
+      await twoPeopleAndATaskOfTheSecond();
+    await signIn(page, first.credentials);
+    const visited = page.waitForResponse(/\/notifications\/read$/);
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await visited;
+    const checkSession = Promise.withResolvers<void>();
+    await page.route("**/api/v1/me", async (route) => {
+      await checkSession.promise;
+      await route.fallback();
+    });
+    await signInElsewhere(page, second.credentials);
 
-  await expect(page).toHaveURL(path);
-  await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await expect(description).not.toContainText("Typed by the first person.");
-  await expect(await openWorkspaceMenu(page)).toContainText(
-    second.credentials.email,
-  );
-  expect(asked).toEqual([]);
-  expect(await savedDescription()).toBe("");
+    const asked = questionsBeforeLeaving(page);
+    const loadedAgain = page.waitForEvent("load");
+    const description = page.getByRole("region", { name: "Description" });
+    await description.getByRole("textbox").click();
+    const refused = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/api/v1${path}` &&
+        response.request().method() === "PATCH" &&
+        response.status() === 409,
+    );
+    await page.keyboard.type("Typed by the first person.");
+    await refused;
+    checkSession.resolve();
+    await loadedAgain;
+
+    await expect(page).toHaveURL(path);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(description).not.toContainText("Typed by the first person.");
+    await expect(await openWorkspaceMenu(page)).toContainText(
+      second.credentials.email,
+    );
+    expect(asked).toEqual([]);
+    expect(await savedDescription()).toBe("");
+  });
 });
 
 test("Sign out on a page that shows one person after another person signed in elsewhere signs the browser out", async ({
