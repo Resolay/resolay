@@ -237,8 +237,9 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: signInFirst,
-  loader: ({ context: { queryClient } }) => {
-    void queryClient.prefetchQuery(favoritesQuery);
+  loader: ({ context: { queryClient }, location }) => {
+    if (!location.pathname.startsWith("/settings"))
+      void queryClient.prefetchQuery(favoritesQuery);
     return queryClient.ensureQueryData(projectsQuery);
   },
   component: AppShell,
