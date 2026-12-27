@@ -255,10 +255,12 @@ function MyTasksResults({
     },
     ...grouped(others.filter(({ task }) => !byTask.has(task.id))),
   ];
+  const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"
-      ? waitingFirst(rows, me.id, mentionsFirst)
+      ? waitingFirst(rows, me.id, mentionsFirst, atWaiting)
       : grouped(rows),
+    atWaiting ? "waiting" : undefined,
   );
   const elsewhere = [...byTask.keys()].filter((id) =>
     shown.every((task) => task.id !== id),
