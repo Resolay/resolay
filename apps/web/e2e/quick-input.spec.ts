@@ -635,7 +635,7 @@ test("new tasks from team settings and a team webhook start in that team", async
   await draft
     .getByRole("textbox", { name: "Title" })
     .fill("Check the seed trays");
-  await page.keyboard.press("Escape");
+  await draft.getByRole("button", { name: "Discard" }).click();
   const settings = `/teams/${project.key}/settings`;
   for (const path of [settings, `${settings}/webhooks/${webhook.id}`]) {
     await page.goto(path);
