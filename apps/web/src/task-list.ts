@@ -87,7 +87,7 @@ export type GroupHeading =
       startable: boolean;
       assignable: boolean;
     }
-  | { kind: "text"; label: string; oldest?: string };
+  | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
 
@@ -271,13 +271,14 @@ export function waitingFirst<Row extends GroupedRow>(
   rows: readonly Row[],
   me: ActorId,
   group: (others: Row[]) => TaskGroup<Row>[],
+  showEmpty = false,
 ): TaskGroup<Row>[] {
   const waits = ({ task }: Row) =>
     task.isWaiting === true && task.holderId === me;
   const inOrder = inSortOrder("holderSince");
   const waiting = rows.filter(waits).sort((a, b) => inOrder(a.task, b.task));
   const oldest = waiting[0]?.task.holderSince;
-  if (!oldest) return group([...rows]);
+  if (!oldest && !showEmpty) return group([...rows]);
   const heading = { kind: "text", label: "Waiting for you", oldest } as const;
   return [
     { key: "waiting", heading, rows: waiting },
@@ -358,6 +359,7 @@ function groupByActivityDate<Row extends GroupedRow>(
 
 export function withoutEmptyGroups<Row>(
   groups: readonly TaskGroup<Row>[],
+  keep?: string,
 ): TaskGroup<Row>[] {
-  return groups.filter((group) => group.rows.length > 0);
+  return groups.filter((group) => group.rows.length > 0 || group.key === keep);
 }
