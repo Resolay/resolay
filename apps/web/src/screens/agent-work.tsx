@@ -23,6 +23,7 @@ import { taskRows } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { Segments } from "../ui/display-menu.tsx";
+import { Total } from "../ui/elapsed.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskAxis } from "../ui/task-axis.tsx";
@@ -228,7 +229,9 @@ function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
       }),
   });
   const snoozed = useSnoozed(true);
-  const awake = waiting.data?.filter(({ id }) => !snoozed.get(id)).length;
+  const awake = waiting.data?.filter(({ id }) => !snoozed.get(id)) ?? [];
+  const starts = awake.flatMap(({ waitingSince }) => waitingSince ?? []);
+  const oldest = starts.length === awake.length ? starts.sort()[0] : undefined;
   const shown = results.flatMap(({ data }) => data?.tasks ?? []);
   const keys = projectKeysOf(shown, projects);
   const statusQueries = useQueries({
@@ -333,7 +336,13 @@ function AgentGroups({ choose }: { choose: (days?: AxisDays) => void }) {
           className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
         >
           Waiting for you
-          {waiting.isSuccess ? ` (${awake})` : ""}
+          {waiting.isSuccess && ` · ${awake.length}`}
+          {waiting.isSuccess && oldest && (
+            <>
+              {" · oldest "}
+              <Total past={0} since={oldest} />
+            </>
+          )}
           {across}
         </Link>
       )}
