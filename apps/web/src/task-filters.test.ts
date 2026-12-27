@@ -307,6 +307,16 @@ describe("filterTasks", () => {
   });
 });
 
+const pullRequestIn = (
+  shown: (typeof caseTasks)[number]["pullRequest"],
+): Partial<ListedTask> => {
+  if (!shown) return {};
+  if (shown === "unknown") return { pullRequestCount: 1 };
+  return shown === "draft"
+    ? { pullRequestCount: 1, pullRequestState: "open", pullRequestDraft: true }
+    : { pullRequestCount: 1, pullRequestState: shown };
+};
+
 test.each([
   [ada, grace],
   [grace, ada],
@@ -342,6 +352,7 @@ test.each([
       delegateId: at.delegate ? ActorId.parse(ids[at.delegate]) : null,
       labelIds: at.labels?.map((name) => LabelId.parse(ids[name])) ?? [],
       dueOn: at.dueOn ?? null,
+      ...pullRequestIn(at.pullRequest),
     }),
   );
   const observed = cases.map((at) => {
@@ -423,6 +434,7 @@ describe("teamSearchOf and helpers", () => {
         priority: "1,9,1.5,0",
         label: `${bug},nope,none`,
         due: "overdue,later,soon,bad",
+        pullRequest: "Merged,unknown,none",
         extra: "ignored",
       }),
     ).toEqual({
@@ -432,6 +444,7 @@ describe("teamSearchOf and helpers", () => {
       priority: "1,0",
       label: `${bug},none`,
       due: "overdue,soon",
+      pullRequest: "merged,none",
     });
     expect(teamSearchOf({ priority: 4 })).toEqual({ priority: 4 });
     expect(teamSearchOf({ view: "grid", priority: "bad" })).toEqual({});
@@ -534,7 +547,7 @@ describe("startOf", () => {
     });
   });
 
-  test("it takes nothing from several values, is not, none or a due date", () => {
+  test("it takes nothing from several values, is not, none, a due date or a pull request", () => {
     expect(
       from({
         status: `${todoId},${doneId}`,
@@ -542,6 +555,7 @@ describe("startOf", () => {
         priority: "!1",
         label: `${bug},${docs}`,
         due: "soon",
+        pullRequest: "merged",
       }),
     ).toEqual({});
     expect(from({ assignee: `!${ada}`, label: "none" })).toEqual({});

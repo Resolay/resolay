@@ -498,10 +498,49 @@
                 "values"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
+                    "pullRequest"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "draft",
+                      "merged",
+                      "closed",
+                      "none"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
             }
           ]
         },
-        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out."
+        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values."
       },
       "StatusId": {
         "type": "string",
