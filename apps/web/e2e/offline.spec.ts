@@ -566,6 +566,7 @@ test("a recently opened task page opens offline with its comments", async ({
 test("a comment written offline waits through a reload and is sent once back online", async ({
   page,
   context,
+  browserName,
 }) => {
   const title = `Check the tyres ${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
@@ -573,6 +574,7 @@ test("a comment written offline waits through a reload and is sent once back onl
   await page.goto(`/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
 
+  if (browserName === "firefox") await context.unrouteAll();
   await context.setOffline(true);
   await expect(offlineBanner(page)).toBeVisible();
   await page.getByLabel("Comment", { exact: true }).click();
@@ -584,19 +586,28 @@ test("a comment written offline waits through a reload and is sent once back onl
     "1 change is waiting for the connection.",
   );
   await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
   await expect(waiting).toContainText("Written without a network");
+  const api = await signedInApi(admin);
+  const comments = async () => {
+    const { data } = await api.request(getTaskTimelineRoute, {
+      params: { ref: task.identifier },
+    });
+    return data.filter((item) => item.kind === "comment");
+  };
+  expect(await comments()).toHaveLength(0);
 
   await context.setOffline(false);
+  if (browserName === "firefox") {
+    await page.waitForFunction(() => navigator.onLine);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  }
   await expect(waiting).toHaveCount(0);
   await expect(offlineBanner(page)).toBeHidden();
   await expect(page.getByRole("region", { name: "Activity" })).toContainText(
     "Written without a network",
   );
-  const { data: timeline } = await (await signedInApi(admin)).request(
-    getTaskTimelineRoute,
-    { params: { ref: task.identifier } },
-  );
-  expect(timeline.filter((item) => item.kind === "comment")).toHaveLength(1);
+  expect(await comments()).toHaveLength(1);
 });
 
 test("offline, a favorite opens its task from the saved list, and signing out removes the list", async ({

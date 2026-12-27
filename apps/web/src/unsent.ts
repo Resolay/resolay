@@ -116,10 +116,14 @@ export function forgetUnsent(keepForUserId?: string) {
 
 export function useUnsent() {
   useQuery({ ...meQuery, enabled: false });
-  return useSyncExternalStore((changed) => {
-    watchers.add(changed);
-    return () => watchers.delete(changed);
-  }, unsentTexts);
+  return useSyncExternalStore(
+    (changed) => {
+      watchers.add(changed);
+      return () => watchers.delete(changed);
+    },
+    unsentTexts,
+    () => [],
+  );
 }
 
 async function saveField(
