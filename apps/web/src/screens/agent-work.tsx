@@ -17,6 +17,7 @@ import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { taskRows } from "../task-list.ts";
+import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
@@ -101,6 +102,7 @@ function AgentGroups() {
   const agents = actors
     .filter(({ kind }) => kind === "agent")
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const { byTask, problem } = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
@@ -159,7 +161,10 @@ function AgentGroups() {
         accessibleName: result.isSuccess
           ? `${name}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
           : name,
-        rows: taskRows(tasks, statuses, me),
+        rows: taskRows(tasks, statuses, me).map((row) => ({
+          ...row,
+          mention: byTask.get(row.task.id),
+        })),
         footer: (result.isError || more) && (
           <div key={id} className="mt-2 flex gap-2 text-sm">
             {result.isError && "Could not load tasks"}
@@ -188,6 +193,7 @@ function AgentGroups() {
           {waiting.isSuccess ? ` (${waiting.data})` : ""}
         </Link>
       )}
+      {problem}
       {failedStatuses.length > 0 && (
         <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
           Could not load team statuses
