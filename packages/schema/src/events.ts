@@ -603,7 +603,7 @@ export const EventsPage = z
     lastSeq: z.number().int().min(0),
     changed: z.boolean().optional().openapi({
       description:
-        "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it.",
+        "Only with `changesOnly=true`: whether something the caller may read changed after `after`, or retention already pruned events.",
     }),
   })
   .openapi("EventsPage");
