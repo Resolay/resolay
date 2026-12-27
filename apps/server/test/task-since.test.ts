@@ -649,6 +649,17 @@ const step = fc.oneof(
   },
 );
 
+type Step = typeof step extends fc.Arbitrary<infer Value> ? Value : never;
+const everyKind: Step[] = [
+  { kind: "write", by: 0, fields: { status: 0, assignee: null, delegate: 2 } },
+  { kind: "leave" },
+  ...pullRequestReads.map(() => ({ kind: "pullRequest" as const })),
+  { kind: "write", by: 0, fields: { status: 0 } },
+  { kind: "deleteStatus", by: 0, type: "started", to: 0, leavesFirst: true },
+  { kind: "move", by: 0, fields: {} },
+  { kind: "write", by: 0, fields: { assignee: 1 } },
+];
+
 test("over generated histories the stored times are those that the history replays to, and the migration fills the same ones", {
   timeout: 300_000,
 }, async () => {
@@ -669,6 +680,9 @@ test("over generated histories the stored times are those that the history repla
   const server = await systemActor(db);
 
   const types = new Map<string, StatusType>();
+  for (const key of ["ENG", "OPS"])
+    for (const { id, type } of await projectStatuses(workspace, key))
+      types.set(id, type);
   const seen = new Map<string, number>();
   const count = (what: string) => seen.set(what, (seen.get(what) ?? 0) + 1);
   const historyOf = async (id: string) =>
@@ -812,7 +826,14 @@ test("over generated histories the stored times are those that the history repla
         if (kept?.awaitsHolder) count("awaits its holder");
       },
     ),
-    { numRuns: 30 },
+    {
+      numRuns: 30,
+      examples: [0, 1, 2].map((by): [number, number, Step[]] => [
+        by,
+        1,
+        everyKind,
+      ]),
+    },
   );
   for (const what of [
     "write",

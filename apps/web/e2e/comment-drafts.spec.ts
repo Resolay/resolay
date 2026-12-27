@@ -219,6 +219,8 @@ test("a hand-off note closed with Escape or a click outside is there again for t
   await expect(dialog).toHaveCount(0);
   await page.getByRole("button", { name: "Delegate to…" }).click();
   await expect(note).toHaveText("The key is under the pot.");
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await page.mouse.click(5, 5);
   await expect(dialog).toHaveCount(0);
 
