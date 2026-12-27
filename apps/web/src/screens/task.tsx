@@ -277,7 +277,7 @@ const changedSince = ({ identifier }: TaskDetail) =>
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
 export function useTaskWrite(
-  task: TaskDetail,
+  task: TaskDetail | undefined,
   project?: Project,
   wait = true,
   save = saveChange,
@@ -287,6 +287,7 @@ export function useTaskWrite(
   const [error, setError] = useState<Error | null>(null);
   const write = useMutation({
     mutationFn: (change: TaskChange) => {
+      if (!task) throw new Error("No task to change.");
       const session = captureSession(queryClient);
       return inTurn(task.id, async () => {
         const seen =
@@ -322,7 +323,7 @@ export function useTaskWrite(
       if (repeated) showSavedTask(queryClient, saved, session);
     },
     onError: (caught, _, session) => {
-      if (!session?.isCurrent()) return;
+      if (!task || !session?.isCurrent()) return;
       if (!isProblem(caught, "precondition-failed")) {
         setError(caught);
         return;
@@ -345,6 +346,7 @@ export function useTaskWrite(
       },
     );
     void notice?.record(change, sent);
+    return sent;
   };
   return { mutate, mutateAsync, record, isPending, error };
 }
@@ -555,7 +557,7 @@ function TaskHeader({
   );
 }
 
-type Picker = Exclude<TaskKey, "take"> | "due" | "delegate" | "hand-back";
+type Picker = Exclude<TaskKey, "take"> | "due" | "hand-back";
 
 function Properties({
   task,
@@ -1290,10 +1292,10 @@ function LabelChip({ label }: { label: Label }) {
 }
 
 type HandoffProps = {
-  task: TaskDetail;
   title: string;
   mentions: MentionSource;
-  dialog: OpenState;
+  many?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
 } & (
   | {
       delegateId: ActorId | null;
@@ -1301,37 +1303,60 @@ type HandoffProps = {
       returned?: TaskChangeId;
       over?: boolean;
     }
-  | {
-      candidates: ReturnType<typeof useTeamActors>;
-      isPublic: boolean;
-    }
+  | { candidates: ReturnType<typeof useTeamActors>; isPublic: boolean }
 );
 
-export function Handoff(props: HandoffProps) {
-  const { dialog } = props;
-  const quiet = "delegateId" in props && !props.returned;
+export function Handoff(
+  props: HandoffProps & { task: TaskDetail; dialog: OpenState },
+) {
+  const { task, dialog } = props;
+  const returned = "returned" in props ? props.returned : undefined;
+  const back = returned ? (`${returned}/give` as const) : "back";
+  const slot = "candidates" in props ? "to" : back;
   return (
     <Dialog {...dialog}>
       <DialogTrigger asChild>
-        <Button variant={quiet ? "ghost" : "secondary"}>{props.title}</Button>
+        <Button variant={slot === "back" ? "ghost" : "secondary"}>
+          {props.title}
+        </Button>
       </DialogTrigger>
-      {dialog.open ? (
-        <HandoffForm {...props} onDone={() => dialog.onOpenChange(false)} />
-      ) : null}
+      {dialog.open && (
+        <HandoffForm
+          {...props}
+          slot={`${task.id}/${slot}`}
+          onDone={() => dialog.onOpenChange(false)}
+        />
+      )}
     </Dialog>
   );
 }
 
-function HandoffForm(props: HandoffProps & { onDone: () => void }) {
+export function HandoffForm(
+  props: HandoffProps & {
+    task?: TaskDetail | undefined;
+    slot: DraftSlot | undefined;
+    initialDraft?: UpdateTask | undefined;
+    onRetry?: (change: UpdateTask | null) => void;
+    onSend?: (change: UpdateTask) => Promise<boolean>;
+    onDone: () => void;
+  },
+) {
+  const { task, slot, initialDraft: draft } = props;
+  const [save] = useState(() => task && handOffOnce(task));
+  const write = useTaskWrite(task, undefined, false, save);
+  const send = async (change: UpdateTask) => {
+    if (!task) return props.onSend?.(change);
+    if (!props.onRetry)
+      return Boolean(await write.mutateAsync(() => change).catch(() => null));
+    const saved = (await write.record(change, () => change)).length > 0;
+    props.onRetry(saved ? null : change);
+    return saved;
+  };
   const returned = "returned" in props ? props.returned : undefined;
-  const [save] = useState(() => handOffOnce(props.task));
-  const write = useTaskWrite(props.task, undefined, false, save);
+  const over = "over" in props && props.over;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
   const candidates = "candidates" in props ? props.candidates : null;
-  const kept = returned ? (`${returned}/give` as const) : "back";
-  const slot: DraftSlot = `${props.task.id}/${candidates ? "to" : kept}`;
-  const over = "over" in props && props.over;
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
   const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
@@ -1340,13 +1365,17 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const empty = candidates !== null && all.length === 0;
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames(all);
-  const [selectedId, setSelectedId] = useState(keptDetail(me.id, slot));
+  const [selectedId, setSelectedId] = useState(
+    slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),
+  );
+  const note = slot ? keptCommentDraft(me.id, slot) : draft?.handoffNote;
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
   useEffect(() => {
-    const note = over ? "" : keptCommentDraft(me.id, slot);
-    keepCommentDraft(me.id, slot, [note, selectedId]);
+    if (!slot) return;
+    const text = over ? "" : keptCommentDraft(me.id, slot);
+    keepCommentDraft(me.id, slot, [text, selectedId]);
   }, [me.id, slot, selectedId, over]);
   const option = (actor: (typeof all)[number]) => {
     const name = actorText(actor.id);
@@ -1367,14 +1396,17 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
     );
   const formRef = useRef<HTMLFormElement>(null);
   const path = location.pathname;
+  const [blank, setBlank] = useState(!note);
   const needsNote = returned && !("delegateId" in props && props.delegateId);
-  const [blank, setBlank] = useState(!keptCommentDraft(me.id, slot));
-  const blocked = write.isPending || empty || over || (needsNote && blank);
+  const readOnly = write.isPending || over;
+  const blocked = readOnly || empty || (needsNote && blank);
+  const targets = props.many ? "these tasks" : "this task";
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
-      onCloseAutoFocus={() => {
+      onCloseAutoFocus={(event) => {
+        if (props.onCloseAutoFocus) return props.onCloseAutoFocus(event);
         if (candidates !== null) return;
         whenNothingHasFocus(() => {
           if (location.pathname !== path) return;
@@ -1390,34 +1422,36 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!event.currentTarget.querySelector('[role="textbox"]')) return;
+          if (blocked || !event.currentTarget.querySelector('[role="textbox"]'))
+            return;
           if (candidates !== null && chosenId === "") return;
           const form = new FormData(event.currentTarget);
           const note = textOf(form, "note").trim();
           const delegateId =
             "delegateId" in props ? props.delegateId : (chosenId as ActorId);
-          const sent = () => {
-            const sameRecipient = keptDetail(me.id, slot) === chosenId;
+          const sent = (saved: boolean | undefined) => {
+            if (!saved) return;
+            const sameRecipient = slot && keptDetail(me.id, slot) === chosenId;
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               keepCommentDraft(me.id, slot, "");
             if (formRef.current) props.onDone();
           };
           const change = note === "" ? {} : { handoffNote: note };
-          const send = write.mutateAsync(() => ({ delegateId, ...change }));
-          send.then(sent, () => {});
+          void send({ delegateId, ...change }).then(sent);
         }}
       >
         {candidates === null ? null : empty ? (
           <p className="text-[13px] text-ink-muted">
             {isPublic
-              ? "No other active people can take this task."
-              : "No other active members of this private team can take this task."}
+              ? `No other active people can take ${targets}.`
+              : `No other active members${props.many ? "" : " of this private team"} can take ${targets}.`}
           </p>
         ) : (
           <SelectField
             label="Delegate"
             name="to"
             required
+            disabled={readOnly}
             value={chosenId}
             onChange={(event) => setSelectedId(event.target.value)}
           >
@@ -1436,12 +1470,12 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
             if (!blocked) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
-          readOnly={write.isPending || over}
+          readOnly={readOnly}
           name="note"
-          defaultValue={keptCommentDraft(me.id, slot)}
+          defaultValue={note ?? ""}
           onChange={(note) => {
             setBlank(note.trim() === "");
-            keepCommentDraft(me.id, slot, [note, chosenId]);
+            if (slot) keepCommentDraft(me.id, slot, [note, chosenId]);
           }}
           placeholder={`What they need to know.${needsNote ? "" : " Optional."}`}
           mentions={props.mentions}
