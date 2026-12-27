@@ -1985,6 +1985,11 @@ function meets(
         condition.values,
       );
     }
+    case "pullRequest":
+      return inArray(
+        sql`coalesce(${pullRequestStateColumn(db)}, case when ${taskColumns.pullRequestCount} = 0 then 'none' else 'unknown' end)`,
+        condition.values,
+      );
   }
 }
 
