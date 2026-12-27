@@ -354,10 +354,47 @@ test("at 390 pixels Tab visits a task row's checkbox, priority, status and title
   );
 });
 
+test("at 390 pixels the first team task starts higher and Settings is reachable by keyboard", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      colorScheme: "light",
+    },
+    screen("project-list"),
+    world,
+    async (page) => {
+      const first = page.locator("main a[data-row]").first();
+      await expect(first).toBeVisible();
+      expect((await first.boundingBox())?.y).toBeLessThan(270);
+      await page.getByRole("link", { name: "Views", exact: true }).focus();
+      await page.keyboard.press("Tab");
+      const actions = page.getByRole("button", { name: / actions$/ });
+      await expect(actions).toBeFocused();
+      const trigger = await actions.boundingBox();
+      expect(trigger?.width).toBeGreaterThanOrEqual(24);
+      expect(trigger?.height).toBeGreaterThanOrEqual(24);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowDown");
+      const settings = page.getByRole("menuitem", { name: "Settings" });
+      await expect(settings).toBeFocused();
+      const item = await settings.boundingBox();
+      expect(item?.width).toBeGreaterThanOrEqual(24);
+      expect(item?.height).toBeGreaterThanOrEqual(24);
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(/\/teams\/[^/]+\/settings$/);
+    },
+  );
+});
+
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
 const teamTabs = ["All", "Active", "Backlog", "Views", "Members"];
 const teamPages = ["Settings", "Projects", expect.stringMatching(/ actions$/)];
 const teamLinks = [...teamTabs, ...teamPages];
+const phoneTeamLinks = [...teamTabs.slice(0, -1), teamPages[2]];
 
 for (const width of [1440, 768, 390]) {
   test(`at ${width} pixels the Inbox, My tasks and a team share one header: the same edges and heading, the controls at the right end, New task last, Tab in reading order, and no sideways scrolling`, async ({
@@ -382,7 +419,7 @@ for (const width of [1440, 768, 390]) {
           "Filter",
           "Display options",
         ],
-        teamLinks,
+        width < 768 ? phoneTeamLinks : teamLinks,
       ],
       [
         "project-board",
@@ -394,7 +431,7 @@ for (const width of [1440, 768, 390]) {
           "Filter",
           "Display options",
         ],
-        teamLinks,
+        width < 768 ? phoneTeamLinks : teamLinks,
       ],
     ] as const) {
       await showScreen(
@@ -474,13 +511,13 @@ for (const width of [1440, 768, 390]) {
             }
           }
           if (id.startsWith("project-")) {
-            const inLinks = stops.slice(-teamLinks.length);
+            const inLinks = stops.slice(-links.length);
             const inRows = [...new Set(inLinks.map(({ top }) => top))].map(
               (row) => inLinks.filter(({ top }) => top === row),
             );
             expect(
               inRows.map((links) => links.map(({ label }) => label)),
-            ).toEqual(width < 768 ? [teamTabs, teamPages] : [teamLinks]);
+            ).toEqual([links]);
             const gaps = inRows.flatMap((links) =>
               links
                 .slice(1)

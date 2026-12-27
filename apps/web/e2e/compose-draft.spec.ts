@@ -388,7 +388,7 @@ test("chosen values that no longer exist disappear without error and without sho
   await expect(
     dialog.getByRole("button", { name: "Labels", exact: true }),
   ).toHaveText("Labels");
-  await expect(propertyChip(dialog, "Assignee")).toHaveText("No assignee");
+  await expect(propertyChip(dialog, "Assignee")).toHaveText("Unassigned");
   await expect(dialog).not.toContainText(status.name);
   await expect(dialog).not.toContainText(label.name);
   await expect(dialog).not.toContainText(teammate.user.displayName);

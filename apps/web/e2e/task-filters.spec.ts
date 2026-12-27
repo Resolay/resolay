@@ -142,7 +142,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
     "Me",
   );
   await expect(assigneeSub.getByRole("menuitemcheckbox").nth(1)).toHaveText(
-    "No assignee",
+    "Unassigned",
   );
   await expect(assigneeSub.getByRole("menuitemcheckbox").nth(2)).toHaveText(
     reader.user.displayName,
@@ -482,7 +482,7 @@ test("assignee menu includes non-member assignees on team tasks and disambiguate
   await page.getByRole("menuitem", { name: "Assignee" }).hover();
   const menu = page.getByRole("menu").last();
   await expect(menu.getByRole("menuitemcheckbox")).toContainText([
-    "No assignee",
+    "Unassigned",
     reader.user.displayName,
     `Sam Lee @${samMember.handle}`,
     `Sam Lee @${samOutsider.handle}`,

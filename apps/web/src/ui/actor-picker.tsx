@@ -12,7 +12,7 @@ export function ActorChoices({
   actors,
   others = [],
   current,
-  emptyLabel,
+  emptyLabel = "Unassigned",
   emptyMessage,
   onChoose,
   showHandles = false,
@@ -20,7 +20,7 @@ export function ActorChoices({
   actors: readonly Listed[];
   others?: readonly Listed[];
   current?: ActorId | null;
-  emptyLabel: string;
+  emptyLabel?: string;
   emptyMessage?: string;
   onChoose: (id: ActorId | null) => void;
   showHandles?: boolean;

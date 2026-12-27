@@ -148,7 +148,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   await signIn(page, mira.credentials);
   await showTimeline(page, key);
   await expect(link(page, row)).toHaveAccessibleDescription(
-    /With nobody for more than 2 days, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
+    /Unassigned for more than 2 days, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
   );
   const kindsShown = ["nobody", "agent", "waits", "person", "nobody", "waits"];
   await expect
@@ -160,7 +160,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
     .toEqual(kindsShown);
   await expect(bars(page, row).nth(0)).toHaveAttribute(
     "title",
-    "With nobody for more than 2 days",
+    "Unassigned for more than 2 days",
   );
   await expect(bars(page, row).nth(1)).toHaveAttribute(
     "title",
@@ -180,7 +180,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
     "With an agent",
     "With a person",
     "Waits for a person",
-    "With nobody, or closed",
+    "Unassigned, or closed",
   ])
     await expect(main(page).getByText(name, { exact: true })).toBeVisible();
   for (const [colorScheme, forcedColors] of [
@@ -252,7 +252,7 @@ test("at 390 px words for the two newest spans take the place of the bars, and s
   await expect(main(page).getByText("With an agent")).toBeHidden();
   await expect(link(page, row)).toHaveAccessibleDescription(
     new RegExp(
-      `With nobody for more than 2 days, then with Pruner .*, then c${words}`,
+      `Unassigned for more than 2 days, then with Pruner .*, then c${words}`,
     ),
   );
   await expectNoHorizontalScroll(page);
@@ -281,7 +281,7 @@ test("a row with one span says its holder and time once at 390 px and to screen 
   const lasting = "for more than 7 days";
   for (const [row, words, others] of [
     [held, `With Mira Vane ${lasting}`, []],
-    [free, `With nobody ${lasting}`, []],
+    [free, `Unassigned ${lasting}`, []],
     [closed, `Closed ${lasting}`, ["Mira Vane"]],
   ] as const) {
     await expect(item(page, row).getByText(words).last()).toBeVisible();

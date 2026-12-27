@@ -63,7 +63,7 @@ test("an unjoined person takes a public task by keyboard and creates one assigne
   await openTask(page, task.identifier);
 
   const assignee = page.getByRole("button", { name: /^Assignee: / });
-  await expect(assignee).toHaveText("No assignee");
+  await expect(assignee).toHaveText("Unassigned");
   await assignee.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu");
