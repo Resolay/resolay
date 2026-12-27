@@ -30,6 +30,7 @@ import {
   viewsQuery,
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
+import { favoritesQuery } from "./favorites.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
@@ -37,6 +38,7 @@ import {
   type MyTasksView,
 } from "./my-tasks.ts";
 import { ActivityScreen } from "./screens/activity.tsx";
+import { AgentWorkScreen } from "./screens/agent-work.tsx";
 import {
   AgentScreen,
   AgentsScreen,
@@ -236,8 +238,11 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: signInFirst,
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(projectsQuery),
+  loader: ({ context: { queryClient }, location }) => {
+    if (!location.pathname.startsWith("/settings"))
+      void queryClient.prefetchQuery(favoritesQuery);
+    return queryClient.ensureQueryData(projectsQuery);
+  },
   component: AppShell,
   notFoundComponent: NotFound,
 });
@@ -286,6 +291,12 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
     },
   });
 }
+
+const agentWorkRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/agents",
+  component: AgentWorkScreen,
+});
 
 const inboxRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -724,6 +735,7 @@ const routeTree = rootRoute.addChildren([
       myTasksListRoute("/my-tasks/subscribed", "subscribed"),
       myTasksListRoute("/my-tasks/activity", "activity"),
     ]),
+    agentWorkRoute,
     inboxRoute,
     activityRoute,
     outcomesRoute,

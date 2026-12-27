@@ -1,0 +1,229 @@
+import {
+  type ActorId,
+  type ListedTask,
+  listTasksRoute,
+  type TaskListPage,
+} from "@resolay/schema";
+import {
+  queryOptions,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Suspense, useId } from "react";
+import * as queries from "../api.ts";
+import { displayViews } from "../display-options.ts";
+import { projectKeysOf } from "../my-tasks.ts";
+import { taskRows } from "../task-list.ts";
+import { useAgentMentions } from "../ui/agent-mention.tsx";
+import { Button } from "../ui/button.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { LoadingRows } from "../ui/loading-rows.tsx";
+import { TaskList } from "../ui/task-views.tsx";
+import { useOnline } from "../ui/use-online.ts";
+
+async function heldTasks(
+  holder: ActorId,
+  pages: number,
+  visit: string,
+  signal: AbortSignal,
+) {
+  const tasks = new Map<ListedTask["id"], ListedTask>();
+  const sort = "holderSince";
+  const query = {
+    holder,
+    open: "true",
+    sort,
+    limit: 50,
+    rowContext: "true",
+    holderActivity: "true",
+  } as const;
+  let nextCursor: string | null = null;
+  for (let page = 0; page < pages; page++) {
+    const cursor: string | undefined = nextCursor ?? undefined;
+    const answer: TaskListPage = await queries.api.request(listTasksRoute, {
+      query: { ...query, cursor },
+      signal,
+    });
+    for (const task of answer.data) tasks.set(task.id, task);
+    nextCursor = answer.nextCursor;
+    if (!nextCursor) break;
+  }
+  return { tasks: [...tasks.values()], nextCursor, pages, visit };
+}
+
+type AgentTasks = Awaited<ReturnType<typeof heldTasks>>;
+
+const agentTasksKey = (holder: ActorId) =>
+  ["tasks", "agent-work", holder] as const;
+
+function agentTasks(holder: ActorId, visit: string, former: boolean) {
+  const queryKey = agentTasksKey(holder);
+  return queryOptions({
+    queryKey,
+    queryFn: ({ client, signal }) => {
+      const cached = client.getQueryData<AgentTasks>(queryKey);
+      return heldTasks(holder, cached?.pages ?? 1, visit, signal);
+    },
+    enabled: ({ state: { data } }) =>
+      !former || data?.visit !== visit || data.tasks.length > 0,
+    refetchOnMount: former ? "always" : true,
+  });
+}
+
+export function AgentWorkScreen() {
+  const online = useOnline();
+  const offline = <EmptyState title="Not available offline" />;
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2">
+        <h1 className="text-base font-semibold">Agents</h1>
+        <Link
+          to="/activity"
+          search={{ teams: "all", kind: "status" }}
+          className="text-sm text-ink-muted underline"
+        >
+          Status changes across teams
+        </Link>
+      </header>
+      <Suspense fallback={<LoadingRows />}>
+        {online ? <AgentGroups /> : offline}
+      </Suspense>
+    </div>
+  );
+}
+
+function AgentGroups() {
+  const actors = useSuspenseQuery(queries.everyActorQuery).data;
+  const projects = useSuspenseQuery(queries.projectsQuery).data;
+  const me = useSuspenseQuery(queries.meQuery).data.id;
+  const agents = actors
+    .filter(({ kind }) => kind === "agent")
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const { byTask, problem } = useAgentMentions();
+  const visit = useId();
+  const client = useQueryClient();
+  const results = useQueries({
+    queries: agents.map(({ id, deactivatedAt }) =>
+      agentTasks(id, visit, Boolean(deactivatedAt)),
+    ),
+  });
+  const waiting = useQuery({
+    queryKey: ["tasks", "agent-work", "waiting"],
+    queryFn: ({ signal }) =>
+      queries.api.requestAll(listTasksRoute, {
+        query: { holder: "me", waiting: "true", open: "true", limit: 200 },
+        signal,
+      }),
+    select: (tasks) => tasks.length,
+  });
+  const shown = results.flatMap(({ data }) => data?.tasks ?? []);
+  const statusQueries = useQueries({
+    queries: projectKeysOf(shown, projects).map(queries.statusesQuery),
+  });
+  const statuses = statusQueries.flatMap(({ data }) => data ?? []);
+  const failedStatuses = statusQueries.filter(({ isError }) => isError);
+  const pending = results.some(({ isPending }) => isPending);
+  const idle: string[] = [];
+  const groups = agents.flatMap((agent, index) => {
+    const result = results[index];
+    if (!result || result.isPending) return [];
+    const { id, displayName, handle, deactivatedAt } = agent;
+    const duplicate = agents.some(
+      (other) => other.id !== id && other.displayName === displayName,
+    );
+    const label = deactivatedAt ? `${displayName} (deactivated)` : displayName;
+    const name = duplicate ? `${label} @${handle}` : label;
+    const tasks = result.data?.tasks ?? [];
+    if (result.isSuccess && !tasks.length) {
+      if (!deactivatedAt) idle.push(name);
+      return [];
+    }
+    const more = result.data?.nextCursor;
+    const count = more ? `${tasks.length}+` : tasks.length;
+    const load = () => {
+      if (!result.isError && result.data) {
+        client.setQueryData<AgentTasks>(
+          agentTasksKey(id),
+          (data) => data && { ...data, pages: data.pages + 1 },
+        );
+      }
+      void result.refetch();
+    };
+    return [
+      {
+        key: id,
+        heading: { kind: "text" as const, label },
+        handle: duplicate ? handle : undefined,
+        count: result.isSuccess ? count : "",
+        accessibleName: result.isSuccess
+          ? `${name}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
+          : name,
+        rows: taskRows(tasks, statuses, me).map((row) => ({
+          ...row,
+          mention: byTask.get(row.task.id),
+        })),
+        footer: (result.isError || more) && (
+          <div key={id} className="mt-2 flex gap-2 text-sm">
+            {result.isError && "Could not load tasks"}
+            <Button disabled={result.isFetching} onClick={load}>
+              {result.isError ? "Retry" : "Show more"}
+            </Button>
+          </div>
+        ),
+      },
+    ];
+  });
+  return (
+    <>
+      {waiting.isSuccess && waiting.data === 0 ? (
+        <p className="mx-2 mt-2 text-sm text-ink-muted">
+          Nothing is waiting for you
+        </p>
+      ) : (
+        <Link
+          to="/my-tasks/assigned"
+          search={{ holder: "me" }}
+          hash="waiting"
+          className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
+        >
+          Waiting for you
+          {waiting.isSuccess ? ` (${waiting.data})` : ""}
+        </Link>
+      )}
+      {problem}
+      {failedStatuses.length > 0 && (
+        <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
+          Could not load team statuses
+          <Button
+            onClick={() =>
+              failedStatuses.forEach((query) => void query.refetch())
+            }
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+      <TaskList
+        groups={groups}
+        presentation={{
+          fields: { ...displayViews.myTasks.builtIn, fieldTimeInStatus: false },
+          statusInHeading: false,
+          holder: "group",
+        }}
+        empty={
+          !pending &&
+          !idle.length && <EmptyState title="No visible open tasks" />
+        }
+      />
+      {pending && <LoadingRows />}
+      {idle.length > 0 && (
+        <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
+          No visible open tasks: {idle.join(", ")}
+        </p>
+      )}
+    </>
+  );
+}

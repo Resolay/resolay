@@ -6,6 +6,7 @@ import { taskQuery } from "../api.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
+import { useFavorite } from "../ui/favorite-button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { resendWhenConnected } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
@@ -36,6 +37,7 @@ function keep(id: TaskId, draft: Draft | null) {
 
 export function TaskTitle({ task }: { task: TaskDetail }) {
   const { id, title } = task;
+  const { star, alert } = useFavorite("task", id);
   const queryClient = useQueryClient();
   const field = useRef<HTMLTextAreaElement>(null);
   const { mutateAsync } = useTaskWrite(task, undefined, false);
@@ -123,6 +125,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           }}
         />
       </h1>
+      {star}
       {conflict ? (
         <FormAlert>
           The title changed while you were editing. Your text is still in the
@@ -137,6 +140,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
       ) : (
         <ErrorAlert error={draft?.error ?? null} />
       )}
+      {alert}
     </>
   );
 }

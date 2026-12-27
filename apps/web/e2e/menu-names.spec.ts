@@ -3,7 +3,6 @@ import {
   createTaskRoute,
   listStatusesRoute,
   setProjectMemberRoute,
-  updateTaskRoute,
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -103,52 +102,4 @@ test("the command menu finds appearance choices, team views and waiting tasks by
   await expect(
     waiting.getByRole("link", { name: task.identifier }),
   ).toBeVisible({ timeout: 15_000 });
-});
-
-test("time in status names both teams for a repeated status and leaves distinct labels alone", async ({
-  page,
-}) => {
-  const { api } = await workspace();
-  const source = await api.request(createProjectRoute, {
-    body: { key: "MNSRC", name: "Workshop" },
-  });
-  const target = await api.request(createProjectRoute, {
-    body: { key: "MNDST", name: "Warehouse" },
-  });
-  const reader = await newReader(api, source);
-  await api.request(setProjectMemberRoute, {
-    params: { key: target.key, actorId: reader.user.id },
-    body: { role: "member" },
-  });
-  const { data: statuses } = await api.request(listStatusesRoute, {
-    params: { key: source.key },
-  });
-  const todo = statuses.find(({ name }) => name === "Todo");
-  const backlog = statuses.find(({ name }) => name === "Backlog");
-  if (!todo || !backlog) throw new Error("Expected Todo and Backlog statuses");
-  const { task } = await api.request(createTaskRoute, {
-    body: {
-      projectId: source.id,
-      statusId: todo.id,
-      title: "Pack the samples",
-    },
-  });
-  await api.request(updateTaskRoute, {
-    params: { ref: task.identifier },
-    body: { statusId: backlog.id },
-  });
-  const moved = await api.request(updateTaskRoute, {
-    params: { ref: task.identifier },
-    body: { projectId: target.id },
-  });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${moved.task.identifier}`);
-  const statusesShown = page
-    .getByRole("region", { name: "Time in status" })
-    .getByRole("listitem");
-  await expect(statusesShown).toHaveText([
-    /^Todo(?! \()/,
-    /^Backlog \(Workshop\)/,
-    /^Backlog \(Warehouse\)/,
-  ]);
 });

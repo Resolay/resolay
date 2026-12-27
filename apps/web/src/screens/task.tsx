@@ -1,6 +1,5 @@
 import {
   type ActorId,
-  archiveTaskRoute,
   type ChangeTimelineItem,
   type CommentId,
   createCommentRoute,
@@ -11,10 +10,12 @@ import {
   type OutcomeId,
   type Project,
   type ProjectId,
+  readTaskNotificationsRoute,
   restoreTaskRoute,
   subscribeToTaskRoute,
   type TaskDetail,
   type TaskId,
+  type Timeline,
   type TimelineItem,
   type UpdateTask,
   unsubscribeFromTaskRoute,
@@ -51,6 +52,7 @@ import {
   captureSession,
   connectionEventsQuery,
   discardRefusedOutcome,
+  everyActorQuery,
   invalidateOutcomeProgress,
   labelsQuery,
   membersQuery,
@@ -60,6 +62,7 @@ import {
   outcomesQuery,
   projectById,
   projectsQuery,
+  saveArchived,
   saveChange,
   showSavedTask,
   statusesQuery,
@@ -78,6 +81,7 @@ import {
   restoreCommentDraft,
 } from "../comment-draft.ts";
 import { calendarDay, shortDay } from "../due.ts";
+import { readVisitKey } from "../follow-changes.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { serverName } from "../inbox.ts";
 import { useActorNames } from "../names.ts";
@@ -102,7 +106,12 @@ import {
   pickerTrigger,
 } from "../ui/detail-properties.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
-import { HolderTime, StatusTime, TimeInStatus } from "../ui/elapsed.tsx";
+import {
+  HolderTime,
+  type StatusNames,
+  StatusTime,
+  TimeInStatus,
+} from "../ui/elapsed.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
@@ -110,6 +119,7 @@ import {
   AfterMarkdown,
   Markdown,
   type MarkdownEditorHandle,
+  MarkdownExcerpt,
   type MentionSource,
   useMentionSource,
 } from "../ui/markdown.tsx";
@@ -123,11 +133,13 @@ import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
+import { AgentMentionBox } from "./agent-mention-box.tsx";
 import { CommentThread } from "./comment-thread.tsx";
 import { OpenedNotification, UndoNotice } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import {
   BlockerOpener,
+  DelegatedTo,
   ParentLink,
   TaskRelations,
   useRelations,
@@ -153,7 +165,7 @@ export async function loadTask(
   if (!project) return task;
   await Promise.all([
     queryClient.ensureQueryData(membersQuery(project.key)),
-    ...projectsOfHistory(task, timeline, projects).flatMap(({ key }) => [
+    ...projectsOfHistory(task, timeline.data, projects).flatMap(({ key }) => [
       queryClient.ensureQueryData(statusesQuery(key)),
       queryClient.ensureQueryData(labelsQuery(key)),
     ]),
@@ -189,11 +201,14 @@ function projectsOfHistory(
   return projects.filter((project) => ids.has(project.id));
 }
 
-function useNames(task: TaskDetail): Names {
+function useNames(task: TaskDetail): StatusNames {
   const actor = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
+  const { data: timeline } = useSuspenseQuery({
+    ...timelineQuery(task.identifier),
+    select: ({ data }) => data,
+  });
   const homes = projectsOfHistory(task, timeline, projects);
   const outcomeIds = new Set<OutcomeId>();
   for (const item of timeline) {
@@ -216,9 +231,9 @@ function useNames(task: TaskDetail): Names {
   const labels = useSuspenseQueries({
     queries: homes.map(({ key }) => labelsQuery(key)),
   });
-  const statusById = new Map(
+  const statusNames = new Map(
     statuses.flatMap(({ data }) =>
-      data.map((each) => [each.id, each] as const),
+      data.map((each) => [each.id, each.name] as const),
     ),
   );
   const labelNames = new Map(
@@ -233,17 +248,18 @@ function useNames(task: TaskDetail): Names {
   );
   return {
     actor,
-    status: (id, includeTeam) => {
-      const status = statusById.get(id);
-      if (!status) return "a deleted status";
-      const team = includeTeam && projectById(homes, status.projectId);
-      return team ? `${status.name} (${team.name})` : status.name;
-    },
+    status: (id) => statusNames.get(id) ?? "a deleted status",
+    knownStatus: (id) => statusNames.get(id),
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
     outcome: (id) => outcomeNames.get(id),
   };
 }
+
+const changedSince = ({ identifier }: TaskDetail) =>
+  new Error(
+    `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
+  );
 
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
@@ -293,11 +309,7 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
         setError(caught);
         return;
       }
-      setError(
-        new Error(
-          `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
-        ),
-      );
+      setError(changedSince(task));
       return queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
@@ -321,6 +333,62 @@ export function useTaskWrite(task: TaskDetail, project?: Project, wait = true) {
 
 type TaskWrite = ReturnType<typeof useTaskWrite>;
 
+function useReadTaskNotifications(
+  identifier: string,
+  timeline: Timeline,
+  isFetching: boolean,
+  refetch: () => Promise<{ isError: boolean }>,
+) {
+  const queryClient = useQueryClient();
+  const marked = useRef(false);
+  const [ready, setReady] = useState(
+    () => document.visibilityState === "visible",
+  );
+  const { mutate } = useMutation({
+    mutationKey: readVisitKey,
+    scope: { id: "notifications" },
+    mutationFn: (eventSeq: number) =>
+      api.request(readTaskNotificationsRoute, {
+        params: { ref: identifier },
+        body: { upToEventSeq: eventSeq },
+      }),
+    onMutate: () => captureSession(queryClient),
+    onSuccess: async (_, __, session) => {
+      if (!session?.isCurrent()) return;
+      await queryClient.cancelQueries({ queryKey: ["notifications"] });
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+  });
+  useEffect(() => {
+    if (ready) return;
+    let active = true;
+    const onVisible = () => {
+      if (marked.current || document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", onVisible);
+      void refetch().then(({ isError }) => {
+        if (active && !isError) setReady(true);
+      });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [ready, refetch]);
+  useEffect(() => {
+    if (
+      !ready ||
+      marked.current ||
+      isFetching ||
+      document.visibilityState !== "visible" ||
+      timeline.lastSeq === undefined
+    )
+      return;
+    marked.current = true;
+    mutate(timeline.lastSeq);
+  }, [ready, isFetching, timeline.lastSeq, mutate]);
+}
+
 function TaskDetailView({
   task,
   project,
@@ -330,7 +398,12 @@ function TaskDetailView({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const names = useNames(task);
-  const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
+  const {
+    data: timeline,
+    isFetching,
+    refetch,
+  } = useSuspenseQuery(timelineQuery(task.identifier));
+  useReadTaskNotifications(task.identifier, timeline, isFetching, refetch);
   const mentions = useMentionSource(project);
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
@@ -363,11 +436,12 @@ function TaskDetailView({
           mentions={mentions}
           underTitle={underTitle}
         />
-        <TimeInStatus key={task.id} timeline={timeline} names={names} />
+        <TimeInStatus key={task.id} timeline={timeline.data} names={names} />
         <PullRequests task={task} />
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
+        <AgentMentionBox key={`mention-${task.id}`} taskId={task.id} />
         <Activity
           identifier={task.identifier}
           names={names}
@@ -398,7 +472,7 @@ function TaskHeader({
 }) {
   const archive = useArchive(task);
   return (
-    <header className="grid min-w-0 grid-cols-1 gap-2 lg:col-start-1 lg:row-start-1">
+    <header className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 *:not-[h1,button]:col-span-full lg:col-start-1 lg:row-start-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
           <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
@@ -667,7 +741,17 @@ function Properties({
         </Menu>
       </Property>
       {underTitle &&
-        createPortal(<ErrorAlert error={above.error} />, underTitle)}
+        createPortal(
+          <>
+            {task.delegateId !== null && (
+              <span className="flex min-h-8 min-w-0 items-center px-2">
+                <DelegatedTo id={task.delegateId} />
+              </span>
+            )}
+            <ErrorAlert error={above.error} />
+          </>,
+          underTitle,
+        )}
       <Property label="Delegate">
         <div className="flex flex-wrap items-center gap-1">
           <span className="min-w-0 grow px-2 text-[13px] [overflow-wrap:anywhere]">
@@ -927,26 +1011,44 @@ function useBranchCopy(task: TaskDetail) {
 
 type BranchCopy = ReturnType<typeof useBranchCopy>;
 
-function useArchive({ id, identifier, archivedAt }: TaskDetail) {
+function useArchive(task: TaskDetail) {
+  const { id, identifier, archivedAt } = task;
   const queryClient = useQueryClient();
-  const { mutate, error } = useMutation({
+  const notice = useContext(UndoNotice);
+  const { mutateAsync, error } = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: () =>
-      inTurn(id, () =>
-        api.request(archivedAt ? restoreTaskRoute : archiveTaskRoute, {
-          params: { ref: identifier },
-        }),
-      ),
-    onSuccess: async (saved, _, session) => {
+      inTurn(id, async () => {
+        const params = { ref: identifier };
+        const key = taskQuery(identifier).queryKey;
+        const before = queryClient.getQueryData(key) ?? task;
+        if (!archivedAt)
+          return { before, ...(await saveArchived(before, true)) };
+        const restored = await api.request(restoreTaskRoute, { params });
+        return { before, task: restored, changed: true };
+      }),
+    onSuccess: ({ task: saved }, _, session) => {
       showSavedTask(queryClient, saved, session);
+      if (archivedAt) notice?.forgetArchive(id);
+    },
+    onSettled: (_saved, _error, _, session) => {
       if (session?.isCurrent())
-        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
   const label = archivedAt ? "Restore task" : "Archive task";
-  const command = { id: "archive", label, run: () => mutate() };
+  const run = () => {
+    const sent = mutateAsync().then(
+      ({ before, task: saved, changed }) =>
+        changed ? [{ before, saved }] : [],
+      () => [],
+    );
+    if (!archivedAt) void notice?.record("archivedAt", sent);
+  };
+  const command = { id: "archive", label, run };
   usePageCommands(identifier, () => [command]);
-  return { ...command, error };
+  const stale = isProblem(error, "precondition-failed");
+  return { ...command, error: stale ? changedSince(task) : error };
 }
 
 function TaskActions({
@@ -1436,7 +1538,11 @@ function Activity({
   names: Names;
   mentions: MentionSource;
 }) {
-  const { data: items, refetch } = useSuspenseQuery(timelineQuery(identifier));
+  const { data: items, refetch } = useSuspenseQuery({
+    ...timelineQuery(identifier),
+    select: ({ data }) => data,
+  });
+  const { data: actors } = useSuspenseQuery(everyActorQuery);
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
   const [checked, setChecked] = useState<{
@@ -1467,9 +1573,10 @@ function Activity({
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
       <ol className="mt-3 grid gap-3 wrap-anywhere">
-        {rowsOf(items).map((row) => (
+        {rowsOf(items, actors).map((row) => (
           <li
             key={keyOf(row)}
+            data-thread={row.kind === "comment" ? "" : undefined}
             className={
               row.kind === "change"
                 ? "flex gap-2.5 px-3 text-xs"
@@ -1878,26 +1985,36 @@ function ProgressRun({
     ...new Set(comments.map((comment) => names.actor(comment.authorId))),
   ];
   const latest = comments[comments.length - 1] ?? comments[0];
+  const newest = comments.findLast(({ body }) => body.trim() !== "");
   return (
-    <details className="group rounded-lg border border-line border-dashed px-3 py-2">
-      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
-        <span>
-          <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
-          posted{" "}
-          {comments.length === 1
-            ? "a progress update"
-            : `${comments.length} progress updates`}
-        </span>
-        <ShortWhen at={latest.createdAt} />
-      </summary>
-      <ol className="mt-2 grid gap-2">
-        {comments.map((comment) => (
-          <li key={comment.id}>
-            <CommentCard comment={comment} names={names} />
-          </li>
-        ))}
-      </ol>
-    </details>
+    <div className="rounded-lg border border-line border-dashed px-3 py-2">
+      <details className="peer">
+        <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
+          <span>
+            <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
+            posted{" "}
+            {comments.length === 1
+              ? "a progress update"
+              : `${comments.length} progress updates`}
+          </span>
+          <ShortWhen at={latest.createdAt} />
+        </summary>
+        <ol className="mt-2 grid gap-2">
+          {comments.map((comment) => (
+            <li key={comment.id}>
+              <CommentCard comment={comment} names={names} />
+            </li>
+          ))}
+        </ol>
+      </details>
+      {newest && (
+        <p className="w-0 min-w-full truncate text-ink-muted peer-open:hidden">
+          <Suspense fallback={null}>
+            <MarkdownExcerpt source={newest.body} />
+          </Suspense>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -2052,7 +2169,8 @@ export function CommentForm({
     <form
       ref={form}
       data-new-comment={reply ? undefined : ""}
-      tabIndex={reply ? undefined : -1}
+      data-reply={reply ? "" : undefined}
+      tabIndex={-1}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
         if (editor.current) editor.current.focus();

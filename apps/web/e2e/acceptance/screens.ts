@@ -165,6 +165,9 @@ export async function showScreen(
   const { context, page } = await openPageAs(browser, look, screen.viewer);
   try {
     await page.clock.setFixedTime(frozenNow);
+    await page.route("**/notifications/read", (route) =>
+      route.fulfill({ status: 204 }),
+    );
     await screen.open(page, world);
     await settle(page, world, screen.viewer);
     await use(page);

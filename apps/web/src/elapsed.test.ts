@@ -1,6 +1,11 @@
 import type { TimelineItem } from "@resolay/schema";
 import { afterEach, expect, test, vi } from "vitest";
-import { elapsed, millisecondsSince, statusTotals } from "./elapsed.ts";
+import {
+  elapsed,
+  lastUpdate,
+  millisecondsSince,
+  statusTotals,
+} from "./elapsed.ts";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -22,6 +27,23 @@ test.each([
 ])("%i ms are written as %s", (milliseconds, words) => {
   expect(elapsed(milliseconds)).toBe(words);
 });
+
+test.each([
+  [0, null, "last update just now"],
+  [12 * minute, null, "last update 12 min ago"],
+  [day - 1, null, "last update 23 h ago"],
+  [day, null, "no update in 24 h, last 1 day ago"],
+  [0, "Atlas", "no update yet, under 1 min with Atlas"],
+  [5 * hour, "Atlas", "no update yet, 5 h with Atlas"],
+  [2 * day, "Atlas", "no update in 24 h, 2 days with Atlas"],
+])(
+  "%i ms after the last write, or since %s got the task, a row says %s",
+  (age, holder, words) => {
+    vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
+    const at = new Date(Date.now() - age).toISOString();
+    expect(lastUpdate(at, holder)).toBe(words);
+  },
+);
 
 test("a clock that is behind the server shows no negative time", () => {
   vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
@@ -48,10 +70,27 @@ test("the total of a status adds up every stay, also of a reopened task and of a
     change("2026-12-05T00:00:00.000Z", "todo"),
     change("2026-12-08T00:00:00.000Z", "done"),
   ];
-  expect(statusTotals(timeline)).toEqual([
+  expect(statusTotals(timeline, (id) => id)).toEqual([
     { statusId: "todo", past: 4 * day, since: null },
     { statusId: "deleted", past: 2 * day, since: null },
     { statusId: "done", past: day, since: "2026-12-08T00:00:00.000Z" },
   ]);
-  expect(statusTotals([])).toEqual([]);
+  expect(statusTotals([], (id) => id)).toEqual([]);
+});
+
+test("stays in statuses of the same kind add up in one total, also when the task is there now, and unknown ones stay apart", () => {
+  const timeline = [
+    change("2026-12-01T00:00:00.000Z", "backlog-of-one-team"),
+    change("2026-12-07T00:00:00.000Z", "todo"),
+    change("2026-12-08T00:00:00.000Z", "backlog-of-another-team"),
+  ];
+  const known = new Map([
+    ["backlog-of-one-team", "Backlog"],
+    ["backlog-of-another-team", "Backlog"],
+  ]);
+  const totals = statusTotals(timeline, (id) => known.get(id) ?? id);
+  expect(totals.map(({ past, since }) => ({ past, since }))).toEqual([
+    { past: 6 * day, since: "2026-12-08T00:00:00.000Z" },
+    { past: day, since: null },
+  ]);
 });

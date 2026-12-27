@@ -154,6 +154,7 @@ test("a write that depends on a public team waits for the change to private and 
     [noah, "POST", "views", personalView],
     [noah, "PATCH", `views/${savedView}`, { name: "Renamed" }],
     [noah, "DELETE", `views/${savedView}`],
+    [noah, "POST", "favorites", { type: "team", id: ops.id }],
     [
       noah,
       "PATCH",
@@ -809,6 +810,33 @@ test("a repeated request with a token answers 404 when the account stops being a
       ),
   });
   expect(slugOf(repeated)).toEqual(answer("not-found"));
+}, 30_000);
+
+test("a favorite of a public team added with an admin's token answers 404 when the account stops being an admin meanwhile", async () => {
+  const { workspace, ops } = await openTeam();
+  const ada = await adminWhoIsNotAnOwner(workspace, "ada");
+  const token = await personalToken(workspace, ada.credentials, [
+    "tasks:write",
+    "admin",
+  ]);
+  const add = () =>
+    send(workspace.app, "POST", "/api/v1/favorites", {
+      as: token,
+      body: { type: "team", id: ops.id },
+    });
+  const refusal = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(
+        sql`UPDATE app_user SET role = 'member' WHERE actor_id = ${ada.id}`,
+      ),
+    request: add,
+  });
+  expect(slugOf(refusal)).toEqual(answer("not-found"));
+  await workspace.pool.query(
+    "UPDATE app_user SET role = 'admin' WHERE actor_id = $1",
+    [ada.id],
+  );
+  expect((await add()).status).toBe(201);
 }, 30_000);
 
 async function naming() {
