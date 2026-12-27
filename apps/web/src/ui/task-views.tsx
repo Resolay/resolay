@@ -9,7 +9,7 @@ import type {
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, lazyRouteComponent } from "@tanstack/react-router";
 import { Checkbox } from "radix-ui";
 import {
   type CSSProperties,
@@ -74,7 +74,6 @@ import {
 } from "./icons.tsx";
 import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
-import { AxisMarks, RowSpans } from "./row-spans.tsx";
 import { rows as rowsStyle } from "./section.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
@@ -84,6 +83,10 @@ import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 import { everyTenSeconds, ShortWhen } from "./when.tsx";
+
+const spans = () => import("./row-spans.tsx");
+const AxisMarks = lazyRouteComponent(spans, "AxisMarks");
+const RowSpans = lazyRouteComponent(spans, "RowSpans");
 
 export type TaskPresentation = {
   fields: Pick<

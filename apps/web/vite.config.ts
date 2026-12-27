@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import {
@@ -10,9 +11,14 @@ import {
   type Plugin,
 } from "vite";
 
-function serviceWorker(): Plugin {
+function webBuild(): Plugin {
   return {
-    name: "resolay:service-worker",
+    name: "resolay:web",
+    load(id) {
+      if (id.endsWith("/zod/v4/locales/index.js"))
+        return 'export { default as en } from "./en.js";';
+      return null;
+    },
     apply: "build",
     enforce: "post",
     async generateBundle(_, bundle) {
@@ -24,6 +30,12 @@ function serviceWorker(): Plugin {
         readFileSync(new URL("public/appearance.js", import.meta.url)),
       );
       for (const file of files) {
+        if (
+          file.type === "chunk" &&
+          file.isEntry &&
+          gzipSync(file.code).length > 390_000
+        )
+          this.error("The compressed entry script exceeds 390 kB.");
         version.update(file.fileName);
         version.update(file.type === "chunk" ? file.code : file.source);
       }
@@ -56,7 +68,7 @@ function serviceWorker(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), serviceWorker()],
+  plugins: [react(), tailwindcss(), webBuild()],
   resolve: { conditions: ["@resolay/source", ...defaultClientConditions] },
   server: { proxy: { "/api": "http://localhost:3000" } },
 });

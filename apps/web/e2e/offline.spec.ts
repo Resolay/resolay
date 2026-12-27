@@ -1392,3 +1392,17 @@ test.describe("when the worker's own requests fail", () => {
     expect(navigationsAnswered).toBe(1);
   });
 });
+
+test("the worker keeps settings ready offline before the first visit there", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  await signInWithTheWorker(page, admin);
+  await context.setOffline(true);
+  await page.goto("/settings/account/preferences");
+  await expect(
+    page.getByRole("combobox", { name: "Appearance" }),
+  ).toBeVisible();
+});

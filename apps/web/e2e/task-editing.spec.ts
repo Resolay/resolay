@@ -960,3 +960,28 @@ test.describe("without the service worker", () => {
     await expect(commentEditor(page)).toBeFocused();
   });
 });
+
+test("a property shows the pending save until the task answers", async ({
+  page,
+}) => {
+  await page.setViewportSize(narrow);
+  const { task } = await openedTask(page, "Set a priority");
+  const save = await holdFirst(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  const priority = page.getByRole("button", { name: /^Priority:/ });
+  await priority.click();
+  await page.getByRole("menuitem", { name: "High" }).click();
+  await save.arrived;
+  try {
+    await expect(priority).toHaveAttribute("aria-busy", "true");
+    await expect(priority).toBeDisabled();
+    await expect(page.getByRole("button", { name: /^Status:/ })).toBeEnabled();
+  } finally {
+    save.release();
+  }
+  await expect(priority).toHaveAccessibleName("Priority: High");
+  await expect(priority).toBeEnabled();
+});

@@ -646,7 +646,20 @@ function Properties({
     members.some(
       ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
     );
-  const set = (change: UpdateTask) => titled.record(change, () => change);
+  const [pending, setPending] = useState<UpdateTask[]>([]);
+  const set = async (change: UpdateTask) => {
+    setPending((all) => [...all, change]);
+    await titled.record(change, () => change);
+    setPending((all) => all.filter((item) => item !== change));
+  };
+  const trigger = (field: keyof UpdateTask) => {
+    const busy = pending.some((change) => field in change);
+    return {
+      "aria-busy": busy,
+      disabled: busy,
+      className: `${pickerTrigger} disabled:cursor-progress disabled:opacity-50`,
+    };
+  };
   const take = () => set({ assigneeId: me.id });
   const openPicker = (name: Picker) => {
     const moved = ["status", "priority", "assignee"].includes(name);
@@ -725,7 +738,7 @@ function Properties({
       >
         <Menu {...pickerState("status")}>
           <MenuTrigger
-            className={pickerTrigger}
+            {...trigger("statusId")}
             aria-label={`Status: ${statusName}`}
           >
             <StatusDot status={status} />
@@ -743,7 +756,7 @@ function Properties({
       <Property label="Priority" underTitle={underTitle}>
         <Menu {...pickerState("priority")}>
           <MenuTrigger
-            className={pickerTrigger}
+            {...trigger("priority")}
             aria-label={`Priority: ${priorityLabel}`}
           >
             <PriorityIcon priority={task.priority} decorative />
@@ -779,7 +792,7 @@ function Properties({
       >
         <Menu {...pickerState("assignee")}>
           <MenuTrigger
-            className={pickerTrigger}
+            {...trigger("assigneeId")}
             aria-label={`Assignee: ${assignee}`}
           >
             <span className="truncate" title={assignee}>

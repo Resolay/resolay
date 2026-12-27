@@ -8,7 +8,7 @@ import {
 } from "@resolay/schema";
 import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, lazyRouteComponent, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   actorsQuery,
@@ -63,7 +63,6 @@ import { useFavorite } from "../ui/favorite-button.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SaveView } from "../ui/save-view.tsx";
-import { TaskAxis } from "../ui/task-axis.tsx";
 import {
   focusFilterButton,
   TaskFilterChips,
@@ -79,6 +78,11 @@ import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { JoinTeam } from "./teams.tsx";
+
+const TaskAxis = lazyRouteComponent(
+  () => import("../ui/task-axis.tsx"),
+  "TaskAxis",
+);
 
 export type TeamView = { project: Project; viewType: TeamViewType };
 

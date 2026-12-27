@@ -158,7 +158,7 @@ test.describe("before the app runs", () => {
         await page.waitForFunction(
           () => performance.getEntriesByName("first-paint").length > 0,
         );
-        await expect(page.locator("#root")).toBeEmpty();
+        await expect(page.locator("#root")).toHaveText("Loading Resolay…");
         expect(await lookOf(page)).toEqual(looks[choice]);
         release.resolve();
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
