@@ -1,16 +1,27 @@
 import { listEventsRoute } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
 import {
   focusManager,
   type Query,
   type QueryClient,
+  type QueryPersister,
   queryOptions,
 } from "@tanstack/react-query";
-import { api, myTasksQueryKey, projectsQuery, viewQuery } from "./api.ts";
+import { api, myTasksQueryKey, networkFailures, savedReads } from "./api.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
-const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, firstLook: false };
-const askedAgain = new WeakMap<Query, () => void>();
+const unknown = { lastSeq: Number.MAX_SAFE_INTEGER };
+const owed = new WeakMap<Query, object>();
+
+export const rememberRead: QueryPersister = async (read, context, query) => {
+  const debt = owed.get(query);
+  if (!debt) return read(context);
+  const { signal } = context;
+  savedReads.delete(signal);
+  const result = await read(context);
+  if (signal.aborted || savedReads.has(signal)) return result;
+  if (owed.get(query) === debt && result !== undefined) owed.delete(query);
+  return result;
+};
 export const readVisitKey = ["read-visit"];
 const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/i;
 const openOverlay =
@@ -33,44 +44,6 @@ const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
   ) &&
     part !== "connection-events");
 
-function concerns(client: QueryClient, query: Query, teams: string[]) {
-  const [subject, scope, part] = query.queryKey;
-  if (subject === "projects" || scope === "project" || scope === "of") {
-    const key = subject === "projects" ? scope : part;
-    const known = client.getQueryData(projectsQuery.queryKey);
-    return !known?.some((team) => team.key === key && !teams.includes(team.id));
-  }
-  if (subject !== "views" && scope !== "view") return true;
-  const id = subject === "views" ? scope : part;
-  if (typeof id !== "string") return true;
-  const view = client.getQueryData(viewQuery(id).queryKey);
-  return !view?.teamId || teams.includes(view.teamId);
-}
-
-function readChanged(client: QueryClient, query: Query) {
-  const pending = askedAgain.get(query);
-  if (query.state.fetchStatus !== "idle") {
-    if (pending) return;
-    const stop = client.getQueryCache().subscribe((change) => {
-      if (change.query !== query) return;
-      if (change.type === "removed") return askedAgain.get(query)?.();
-      if (change.type !== "updated") return;
-      if (change.action.type === "fetch") askedAgain.get(query)?.();
-      else if (query.state.fetchStatus === "idle" && !isBusy(client))
-        readChanged(client, query);
-    });
-    askedAgain.set(query, () => {
-      stop();
-      askedAgain.delete(query);
-    });
-    return;
-  }
-  pending?.();
-  query.invalidate();
-  if (query.isActive() && !query.isStatic() && isFollowed(query))
-    void query.fetch(undefined, { cancelRefetch: false }).catch(() => {});
-}
-
 const readAssignedAgain = (client: QueryClient) =>
   client.refetchQueries(
     {
@@ -88,25 +61,29 @@ export const changesQuery = queryOptions({
     const held = client.getQueryData<typeof unknown>(queryKey) ?? unknown;
     if (isBusy(client)) return held;
     void readAssignedAgain(client);
-    const answer = await api.request(listEventsRoute, {
+    const { lastSeq, changed = false } = await api.request(listEventsRoute, {
       query: { after: held.lastSeq, changesOnly: "true" },
       signal: AbortSignal.timeout(10_000),
     });
     if (isBusy(client)) return held;
-    const filter = { predicate: isFollowed };
-    const teams = answer.changedTeamIds;
-    for (const query of client.getQueryCache().findAll(filter)) {
-      if (
-        held.firstLook ||
-        (query.state.fetchStatus === "idle" && askedAgain.has(query)) ||
-        (answer.changed && (!teams || concerns(client, query, teams)))
-      )
-        readChanged(client, query);
+    const filters = { predicate: isFollowed };
+    for (const query of client.getQueryCache().findAll(filters)) {
+      const active = query.isActive() && !query.isStatic();
+      if (changed || held === unknown) {
+        query.invalidate();
+        if (active) owed.set(query, {});
+      }
+      if (active && owed.has(query) && query.state.fetchStatus === "idle")
+        void query.fetch().catch(() => {});
     }
-    return { lastSeq: answer.lastSeq, firstLook: held === unknown };
+    return { lastSeq };
   },
   retry: false,
-  refetchInterval: ({ state }) => (isProblem(state.error) ? 60_000 : 5_000),
+  refetchInterval: ({ state: { error } }) => {
+    const timedOut =
+      error instanceof DOMException && error.name === "TimeoutError";
+    return error && !networkFailures.has(error) && !timedOut ? 60_000 : 5_000;
+  },
   refetchOnWindowFocus: "always",
   refetchOnReconnect: "always",
 });

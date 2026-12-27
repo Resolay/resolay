@@ -288,54 +288,6 @@ test("a dropped change check recovers on the next look while a server error wait
   expect(asked).toHaveLength(1);
 });
 
-test("a change in another team leaves this team's task list alone", async ({
-  page,
-}) => {
-  const { api, key, reader, create, change } = await setUp(page);
-  const other = await api.request(createProjectRoute, {
-    body: {
-      key: `F${randomBytes(3).toString("hex").toUpperCase()}`,
-      name: "Other team",
-    },
-  });
-  await api.request(setProjectMemberRoute, {
-    params: { key: other.key, actorId: reader.user.id },
-    body: { role: "member" },
-  });
-  const { task } = await api.request(createTaskRoute, {
-    body: { projectId: other.id, title: "Food order" },
-  });
-  await create("Supply order");
-  const firstQuestion = page.waitForResponse((response) =>
-    response.url().includes("changesOnly=true"),
-  );
-  await page.goto(`/teams/${key}?view=list`);
-  const rows = page.getByRole("main");
-  await expect(rows.getByRole("link", { name: "Supply order" })).toBeVisible();
-  await firstQuestion;
-
-  const list = (url: string) => {
-    const request = new URL(url);
-    return (
-      request.pathname === "/api/v1/tasks" &&
-      request.searchParams.get("project") === key
-    );
-  };
-  const untilSettled = page.waitForResponse((response) => list(response.url()));
-  await nextQuestion(page);
-  await untilSettled;
-  const requests: string[] = [];
-  page.on("request", (request) => {
-    if (list(request.url())) requests.push(request.url());
-  });
-  await change(task.identifier, { assigneeId: reader.user.id });
-  await nextQuestion(page);
-  await expect(
-    page.getByRole("link", { name: "Inbox 1 unread" }),
-  ).toBeVisible();
-  expect(requests).toEqual([]);
-});
-
 test("an open menu stays open while its task moves, and the list shows the move after it closes", async ({
   page,
 }) => {

@@ -604,10 +604,6 @@ export const EventsPage = z
       description:
         "Only with `changesOnly=true`: whether the caller may read an event after `after`, or retention already pruned events after it.",
     }),
-    changedTeamIds: z.array(ProjectId).optional().openapi({
-      description:
-        "Only with `changesOnly=true` and `changed=true`. Names readable teams affected by the changes, including both readable teams of a moved task. Omitted when the changes cannot be scoped to teams.",
-    }),
   })
   .openapi("EventsPage");
 export type EventsPage = z.infer<typeof EventsPage>;
