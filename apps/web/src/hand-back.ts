@@ -36,7 +36,7 @@ export function handedBack(
   return null;
 }
 
-const holding = (task: TaskDetail) =>
+export const holding = (task: TaskDetail) =>
   `${task.holderSince} ${task.assigneeId} ${task.delegateId} ${isFinished(task)}`;
 
 export function handOffOnce(opened: TaskDetail): typeof saveChange {

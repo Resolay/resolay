@@ -27,6 +27,7 @@ import { connectivity } from "./connectivity.ts";
 import { rememberRead } from "./follow-changes.ts";
 import { createAppRouter } from "./router.tsx";
 import { startOverWhenTold } from "./session-tabs.ts";
+import { forgetUnsent } from "./unsent.ts";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
@@ -46,6 +47,7 @@ const queryClient: QueryClient = new QueryClient({
         forgetAuditDenialForOtherUser(queryClient, userId);
         forgetCommentDrafts(userId);
         forgetComposeDraft(userId);
+        forgetUnsent(userId);
       }
     },
     onError: (error, query) => {
@@ -72,6 +74,7 @@ startOverWhenTold((nextPerson) => {
   queryClient.clear();
   forgetComposeDraft(nextPerson);
   forgetCommentDrafts(nextPerson);
+  forgetUnsent(nextPerson);
 }, checkTheSession);
 
 const router = createAppRouter(queryClient);

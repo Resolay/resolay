@@ -28,6 +28,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -50,8 +51,10 @@ import {
   useFavoriteChange,
 } from "../favorites.ts";
 import { changesQuery } from "../follow-changes.ts";
+import { UndoNotice } from "../screens/inbox.tsx";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
+import type { Written } from "../task-undo.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
@@ -77,6 +80,7 @@ import {
 } from "../ui/menu.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
+import { followUnsent } from "../unsent.ts";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 const skipProps = {
@@ -114,6 +118,7 @@ export function AppShell() {
   const wide = useWideEnoughForTheSidebar();
   return (
     <CommandHost>
+      <FollowUnsent />
       <Link {...skipProps}>Skip to main content</Link>
       <div className={wide ? "flex" : undefined}>
         {wide ? (
@@ -178,6 +183,17 @@ export function AppShell() {
       </div>
     </CommandHost>
   );
+}
+
+function FollowUnsent() {
+  const client = useQueryClient();
+  const notice = useContext(UndoNotice);
+  const record = useEffectEvent((written: Written) => {
+    const { delegateId } = written.saved;
+    void notice?.record({ delegateId }, Promise.resolve([written]));
+  });
+  useEffect(() => followUnsent(client, record), [client]);
+  return null;
 }
 
 function TwoFactorBanner() {
