@@ -43,6 +43,7 @@ const inboxOptions = {
   oldestGroup: false,
   showHidden: false,
   hideExpired: false,
+  keepLateReturnUnread: false,
   ...mutation,
 };
 
@@ -54,6 +55,7 @@ let groups: Group[] = [];
 let shownIds: NotificationId[] = [];
 let badge: string | null = null;
 const snoozeDeadline = 1;
+const giveBackSeq = 2;
 let snoozedOnce = false;
 let now = 0;
 let coveredChange: "stale-snooze" | "post-view-read" | null = null;
@@ -66,6 +68,8 @@ let wrongView = false;
 let wrongBadge = false;
 let wrongGroup = false;
 let wrongVisibility = false;
+let returnUndone = false;
+let wrongReturn = false;
 
 export const appendEvent = (task: Task) => {
   const fixedTask =
@@ -81,14 +85,26 @@ export const beginNotificationFanOut = () => {
   }
 };
 
+export const undoGiveBack = () => {
+  if (returnUndone || events[giveBackSeq - 1]?.task !== "alpha") return;
+  returnUndone = true;
+  const notice = rows.find((row) => row.seq === giveBackSeq);
+  if (notice) notice.read = true;
+  wrongReturn ||= rows.some((row) => row.seq === giveBackSeq && !row.read);
+  refreshInbox();
+};
+
 export const commitNotificationFanOut = () => {
   if (fanoutThrough === 0) return;
   for (const event of events.slice(fanoutSeq, fanoutThrough)) {
+    const undone = returnUndone && event.seq === giveBackSeq;
+    const read = undone && !inboxOptions.keepLateReturnUnread;
+    wrongReturn ||= undone && !read;
     rows.push({
       ...event,
       id: String(event.seq) as NotificationId,
       mention: event.seq === 1,
-      read: false,
+      read,
       deadline: null,
     });
   }
@@ -349,6 +365,8 @@ export const unreadCountMatchesRows = () => !wrongBadge;
 export const newestNotificationPerTask = () => !wrongGroup;
 
 export const snoozedGroupsFollowAwakeRows = () => !wrongVisibility;
+
+export const undoneGiveBackIsRead = () => !wrongReturn;
 
 export const inboxCoverage = {
   get staleSnooze() {

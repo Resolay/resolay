@@ -773,9 +773,6 @@ export async function saveChange(
   const params = { ref: seen.identifier };
   const send = async (from: TaskDetail, body: UpdateTask) => {
     const { id, version } = from;
-    const headers = { "if-match": `"${version}"` };
-    if (!("delegateId" in body))
-      return api.request(updateTaskRoute, { params, headers, body });
     const ownKey = onAttempt?.(from);
     const slot = `${id}:${version}:${JSON.stringify(body)}`;
     const key = ownKey ?? changeKeys.get(slot) ?? idempotencyKey();
@@ -784,7 +781,8 @@ export async function saveChange(
       const headers = { "idempotency-key": key, "if-match": `"${version}"` };
       const sent = () =>
         api.request(updateTaskRoute, { params, headers, body });
-      const answer = await (onAttempt ? sent() : confirmWrite(sent));
+      const queued = onAttempt || "title" in body || "description" in body;
+      const answer = await (queued ? sent() : confirmWrite(sent));
       changeKeys.delete(slot);
       return answer;
     } catch (error) {
