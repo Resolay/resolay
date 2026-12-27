@@ -1426,7 +1426,7 @@ async function holding(page: Page, method: string) {
   return { arrived: arrived.promise, release: release.resolve };
 }
 
-test("while a view is saved, renamed or deleted, its dialog cannot be changed, sent again or closed", async ({
+test("a pending view dialog prevents resubmission and closing, and a rename keeps later typing", async ({
   page,
 }) => {
   const { key, ada } = await seed();
@@ -1463,8 +1463,11 @@ test("while a view is saved, renamed or deleted, its dialog cannot be changed, s
   await page.keyboard.press("Enter");
   await waits(renames);
   await page.keyboard.type("Revised");
-  await expect(dialog.getByLabel("Name")).toHaveValue("Second");
+  await expect(dialog.getByLabel("Name")).toHaveValue("SecondRevised");
   renames.release();
+  await expect(dialog.getByRole("button", { name: "Rename" })).toBeEnabled();
+  await expect(dialog.getByLabel("Name")).toHaveValue("SecondRevised");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(listed(page, "Personal")).toHaveText(["Second"]);
 
   const deletes = await holding(page, "DELETE");

@@ -253,7 +253,8 @@ export function CommandPalette({
       : options.length === 0 && query.trim() !== ""
         ? "No results"
         : null;
-  const notice = !online && !onlyTasks ? "You're offline." : status;
+  const notice =
+    !online && !onlyTasks && search.error === null ? "You're offline." : status;
 
   let index = -1;
   return (

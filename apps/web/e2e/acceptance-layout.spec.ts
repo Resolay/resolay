@@ -407,8 +407,8 @@ for (const width of [1440, 768, 390]) {
         ["Display options", "Inbox actions"],
         [expect.stringMatching(/^Priority/), expect.stringMatching(/^Other/)],
       ],
-      ["my-tasks-assigned", ["Display options"], myTasksLinks],
-      ["my-tasks-activity", ["Display options"], myTasksLinks],
+      ["my-tasks-assigned", ["Filter", "Display options"], myTasksLinks],
+      ["my-tasks-activity", ["Filter", "Display options"], myTasksLinks],
       [
         "project-list",
         [

@@ -143,10 +143,8 @@ test("steps faster than the answers show each task its own note, once, with one 
   const pageReadAhead = page.waitForResponse(/\/timeline$/);
   await links.first().focus();
   await pageReadAhead;
-  await expect
-    .poll(() => new Set(lists).size < lists.length, { timeout: 20_000 })
-    .toBe(true);
   await expect.poll(() => open.size).toBe(0);
+  expect(lists).toHaveLength(1);
   const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
   const asked: (string | undefined)[] = [];
   await page.route(commentsRead, async (route) => {

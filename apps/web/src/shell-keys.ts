@@ -39,29 +39,10 @@ export type KeyPress = Pick<
   | "keyCode"
 >;
 
-const overlays = '[role="menu"], [role="dialog"], [role="alertdialog"]';
-const ownsKeys = `input, textarea, select, [contenteditable="true"], [role="toolbar"], [data-link-popover], ${overlays}`;
-let focusedOverlay: Element | null = null;
-let overlayObserver: MutationObserver | undefined;
-
-globalThis.addEventListener?.("focusin", ({ target }) => {
-  overlayObserver?.disconnect();
-  focusedOverlay = target instanceof Element ? target.closest(overlays) : null;
-  if (!focusedOverlay) return;
-  overlayObserver ??= new MutationObserver(() => {
-    const overlay = focusedOverlay;
-    if (!overlay || overlay.isConnected) return;
-    overlayObserver?.disconnect();
-    setTimeout(() => {
-      if (focusedOverlay === overlay && !overlay.isConnected)
-        focusedOverlay = null;
-    });
-  });
-  overlayObserver.observe(document.body, { childList: true, subtree: true });
-});
+const ownsKeys =
+  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [role="toolbar"], [data-link-popover]';
 
 export function insideKeyOwner(target: EventTarget | null): boolean {
-  if (focusedOverlay && target === globalThis.document?.body) return true;
   return (
     target !== null &&
     "closest" in target &&

@@ -78,7 +78,10 @@ const waiting = (text: Unsent): Unsent => ({
   running: false,
   problem: text.over
     ? "Not saved yet. It is saved when you are back online."
-    : "Not sent yet. It is sent when you are back online.",
+    : text.tried !== undefined &&
+        (text.kind === "comment" || text.kind === "reply")
+      ? "It’s unclear whether this comment arrived. We’ll check when you’re back online."
+      : "Not sent yet. It is sent when you are back online.",
 });
 
 export function unsentTexts(): readonly Unsent[] {
@@ -117,10 +120,14 @@ export function forgetUnsent(keepForUserId?: string) {
 
 export function useUnsent() {
   useQuery({ ...meQuery, enabled: false });
-  return useSyncExternalStore((changed) => {
-    watchers.add(changed);
-    return () => watchers.delete(changed);
-  }, unsentTexts);
+  return useSyncExternalStore(
+    (changed) => {
+      watchers.add(changed);
+      return () => watchers.delete(changed);
+    },
+    unsentTexts,
+    () => [],
+  );
 }
 
 async function saveField(
@@ -216,7 +223,7 @@ async function attempt(client: QueryClient, id: string) {
     if (notAnswered(error)) {
       const { tried } = unsent;
       const never = isProblem(error, "unauthenticated") && { tried };
-      change(id, (now) => [{ ...waiting(now), ...never }]);
+      change(id, (now) => [waiting({ ...now, ...never })]);
       if (!over) answers.get(id)?.resolve(null);
       clearTimeout(timer);
       const next = Math.min(pause * 2, 60_000);

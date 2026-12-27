@@ -206,7 +206,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
   const { task: longTask } = await api.request(createTaskRoute, {
     body: {
       projectId: long.id,
-      title: "A long task title with several visible words",
+      title: "Prepare the monthly workshop equipment order",
       assigneeId: reader.user.id,
       delegateId: delegate.user.id,
       statusId: status.id,

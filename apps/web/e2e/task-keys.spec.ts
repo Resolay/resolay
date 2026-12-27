@@ -245,74 +245,6 @@ test("Escape in a menu opened by a command focuses its button when the next fram
   await expect(property(page, "Assignee")).toBeFocused();
 });
 
-for (const overlay of ["menu", "dialog"] as const)
-  test(`a quick shortcut after Escape leaves the list row alone while the ${overlay} returns focus`, async ({
-    page,
-  }) => {
-    const { me, project, newTask } = await team();
-    await newTask("Paint the hull");
-    await newTask("Mend the sail");
-    await signIn(page, me.credentials);
-    const path = `/teams/${project.key}`;
-    await open(page, path);
-    const rows = page.locator("main a[data-row]");
-    await expect(rows).toHaveCount(2);
-    const row = rows.last();
-    await row.focus();
-    await page.clock.install();
-    await page.keyboard.press(overlay === "menu" ? "p" : "Control+k");
-    await expect(page.getByRole(overlay)).toBeVisible();
-    await page.evaluate(() => {
-      const schedule = window.setTimeout;
-      window.setTimeout = Object.assign(
-        (handler: TimerHandler, delay?: number, ...args: unknown[]) =>
-          schedule(handler, delay ? delay : 10_000, ...args),
-        schedule,
-      );
-    });
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole(overlay)).toHaveCount(0);
-    await page.keyboard.press("j");
-    await page.keyboard.press("x");
-    await page.keyboard.press("Space");
-    await expect(rows.first()).not.toBeFocused();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`${path}$`));
-    await page.clock.runFor(10_000);
-    await expect(row).toBeFocused();
-    await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
-  });
-
-test("C opens New task after leaving a team with a filter submenu open", async ({
-  page,
-}) => {
-  const { me, project, newTask } = await team();
-  const task = await newTask("Check the moorings");
-  await signIn(page, me.credentials);
-  const path = `/teams/${project.key}`;
-  await page.locator(`a[href="${path}"]`).first().click();
-  await expect(page).toHaveURL(new RegExp(`${path}$`));
-  const row = page.getByRole("link", { name: task.identifier });
-  await row.focus();
-  await page.keyboard.press("f");
-  await page
-    .getByRole("menuitem", { name: "Status", exact: true })
-    .press("ArrowRight");
-  const todo = page.getByRole("menuitemcheckbox", {
-    name: "Todo",
-    exact: true,
-  });
-  await todo.press("Enter");
-  await expect(row).toHaveCount(0);
-  await expect(todo).toBeFocused();
-  await page.evaluate(() => history.go(-2));
-  await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.locator("body")).toBeFocused();
-  await page.keyboard.press("c");
-  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
-});
-
 test("the command menu of a task assigns, labels, delegates, adds a sub-task and goes to the comment field, and leaves out what the person cannot use", async ({
   page,
 }) => {
@@ -679,6 +611,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   await signIn(page, me.credentials);
   await open(page, `/tasks/${task.identifier}`);
   const changes = [
+    "Change status…",
     "Assign to me",
     "Change assignee…",
     "Change labels…",
@@ -698,7 +631,9 @@ test("offline the keys of a task page do nothing and the command menu leaves out
   }
   await expect(page.getByRole("alert")).toHaveCount(0);
   const offered = await commandsOf(page, task.identifier);
-  expect(offered).toContain("Change status…");
+  expect(offered).toEqual(
+    expect.arrayContaining(["Write a comment", "Rename task"]),
+  );
   expect(offered.filter((name) => changes.includes(name))).toEqual([]);
 
   await context.setOffline(false);

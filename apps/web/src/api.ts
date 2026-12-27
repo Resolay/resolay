@@ -781,7 +781,8 @@ export async function saveChange(
       const headers = { "idempotency-key": key, "if-match": `"${version}"` };
       const sent = () =>
         api.request(updateTaskRoute, { params, headers, body });
-      const answer = await (onAttempt ? sent() : confirmWrite(sent));
+      const queued = onAttempt || "title" in body || "description" in body;
+      const answer = await (queued ? sent() : confirmWrite(sent));
       changeKeys.delete(slot);
       return answer;
     } catch (error) {

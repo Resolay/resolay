@@ -2,6 +2,7 @@ import { TaskDetail } from "@resolay/schema";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { currentHandoffOf } from "../src/db/timeline.ts";
+import { findUser } from "../src/db/users.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
@@ -294,17 +295,21 @@ test("a task with 500 hand-offs gives the latest note with one statement over it
   );
   await workspace.pool.query("analyze");
   await patch(task.id, { assigneeId: reader.id, handoffNote: "The latest" });
+  const note = await noteFor(task.id, reader.credentials);
+  expect(note).toMatchObject({ body: "The latest" });
+  const db = database(workspace.pool);
+  const actor = await findUser(db, reader.id);
+  if (!actor) throw new Error("Expected the reader");
+  const asking = { actor, owner: false, authority: "full" } as const;
   const queries = vi.spyOn(workspace.pool, "query");
-  expect(await noteFor(task.id, reader.credentials)).toMatchObject({
-    body: "The latest",
+  expect(await currentHandoffOf(db, task.id, asking)).toEqual({
+    currentHandoff: note,
   });
   const calls = queries.mock.calls as unknown as [
     { text: string },
     unknown[],
   ][];
-  const [asked, ...more] = calls.filter(([{ text }]) =>
-    /"task_change"/.test(text),
-  );
+  const [asked, ...more] = calls;
   queries.mockRestore();
   expect(more).toEqual([]);
   if (!asked) throw new Error("Expected a statement");
@@ -318,7 +323,10 @@ test("a task with 500 hand-offs gives the latest note with one statement over it
     ...(node.Plans ?? []).flatMap(nodesOf),
   ];
   const read = nodesOf(rows[0]["QUERY PLAN"][0].Plan)
-    .filter((node) => node["Relation Name"] === "task_change")
+    .filter(
+      (node) =>
+        node["Relation Name"] === "task_change" && node["Actual Loops"] !== 0,
+    )
     .map((node) => [node["Actual Rows"], node["Rows Removed by Filter"] ?? 0]);
   expect(read).toEqual([[1, 0]]);
 });

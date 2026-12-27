@@ -328,8 +328,11 @@ test("offline, when the task cannot be edited, its links stay and every control 
   await page.keyboard.press("Control+k");
   const menu = page.getByRole("dialog", { name: "Command menu" });
   await expect(
-    menu.getByRole("option", { name: "Change status…" }),
+    menu.getByRole("option", { name: "Write a comment" }),
   ).toBeVisible();
+  await expect(
+    menu.getByRole("option", { name: "Change status…" }),
+  ).toHaveCount(0);
   await expect(
     menu.getByRole("option", { name: "Link pull request…" }),
   ).toHaveCount(0);
