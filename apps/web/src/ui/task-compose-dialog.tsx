@@ -153,7 +153,7 @@ export function TaskComposeDialog({
   const [created, setCreated] = useState("");
   const [carriedAssignee, setCarriedAssignee] = useState<ActorId | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const retry = useRef<{ body: string; key: string }>(null);
+  const retry = useRef(ownDraft.retry ?? null);
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
@@ -301,7 +301,7 @@ export function TaskComposeDialog({
     setQueued(null);
     retry.current = null;
     setEdited(true);
-    setDraft(({ chosen = [], ...current }) => {
+    setDraft(({ chosen = [], retry: _, ...current }) => {
       const fields = new Set([...chosen, ...Object.keys(patch)]);
       return { ...current, ...patch, chosen: [...fields] };
     });
@@ -324,11 +324,11 @@ export function TaskComposeDialog({
     mutationFn: ({ body }: { body: CreateTask; more: boolean }) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
-      if (teamLabels?.isSuccess && body.labelIds)
-        body.labelIds = chosenLabels.map(({ id }) => id);
       const payload = JSON.stringify(body);
-      if (retry.current?.body !== payload)
+      if (retry.current?.body !== payload) {
         retry.current = { body: payload, key: idempotencyKey() };
+        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current });
+      }
       const headers = { "idempotency-key": retry.current.key };
       return api.request(createTaskRoute, { body, headers });
     },
@@ -436,7 +436,15 @@ export function TaskComposeDialog({
     create.mutate({
       more: sent.submitter === moreButton.current,
       body: createBody(
-        { ...draft, projectId: project.id, statusId, assigneeId },
+        {
+          ...draft,
+          projectId: project.id,
+          statusId,
+          assigneeId,
+          labelIds: teamLabels?.isSuccess
+            ? chosenLabels.map(({ id }) => id)
+            : draft.labelIds,
+        },
         eligibleOutcomes ?? [],
       ),
     });
