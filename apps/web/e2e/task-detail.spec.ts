@@ -684,11 +684,11 @@ test("of two quick changes, the first is kept and the second is refused when som
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Heat the iron ${suffix()}`);
   await signIn(page, reader.credentials);
+  await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
-  await stopFollowingChanges(page);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { priority: 1 },
