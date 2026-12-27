@@ -47,7 +47,9 @@ const links = (page: Page) => page.locator("main a[data-row]");
 const linkOf = (page: Page, task?: Task) =>
   page.locator(`main a[data-row][href="/tasks/${task?.identifier}"]`);
 const notice = (page: Page) =>
-  page.getByRole("status").filter({ hasText: /^(Archived|Restored) / });
+  page
+    .getByRole("status")
+    .filter({ hasText: /^(Task archived|Archived|Restored) / });
 const undoButton = (page: Page) =>
   page.getByRole("button", { name: "Undo", exact: true });
 const archiveButton = (page: Page) =>

@@ -2765,6 +2765,9 @@ test("Inbox flow Give back opens the next shown snoozed row and Undo restores on
   await row("Check the draft").click();
   await page.getByRole("button", { name: "Next notification" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${older.identifier}$`));
+  await expect(
+    page.getByRole("heading", { name: "Prepare the next draft", level: 1 }),
+  ).toBeFocused();
   await page.keyboard.press("k");
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
   await answerHandoff(page, "Draft reviewer", "Use the shorter heading.");
@@ -3002,9 +3005,14 @@ test("Inbox flow previous and next stay in the tab and preserve notifications", 
 
   await next.click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${older.identifier}$`));
-  await expect(next).toBeEnabled();
+  await expect(
+    page.getByRole("heading", { name: "First review", level: 1 }),
+  ).toBeFocused();
   await page.keyboard.press("k");
   await expect(page).toHaveURL(new RegExp(`/tasks/${newer.identifier}$`));
+  await expect(
+    page.getByRole("heading", { name: "Second review", level: 1 }),
+  ).toBeFocused();
   await page.keyboard.press("j");
   await expect(page).toHaveURL(new RegExp(`/tasks/${older.identifier}$`));
   await typeBelowTaskContext(page);
