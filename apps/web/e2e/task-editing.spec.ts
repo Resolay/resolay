@@ -51,7 +51,7 @@ const articles = (page: Page) =>
   page.getByRole("region", { name: "Activity" }).getByRole("article");
 
 const commentActions = (page: Page) =>
-  page.getByRole("button", { name: "Comment actions" });
+  articles(page).last().getByRole("button", { name: "Comment actions" });
 
 const commentEditor = (page: Page) =>
   page.getByRole("textbox", { name: "Edit comment" });
@@ -93,7 +93,10 @@ const refuseTitles = (page: Page, task: Task) =>
   );
 
 async function chooseFrom(page: Page, menu: string, item: string) {
-  await page.getByRole("button", { name: menu }).click();
+  await (menu === "Comment actions"
+    ? commentActions(page)
+    : page.getByRole("button", { name: menu })
+  ).click();
   await page
     .getByRole("menu", { name: menu })
     .getByRole("menuitem", { name: item })
@@ -595,12 +598,18 @@ test("a title that someone else changed meanwhile is shown next to the typed one
   await expect(conflict).toHaveCount(0);
 });
 
-test("at 390 pixels a person edits and deletes their own comment, has no menu on the comment of someone else, and the draft of a new comment stays as it is", async ({
+test("at 390 pixels a person edits and deletes their own comment, cannot edit or delete the comment of someone else, and the draft of a new comment stays as it is", async ({
   page,
 }) => {
   await page.setViewportSize(narrow);
   const { reader, params } = await openedTask(page, "Prune", "Cut the **low**");
   await expect(articles(page)).toHaveCount(2);
+  await articles(page)
+    .first()
+    .getByRole("button", { name: "Comment actions" })
+    .click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Resolve thread"]);
+  await page.keyboard.press("Escape");
   await expect(commentActions(page)).toHaveCount(1);
   await newComment(page).click();
   await page.keyboard.type("An unsent draft");
