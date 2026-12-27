@@ -83,7 +83,9 @@ async function runCommand(page: Page, name: string) {
   const menu = page.getByRole("dialog", { name: "Command menu" });
   await expect(menu).toBeVisible();
   await page.keyboard.type(name);
-  await expect(menu.getByRole("option", { selected: true })).toHaveText(name);
+  await expect(menu.getByRole("option", { selected: true })).toContainText(
+    name,
+  );
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
 }

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
   type CommandGroup,
+  excerptWindow,
+  matchExcerpt,
   matchingCommands,
   mergedByLabel,
   splitAtMatches,
@@ -91,4 +93,96 @@ describe("splitAtMatches", () => {
       expect(splitAtMatches(text, query)).toEqual(parts);
     },
   );
+});
+
+describe("matchExcerpt", () => {
+  test("returns null when the description does not match", () => {
+    expect(matchExcerpt("Nothing here", "ferrocyan")).toBeNull();
+    expect(matchExcerpt("", "ferrocyan")).toBeNull();
+  });
+
+  test("strips Markdown signs before matching and keeps underscores inside words", () => {
+    expect(
+      matchExcerpt(
+        "## Setup\n\n- [x] Use **ferrocyan** with `sync_token` and [docs](https://example.test/x).",
+        "ferrocyan",
+      ),
+    ).toBe("Setup Use ferrocyan with sync_token and docs.");
+  });
+
+  test("cuts around a match at the start without a leading ellipsis", () => {
+    const text = `ferrocyan ${"alpha ".repeat(25)}tail`;
+    const cut = matchExcerpt(text, "ferrocyan", 40);
+    expect(cut).not.toBeNull();
+    expect(cut?.startsWith("ferrocyan")).toBe(true);
+    expect(cut?.endsWith("…")).toBe(true);
+  });
+
+  test("cuts around a match at the end without a trailing ellipsis", () => {
+    const text = `${"alpha ".repeat(25)}ferrocyan`;
+    const cut = matchExcerpt(text, "ferrocyan", 40);
+    expect(cut).not.toBeNull();
+    expect(cut?.startsWith("…")).toBe(true);
+    expect(cut?.endsWith("ferrocyan")).toBe(true);
+  });
+
+  test("cuts around the first of several matches", () => {
+    const text = `${"a".repeat(30)}first ferrocyan ${"b".repeat(120)}second ferrocyan`;
+    const cut = matchExcerpt(text, "ferrocyan", 45);
+    expect(cut).not.toBeNull();
+    expect(cut).toContain("first ferrocyan");
+    expect(cut).not.toContain("second ferrocyan");
+    expect(cut?.startsWith("…")).toBe(true);
+    expect(cut?.endsWith("…")).toBe(true);
+  });
+
+  test("cuts around Japanese text with NFKC width equivalence", () => {
+    const text = `${"あ".repeat(40)}カートの配送日時を確認${"い".repeat(40)}`;
+    const cut = matchExcerpt(text, "ｶｰﾄ", 24);
+    expect(cut).not.toBeNull();
+    expect(cut).toContain("カート");
+    expect(cut?.startsWith("…")).toBe(true);
+    expect(cut?.endsWith("…")).toBe(true);
+  });
+
+  test("keeps letters outside the basic plane intact without lone surrogates", () => {
+    const text = `${"𐐷".repeat(30)}𠮷野家${"𐐷".repeat(30)}`;
+    const cut = matchExcerpt(text, "𠮷野", 20);
+    expect(cut).not.toBeNull();
+    expect(cut).toContain("𠮷野");
+    const stripped = cut?.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "") ?? "";
+    expect(stripped).not.toMatch(/[\uD800-\uDFFF]/);
+  });
+
+  test("returns null when the match is only inside a link address", () => {
+    expect(
+      matchExcerpt(
+        "See [the docs](https://example.test/ferrocyan).",
+        "ferrocyan",
+      ),
+    ).toBeNull();
+  });
+
+  test("handles 100,000 characters of empty lines, open brackets, and rules within a bounded window", () => {
+    const chunk = "\n\n\n[[[[[[[\n- - - - - -\n";
+    const filler = chunk
+      .repeat(Math.ceil(100_000 / chunk.length))
+      .slice(0, 99_983);
+    const text = `${filler}end **ferrocyan**`;
+    expect(text.length).toBeGreaterThanOrEqual(100_000);
+    const win = excerptWindow(text, "ferrocyan");
+    expect(win).not.toBeNull();
+    expect(win?.cutStart).toBe(true);
+    expect(win?.cutEnd).toBe(false);
+    expect([...(win?.text ?? "")].length).toBeLessThanOrEqual(900);
+    const cut = matchExcerpt(text, "ferrocyan");
+    expect(cut).not.toBeNull();
+    expect(cut?.startsWith("…")).toBe(true);
+    expect(cut?.endsWith("end ferrocyan")).toBe(true);
+    expect(cut).not.toContain("**");
+    expect(cut).not.toContain("- - -");
+    expect(matchExcerpt(`${"\n".repeat(400)}ferrocyan`, "ferrocyan")).toBe(
+      "…ferrocyan",
+    );
+  });
 });
