@@ -74,8 +74,9 @@ export function groupReport(
       if (!by || r.closer?.id === by) items.push(facts(r));
     }
     const quiet = kind === "open" ? data.quietOpen : 0;
-    const heading = `${outcomes[kind]} ${items.length + quiet}`;
-    groups.push({ heading, quiet, items });
+    const label = outcomes[kind];
+    const heading = `${label} ${items.length + quiet}`;
+    groups.push({ label, heading, quiet, items });
   }
   if (by && !actors.has(by)) actors.set(by, plain(actorName));
   const filter = outcomes[outcome] + (by ? ` · By ${actors.get(by)}` : "");

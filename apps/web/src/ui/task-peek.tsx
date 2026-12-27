@@ -173,6 +173,8 @@ export function TaskPeek({
   });
   if (!row) return null;
   const task = left && data ? data : row.task;
+  const sameActor =
+    task.assigneeId !== null && task.assigneeId === task.holderId;
   const status = row.statusChoices.find((s) => s.id === task.statusId);
   let reason = task.archivedAt ? "Archived" : "Left this list";
   if (task.holderId && task.holderId !== row.task.holderId) {
@@ -230,16 +232,20 @@ export function TaskPeek({
           <bdi>{task.title}</bdi>
           {left && <span className="block text-sm">{reason}</span>}
         </p>
-        <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">
+        <dl className="grid grid-cols-[minmax(5.5rem,max-content)_minmax(0,1fr)] gap-x-2 gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">
           <dt>Status</dt>
           <dd className="flex items-center gap-2">
             <StatusDot status={status ?? undefined} />
             {status?.name ?? "Unknown"}
           </dd>
-          <dt>Assignee</dt>
+          <dt>{sameActor ? "Assignee and holder" : "Assignee"}</dt>
           <dd>{task.assigneeId ? actorText(task.assigneeId) : "Unassigned"}</dd>
-          <dt>Holder</dt>
-          <dd>{task.holderId ? actorText(task.holderId) : "Unassigned"}</dd>
+          {!sameActor && (
+            <>
+              <dt>Holder</dt>
+              <dd>{task.holderId ? actorText(task.holderId) : "Unassigned"}</dd>
+            </>
+          )}
         </dl>
         {!saved && <CurrentHandoff task={task} />}
         <p className="whitespace-pre-wrap wrap-anywhere">

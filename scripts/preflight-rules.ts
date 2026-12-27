@@ -124,7 +124,7 @@ export const checks: Record<CheckId, Check> = {
   },
   tests: {
     cost: "fast",
-    ciCommands: [`pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/2`],
+    ciCommands: [`pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/3`],
     local: [["pnpm", "test", ...vitestOptions]],
     inputs: [],
   },
@@ -149,7 +149,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "e2e-browsers": {
     cost: "heavy",
-    ciCommands: [`exec scripts/e2e.sh --project=\${{ matrix.browser }}`],
+    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
     local: [["scripts/e2e.sh", "--project=firefox", "--project=webkit"]],
     inputs: [migrationFiles, ...browserRun],
   },
@@ -187,7 +187,7 @@ export const checks: Record<CheckId, Check> = {
       `--eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')`,
       'echo "$hash"',
       '[[ $hash == "arm64 \\$argon2id\\$"* ]]',
-      "bash scripts/upgrade-test.sh",
+      "bash scripts/agent-outage-and-upgrade.sh",
     ],
     inputs: [
       ...productSources,
@@ -197,6 +197,7 @@ export const checks: Record<CheckId, Check> = {
       "scripts/install-cosign.sh",
       "scripts/published-release-digest.sh",
       "scripts/image-layout.sh",
+      "scripts/agent-outage-and-upgrade.sh",
       "scripts/upgrade-test.sh",
       "scripts/upgrade-*.ts",
       "scripts/agent-common.ts",
@@ -222,7 +223,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "agent-outage": {
     cost: "ci-only",
-    ciCommands: ["bash scripts/agent-outage.sh"],
+    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh"],
     local: [],
     inputs: agentRuns,
   },
@@ -274,9 +275,9 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   'rm -r -- "$RESULTS"',
   "rmdir test-results 2>/dev/null || true",
-  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 5"`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 11"`,
   `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
-  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 3"`,
   `echo "part-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,

@@ -228,6 +228,7 @@ test("the button of a row shows on hover, a long description is cut between char
   const { project, me, newTask } = await team();
   const long = await newTask("Load the kiln", {
     description: `${"🏺".repeat(1000)}tail`,
+    assigneeId: me.user.id,
   });
   const empty = await newTask("Sweep the floor");
   await signIn(page, me.credentials);
@@ -241,6 +242,14 @@ test("the button of a row shows on hover, a long description is cut between char
     peek.getByText("🏺".repeat(1000), { exact: true }),
   ).toBeVisible();
   await expect(peek.getByText("Description shortened")).toBeVisible();
+  await expect(peek.getByRole("term")).toHaveText([
+    "Status",
+    "Assignee and holder",
+  ]);
+  await expect(peek.getByRole("definition")).toHaveText([
+    "Backlog",
+    me.user.displayName,
+  ]);
   await peek.getByRole("button", { name: "Close" }).click();
   await expect(buttonOf(page, long)).toBeFocused();
 

@@ -63,9 +63,27 @@ export function registerEventRoutes(
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
+        const visible = visibleCondition(viewer);
+        const teams = [...viewer.projectIds, ...viewer.publicProjectIds];
+        const previous = sql`${event.data}->'previous'`;
+        const refresh =
+          changesOnly === "true" && viewer.active
+            ? or(
+                and(
+                  eq(event.type, "actor.updated"),
+                  sql`${previous} ? 'displayName'`,
+                ),
+                teams.length
+                  ? and(
+                      eq(event.type, "task.updated"),
+                      inArray(sql<string>`${previous}->>'projectId'`, teams),
+                    )
+                  : undefined,
+              )
+            : undefined;
         const asked = and(
           gt(event.seq, after),
-          visibleCondition(viewer),
+          visible && or(visible, refresh),
           typePatternCondition(event.type, types),
         );
         const [head] = await tx
