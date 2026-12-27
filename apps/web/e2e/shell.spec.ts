@@ -5,6 +5,7 @@ import {
   getTaskRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { admin } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -413,6 +414,7 @@ test("a description typed on a page that shows one person after another person s
     await twoPeopleAndATaskOfTheSecond();
   await signIn(page, first.credentials);
   const visited = page.waitForResponse(/\/notifications\/read$/);
+  await stopFollowingChanges(page);
   await page.goto(path);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await visited;

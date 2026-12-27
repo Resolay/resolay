@@ -214,6 +214,7 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   await expect(link).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/tasks/${task.identifier}`);
+  await expect(link).toHaveCount(0);
   await writer.api.request(updateCommentRoute, {
     params: { id: change.handoff.id },
     body: { body: "The checklist is ready." },
