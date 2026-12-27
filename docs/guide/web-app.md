@@ -98,6 +98,8 @@ Open **Activity** in the sidebar to see who created, changed, or commented on ta
 
 Use **Actor**, **Kind** and **Teams** to filter the feed. **Teams: All** adds the tasks you can read in teams you have not joined. The address keeps your filters when you reload or come back. **Clear filters** shows all activity in the teams you have joined. **Refresh** starts at the newest entries, and **Load more** adds older ones.
 
+In **Activity > By task**, if a task you hold is blocked, its hand-off note appears under **Other changes**.
+
 In **Activity > By task**, choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. The open count includes quiet tasks that the report leaves out. A saved Team view’s **This week** uses its saved filter.
 
 **Copy … as Markdown** copies the report you have open. Choose **Refresh** to update the report before copying. Share the result with people who can read the linked tasks.

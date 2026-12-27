@@ -654,7 +654,7 @@ test("changes include an earlier write committed after the snapshot and fall bac
   }
 });
 
-test("changes prefer a waiting hand-off and show discussion while blocked", async () => {
+test("changes keep the holder's hand-off while blocked and show discussion to other readers", async () => {
   const { w, create } = await team();
   const reader = await addUser(w, "reader");
   await setMember(w, "ENG", reader.id);
@@ -684,6 +684,18 @@ test("changes prefer a waiting hand-off and show discussion while blocked", asyn
   expect(await read()).toMatchObject({
     isBlocked: true,
     isWaiting: false,
+    request: { source: "handoff", excerpt: "Which label?" },
+  });
+  const detail = await send(
+    w.app,
+    "GET",
+    `/api/v1/tasks/${task.id}?include=comments`,
+    { as: reader.credentials },
+  );
+  expect(detail.body).toMatchObject({
+    currentHandoff: { body: expect.stringContaining("**Which label?**") },
+  });
+  expect(await read(w.admin)).toMatchObject({
     request: { source: "comment", excerpt: last.body },
   });
   await edit(null);

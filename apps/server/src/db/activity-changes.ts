@@ -8,7 +8,7 @@ import type { Transaction } from "./client.ts";
 import { mentionTypes } from "./notifications.ts";
 import { readsTeam } from "./projects.ts";
 import { task } from "./schema.ts";
-import { isWaitingColumn } from "./tasks.ts";
+import { holdsHandoff } from "./tasks.ts";
 
 type Change = Pick<
   ChangedTasks["rows"][number],
@@ -81,9 +81,9 @@ export async function changesOf(
      select min(left(n.body,2001)) note,min(r.actor_id::text) giver from task_change r
      left join comment n on n.change_id=r.id and n.deleted_at is null
      where r.task_id=task.id and r.relay and r.created_at=task.holder_since
-       and coalesce(r.changes #>> '{delegateId,to}',r.changes #>> '{assigneeId,to}',task.assignee_id::text)=task.holder_id::text
+       and (r.changes ? 'delegateId' or r.changes #>> '{assigneeId,to}'=task.holder_id::text)
        and coalesce(r.changes #>> '{delegateId,from}',r.changes #>> '{assigneeId,from}') is distinct from task.holder_id::text
      having count(*)=1
-   ) h on ${isWaitingColumn}`);
+   ) h on ${holdsHandoff(caller.actor.id)}`);
   return new Map(rows.map((r) => [r.id, r]));
 }

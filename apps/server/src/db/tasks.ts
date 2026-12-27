@@ -164,6 +164,8 @@ export type TaskWriteRefusal =
 const resolvedTypes: StatusType[] = ["completed", "canceled"];
 const openTasks = notInArray(status.type, resolvedTypes);
 const unarchivedTasks = isNull(task.archivedAt);
+export const holdsHandoff = (holder: ActorId) =>
+  and(eq(task.holderId, holder), task.awaitsHolder, unarchivedTasks, openTasks);
 
 const waitsOnBlocker = sql<boolean>`exists(select 1 from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id join ${status} as blocker_status on blocker_status.id = blocker.status_id where edge.blocked_id = ${task.id} and blocker_status.type not in ('completed', 'canceled'))`;
 
