@@ -7,6 +7,7 @@ export type Command = {
   note?: string;
   icon: ReactNode;
   shortcut?: string;
+  worksOffline?: boolean;
   run: () => void;
 };
 

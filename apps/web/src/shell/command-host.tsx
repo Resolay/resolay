@@ -270,7 +270,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
   function pageContext(): ComposeContext | null {
     const path = router.state.location.pathname.replace(/\/+$/, "");
     if (path === "/my-tasks/assigned") return { start: { assigneeId: me.id } };
-    return [...composeProjects.current].at(-1)?.() ?? null;
+    const registered = [...composeProjects.current].at(-1)?.();
+    const [, { key }] = router.getMatchedRoutes(path);
+    const id = router.options.context?.queryClient
+      .getQueryData(projectsQuery.queryKey)
+      ?.find((project) => project.key === key)?.id;
+    if (id && id !== registered?.projectId) return { projectId: id };
+    return registered ?? null;
   }
 
   function searchTeam() {
@@ -366,7 +372,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         })),
     );
 
-  function commandGroups(): CommandGroup[] {
+  function commandGroups(online: boolean): CommandGroup[] {
     const goTo = (id: string, page: string, to: string) => ({
       id,
       label: `Go to ${page}`,
@@ -385,15 +391,20 @@ export function CommandHost({ children }: { children: ReactNode }) {
         })),
       })),
     ).sort((a, b) => last(a) - last(b));
-    for (const { commands } of fromPage)
-      commands.sort((a, b) => first(b) - first(a));
+    for (const group of fromPage) {
+      if (!online)
+        group.commands = group.commands.filter(
+          (command) => command.worksOffline,
+        );
+      group.commands.sort((a, b) => first(b) - first(a));
+    }
     const shortcutsOn = singleKeyShortcutsOn();
     return [
       ...fromPage,
       {
         label: "Create",
         commands: [
-          ...(canCreate
+          ...(online && canCreate
             ? [
                 {
                   id: "create-task",
@@ -404,7 +415,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 },
               ]
             : []),
-          ...(canCreateTeam
+          ...(online && canCreateTeam
             ? [
                 {
                   id: "create-team",
@@ -492,7 +503,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         label: "Projects",
         afterTasks: true,
         commands: [
-          ...(canCreate
+          ...(online && canCreate
             ? [
                 {
                   id: "create-project",

@@ -68,7 +68,12 @@ export function HandedBackBox({ task, mentions, returned, onSent }: Props) {
   const [giving, setGiving] = useState<Props["returned"]>(null);
   const shown = giving ?? returned;
   const title = `Give back to ${shown?.name}…`;
-  const start = { id: "give-back", label: title, run: () => setGiving(shown) };
+  const start = {
+    id: "give-back",
+    label: title,
+    worksOffline: true,
+    run: () => setGiving(shown),
+  };
   const pending = useUnsent().some(
     ({ slot }) => slot === `${task.id}/${shown?.item.change.id}/give`,
   );
