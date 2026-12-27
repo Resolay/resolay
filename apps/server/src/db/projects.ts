@@ -194,12 +194,14 @@ export const pullRequestStatusesColumn =
     (value) => PullRequestStatuses.parse(value),
   );
 
-export async function pullRequestStatusesOf(
-  db: Queryable,
-  projectId: ProjectId,
-): Promise<PullRequestStatuses> {
-  const chosen = db.select({ of: pullRequestStatusesColumn }).from(project);
-  return one(await chosen.where(eq(project.id, projectId))).of;
+export async function pullRequestRulesOf(db: Queryable, projectId: ProjectId) {
+  const chosen = db
+    .select({
+      pullRequestStatuses: pullRequestStatusesColumn,
+      mergedDefaultOnly: project.mergedDefaultOnly,
+    })
+    .from(project);
+  return one(await chosen.where(eq(project.id, projectId)));
 }
 
 export async function savePullRequestStatuses(
@@ -356,7 +358,7 @@ export async function createProject(
     project: toProject({
       row,
       myRole: "admin",
-      pullRequestStatuses: await pullRequestStatusesOf(tx, row.id),
+      ...(await pullRequestRulesOf(tx, row.id)),
     }),
     events: [
       newEvent(

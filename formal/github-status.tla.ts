@@ -4,8 +4,11 @@ type Stored = { first: Hosted | "unread"; second: Hosted | "unread" };
 type Stage = "opened" | "merged" | null;
 type Status = "todo" | "started" | "done";
 
+type Read = { value: Hosted; seen: Stored; defaultOnly: boolean };
+
 const mutation = {};
 const githubStatusOptions = {
+  readRuleAtStore: true,
   readOthersUnderLock: true,
   lookAtOthers: true,
   moveOnlyOnNewStage: true,
@@ -19,14 +22,16 @@ let hosted: { first: Hosted; second: Hosted } = {
 let stored: Stored = { first: "unread", second: "unread" };
 let due = { first: true, second: true };
 let reading: {
-  first: { value: Hosted; seen: Stored } | null;
-  second: { value: Hosted; seen: Stored } | null;
+  first: Read | null;
+  second: Read | null;
 } = { first: null, second: null };
 let secondIs: "linked" | "unlinked" | "unlisted" = "linked";
 let stage: Stage = null;
 let status: Status = "todo";
 let setByHand = false;
 let handStatusUndone = false;
+let defaultOnly = false;
+let movedAgainstRule = false;
 
 function stageOf(seen: Stored): Stage | "waits" {
   const values =
@@ -36,12 +41,17 @@ function stageOf(seen: Stored): Stage | "waits" {
   return values.includes("merged") ? "merged" : null;
 }
 
-function follow(next: Stage | "waits") {
+function follow(next: Stage | "waits", only = defaultOnly) {
   if (next === "waits") return;
   const same = next === stage;
   stage = next;
   if (same && githubStatusOptions.moveOnlyOnNewStage) return;
   if (next === null || status === "done") return;
+  const mergedElsewhere = stored.first === "merged";
+  if (next === "merged" && mergedElsewhere) {
+    if (only) return;
+    if (defaultOnly) movedAgainstRule = true;
+  }
   if (next === "opened" && status === "started") return;
   if (same && setByHand) handStatusUndone = true;
   status = next === "merged" ? "done" : "started";
@@ -55,11 +65,19 @@ export const changeOnGitHub = (pull: Pull, to: Hosted) => {
   due = { ...due, [pull]: true };
 };
 
+export const enableDefaultOnly = () => {
+  if (hosted.first === "merged" && stored.first !== "merged")
+    defaultOnly = true;
+};
+
 export const beginRead = (pull: Pull) => {
   if (reading[pull] || !due[pull]) return;
   if (pull === "second" && secondIs !== "linked") return;
   due = { ...due, [pull]: false };
-  reading = { ...reading, [pull]: { value: hosted[pull], seen: stored } };
+  reading = {
+    ...reading,
+    [pull]: { value: hosted[pull], seen: stored, defaultOnly },
+  };
 };
 
 export const storeRead = (pull: Pull) => {
@@ -70,7 +88,10 @@ export const storeRead = (pull: Pull) => {
   const before = githubStatusOptions.readOthersUnderLock ? stored : read.seen;
   const seen = { ...before, [pull]: read.value };
   stored = { ...stored, [pull]: read.value };
-  if (githubStatusOptions.lookAtOthers) follow(stageOf(seen));
+  const only = githubStatusOptions.readRuleAtStore
+    ? defaultOnly
+    : read.defaultOnly;
+  if (githubStatusOptions.lookAtOthers) follow(stageOf(seen), only);
   else follow(stageOf({ first: read.value, second: read.value }));
 };
 
@@ -106,3 +127,5 @@ export const taskWaitsForEveryMerge = () => {
 };
 
 export const handStatusStays = () => !handStatusUndone;
+
+export const currentRuleApplies = () => !movedAgainstRule;

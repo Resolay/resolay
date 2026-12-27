@@ -112,7 +112,7 @@ import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
   projectFor,
   projectKeyIs,
-  pullRequestStatusesOf,
+  pullRequestRulesOf,
   readsTeam,
   statusesOf,
   type TeamReader,
@@ -1515,7 +1515,10 @@ export async function followStages(
     if (!link || link === "waits") continue;
     const before = await loadTask(tx, id);
     const { projectId } = before.task;
-    const chosen = await pullRequestStatusesOf(tx, projectId);
+    const { pullRequestStatuses: chosen, mergedDefaultOnly } =
+      await pullRequestRulesOf(tx, projectId);
+    if (stage === "merged" && mergedDefaultOnly && !link.allIntoDefault)
+      continue;
     const statuses = await statusesOf(tx, projectId);
     const statusId = statusForStage(before.task, last, stage, chosen, statuses);
     if (!statusId) continue;

@@ -58,6 +58,7 @@ export const noDetails = {
   title: null,
   headSha: null,
   state: null,
+  mergedIntoDefault: null,
   draft: null,
   reviewRequested: null,
   reviewDecision: null,
@@ -301,7 +302,7 @@ export async function storeRead(
 export async function stageOf(
   tx: Transaction,
   taskId: TaskId,
-): Promise<StagedLink | "waits" | null> {
+): Promise<(StagedLink & { allIntoDefault: boolean }) | "waits" | null> {
   const { id, closedAt, githubRepositoryId } = pullRequest;
   const rows = await tx
     .select({ at: pullRequest, link: taskPullRequest, in: githubRepository })
@@ -318,6 +319,7 @@ export async function stageOf(
   if (rows.some(({ at }) => !at.state && at.readsWanted > at.readsDone)) {
     return "waits";
   }
+  let allIntoDefault = true;
   const links = rows.flatMap(({ at, link, in: { connectedAt } }) => {
     const values = valuesOf(at);
     if (!values || values.state === "closed") return [];
@@ -328,9 +330,11 @@ export async function stageOf(
     const opened = review === "none" ? "opened" : "review";
     const stage = state === "merged" ? state : draft ? "draft" : opened;
     const closes = link.kind !== "contributes";
+    if (closes && at.mergedIntoDefault !== true) allIntoDefault = false;
     return [{ url: urlOf(at), closes, stage } as const];
   });
-  return decidingLink(links) ?? null;
+  const deciding = decidingLink(links);
+  return deciding ? { ...deciding, allIntoDefault } : null;
 }
 
 export async function lockPullRequests(

@@ -3155,6 +3155,10 @@
       "Project": {
         "type": "object",
         "properties": {
+          "mergedDefaultOnly": {
+            "type": "boolean",
+            "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
+          },
           "id": {
             "$ref": "#/components/schemas/ProjectId"
           },
@@ -3369,6 +3373,10 @@
                 ]
               }
             }
+          },
+          "mergedDefaultOnly": {
+            "type": "boolean",
+            "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
           },
           "visibility": {
             "allOf": [
@@ -9397,6 +9405,10 @@
       "ProjectSnapshot": {
         "type": "object",
         "properties": {
+          "mergedDefaultOnly": {
+            "type": "boolean",
+            "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
+          },
           "id": {
             "$ref": "#/components/schemas/ProjectId"
           },
@@ -9527,6 +9539,10 @@
               "previous": {
                 "type": "object",
                 "properties": {
+                  "mergedDefaultOnly": {
+                    "type": "boolean",
+                    "description": "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default."
+                  },
                   "id": {
                     "$ref": "#/components/schemas/ProjectId"
                   },
