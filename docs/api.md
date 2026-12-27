@@ -164,6 +164,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `too-many-pull-requests`     | 422    | A task links at most 20 pull requests                                        |
 | `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
 | `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
+| `comment-not-thread`         | 422    | Only a comment that starts a thread can be resolved                          |
 | `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |
 | `view-filter-unsupported`    | 422    | This server does not know a condition of the view's filter                   |
 | `too-many-attempts`          | 429    | Too many attempts in a short time                                            |

@@ -40,6 +40,7 @@ const involvement: { [Type in EventType]?: InvolvedIn<Type> } = {
   ],
   "comment.updated": ({ data }) => data.mentions,
   "comment.deleted": ({ data }) => data.mentions,
+  "comment.resolution_changed": ({ data }) => data.mentions,
   "agent.project_access_changed": ({ subject }) => [subject.id],
   "pull_request.updated": (_, taskHolderId) => [taskHolderId],
 };

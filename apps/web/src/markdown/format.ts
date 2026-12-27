@@ -471,7 +471,7 @@ export function excerptOf(
 ): string {
   const doc = parseMarkdown(markdown);
   const text = doc.textBetween(0, doc.content.size, " ", ({ type, attrs }) => {
-    if (type.name === "image") return attrs.alt || attrs.src;
+    if (type.name === "image") return attrs.alt.trim() || "Image";
     if (type.name !== "mention") return " ";
     return personName(attrs.handle.toLowerCase()) ?? `@${attrs.handle}`;
   });

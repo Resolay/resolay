@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
+import { CommentResolution } from "./comments.ts";
 import { Label, LabelGroup } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -515,6 +516,18 @@ export const CommentDeletedEvent = z
   })
   .openapi("CommentDeletedEvent");
 
+export const CommentResolutionChangedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("comment.resolution_changed"),
+    data: z.object({
+      object: Comment,
+      previous: CommentResolution.omit({ id: true }),
+      mentions,
+    }),
+  })
+  .openapi("CommentResolutionChangedEvent");
+
 export const Event = z
   .discriminatedUnion("type", [
     ActorCreatedEvent,
@@ -550,6 +563,7 @@ export const Event = z
     CommentCreatedEvent,
     CommentUpdatedEvent,
     CommentDeletedEvent,
+    CommentResolutionChangedEvent,
   ])
   .openapi("Event");
 export type Event = z.infer<typeof Event>;
