@@ -303,7 +303,7 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
   }
   await expect(activity(page).getByRole("article")).toHaveCount(2);
   await expect(
-    activity(page).getByText("Drafting the alignment plan."),
+    activity(page).getByText("Reading the star charts."),
   ).toBeHidden();
   await entries(page)
     .nth(3)
@@ -313,7 +313,9 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
     activity(page).getByText("Reading the star charts."),
   ).toBeVisible();
   await expect(
-    activity(page).getByText("Drafting the alignment plan."),
+    activity(page)
+      .getByRole("article")
+      .getByText("Drafting the alignment plan."),
   ).toBeVisible();
   await expect(activity(page).getByRole("article")).toHaveCount(4);
 
