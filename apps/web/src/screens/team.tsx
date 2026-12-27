@@ -296,7 +296,7 @@ export function TeamTasks({
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (
-    <div className="px-4 py-6" data-filtered={hasFilters(shownFilters)}>
+    <div className="px-4 py-6" data-focus-tab={!hasFilters(shownFilters)}>
       <ProjectTaskHeader
         project={project}
         savedView={savedView}
