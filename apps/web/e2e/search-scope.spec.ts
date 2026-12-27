@@ -90,7 +90,7 @@ test("task searches explain their scope and point to comment search", async ({
   const taskPicker = page
     .getByRole("dialog", { name: "Add blocker" })
     .getByRole("combobox");
-  await expect(taskPicker).toHaveAttribute("placeholder", scope);
+  await expect(taskPicker).toHaveAttribute("placeholder", "Add blocker…");
   await expect(taskPicker).toHaveAccessibleDescription(scope);
   await page.keyboard.press("Escape");
   await openCommand(page, "heliotrope");

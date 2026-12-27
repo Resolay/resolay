@@ -278,7 +278,7 @@ export function CommandPalette({
         spellCheck={false}
         placeholder={
           onlyTasks
-            ? taskSearchScope
+            ? `${title}…`
             : "Commands or tasks by title, ID, or description"
         }
         value={query}
