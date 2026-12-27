@@ -276,6 +276,7 @@ export const inventory = {
       "reloadTab",
       "signInAsOther",
       "noticeOther",
+      "forgetKeys",
     ],
     invariants: [
       "noTextIsSavedTwice",
@@ -1624,6 +1625,13 @@ export const checks = {
     "confirmText sendText(0,0) signInAsOther reachServer(0)",
     valueIs("saved", "grace", 0, "as"),
     valueIs("requests", "ada", 0, "by"),
+  ),
+  "formal/mutants/unsent-text-send-after-a-day.tla.ts": mutant(
+    "unsent-text",
+    "noTextIsSavedTwice",
+    "confirmText sendText(0,0) reachServer(0) loseAnswer(0) forgetKeys sendText(0,0) reachServer(1)",
+    valueIs("saved", 0, 0, "text"),
+    valueIs("saved", 0, 1, "text"),
   ),
   "formal/mutants/task-updates-new-key.tla.ts": mutant(
     "task-updates",

@@ -126,7 +126,10 @@ function descriptionSync({
   };
   const flush = async (): Promise<void> => {
     clearTimeout(timer);
-    if (!saving && pendingSave(draft, text) === null) return;
+    if (!saving && pendingSave(draft, text) === null) {
+      if (!draft.conflict) forgetText(slot);
+      return;
+    }
     const over = [draft.base.description];
     const confirmed = { slot, taskId, identifier, text, over };
     const answer = sendText(queryClient, { kind: "description", ...confirmed });

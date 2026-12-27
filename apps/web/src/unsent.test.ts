@@ -55,6 +55,7 @@ let server: {
   writes: Sent[];
   network: "up" | "down" | "loses answers" | "never answers";
   refuse?: keyof typeof problemCatalog | undefined;
+  status?: number | undefined;
 };
 let storage: Map<string, string>;
 
@@ -105,10 +106,15 @@ function write({ body, headers, method }: Sent) {
 
 async function answerTo(request: Request) {
   if (server.network === "down") throw new TypeError("Failed to fetch");
+  if (request.url.endsWith("/me"))
+    return server.refuse
+      ? refusal(server.refuse)
+      : Response.json({ id: server.signedIn });
   if (request.method === "GET") return Response.json(server.task);
   const { headers, method } = request;
   const sent = { method, body: await request.json(), headers };
   server.writes.push(sent);
+  if (server.status) return new Response("", { status: server.status });
   const answer = write(sent);
   if (server.network === "loses answers") {
     server.network = "down";
@@ -154,8 +160,8 @@ async function openTab(person: string = ada) {
       unsent
         .unsentTexts()
         .map(({ text, state }) => `${text}: ${state ?? "sending"}`),
-    reconnect: () => {
-      server.network = "up";
+    reconnect: (network: typeof server.network = "up") => {
+      server.network = network;
       connectivity.observe({ kind: "browser-online" });
     },
     unsent,
@@ -187,6 +193,7 @@ beforeEach(() => {
 afterEach(() => {
   closeTab();
   closeTab = () => {};
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -304,9 +311,10 @@ test("a title that someone else changed stops with the reason, later texts go on
   await vi.waitFor(() =>
     expect(tab.states()).toEqual(["Mend the gate: stopped"]),
   );
-  expect(tab.unsent.unsentTexts()[0]?.problem).toBe(
-    "The title changed while you were editing.",
-  );
+  expect(tab.unsent.unsentTexts()[0]).toMatchObject({
+    problem: "The title changed while you were editing.",
+    running: false,
+  });
   expect(server.saved).toEqual(["comment: One"]);
   const after = await openTab();
   expect(after.states()).toEqual(["Mend the gate: stopped"]);
@@ -345,4 +353,80 @@ test("an answer to a hand-back keeps its key and version across a reload", async
   ]);
   expect(two).toEqual(one);
   expect(server.saved).toEqual(["delegateId: Oak."]);
+});
+
+test("a comment tried more than a day ago waits for a decision, and later ones go on", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(at) });
+  const tab = await openTab();
+  server.network = "loses answers";
+  tab.comment("One");
+  await vi.waitFor(() => expect(tab.states()).toEqual(["One: waiting"]));
+  tab.comment("Two");
+  await vi.waitFor(() =>
+    expect(tab.states()).toEqual(["One: waiting", "Two: waiting"]),
+  );
+  vi.setSystemTime(Date.parse(at) + 25 * 60 * 60 * 1000);
+  server.keys.clear();
+  server.network = "up";
+  const after = await openTab();
+  await vi.waitFor(() => expect(after.states()).toEqual(["One: stopped"]));
+  expect(server.saved).toEqual(["comment: One", "comment: Two"]);
+  expect(after.unsent.unsentTexts()[0]?.problem).toBe(
+    "This may have been sent already. Look for it on the task before you send it again.",
+  );
+  after.comment("One", after.unsent.unsentTexts()[0]?.id);
+  await vi.waitFor(() => expect(after.states()).toEqual([]));
+  expect(server.saved).toHaveLength(3);
+});
+
+test("a comment that was refused only because the session ended is sent after more than a day", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(at) });
+  const tab = await openTab();
+  server.refuse = "unauthenticated";
+  tab.comment("One");
+  await vi.waitFor(() => expect(tab.states()).toEqual(["One: waiting"]));
+  vi.setSystemTime(Date.parse(at) + 25 * 60 * 60 * 1000);
+  server.refuse = undefined;
+  const after = await openTab();
+  await vi.waitFor(() => expect(after.states()).toEqual([]));
+  expect(server.saved).toEqual(["comment: One"]);
+});
+
+test.each([502, 503, 504])(
+  "a text answered with %i goes on waiting and is tried less and less often",
+  async (status) => {
+    vi.useFakeTimers();
+    const tab = await openTab();
+    server.status = status;
+    tab.comment("One");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tab.states()).toEqual(["One: waiting"]);
+    const tries = [];
+    for (const seconds of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+      const before = server.writes.length;
+      await vi.advanceTimersByTimeAsync(1);
+      tries.push([before, server.writes.length]);
+    }
+    expect(tries).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, n + 1]));
+    server.status = undefined;
+    await vi.advanceTimersByTimeAsync(60_100);
+    expect(tab.states()).toEqual([]);
+    expect(server.saved).toEqual(["comment: One"]);
+  },
+);
+
+test("a waiting text says when its request runs", async () => {
+  const tab = await openTab();
+  server.network = "down";
+  tab.comment("One");
+  await vi.waitFor(() => expect(tab.states()).toEqual(["One: waiting"]));
+  const running = () => tab.unsent.unsentTexts()[0]?.running;
+  expect(running()).toBe(false);
+  tab.reconnect("never answers");
+  await vi.waitFor(() => expect(server.writes).toHaveLength(1));
+  expect(running()).toBe(true);
+  vi.stubGlobal("navigator", { onLine: false });
+  const after = await openTab();
+  expect(after.unsent.unsentTexts()[0]?.running).toBe(false);
 });

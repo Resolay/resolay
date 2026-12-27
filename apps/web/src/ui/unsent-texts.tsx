@@ -5,7 +5,7 @@ import { CopyButton } from "./copy-button.tsx";
 
 export function UnsentTexts({ texts }: { texts: readonly Unsent[] }) {
   const queryClient = useQueryClient();
-  return texts.map(({ state, problem, ...unsent }) => (
+  return texts.map(({ state, problem, running, ...unsent }) => (
     <section
       key={unsent.id}
       aria-label={`Unsent ${unsent.kind}`}
@@ -15,7 +15,9 @@ export function UnsentTexts({ texts }: { texts: readonly Unsent[] }) {
       <p role={state === "stopped" ? "alert" : undefined}>{problem}</p>
       <div className="flex flex-wrap justify-end gap-2">
         <CopyButton label={`Copy unsent ${unsent.kind}`} value={unsent.text} />
-        <Button onClick={() => forgetText(unsent.id)}>Discard</Button>
+        <Button disabled={running} onClick={() => forgetText(unsent.id)}>
+          Discard
+        </Button>
         {state === "stopped" && (
           <Button onClick={() => void sendText(queryClient, unsent)}>
             Send again

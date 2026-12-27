@@ -37,8 +37,8 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   const stopped = unsent?.state === "stopped";
   const draft = useSyncExternalStore(watch, () => drafts.get(id));
   const shown = draft?.text ?? unsent?.text ?? title;
-  const over =
-    draft?.over ?? (stopped ? unsent.over : [unsent?.text ?? title]) ?? [];
+  const over = (stopped ? unsent.over : draft?.over) ?? [unsent?.text ?? title];
+  const edited = draft && !(unsent && draft.over.includes(unsent.text));
   const conflict =
     (unsent ? stopped : draft) && ![...over, shown.trim()].includes(title);
   usePageCommands(identifier, () => [
@@ -81,7 +81,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
           onKeyDown={(event) => {
             if (composing(event.nativeEvent)) return;
             if (event.key === "Escape")
-              if (unsent?.state && !draft) giveUp();
+              if (unsent?.state && !unsent.running && !draft) giveUp();
               else keep(id, null);
             if (event.key !== "Enter") return;
             event.preventDefault();
@@ -104,7 +104,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
         </FormAlert>
       ) : (
         unsent?.problem &&
-        !(stopped && draft) && <FormAlert>{unsent.problem}</FormAlert>
+        !(stopped && edited) && <FormAlert>{unsent.problem}</FormAlert>
       )}
       {alert}
     </>

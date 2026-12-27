@@ -50,6 +50,8 @@ export type Unsent = Confirmed & {
   id: string;
   state?: "waiting" | "stopped";
   problem?: string;
+  running?: boolean;
+  tried?: number | undefined;
 };
 
 export const lostTask =
@@ -65,10 +67,13 @@ const watchers = new Set<() => void>();
 const answers = new Map<string, PromiseWithResolvers<Task | null>>();
 let kept: { person?: string; texts: Unsent[] } = { texts: [] };
 let timer: ReturnType<typeof setTimeout> | undefined;
+let pause = 1000;
+const keyIsKept = 23 * 60 * 60 * 1000;
 
 const waiting = (text: Unsent): Unsent => ({
   ...text,
   state: "waiting",
+  running: false,
   problem: text.over
     ? "Not saved yet. It is saved when you are back online."
     : "Not sent yet. It is sent when you are back online.",
@@ -78,7 +83,9 @@ export function unsentTexts(): readonly Unsent[] {
   const person = confirmedPerson();
   if (person && person !== kept.person) {
     const stored = store.read(person) ?? [];
-    const texts = stored.map((text) => (text.state ? text : waiting(text)));
+    const texts = stored.map((text) =>
+      text.state === "stopped" ? text : waiting(text),
+    );
     kept = { person, texts };
   }
   return kept.texts;
@@ -135,7 +142,6 @@ async function saveField(
 async function deliver(client: QueryClient, unsent: Unsent) {
   const { id, identifier, text, over, answer, parentId = null } = unsent;
   if (over) {
-    change(id, (now) => [{ ...now, over: [...new Set([...over, text])] }]);
     const seen = await client.ensureQueryData(taskQuery(identifier));
     return saveField(client, unsent, seen);
   }
@@ -167,6 +173,7 @@ const notAnswered = (error: unknown) =>
   error instanceof TypeError ||
   (error instanceof Error && error.message === offlineMessage) ||
   isProblem(error, "unauthenticated") ||
+  (isProblem(error) && [502, 503, 504].includes(error.status)) ||
   isProblem(error, "idempotency-key-in-use");
 
 async function attempt(client: QueryClient, id: string) {
@@ -178,7 +185,16 @@ async function attempt(client: QueryClient, id: string) {
   try {
     if (line.find((text) => text.taskId === taskId) !== unsent)
       throw new Error(offlineMessage);
+    const leaves = connectivity.current() !== "offline";
+    const tried = unsent.tried ?? (leaves ? Date.now() : undefined);
+    if (!over && tried && Date.now() - tried > keyIsKept)
+      throw new Error(
+        "This may have been sent already. Look for it on the task before you send it again.",
+      );
+    const known = over && { over: [...new Set([...over, text])] };
+    change(id, (now) => [{ ...now, ...known, running: true, tried }]);
     const saved = await deliver(client, unsent);
+    pause = 1000;
     if (saved) showSavedTask(client, saved, session);
     await new Promise<void>((shown) =>
       notifyManager.schedule(() => {
@@ -192,10 +208,13 @@ async function attempt(client: QueryClient, id: string) {
       answers.get(id)?.resolve(saved);
   } catch (error) {
     if (notAnswered(error)) {
-      change(id, (now) => [waiting(now)]);
+      const { tried } = unsent;
+      const never = isProblem(error, "unauthenticated") && { tried };
+      change(id, (now) => [{ ...waiting(now), ...never }]);
       if (!over) answers.get(id)?.resolve(null);
       clearTimeout(timer);
-      timer = setTimeout(sendWaiting, 1000, client);
+      const next = Math.min(pause * 2, 60_000);
+      timer = setTimeout(sendWaiting, pause, client, next);
       return;
     }
     const problem = isProblem(error, "precondition-failed")
@@ -204,7 +223,7 @@ async function attempt(client: QueryClient, id: string) {
         ? new Error(lostTask)
         : (error as Error);
     change(id, (now) => {
-      const next = { ...now, ...(over && { over }) };
+      const next = { ...now, running: false, ...(over && { over }) };
       if (now.text !== text) return [next];
       answers.get(id)?.reject(problem);
       return [{ ...next, state: "stopped", problem: problemMessage(problem) }];
@@ -229,14 +248,15 @@ export function sendText(client: QueryClient, confirmed: Confirmed) {
   if (open && before.text === confirmed.text) return answerTo(before.id);
   const next: Unsent = open
     ? { ...before, text: confirmed.text }
-    : { id: idempotencyKey(), ...confirmed };
+    : { id: idempotencyKey(), ...confirmed, tried: undefined };
   keep([...unsentTexts().filter((text) => text !== before), next]);
   const answer = answerTo(next.id);
   void inTurn(next.taskId, () => attempt(client, next.id));
   return answer;
 }
 
-function sendWaiting(client: QueryClient) {
+function sendWaiting(client: QueryClient, next = 1000) {
+  pause = next;
   if (connectivity.current() === "offline" || sessionEnded()) return;
   for (const { id, taskId, state } of unsentTexts())
     if (state === "waiting") void inTurn(taskId, () => attempt(client, id));

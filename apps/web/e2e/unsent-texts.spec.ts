@@ -225,3 +225,131 @@ test("signing out removes a title that needs a decision", async ({ page }) => {
   await expect(titleField(page)).toHaveValue(task.title);
   await expect(decide).toHaveCount(0);
 });
+
+async function holdRefusal(page: Page, method: string, path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route(path, async (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    arrived.resolve();
+    await held.promise;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "urn:resolay:problem:forbidden",
+        title: "Not allowed here",
+        status: 403,
+      },
+    });
+  });
+  return { arrived: arrived.promise, release: held.resolve };
+}
+
+test("a refused description that the person takes back leaves nothing behind", async ({
+  page,
+}) => {
+  const { task, stored } = await openedTask(page);
+  const path = `**/api/v1/tasks/${task.identifier}`;
+  const refusal = await holdRefusal(page, "PATCH", path);
+  refusal.release();
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.click();
+  await page.keyboard.type("Wrong");
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText("Not allowed here");
+  const decide = line(page, "1 change needs your decision.");
+  await expect(decide).toBeVisible();
+  await description.press("ControlOrMeta+a");
+  await description.press("Delete");
+  await expect(alert).toHaveCount(0);
+  await expect(decide).toHaveCount(0);
+
+  await page.unroute(path);
+  const written: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") written.push(request.url());
+  });
+  await page.reload();
+  await expect(titleField(page)).toHaveValue(task.title);
+  await expect(description).toHaveText("");
+  await goToMyTasks(page);
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expect(decide).toHaveCount(0);
+  expect((await stored()).description).toBe("");
+  expect(written).toEqual([]);
+});
+
+test("a title that is refused while the person types on shows the reason and keeps the typing", async ({
+  page,
+}) => {
+  const { task } = await openedTask(page);
+  const refusal = await holdRefusal(
+    page,
+    "PATCH",
+    `**/api/v1/tasks/${task.identifier}`,
+  );
+  await rename(page, "Mend the long fence");
+  await refusal.arrived;
+  await titleField(page).fill("Mend the long fence today");
+  refusal.release();
+  await expect(page.getByRole("alert")).toHaveText("Not allowed here");
+  await expect(titleField(page)).toHaveValue("Mend the long fence today");
+});
+
+for (const { how, box, listed } of [
+  { how: "typed on", box: "Refused. More", listed: 0 },
+  { how: "wrote another one", box: "Another", listed: 1 },
+])
+  test(`a comment that is refused after the person ${how} stands in one place with one alert`, async ({
+    page,
+  }) => {
+    const { task } = await openedTask(page);
+    const refusal = await holdRefusal(
+      page,
+      "POST",
+      `**/api/v1/tasks/${task.identifier}/comments`,
+    );
+    await commentBox(page).click();
+    await page.keyboard.type("Refused.");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await refusal.arrived;
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(box);
+    refusal.release();
+    const alert = page.getByRole("alert");
+    const unsent = page.getByRole("region", { name: "Unsent comment" });
+    await expect(alert).toHaveText("Not allowed here");
+    await expect(commentBox(page)).toHaveText(box);
+    await expect(unsent).toHaveCount(listed);
+    await page.reload();
+    await expect(commentBox(page)).toHaveText(box);
+    await expect(unsent).toHaveCount(listed);
+  });
+
+test("a waiting comment cannot be discarded while it is being sent", async ({
+  page,
+}) => {
+  const { task, comments } = await openedTask(page);
+  const connect = await loseWrites(page);
+  await comment(page, "Bring nails.");
+  const unsent = page.getByRole("region", { name: "Unsent comment" });
+  const discard = unsent.getByRole("button", { name: "Discard" });
+  await expect(discard).toBeEnabled();
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/v1/tasks/${task.identifier}/comments`,
+    async (route) => {
+      arrived.resolve();
+      await held.promise;
+      await route.fallback();
+    },
+  );
+  await connect();
+  await arrived.promise;
+  await expect(discard).toBeDisabled();
+  held.resolve();
+  await expect(unsent).toHaveCount(0);
+  expect(await comments()).toEqual(["Bring nails."]);
+});

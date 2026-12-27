@@ -14,6 +14,7 @@ const unsentTextOptions = {
   firstOfTheLine: true,
   forgetForOthers: true,
   namePerson: true,
+  askAfterADay: true,
   ...mutation,
 };
 
@@ -23,6 +24,8 @@ let confirmed = 0;
 let keys = 0;
 let reloads = 0;
 let copied = false;
+let forgotten = { requests: 0, saved: 0 };
+const undecided: Text[] = [];
 const tabs: [Tab, Tab] = [
   { person: "ada", line: [], awaited: null },
   { person: "ada", line: [], awaited: null },
@@ -40,7 +43,13 @@ export const confirmText = () => {
 
 export const copyTab = () => {
   const [from, to] = tabs;
-  if (copied || from.person !== "ada" || to.person !== "ada") return;
+  if (
+    copied ||
+    forgotten.requests > 0 ||
+    from.person !== "ada" ||
+    to.person !== "ada"
+  )
+    return;
   copied = true;
   to.line = from.line.map((entry) => ({ ...entry }));
 };
@@ -50,8 +59,26 @@ export const sendText = (at: 0 | 1, place: 0 | 1) => {
   const entry = tab.line[place];
   if (!entry || tab.awaited !== null || requests.length === maxRequests) return;
   if (unsentTextOptions.firstOfTheLine && place > 0) return;
+  const old = requests.slice(0, forgotten.requests);
+  if (
+    unsentTextOptions.askAfterADay &&
+    old.some(({ key }) => key === entry.key)
+  ) {
+    tab.line = tab.line.filter(({ key }) => key !== entry.key);
+    undecided.push(entry.text);
+    return;
+  }
   tab.awaited = requests.length;
   requests.push({ ...entry, by: tab.person, reached: false });
+};
+
+export const forgetKeys = () => {
+  const [{ line, awaited }] = tabs;
+  if (forgotten.requests > 0 || copied || signedIn !== "ada") return;
+  if (awaited !== null || requests.some(({ reached }) => !reached)) return;
+  if (!line.some(({ key }) => requests.some((each) => each.key === key)))
+    return;
+  forgotten = { requests: requests.length, saved: saved.length };
 };
 
 export const reachServer = (at: 0 | 1 | 2) => {
@@ -60,7 +87,8 @@ export const reachServer = (at: 0 | 1 | 2) => {
   request.reached = true;
   if (unsentTextOptions.namePerson && request.by !== signedIn) return;
   const { text, key } = request;
-  if (saved.every((each) => each.key !== key || each.as !== signedIn))
+  const kept = saved.slice(forgotten.saved);
+  if (kept.every((each) => each.key !== key || each.as !== signedIn))
     saved.push({ text, key, as: signedIn });
 };
 
@@ -120,5 +148,6 @@ export const everyTextIsAccountedFor = () =>
     (text) =>
       text >= confirmed ||
       saved.some((each) => each.text === text) ||
+      undecided.includes(text) ||
       tabs[0].line.some((each) => each.text === text),
   );

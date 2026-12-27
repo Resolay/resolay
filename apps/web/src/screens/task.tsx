@@ -2284,9 +2284,12 @@ export function CommentForm({
       keepCommentDraft(me.id, slot, "");
     },
     onError: (_, sent) => {
-      if (!form.current || typed.current !== sent) return;
-      forgetText(sendKeys.get(`${slot} ${sent}`) ?? "");
-      setDraftSaved(restoreCommentDraft(me.id, slot, sent));
+      if (!form.current) return;
+      if (typed.current.includes(sent))
+        forgetText(sendKeys.get(`${slot} ${sent}`) ?? "");
+      else comment.reset();
+      if (typed.current === sent)
+        setDraftSaved(restoreCommentDraft(me.id, slot, sent));
     },
     onSuccess: async (_, sent) => {
       sendKeys.delete(`${slot} ${sent}`);
