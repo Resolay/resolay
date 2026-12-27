@@ -17,6 +17,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
+import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
@@ -727,13 +728,7 @@ test("the keyboard alone opens the timeline, moves through its rows, changes a s
   await expect(bars(page, second)).toHaveCount(1);
   const days = page.getByRole("group", { name: "Time shown" });
   const month = days.getByRole("button", { name: "30 days" });
-  for (
-    let tab = 0;
-    tab < 10 && !(await month.evaluate((button) => button.matches(":focus")));
-    tab++
-  )
-    await page.keyboard.press("Tab");
-  await expect(month).toBeFocused();
+  await moveFocusTo(page, "Tab", month);
   await page.keyboard.press("Space");
   await expect(month).toHaveAttribute("aria-pressed", "true");
   await expect(bars(page, first)).toHaveCount(1);

@@ -308,11 +308,11 @@ test("Activity groups the tasks the person created, commented on or holds a chan
   const { task: untouched } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: `Wash the car ${suffix()}` },
   });
-  await reader.api.request(createCommentRoute, {
+  const comment = await reader.api.request(createCommentRoute, {
     params: { ref: commented.identifier },
     body: { body: "I'll bring apples." },
   });
-  await api.request(updateTaskRoute, {
+  const { task: completed } = await api.request(updateTaskRoute, {
     params: { ref: held.identifier },
     body: { statusId: done.id },
   });
@@ -320,16 +320,26 @@ test("Activity groups the tasks the person created, commented on or holds a chan
 
   await tabs(page).getByRole("link", { name: "Activity" }).click();
   await expectTab(page, "Activity", "/my-tasks/activity");
-  const today = await page.evaluate<string>(
-    `new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date())`,
+  const events = [
+    { id: held.identifier, at: completed.updatedAt },
+    { id: commented.identifier, at: comment.createdAt },
+    { id: created.identifier, at: created.createdAt },
+  ];
+  const dates = await page.evaluate((events) => {
+    const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+    return events.map(({ at }) => day.format(new Date(at)));
+  }, events);
+  const days = [...new Set(dates)];
+  for (const day of days) {
+    const group = page.getByRole("region", { name: day });
+    await expect(group.getByRole("heading", { name: day })).toBeVisible();
+    await expect(group.getByRole("listitem")).toContainText(
+      events.filter((_, i) => dates[i] === day).map(({ id }) => id),
+    );
+  }
+  await expect(page.getByRole("main").getByRole("listitem")).toContainText(
+    events.map(({ id }) => id),
   );
-  const group = page.getByRole("region", { name: today });
-  await expect(group.getByRole("heading", { name: today })).toBeVisible();
-  await expect(group.getByRole("listitem")).toContainText([
-    held.identifier,
-    commented.identifier,
-    created.identifier,
-  ]);
   await expect(
     page.getByRole("link", { name: untouched.identifier }),
   ).toHaveCount(0);

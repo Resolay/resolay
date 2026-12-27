@@ -508,8 +508,7 @@ test("Create more starts the next task with the values of the page that shows, n
 
 async function beforeMidnight(page: Page, date: string) {
   const midnight = Date.parse(`${date}T00:00:00+14:00`);
-  await page.clock.install({ time: midnight - 90_000 });
-  await page.clock.pauseAt(midnight - 30_000);
+  await page.clock.install({ time: midnight - 60_000 });
 }
 
 test("an open view with a due date reads its tasks again when the day of its time zone starts, and shows the earlier ones meanwhile", async ({
@@ -549,7 +548,7 @@ test("an open view with a due date reads its tasks again when the day of its tim
   expect(asked).toBe(1);
 
   isNewDay = true;
-  await page.clock.fastForward(40_000);
+  await page.clock.fastForward(60_000);
   await expect.poll(() => asked).toBe(2);
   await expect(taskLink(page, old)).toBeVisible();
   newDay.resolve();
@@ -599,7 +598,7 @@ test("the tasks of the day before stay, marked as updating, until the new day is
     await route.abort("internetdisconnected");
   };
   await page.route(viewRead, loseIt);
-  await page.clock.fastForward(40_000);
+  await page.clock.fastForward(60_000);
   await expect(main(page)).toContainText("Updating");
   await expect(taskLink(page, leaving)).toBeVisible();
   lost.resolve();
@@ -1081,7 +1080,12 @@ test("more than one page of views and of tasks loads whole, also when the view c
   const id = views[0]?.id ?? "";
   await signInWithoutChanges(page, ada.credentials);
   let pages = 0;
-  await page.route(/limit=200/, async (route) => {
+  const paged = (url: URL) =>
+    url.searchParams.get("limit") === "200" &&
+    ((url.pathname === listViewsRoute.path &&
+      url.searchParams.get("team") === key) ||
+      (viewTasks.test(url.href) && url.searchParams.get("view") === id));
+  await page.route(paged, async (route) => {
     const url = route.request().url();
     if (viewTasks.test(url)) pages += 1;
     if (viewTasks.test(url) && pages === 2)

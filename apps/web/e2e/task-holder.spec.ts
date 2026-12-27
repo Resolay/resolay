@@ -20,7 +20,7 @@ import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
-test.use({ serviceWorkers: "block", locale: "en-US" });
+test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -308,8 +308,10 @@ test("the day headings of Activity change after midnight without a reload", asyn
   page,
 }) => {
   const { reader, task } = await seed();
-  await task("Light the beacon");
-  await page.clock.install();
+  const created = await task("Light the beacon");
+  const noon = new Date(created.createdAt);
+  noon.setUTCHours(12, 0, 0, 0);
+  await page.clock.install({ time: noon });
   await signIn(page, reader.credentials);
   await page.goto("/activity");
   const headings = page.getByRole("main").getByRole("heading", { level: 2 });

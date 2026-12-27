@@ -1080,6 +1080,8 @@ async function replaceTheFirstPersonsSession(page: Page) {
     .poll(() => savedOutsideTheAppShell(page))
     .toContain(`/api/v1${firstTaskPath}`);
 
+  await page.goto("/appearance.js");
+  await untilControlled(page);
   await page.evaluate(
     `fetch(${JSON.stringify(loginRoute.path)}, {
       method: "POST",

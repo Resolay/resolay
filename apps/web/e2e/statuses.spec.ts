@@ -36,14 +36,16 @@ test("each default status shows the shape of its type in its stored color, Done 
   const { data: statuses } = await api.request(listStatusesRoute, {
     params: { key: project.key },
   });
+  let canceledId = "";
   for (const status of statuses) {
-    await api.request(createTaskRoute, {
+    const { task } = await api.request(createTaskRoute, {
       body: {
         projectId: project.id,
         title: `Task in ${status.name}`,
         statusId: status.id,
       },
     });
+    if (status.name === "Canceled") canceledId = task.identifier;
   }
 
   await signIn(page, admin);
@@ -69,7 +71,7 @@ test("each default status shows the shape of its type in its stored color, Done 
   const canceledTitle = canceled.getByText("Task in Canceled", { exact: true });
   await expect(canceledTitle).toHaveCSS("text-decoration-line", "line-through");
   const muted = await canceled
-    .getByText(/^S[0-9A-F]+-\d+$/)
+    .getByText(canceledId, { exact: true })
     .evaluate(
       (identifier) =>
         identifier.ownerDocument.defaultView?.getComputedStyle(identifier)

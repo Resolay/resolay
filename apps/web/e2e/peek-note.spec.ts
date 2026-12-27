@@ -106,11 +106,13 @@ test("Peek shows the whole note of the hand-off above the description, and a tas
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(note).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(linkOf(page, asked)).toBeFocused();
 
   const read = page.waitForResponse((answer) =>
     commentsRead(new URL(answer.url())),
   );
   await linkOf(page, plain).focus();
+  await expect(linkOf(page, plain)).toBeFocused();
   await page.keyboard.press("Space");
   await (await read).finished();
   await expect(

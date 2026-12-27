@@ -127,6 +127,7 @@ test("workspace activity shows readable people and agents, URL filters, linked c
     body: { projectId: privateTeam.id, title: privateTitle },
   });
 
+  await page.clock.setFixedTime(new Date(progress.createdAt));
   await signIn(page, reader.credentials);
   const nav = goToActivity(page);
   await expect(nav).toBeVisible();
