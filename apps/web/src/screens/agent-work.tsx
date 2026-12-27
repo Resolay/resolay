@@ -12,7 +12,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Suspense, useId } from "react";
+import { Suspense, useId, useRef } from "react";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
@@ -102,7 +102,7 @@ function AgentGroups() {
   const agents = actors
     .filter(({ kind }) => kind === "agent")
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const { byTask, problem } = useAgentMentions();
+  const mentions = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
@@ -120,12 +120,23 @@ function AgentGroups() {
     select: (tasks) => tasks.length,
   });
   const shown = results.flatMap(({ data }) => data?.tasks ?? []);
+  const keys = projectKeysOf(shown, projects);
   const statusQueries = useQueries({
-    queries: projectKeysOf(shown, projects).map(queries.statusesQuery),
+    queries: keys.map(queries.statusesQuery),
   });
+  const labelQueries = useQueries({ queries: keys.map(queries.labelsQuery) });
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
-  const pending = results.some(({ isPending }) => isPending);
+  const all = [
+    waiting,
+    mentions,
+    ...results,
+    ...statusQueries,
+    ...labelQueries,
+  ];
+  const ready = useRef(false);
+  ready.current ||= !all.some((q) => q.isPending);
+  if (!ready.current) return <LoadingRows />;
   const idle: string[] = [];
   const groups = agents.flatMap((agent, index) => {
     const result = results[index];
@@ -163,7 +174,7 @@ function AgentGroups() {
           : name,
         rows: taskRows(tasks, statuses, me).map((row) => ({
           ...row,
-          mention: byTask.get(row.task.id),
+          mention: mentions.byTask.get(row.task.id),
         })),
         footer: (result.isError || more) && (
           <div key={id} className="mt-2 flex gap-2 text-sm">
@@ -193,7 +204,7 @@ function AgentGroups() {
           {waiting.isSuccess ? ` (${waiting.data})` : ""}
         </Link>
       )}
-      {problem}
+      {mentions.problem}
       {failedStatuses.length > 0 && (
         <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
           Could not load team statuses
@@ -213,12 +224,8 @@ function AgentGroups() {
           statusInHeading: false,
           holder: "group",
         }}
-        empty={
-          !pending &&
-          !idle.length && <EmptyState title="No visible open tasks" />
-        }
+        empty={!idle.length && <EmptyState title="No visible open tasks" />}
       />
-      {pending && <LoadingRows />}
       {idle.length > 0 && (
         <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle.join(", ")}

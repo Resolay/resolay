@@ -3,6 +3,7 @@ import { type MouseEvent, type RefObject, useEffect } from "react";
 
 const openedRows = new Map<string, string>();
 
+export const hasSavedFocus = () => openedRows.size > 0;
 export const linkTo = (opened: string) =>
   `:is([href$="/${opened}"], [href*="/${opened}#"])`;
 

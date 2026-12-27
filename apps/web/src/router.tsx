@@ -16,6 +16,7 @@ import {
 } from "@tanstack/react-router";
 import { activitySearchOf } from "./activity.ts";
 import {
+  actorsQuery,
   findProject,
   inboxQuery,
   instanceQuery,
@@ -30,7 +31,7 @@ import {
   viewsQuery,
 } from "./api.ts";
 import { auditLogSearchOf } from "./audit-log.ts";
-import { favoritesQuery } from "./favorites.ts";
+import { favoritesCount, favoritesQuery } from "./favorites.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
@@ -239,9 +240,17 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: signInFirst,
   loader: ({ context: { queryClient }, location }) => {
-    if (!location.pathname.startsWith("/settings"))
-      void queryClient.prefetchQuery(favoritesQuery);
-    return queryClient.ensureQueryData(projectsQuery);
+    const me = queryClient.getQueryData(meQuery.queryKey);
+    const favs =
+      !location.pathname.startsWith("/settings") &&
+      queryClient.prefetchQuery(favoritesQuery);
+    return Promise.all([
+      queryClient.ensureQueryData(projectsQuery),
+      queryClient.prefetchQuery(actorsQuery),
+      favs &&
+        favoritesCount(me?.id) === null &&
+        Promise.race([favs, new Promise((r) => setTimeout(r, 500))]),
+    ]);
   },
   component: AppShell,
   notFoundComponent: NotFound,

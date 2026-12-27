@@ -24,6 +24,8 @@ import {
 import { createPortal } from "react-dom";
 import {
   everyActorQuery,
+  holderMentionsQuery,
+  labelsQuery,
   meQuery,
   myTasksQuery,
   projectsQuery,
@@ -68,6 +70,9 @@ export async function loadMyTasks(
   view: MyTasksView,
 ): Promise<void> {
   const { viewType } = myTasksViews[view];
+  if (view === "assigneeOrDelegate") {
+    void queryClient.prefetchQuery(holderMentionsQuery);
+  }
   const [tasks, projects] = await Promise.all([
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType }))
@@ -82,9 +87,10 @@ export async function loadMyTasks(
     queryClient.ensureQueryData(projectsQuery),
   ]);
   await Promise.all(
-    projectKeysOf(tasks, projects).map((key) =>
+    projectKeysOf(tasks, projects).flatMap((key) => [
       queryClient.ensureQueryData(statusesQuery(key)),
-    ),
+      queryClient.ensureQueryData(labelsQuery(key)),
+    ]),
   );
 }
 
@@ -228,7 +234,11 @@ function MyTasksResults({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
-  const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
+  const { byTask, isPending, problem } = useAgentMentions(
+    view === "assigneeOrDelegate",
+  );
+  const atWaiting = useLocation().hash === "waiting";
+  if (isPending) return <LoadingRows />;
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
@@ -255,7 +265,6 @@ function MyTasksResults({
     },
     ...grouped(others.filter(({ task }) => !byTask.has(task.id))),
   ];
-  const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"
       ? waitingFirst(rows, me.id, mentionsFirst, atWaiting)

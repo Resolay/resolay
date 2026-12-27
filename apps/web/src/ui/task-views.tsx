@@ -17,6 +17,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type RefObject,
+  startTransition,
   useContext,
   useEffect,
   useId,
@@ -25,6 +26,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   captureSession,
   saveArchived,
@@ -35,7 +37,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { elapsed, millisecondsSince } from "../elapsed.ts";
 import { serverName } from "../inbox.ts";
-import { useActorNames, useTaskLabels } from "../names.ts";
+import { useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
@@ -50,13 +52,19 @@ import type {
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import type { Written } from "../task-undo.ts";
 import { inTurn, notChanged, withASlot } from "../task-writes.ts";
-import { ActorName, ClippedName, useActorText } from "./actor-name.tsx";
+import {
+  ActorName,
+  ClippedName,
+  RowActorLookup,
+  useActorLookup,
+  useActorText,
+} from "./actor-name.tsx";
 import { MentionLine } from "./agent-mention.tsx";
 import {
-  HolderTime,
   heldSince,
   isClosed,
   LastUpdate,
+  ShownHolderTime,
   StatusTime,
   Total,
 } from "./elapsed.tsx";
@@ -68,15 +76,14 @@ import {
   MenuIcon,
   PullRequestIcon,
 } from "./icons.tsx";
-import { Menu, MenuContent, MenuTrigger } from "./menu.tsx";
-import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
+import { PriorityIcon, priorityOf } from "./priority.tsx";
 import { AxisMarks, RowSpans } from "./row-spans.tsx";
 import { rows as rowsStyle } from "./section.tsx";
-import { StatusChoices, StatusDot } from "./status-dot.tsx";
+import { StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
-import { useReturnFocus } from "./use-return-focus.ts";
+import { hasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
 import { everyTenSeconds, ShortWhen } from "./when.tsx";
@@ -103,6 +110,7 @@ export type TaskWrite = {
   problem: string | null;
   followFocus: (task: ListedTask) => void;
   movedByKey: (task: ListedTask) => boolean;
+  pick?: (k: "status" | "priority", r: TaskRowData, el: HTMLElement) => void;
 };
 
 function focusIsLost(): boolean {
@@ -309,79 +317,40 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
 const pickerTrigger =
   "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50";
 
-const ifLost = (go: () => void) => (e: Event) => e.defaultPrevented || go();
-function StatusPicker({
-  id,
-  row,
-  write,
-}: {
+type PickerProps = {
   id: string;
+  kind: "status" | "priority";
   row: TaskRowData;
   write: TaskWrite;
-}) {
-  const { task, status, statusChoices } = row;
-  return (
-    <span id={id} className="contents">
-      <Menu>
-        <MenuTrigger
-          disabled={!write.available || !statusChoices.length}
-          aria-label={`Status: ${status?.name ?? "Unknown"}`}
-          className={pickerTrigger}
-        >
-          <StatusDot status={status ?? undefined} />
-        </MenuTrigger>
-        <MenuContent
-          align="start"
-          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
-        >
-          <StatusChoices
-            statuses={statusChoices}
-            current={task.statusId}
-            onChoose={(statusId) => {
-              if (statusId !== task.statusId) {
-                write.change([task], { statusId });
-              }
-            }}
-          />
-        </MenuContent>
-      </Menu>
-    </span>
-  );
-}
+};
 
-function PriorityPicker({
-  id,
-  task,
-  write,
-}: {
-  id: string;
-  task: ListedTask;
-  write: TaskWrite;
-}) {
+function RowPicker({ id, kind, row, write }: PickerProps) {
+  const isStatus = kind === "status";
+  const label = isStatus
+    ? `Status: ${row.status?.name ?? "Unknown"}`
+    : `Priority: ${priorityOf(row.task.priority).label}`;
   return (
     <span id={id} className="contents">
-      <Menu>
-        <MenuTrigger
-          disabled={!write.available}
-          aria-label={`Priority: ${priorityOf(task.priority).label}`}
-          className={pickerTrigger}
-        >
-          <PriorityIcon priority={task.priority} decorative />
-        </MenuTrigger>
-        <MenuContent
-          align="start"
-          onCloseAutoFocus={ifLost(() => write.followFocus(task))}
-        >
-          <PriorityChoices
-            current={task.priority}
-            onChoose={(priority) => {
-              if (priority !== task.priority) {
-                write.change([task], { priority });
-              }
-            }}
-          />
-        </MenuContent>
-      </Menu>
+      <button
+        type="button"
+        disabled={!write.available || (isStatus && !row.statusChoices.length)}
+        aria-haspopup="menu"
+        aria-label={label}
+        onClick={(e) => write.pick?.(kind, row, e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            write.pick?.(kind, row, e.currentTarget);
+          }
+        }}
+        className={pickerTrigger}
+      >
+        {isStatus ? (
+          <StatusDot status={row.status ?? undefined} />
+        ) : (
+          <PriorityIcon priority={row.task.priority} decorative />
+        )}
+      </button>
     </span>
   );
 }
@@ -491,7 +460,7 @@ export function TaskPropertySummary({
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
         <span
-          className={`min-w-0 shrink-[99] truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "xl:max-w-20 xl:shrink" : ""}`}
+          className={`min-w-0 truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "shrink @min-[44rem]/rows:shrink-0"}`}
         >
           {status.name}
         </span>
@@ -530,7 +499,7 @@ function Holder({
   presentation: TaskPresentation;
   inRow?: boolean;
 }) {
-  const actorName = useActorNames();
+  const lookup = useContext(RowActorLookup);
   if (!fields.fieldAssignee || holder === "group") return null;
   if (holder === "name" && task.delegateId === null) {
     return (
@@ -540,7 +509,7 @@ function Holder({
       >
         <ClippedName
           label={
-            task.holderId === null ? "Unassigned" : actorName(task.holderId)
+            task.holderId === null ? "Unassigned" : lookup(task.holderId).name
           }
         />
       </span>
@@ -549,7 +518,7 @@ function Holder({
   if (task.delegateId === null) return null;
   const name = delegatedToMe
     ? "you"
-    : actorName(task.delegateId, "a former member");
+    : lookup(task.delegateId, "a former member").name;
   return (
     <span
       id={id}
@@ -624,7 +593,7 @@ function HeldTime({
   if (holder === "group" && row.task.holderActedAt !== undefined)
     return <LastUpdate id={id} row={row} className="md:order-1" />;
   return (
-    <HolderTime
+    <ShownHolderTime
       id={id}
       row={row}
       onlyWaiting={holder === "role" && row.task.delegateId === null}
@@ -659,29 +628,23 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   const { row, labels, presentation } = item;
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
-  const single = row.task.labelIds.length === 1;
   const size = inRow
-    ? "min-w-0 max-md:w-0 max-md:max-w-28 max-md:grow shrink-[999] md:w-48 lg:w-64"
+    ? "min-w-0 max-w-28 shrink-[999] overflow-hidden md:max-w-48 lg:max-w-64"
     : "min-w-12";
-  const names = inRow
-    ? single
-      ? "text-[0px] @min-[5rem]:text-xs"
-      : "text-[0px] max-lg:@min-[6rem]:text-xs lg:@min-[10rem]:text-xs"
-    : "";
   return (
-    <span id={id} className={`@container h-4 text-xs ${size}`}>
+    <span id={id} className={`h-4 text-xs ${size}`}>
       <span className="sr-only">
         {labels.map(({ name }) => name).join(", ")}
       </span>
       <span
         aria-hidden
-        className={`flex gap-1 ${inRow ? `md:justify-end ${single ? "@max-[0.5rem]:hidden" : "@max-[3rem]:hidden"}` : ""}`}
+        className={`flex min-w-0 gap-1 ${inRow ? "md:justify-end" : ""}`}
       >
         {labels.slice(0, 2).map(({ id, name, color }, index) => (
           <span
             key={id}
             title={name}
-            className={`h-4 max-w-28 truncate rounded border-l-4 pl-1 ${names} ${inRow && index ? "max-lg:hidden" : ""}`}
+            className={`h-4 min-w-0 max-w-28 truncate rounded border-l-4 pl-1 ${inRow && index ? "max-lg:hidden" : ""}`}
             style={{ borderColor: color }}
           >
             {name}
@@ -748,8 +711,8 @@ function HandoffLine({
   handoff: NonNullable<ListedTask["lastHandoff"]>;
   holderId: ActorId | null | undefined;
 }) {
-  const names = useActorNames();
-  const name = names(handoff.actorId, serverName);
+  const names = useContext(RowActorLookup);
+  const { name } = names(handoff.actorId, serverName);
   const age = useSyncExternalStore(everyTenSeconds, () =>
     elapsed(millisecondsSince(handoff.at)),
   );
@@ -764,7 +727,7 @@ function HandoffLine({
     >
       <span className="sr-only">
         {holderId !== undefined &&
-          `Holder: ${holderId ? names(holderId) : "Unassigned"}. `}
+          `Holder: ${holderId ? names(holderId).name : "Unassigned"}. `}
         {description}
       </span>
       <span aria-hidden className="line-clamp-2 wrap-anywhere md:line-clamp-1">
@@ -800,7 +763,7 @@ function TaskRow(item: ItemProps) {
   return (
     <li
       data-selected={selected || undefined}
-      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : row.mention ? "md:h-16 md:pb-6" : "md:h-10"}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
     >
       {task.archivedAt === null && (
         <Checkbox.Root
@@ -822,7 +785,7 @@ function TaskRow(item: ItemProps) {
         {selected && "Selected"}
       </span>
       {presentation.fields.fieldPriority ? (
-        <PriorityPicker id={ids.priority} task={task} write={write} />
+        <RowPicker id={ids.priority} kind="priority" row={row} write={write} />
       ) : null}
       <span
         id={ids.identifier}
@@ -830,7 +793,7 @@ function TaskRow(item: ItemProps) {
       >
         {task.identifier}
       </span>
-      <StatusPicker id={ids.status} row={row} write={write} />
+      <RowPicker id={ids.status} kind="status" row={row} write={write} />
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
@@ -978,9 +941,14 @@ function TaskCard(
       {taskLabels(ids.labels, props)}
       <div className="flex flex-wrap items-center gap-1.5">
         {presentation.fields.fieldPriority ? (
-          <PriorityPicker id={ids.priority} task={task} write={write} />
+          <RowPicker
+            id={ids.priority}
+            kind="priority"
+            row={row}
+            write={write}
+          />
         ) : null}
-        <StatusPicker id={ids.status} row={row} write={write} />
+        <RowPicker id={ids.status} kind="status" row={row} write={write} />
         <TaskPropertySummary
           id={ids.summary}
           row={row}
@@ -1100,6 +1068,48 @@ type GroupDetails = {
   handle?: string | undefined;
 };
 
+function useProgressiveLimit(
+  total: number,
+  init: number,
+  step: number,
+  sel: boolean,
+) {
+  const restored = Boolean(useContext(UndoNotice)?.restored);
+  const full = hasSavedFocus() || restored || sel || window.scrollY > 0;
+  const [limit, setLimit] = useState(() =>
+    full || total <= init ? Number.POSITIVE_INFINITY : init,
+  );
+  const shown = full || limit >= total ? total : limit;
+  useEffect(() => {
+    if (shown >= total) return;
+    const stop = new AbortController();
+    const next = () =>
+      setLimit((n) =>
+        n + step >= total ? Number.POSITIVE_INFINITY : n + step,
+      );
+    let timer = 0;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => startTransition(next), 0);
+    });
+    const flush = () => flushSync(() => setLimit(Number.POSITIVE_INFINITY));
+    const onKey = (e: KeyboardEvent) => {
+      const nav = /^(j|k|Arrow|Home|End|Page)/i.test(e.key);
+      if (nav || ((e.ctrlKey || e.metaKey) && /^[af]$/i.test(e.key))) flush();
+    };
+    document.addEventListener("keydown", onKey, {
+      capture: true,
+      signal: stop.signal,
+    });
+    window.addEventListener("beforeprint", flush, { signal: stop.signal });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [shown, total, step]);
+  return shown;
+}
+
 export function TaskList({
   groups,
   presentation,
@@ -1109,39 +1119,48 @@ export function TaskList({
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   selected?: Parameters<typeof useTaskSelection>[2];
 }) {
+  const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const selection = useTaskSelection(
     groups,
     (task) => write.followFocus(task),
     selected,
   );
+  const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
+  let left = useProgressiveLimit(total, 25, 120, selection.rows.length > 0);
   const peek = useTaskPeek(groups);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
   const write = useTaskWrite(listRef);
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
-  const rowsOf = (group: TaskGroup<TaskRowData>) => (
-    <ul
-      className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_minmax(0,max-content)_min(20.5rem,50%)]" : ""}`}
-    >
-      {presentation.axis && (
-        <AxisMarks days={presentation.axis.days} className={rowPadding} />
-      )}
-      {group.rows.map((row) => (
-        <TaskRow
-          key={row.task.id}
-          row={row}
-          labels={labelsOf(row.task)}
-          presentation={presentation}
-          write={write}
-          onOpen={onOpen}
-          selection={selection}
-          peek={peek}
-        />
-      ))}
-    </ul>
-  );
+  const rowsOf = (group: TaskGroup<TaskRowData>) => {
+    const shown = group.rows.slice(0, Math.max(0, left));
+    left -= group.rows.length;
+    return (
+      <ul
+        className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_minmax(0,max-content)_min(20.5rem,50%)]" : ""}`}
+      >
+        {presentation.axis && (
+          <AxisMarks days={presentation.axis.days} className={rowPadding} />
+        )}
+        <RowActorLookup value={lookup}>
+          {shown.map((row) => (
+            <TaskRow
+              key={row.task.id}
+              row={row}
+              labels={labelsOf(row.task)}
+              presentation={presentation}
+              write={write}
+              onOpen={onOpen}
+              selection={selection}
+              peek={peek}
+            />
+          ))}
+        </RowActorLookup>
+      </ul>
+    );
+  };
   const groupContents = (group: (typeof groups)[number]) => (
     <>
       {(group.heading === null || group.rows.length > 0) && rowsOf(group)}
@@ -1195,9 +1214,12 @@ export function TaskBoard({
 }: ViewProps & {
   onNewTaskIn?: ((start: NewTaskStart) => void) | undefined;
 }) {
+  const lookup = useActorLookup();
   const labelsOf = useTaskLabels(groups, presentation.fields.fieldLabels);
   const headingLabel = useHeadingLabel();
   const selection = useTaskSelection(groups, (task) => write.followFocus(task));
+  const longest = Math.max(0, ...groups.map((g) => g.rows.length));
+  const limit = useProgressiveLimit(longest, 8, 30, selection.rows.length > 0);
   const peek = useTaskPeek(groups);
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -1252,7 +1274,6 @@ export function TaskBoard({
       );
     };
 
-    updateOverflow();
     const resize = new ResizeObserver(updateOverflow);
     resize.observe(board);
     resize.observe(lanes);
@@ -1341,20 +1362,22 @@ export function TaskBoard({
                     </div>
                   )}
                   <ul className="grid gap-2">
-                    {group.rows.map((row) => (
-                      <TaskCard
-                        key={row.task.id}
-                        row={row}
-                        labels={labelsOf(row.task)}
-                        presentation={presentation}
-                        write={row.task.id in moves ? lockedWrite : write}
-                        onOpen={onOpen}
-                        selection={selection}
-                        peek={peek}
-                        active={dragging?.task.id === row.task.id}
-                        onDrag={dragCard?.(row.task.id, group.key) ?? null}
-                      />
-                    ))}
+                    <RowActorLookup value={lookup}>
+                      {group.rows.slice(0, limit).map((row) => (
+                        <TaskCard
+                          key={row.task.id}
+                          row={row}
+                          labels={labelsOf(row.task)}
+                          presentation={presentation}
+                          write={row.task.id in moves ? lockedWrite : write}
+                          onOpen={onOpen}
+                          selection={selection}
+                          peek={peek}
+                          active={dragging?.task.id === row.task.id}
+                          onDrag={dragCard?.(row.task.id, group.key) ?? null}
+                        />
+                      ))}
+                    </RowActorLookup>
                   </ul>
                 </section>
               );
