@@ -14,7 +14,7 @@ import { viewFilterOf } from "../saved-view.ts";
 import type { TeamView } from "../screens/team.tsx";
 import { focusPageHeading, usePageCommands } from "../shell/command-host.tsx";
 import { insideKeyOwner } from "../shell-keys.ts";
-import type { TaskFilters } from "../task-filters.ts";
+import { filterKeys, type TaskFilters } from "../task-filters.ts";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { SelectField } from "./fields.tsx";
@@ -32,7 +32,7 @@ type ViewFormProps = Omit<Parameters<typeof DialogContent>[0], "children"> & {
   alert: string | null;
   blocked?: boolean;
   saving: boolean;
-  onSubmit: (named: Named) => void;
+  onSubmit: (named: Named, nameChanged: () => boolean) => void;
 };
 
 export function ViewForm(p: ViewFormProps) {
@@ -45,12 +45,15 @@ export function ViewForm(p: ViewFormProps) {
         onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
+          if (saving || blocked) return;
           const entered = new FormData(event.currentTarget);
           const name = String(entered.get("name")).trim();
           const form = event.currentTarget;
           const stays = form.closest<HTMLElement>('[role="dialog"]');
-          (form.querySelector("input") ?? stays)?.focus();
-          onSubmit({ name, shared: entered.get("shared") === "true" });
+          const input = form.querySelector("input");
+          (input ?? stays)?.focus();
+          const named = { name, shared: entered.get("shared") === "true" };
+          onSubmit(named, () => input !== null && input.value.trim() !== name);
         }}
       >
         {name !== undefined && (
@@ -60,7 +63,7 @@ export function ViewForm(p: ViewFormProps) {
             defaultValue={name}
             maxLength={80}
             pattern=".*\S.*"
-            readOnly={saving}
+            readOnly={saving && name === ""}
             required
           />
         )}
@@ -101,7 +104,7 @@ export function SaveView(
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const gone = useFilterWords(project.key, statuses).goneIn(filters);
-  const tooMany = Object.values(filters).some((values) => values.length > 100);
+  const tooMany = filterKeys.some((key) => filters[key].length > 100);
   const [isOpen, setOpen] = useState(false);
   const [key, setKey] = useState(idempotencyKey);
   const opener = useRef<Element>(null);

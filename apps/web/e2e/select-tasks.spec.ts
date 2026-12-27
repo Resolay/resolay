@@ -13,6 +13,7 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
@@ -721,7 +722,7 @@ test("Tab and Shift+Tab move between the due date field and both actions and sta
 async function holdPatches(page: Page) {
   const held: (() => void)[] = [];
   let holding = true;
-  await page.route("**/api/v1/events?*", (route) => route.abort());
+  await stopFollowingChanges(page);
   await page.route("**/api/v1/tasks/*", async (route) => {
     if (holding && route.request().method() === "PATCH")
       await new Promise<void>((resolve) => held.push(resolve));

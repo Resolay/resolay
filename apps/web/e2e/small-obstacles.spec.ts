@@ -701,17 +701,14 @@ test("the command menu opens Move to team", async ({ page }) => {
   await expect(offered).toHaveCount(0);
 });
 
-test("a long delegate is cut on the task page and named in full by its tooltip, with Take back below it", async ({
+test("a long delegate is cut on the task page and named in full by its tooltip, with Take back beside it", async ({
   page,
 }) => {
   const { api, project, me, newTask } = await team();
   const long = await newReader(api, project, "Bartholomew ".repeat(6).trim());
   const short = await newReader(api, project, "Bo");
   await signIn(page, me.credentials);
-  for (const [person, below] of [
-    [long, true],
-    [short, false],
-  ] as const) {
+  for (const person of [long, short]) {
     const task = await newTask("Mend the press", {
       assigneeId: me.user.id,
       delegateId: person.user.id,
@@ -727,7 +724,9 @@ test("a long delegate is cut on the task page and named in full by its tooltip, 
       .getByRole("button", { name: "Take back" })
       .boundingBox();
     if (!words || !back) throw new Error("The delegate is not shown");
-    expect(back.y >= words.y + words.height).toBe(below);
+    expect(back.x).toBeGreaterThanOrEqual(words.x + words.width);
+    expect(back.y).toBeLessThan(words.y + words.height);
+    expect(back.y + back.height).toBeGreaterThan(words.y);
   }
 });
 
@@ -933,9 +932,27 @@ test("Esc after F returns to the Filter button when the row is gone", async ({
   const release = await holdChange(page, task);
   await page.keyboard.press("f");
   await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
+  const read = Promise.withResolvers<void>();
+  const list = new RegExp(`/api/v1/tasks\\?project=${project.key}&`);
+  const listing = page.waitForRequest(list);
+  await page.route(list, async (route) => {
+    await read.promise;
+    await route.fallback();
+  });
   release();
   await expect(linkOf(page, task)).toHaveCount(0);
+  await listing;
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
   await page.keyboard.press("Escape");
+  const refreshed = page.waitForResponse(list);
+  read.resolve();
+  await refreshed;
+  await expect(
+    page.locator('a[data-row]:focus, button[aria-label="Filter"]:focus'),
+  ).toHaveCount(1);
+  await page.clock.resume();
   await expect(
     page.getByRole("button", { name: "Filter", exact: true }),
   ).toBeFocused();

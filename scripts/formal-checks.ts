@@ -140,6 +140,14 @@ export const inventory = {
     ],
     invariants: ["oneMessageAtATime"],
   },
+  "filter-focus": {
+    actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
+    invariants: ["closedMenuReturnsFocus"],
+  },
+  "inbox-pending-read": {
+    actions: ["markRead", "refresh", "settle"],
+    invariants: ["pendingReadStays"],
+  },
   "inbox-archive-read": {
     actions: [
       "archiveElsewhere",
@@ -174,6 +182,7 @@ export const inventory = {
       "resolveNotificationId",
       "applyInboxChange",
       "expireSnoozes",
+      "undoGiveBack",
     ],
     invariants: [
       "newArrivalsStayUnread",
@@ -184,6 +193,7 @@ export const inventory = {
       "unreadCountMatchesRows",
       "newestNotificationPerTask",
       "snoozedGroupsFollowAwakeRows",
+      "undoneGiveBackIsRead",
     ],
   },
   "oauth-grant": {
@@ -737,6 +747,16 @@ export const checks = {
   "formal/chat-claims.tla.ts": {
     inventory: inventory["chat-claims"],
     minimumStates: 150,
+    singleWorker: true,
+  },
+  "formal/filter-focus.tla.ts": {
+    inventory: inventory["filter-focus"],
+    minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/inbox-pending-read.tla.ts": {
+    inventory: inventory["inbox-pending-read"],
+    minimumStates: 4,
     singleWorker: true,
   },
   "formal/inbox-archive-read.tla.ts": {
@@ -1339,6 +1359,18 @@ export const checks = {
     'fanOutNotice beginClaim(*,"notice") queuePing beginClaim(*,"ping") commitClaim(*) commitClaim(*)',
     valueIs("overlapped", true),
   ),
+  "formal/mutants/filter-focus-delayed.tla.ts": mutant(
+    "filter-focus",
+    "closedMenuReturnsFocus",
+    "removeRow pressEscape settleList closeMenu",
+    valueIs("focus", "another row"),
+  ),
+  "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
+    "inbox-pending-read",
+    "pendingReadStays",
+    "markRead refresh",
+    valueIs("shownRead", false),
+  ),
   "formal/mutants/inbox-archive-read-cached-row.tla.ts": mutant(
     "inbox-archive-read",
     "undoMatchesBulkArchive",
@@ -1392,6 +1424,13 @@ export const checks = {
         return resolved === boundary && at(newer, "read") === true;
       },
     ),
+  ),
+  "formal/mutants/inbox-visit-reads-snoozed-mention.tla.ts": mutant(
+    "inbox",
+    "readMatchesView",
+    'viewInbox("alpha","snooze",*) resolveNotificationId applyInboxChange visitTask("alpha") applyInboxChange',
+    valueIs("rows", 1, 0, "deadline"),
+    valueIs("rows", true, 0, "read"),
   ),
   "formal/mutants/inbox-latest-lookup.tla.ts": mutant(
     "inbox",
@@ -1477,6 +1516,12 @@ export const checks = {
     valueIs("groups", false, 0, "snoozed"),
     valueIs("shownIds", []),
     valueIs("wrongVisibility", true),
+  ),
+  "formal/mutants/inbox-late-undone-return.tla.ts": mutant(
+    "inbox",
+    "undoneGiveBackIsRead",
+    "undoGiveBack commitNotificationFanOut",
+    valueIs("rows", false, 1, "read"),
   ),
   "formal/mutants/repeated-writes-no-comparison.tla.ts": mutant(
     "repeated-writes",

@@ -136,6 +136,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
     "Labels",
     "Due date",
     "Pull request",
+    "Text",
   ]);
 
   await menu.getByRole("menuitem", { name: "Assignee" }).hover();
@@ -744,6 +745,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
     "Labels",
     "Due date",
     "Pull request",
+    "Text",
   ]);
   await filterMenu.getByRole("menuitem", { name: "Priority is not" }).hover();
   await expect(

@@ -148,6 +148,33 @@ export async function skipEmailNotYetSent(
 
 export const archivedNow = { archivedAt: sql`now()` };
 
+export async function readUndoneHandoffs(
+  db: Queryable,
+  reversals: SQL,
+  scope: SQL,
+): Promise<void> {
+  await updateInIdOrder(
+    db,
+    and(
+      isNull(notification.readAt),
+      isNull(notification.archivedAt),
+      scope,
+      sql`${notification.type} IN ('taskReturnedToYou', 'taskDelegatedToYou') AND EXISTS (
+        SELECT 1 FROM ${event} sent JOIN (${reversals}) undo(task_id, actor_id, version, assignee_id)
+          ON undo.task_id = sent.task_id AND undo.actor_id = sent.actor_id
+        CROSS JOIN LATERAL (SELECT CASE WHEN sent.data #> '{change,changes}' ? 'assigneeId'
+          THEN sent.data #>> '{change,changes,assigneeId,from}'
+          ELSE sent.data #>> '{object,assigneeId}' END AS assignee_id) previous
+        WHERE sent.seq = ${notification.eventSeq}
+          AND sent.data #>> '{handoff,id}' IS NOT NULL
+          AND coalesce(sent.data #>> '{delegate,previous,id}', previous.assignee_id) = sent.actor_id::text
+          AND undo.version = (sent.data #>> '{object,version}')::int + 1
+          AND undo.assignee_id IS NOT DISTINCT FROM previous.assignee_id)`,
+    ),
+    { readAt: sql`now()` },
+  );
+}
+
 export type InboxFilter = {
   unreadOnly: boolean;
   includeSnoozed: boolean;
@@ -541,11 +568,12 @@ export async function readTaskNotifications(
       shownUpTo(reader, eventSeq, undefined),
       eq(notification.taskId, taskId),
       isNull(notification.readAt),
-      sql`NOT (${inArray(notification.type, mentionTypes)} AND EXISTS (
+      sql`NOT (${inArray(notification.type, mentionTypes)}
+        AND (NOT ${awake(notification.snoozedUntilAt)} OR EXISTS (
         SELECT 1 FROM ${task} JOIN ${actor} ON ${actor.id} = ${task.holderId}
         WHERE ${task.id} = ${notification.taskId}
           AND ${actor.kind} = 'agent'
-          AND ${notification.actorId} = ${actor.id}))`,
+          AND ${notification.actorId} = ${actor.id})))`,
     ),
     { readAt: sql`now()` },
   );

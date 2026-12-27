@@ -10,6 +10,8 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  defaultParseSearch,
+  defaultStringifySearch,
   Outlet,
   type ParsedLocation,
   redirect,
@@ -112,7 +114,12 @@ import {
   WorkspaceSettingsScreen,
 } from "./screens/workspace-settings.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
-import { type TeamSearch, teamSearchOf } from "./task-filters.ts";
+import {
+  type TeamSearch,
+  type TextSearch,
+  teamSearchOf,
+  textOf,
+} from "./task-filters.ts";
 import { LoadingRows } from "./ui/loading-rows.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
 
@@ -266,6 +273,7 @@ const homeRoute = createRoute({
 const myTasksRoute = createRoute({
   getParentRoute: () => appRoute,
   id: "my-tasks",
+  validateSearch: (search): TextSearch => ({ q: textOf(search.q) }),
   component: MyTasksLayout,
 });
 
@@ -274,9 +282,9 @@ const myTasksAssignedRoute = createRoute({
   path: "/my-tasks/assigned",
   validateSearch: (search: Record<string, unknown>): AssignedSearch =>
     search.holder === "me" ? { holder: "me" } : {},
-  loaderDeps: ({ search }) => ({ view: assignedView(search) }),
+  loaderDeps: ({ search }) => ({ view: assignedView(search), q: search.q }),
   loader: ({ context: { queryClient }, deps }) =>
-    loadMyTasks(queryClient, deps.view),
+    loadMyTasks(queryClient, deps.view, deps.q),
   pendingComponent: LoadingRows,
   errorComponent: MyTasksError,
   component: function MyTasksAssignedRoute() {
@@ -291,7 +299,9 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
   return createRoute({
     getParentRoute: () => myTasksRoute,
     path,
-    loader: ({ context: { queryClient } }) => loadMyTasks(queryClient, view),
+    loaderDeps: ({ search }) => ({ q: search.q }),
+    loader: ({ context: { queryClient }, deps }) =>
+      loadMyTasks(queryClient, view, deps.q),
     pendingComponent: LoadingRows,
     errorComponent: MyTasksError,
     component: function MyTasksListRoute() {
@@ -380,8 +390,9 @@ function teamViewRoute<Path extends string>(
   return createRoute({
     getParentRoute: () => projectRoute,
     path,
-    loader: ({ context: { queryClient, project } }) =>
-      project && loadProject(queryClient, project, viewType),
+    loaderDeps: ({ search }) => ({ q: search.q }),
+    loader: ({ context: { queryClient, project }, deps }) =>
+      project && loadProject(queryClient, project, viewType, deps.q),
     component: function TeamViewRoute() {
       const { project } = projectRoute.useRouteContext();
       const search: TeamSearch = projectRoute.useSearch();
@@ -795,6 +806,15 @@ const routeTree = rootRoute.addChildren([
 export function createAppRouter(queryClient: QueryClient) {
   return createRouter({
     routeTree,
+    parseSearch: (search) => ({
+      ...defaultParseSearch(search),
+      q: new URLSearchParams(search).get("q") ?? undefined,
+    }),
+    stringifySearch: ({ q, ...search }) => {
+      const rest = defaultStringifySearch(search);
+      if (typeof q !== "string") return rest;
+      return `${rest ? `${rest}&` : "?"}q=${encodeURIComponent(q)}`;
+    },
     context: { queryClient },
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
