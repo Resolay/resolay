@@ -102,6 +102,6 @@ Use **Actor**, **Kind** and **Teams** to filter the feed. **Teams: All** adds th
 
 In **Activity > By task**, **Waiting for you** shows changed tasks by current wait, oldest first. Its ages are as of the time shown on the page. Select **Waiting for you** to open **My tasks > Assigned**, which also includes unchanged tasks. If a task you hold is blocked, its hand-off note appears under **Other changes**.
 
-Choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. If the last blocker finishes during a wait, **Waited** counts from that finish. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. The open count includes quiet tasks that the report leaves out. A saved Team view’s **This week** uses its saved filter.
+Choose **This week** to see what finished since Monday at midnight in your browser’s time zone and what is still open. If the last blocker finishes during a wait, **Waited** counts from that finish. **Outcome** selects the groups, and **By** filters completed or canceled tasks to one actor. A saved Team view’s **This week** uses its saved filter. Select **Include … quiet tasks** beside **Still open** to reload with those tasks. If the full report exceeds 5,000 rows, use a narrower saved Team view or **Back to summary**.
 
 **Copy … as Markdown** copies the report you have open. Choose **Refresh** to update the report before copying. Share the result with people who can read the linked tasks.

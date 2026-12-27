@@ -21,7 +21,7 @@ export default defineConfig({
   globalSetup: "./e2e/global-setup.ts",
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
-  reporter: "list",
+  reporter: [["list"], ["./scripts/shard.ts"]],
   use: {
     ...devices["Desktop Chrome"],
     baseURL: serverUrl.origin,

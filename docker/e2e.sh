@@ -18,10 +18,12 @@ first=$(((BASH_REMATCH[1] - 1) * shards + 1))
 last=$((BASH_REMATCH[1] * shards))
 total=$((BASH_REMATCH[2] * shards))
 mkdir -p "$output" || exit 1
+[ -z "${E2E_REPORTS:-}" ] || mkdir -p /home/pwuser/reports || exit 1
 
 run_shard() {
   local shard=$1
   shift
+  if [ -n "${E2E_REPORTS:-}" ]; then export PLAYWRIGHT_JSON_OUTPUT_FILE="/home/pwuser/reports/$shard.json"; fi
   RESOLAY_E2E_PORT=$((4318 + shard)) node ../../scripts/clean-run.ts pnpm exec playwright test --shard="$shard/$total" \
     --output="$output/shard-$shard" "$@" 2>&1 | sed -u "s|^|[shard $shard] |" | tee "$output/shard-$shard.log"
 }

@@ -548,6 +548,9 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         .map(([req]) => req)
         .filter((r) => r.method === "GET" && r.url.includes("/api/v1/"));
       expect(reads.map((r) => new URL(r.url).pathname)).toEqual([urlPath]);
+      expect(
+        reads.map((r) => new URL(r.url).searchParams.has("includeQuiet")),
+      ).toEqual([false]);
       const body = result.structuredContent;
       expect(body).toMatchObject({
         since,
@@ -571,21 +574,38 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       expect(result.content).toEqual([
         { type: "text", text: JSON.stringify(body) },
       ]);
-      for (const outcome of ["open", "closed", "all"]) {
+      for (const [outcome, includeQuiet] of [
+        ["open", false],
+        ["open", true],
+        ["closed", true],
+        ["all", true],
+      ] as const) {
+        observed.mockClear();
         const match = await call(client, name, {
           since,
           joined: false,
           view,
           outcome,
+          includeQuiet,
         });
+        expect(
+          observed.mock.calls
+            .map(([req]) => new URL(req.url))
+            .filter((read) => read.pathname === urlPath)
+            .map((read) => read.searchParams.get("includeQuiet")),
+        ).toEqual([includeQuiet ? "true" : null]);
         const open = outcome === "closed" ? 0 : 1;
         expect(match.structuredContent).toMatchObject({
-          quietOpen: open,
+          quietOpen: includeQuiet ? 0 : open,
           counts: { open, completed: outcome === "open" ? 0 : 2, canceled: 0 },
         });
-        expect(match.structuredContent?.rows).toHaveLength(
-          outcome === "open" ? 0 : 2,
+        const rows = match.structuredContent?.rows as { identifier: string }[];
+        expect(rows).toHaveLength(
+          (outcome === "open" ? 0 : 2) + (includeQuiet ? open : 0),
         );
+        expect(
+          rows.filter((r) => r.identifier === quiet.identifier),
+        ).toHaveLength(includeQuiet ? open : 0);
       }
       expect((await call(client, name, { ...args, after: 0 })).isError).toBe(
         true,
@@ -594,6 +614,21 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         (await call(client, name, { ...args, outcome: "open" })).isError,
       ).toBe(true);
     }
+    const unsupported = {
+      type: problemType("validation"),
+      title: "Request validation failed",
+      status: 400,
+      errors: [{ in: "query", pointer: "", detail: "Unrecognized query key." }],
+    };
+    observed.mockResolvedValueOnce(
+      Response.json(unsupported, {
+        status: 400,
+        headers: { "Content-Type": "application/problem+json" },
+      }),
+    );
+    expect(
+      await call(stdio, name, { since, includeQuiet: true }),
+    ).toMatchObject({ isError: true, structuredContent: unsupported });
   });
 
   test("/mcp lists the same tools with the same input schemas as resolay mcp over stdio", async () => {

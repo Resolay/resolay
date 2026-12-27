@@ -7,6 +7,7 @@ import {
   listActivityTasksRoute,
   listStatusesRoute,
 } from "@resolay/schema";
+import { boxesOf, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -89,10 +90,12 @@ test("By task keeps one question first, restores the row and advances to the new
   await expect(assigned).toHaveAttribute("href", "/my-tasks/assigned");
   await page.emulateMedia({ colorScheme: "light" });
   for (const width of [1280, 390, 640]) {
-    await page.setViewportSize({ width, height: 850 });
-    const age = await link.locator("time").boundingBox();
-    const title = await link.getByText(first.title).boundingBox();
-    expect(Math.abs((age?.y ?? 0) - (title?.y ?? 0))).toBeLessThan(5);
+    await resizeApp(page, { width, height: 850 });
+    const [age, title] = await boxesOf(
+      link.locator("time"),
+      link.getByText(first.title),
+    );
+    expect(Math.abs(age.y - title.y)).toBeLessThan(5);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width);
@@ -197,10 +200,9 @@ test("a long right-to-left task leaves its whole age inside the row", async ({
   await page.goto(tasks);
   const row = page.getByRole("link", { name: `${first.identifier} ${title}` });
   for (const width of [320, 390, 1280]) {
-    await page.setViewportSize({ width, height: 850 });
+    await resizeApp(page, { width, height: 850 });
     await expect(row.locator("time")).toContainText("6 min");
-    const age = await row.locator("time").boundingBox();
-    const area = await row.boundingBox();
+    const [age, area] = await boxesOf(row.locator("time"), row);
     if (!age || !area) throw new Error("Expected both the row and its age");
     expect(age.x + age.width).toBeLessThanOrEqual(area.x + area.width);
   }

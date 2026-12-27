@@ -109,7 +109,7 @@ export function listActivityTasks(
   return db.transaction(async (tx) => {
     const current = await callerInSnapshot(tx, caller);
     if (!current) return { problem: "not-found" } as const;
-    const { since, joined, view, mode, after } = query;
+    const { since, joined, view, mode, after, includeQuiet = false } = query;
     const end = now(),
       start = new Date(since);
     const error = spanError(start, end);
@@ -135,7 +135,16 @@ export function listActivityTasks(
     if (saved?.problem) return { problem: saved.problem } as const;
     const filter = saved?.matching;
     const ids = changes ? [...changes.keys()] : undefined;
-    const page = await inReport(tx, current, joined, start, end, filter, ids);
+    const page = await inReport(
+      tx,
+      current,
+      joined,
+      start,
+      end,
+      includeQuiet,
+      filter,
+      ids,
+    );
     if (page.rows.length > schema.taskReportLimit) {
       const detail = changes
         ? `More than ${schema.taskReportLimit} tasks changed. Use a later start.`

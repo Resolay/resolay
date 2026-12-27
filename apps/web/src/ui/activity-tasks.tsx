@@ -74,15 +74,25 @@ type Props = {
   change: (next: ActivitySearch) => void;
   filter: (actors?: GroupedReport["actors"]) => ReactNode;
 };
+type ReportChoice = { since: string; includeQuiet: boolean };
 const keyOf = (me: string, teams?: string) =>
   `review:${me}:${teams ?? "joined"}`;
-async function load(me: string, search: ActivitySearch, signal: AbortSignal) {
+async function load(
+  me: string,
+  search: ActivitySearch,
+  signal: AbortSignal,
+  choice?: ReportChoice,
+) {
   const { teams, period, view } = search;
   const joined = teams || view ? "false" : "true";
   if (isReport(search)) {
-    const since = reportStart(period);
+    const since = choice?.since ?? reportStart(period);
+    const includeQuiet = choice?.includeQuiet ? "true" : undefined;
     const query = { mode: "report", since, joined, view } as const;
-    const data = await live.request(listActivityTasksRoute, { query, signal });
+    const data = await live.request(listActivityTasksRoute, {
+      query: { ...query, includeQuiet },
+      signal,
+    });
     if (!("quietOpen" in data) || data.view?.id !== view)
       throw new Error("Expected report.");
     return { ...data, since };
@@ -111,7 +121,13 @@ async function load(me: string, search: ActivitySearch, signal: AbortSignal) {
 type Snapshot = Awaited<ReturnType<typeof load>>;
 type GroupedReport = ReturnType<typeof groupReport>;
 
-export function ActivityTasks({ search, change, filter }: Props) {
+export function ActivityTasks(props: Props) {
+  const { teams, period, view } = props.search;
+  const key = JSON.stringify([teams, period, view, isReport(props.search)]);
+  return <ActivityTaskFeed key={key} {...props} />;
+}
+
+function ActivityTaskFeed({ search, change, filter }: Props) {
   const { teams, period, by, view } = search;
   const report = isReport(search);
   const online = useOnline();
@@ -119,13 +135,14 @@ export function ActivityTasks({ search, change, filter }: Props) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const key = keyOf(me.id, teams);
   const access = projects.map((t) => [t.id, t.myRole, t.visibility]);
+  const [choice, choose] = useState<ReportChoice>();
   const feed = useQuery({
-    queryKey: [key, period, report, view, me.workspaceRole, access],
+    queryKey: [key, period, report, view, me.workspaceRole, access, choice],
     enabled: online,
     gcTime: 0,
     retry: false,
     staleTime: Infinity,
-    queryFn: ({ signal }) => load(me.id, search, signal),
+    queryFn: ({ signal }) => load(me.id, search, signal, choice),
   });
   const { isFetching, error, data } = feed;
   const invalid = ValidationProblem.safeParse(
@@ -136,9 +153,18 @@ export function ActivityTasks({ search, change, filter }: Props) {
     ...everyActorQuery,
     enabled: online && !!by,
   });
-  const snapshot = data && "quietOpen" in data ? data : undefined;
+  const snapshot =
+    online && !error && data && "quietOpen" in data ? data : undefined;
+  const quietProblem = choice?.includeQuiet
+    ? overflow
+      ? "This report exceeds 5,000 rows. Open This week from a narrower saved Team view."
+      : snapshot?.quietOpen || (isProblem(error) && error.status === 400)
+        ? "Unavailable. This server cannot include quiet tasks."
+        : undefined
+    : undefined;
   const name = directory?.find((a) => a.id === by)?.displayName;
-  const shown = snapshot && groupReport(snapshot, search, name);
+  const shown =
+    snapshot && !quietProblem ? groupReport(snapshot, search, name) : undefined;
   const fallback = !report && isProblem(error) && error.status === 400;
   return (
     <>
@@ -155,6 +181,13 @@ export function ActivityTasks({ search, change, filter }: Props) {
         <p>Connect to review</p>
       ) : isFetching ? (
         <LoadingRows />
+      ) : quietProblem && choice ? (
+        <div role="alert">
+          {quietProblem}{" "}
+          <Button onClick={() => choose({ ...choice, includeQuiet: false })}>
+            Back to summary
+          </Button>
+        </div>
       ) : error ? (
         <div role="alert">
           {overflow
@@ -177,6 +210,9 @@ export function ActivityTasks({ search, change, filter }: Props) {
           key={JSON.stringify([feed.dataUpdatedAt, by, shown.filter])}
           shown={shown}
           range={reportRange(snapshot.since, snapshot.asOf)}
+          includeQuiet={() =>
+            choose({ since: snapshot.since, includeQuiet: true })
+          }
         />
       ) : (
         data &&
@@ -206,13 +242,21 @@ function useActivityRows(items: Pick<TaskReport["rows"][number], "task">[]) {
   return { ref, remember, limit, more };
 }
 
-function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
+function ReportList({
+  shown,
+  range,
+  includeQuiet,
+}: {
+  shown: GroupedReport;
+  range: string;
+  includeQuiet: () => void;
+}) {
   const tasks = shown.groups.flatMap((g) => g.items);
   const { ref, remember, limit, more } = useActivityRows(tasks);
   const count = tasks.length;
   let left = limit;
   const groups = shown.groups.flatMap((group) => {
-    if (!left && limit < count) return [];
+    if (!left && limit < count && !group.quiet) return [];
     const items = group.items.slice(0, left);
     left -= items.length;
     return [{ ...group, items }];
@@ -255,12 +299,18 @@ function ReportList({ shown, range }: { shown: GroupedReport; range: string }) {
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
-      {groups.map(({ label, heading, note, items }) => (
+      {groups.map(({ label, heading, quiet, items }) => (
         <section key={heading}>
-          <h2 className="mb-1 font-semibold" aria-label={heading}>
-            {shown.groups.length === 1 ? label : heading}
-          </h2>
-          {note && <p className="mb-1 text-ink-muted">{note}</p>}
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <h2 className="font-semibold" aria-label={heading}>
+              {shown.groups.length === 1 ? label : heading}
+            </h2>
+            {quiet > 0 && (
+              <Button onClick={includeQuiet}>
+                Include {quiet} quiet {quiet === 1 ? "task" : "tasks"}
+              </Button>
+            )}
+          </div>
           {items.length > 0 && (
             <ul className={rows}>
               {items.map((r) => (

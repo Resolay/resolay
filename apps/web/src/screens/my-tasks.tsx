@@ -99,15 +99,15 @@ export async function loadMyTasks(
   ]);
   if (q) return void loaded.catch(() => {});
   const [tasks, projects] = await loaded;
+  const keys = projectKeysOf(tasks, projects);
+  if (showLabels) {
+    for (const key of keys) {
+      void queryClient.prefetchQuery({ ...labelsQuery(key), retry: false });
+    }
+  }
   await Promise.all([
     mentions,
-    ...projectKeysOf(tasks, projects).flatMap((key) => [
-      queryClient.ensureQueryData(statusesQuery(key)),
-      showLabels &&
-        queryClient
-          .ensureQueryData({ ...labelsQuery(key), retry: false })
-          .catch(() => {}),
-    ]),
+    ...keys.map((key) => queryClient.ensureQueryData(statusesQuery(key))),
   ]);
 }
 
