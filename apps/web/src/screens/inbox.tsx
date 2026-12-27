@@ -67,6 +67,7 @@ import { ShortWhen, When } from "../ui/when.tsx";
 export type Undo = {
   done: string;
   undoLabel?: string;
+  failure?: string;
   task?: { identifier: string };
   archivedTask?: TaskId | undefined;
   paths: string[];
@@ -97,19 +98,22 @@ type ArchiveTarget = { id: NotificationId; task: { identifier: string } };
 
 const scope = { id: "notifications" };
 const notifications = { queryKey: [scope.id] };
+const giveBackArchiveFailed =
+  "Task given back. The notification could not be archived.";
 
 export function useInboxChanges(onDone?: (undo: Undo) => void) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
-    onSettled: async (answer, error, { undo }) => {
+    onMutate: () => onDone,
+    onSettled: async (answer, error, { undo }, advance) => {
       const changed = error === null && answer !== null;
       if (undo) undo.waiting = changed ? undefined : "refused";
       await queryClient.invalidateQueries(notifications);
       if (undo && changed && !undo.sent) {
         notice?.show(undo);
-        onDone?.(undo);
+        advance?.(undo);
       }
     },
     scope,
@@ -123,8 +127,9 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
   };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
+  const failure = change.error && change.variables?.undo?.failure;
   return {
-    error: change.error,
+    error: failure ? new Error(failure) : change.error,
     pending: change.isPending,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
@@ -146,7 +151,10 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `${givenBack ? "Task given back. " : ""}Notification archived · ${task.identifier}`,
-        ...(givenBack && { undoLabel: "Undo notification archive" }),
+        ...(givenBack && {
+          undoLabel: "Undo notification archive",
+          failure: giveBackArchiveFailed,
+        }),
         task,
         paths: ["/inbox"],
         request: () =>
@@ -800,14 +808,11 @@ export function useInboxUndo(
   };
 }
 
-export function useOpenedNotification(task: {
-  id: TaskId;
-  identifier: string;
-}) {
+export function useOpenedNotification(taskId: TaskId, identifier: string) {
   const { opened, __TSR_key: entry } = useLocation().state;
   const { id, tab = "priority", showSnoozed } = opened ?? {};
   const { data = [] } = useQuery({ ...inboxQuery, enabled: !!opened });
-  const item = data.find((row) => row.task.id === task.id);
+  const item = data.find(({ task }) => task.id === taskId);
   const visible = data.filter(
     (each) =>
       (each.inboxTab ?? tab) === tab &&
@@ -833,7 +838,7 @@ export function useOpenedNotification(task: {
   };
   const inbox = useInboxChanges(({ done }) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
-    void go(visible.find((row) => row.id < id && row.snoozedUntilAt === null));
+    void go(neighbors[1]);
   });
   useKeyDown((event) => {
     const command =
@@ -903,7 +908,8 @@ export function useOpenedNotification(task: {
     </>
   );
   const onGiveBack = () => {
-    if (id && session === currentSession()) inbox.archive({ id, task }, true);
+    if (id && session === currentSession())
+      inbox.archive({ id, task: { identifier } }, true);
   };
   return { actions, onGiveBack };
 }

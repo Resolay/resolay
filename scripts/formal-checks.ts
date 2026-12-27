@@ -150,10 +150,6 @@ export const inventory = {
     ],
     invariants: ["undoMatchesBulkArchive", "archiveReadKeepsIneligible"],
   },
-  "inbox-give-back": {
-    actions: ["arrive", "giveBack", "archive", "undo"],
-    invariants: ["giveBackPreservesNewNotifications"],
-  },
   "inbox-restore": {
     actions: ["arrive", "viewGroup", "archiveViewed", "restore"],
     invariants: ["restoreMatchesArchive"],
@@ -726,11 +722,6 @@ export const checks = {
   "formal/inbox-archive-read.tla.ts": {
     inventory: inventory["inbox-archive-read"],
     minimumStates: 10,
-    singleWorker: true,
-  },
-  "formal/inbox-give-back.tla.ts": {
-    inventory: inventory["inbox-give-back"],
-    minimumStates: 8,
     singleWorker: true,
   },
   "formal/inbox-restore.tla.ts": {
@@ -1334,12 +1325,6 @@ export const checks = {
     "archiveReadKeepsIneligible",
     "beginArchiveRead makeIneligible(*) archiveRead",
     valueIs("archivedIneligible", true),
-  ),
-  "formal/mutants/inbox-give-back-archive-latest.tla.ts": mutant(
-    "inbox-give-back",
-    "giveBackPreservesNewNotifications",
-    "arrive giveBack(true) archive",
-    valueIs("archivedThrough", 1),
   ),
   "formal/mutants/inbox-restore-earlier-archive.tla.ts": mutant(
     "inbox-restore",

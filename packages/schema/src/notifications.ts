@@ -152,7 +152,10 @@ export const Notification = z
       description: "The writer. Null when the server made the change.",
     }),
     task: TaskSummary.openapi({ description: "The task as it is now." }),
-    waitingForYou: z.boolean().optional(),
+    waitingForYou: z.boolean().optional().openapi({
+      description:
+        "Whether the task currently waits for the reader, omitted by older servers.",
+    }),
     comment: z
       .object({
         id: CommentId,

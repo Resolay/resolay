@@ -270,15 +270,9 @@ export async function shownNotifications(
   rows: readonly InboxRow[],
   reader: Reader,
 ): Promise<InboxGroup[]> {
-  const firstLines = new Set<CommentId>();
-  const commentIds = rows.flatMap(({ type, comment_id, holder_mention_id }) => {
-    if (
-      comment_id &&
-      (type === "taskAssignedToYou" || type === "taskDelegatedToYou")
-    )
-      firstLines.add(comment_id);
-    return [comment_id, holder_mention_id].filter((id) => id !== null);
-  });
+  const commentIds = rows.flatMap((row) =>
+    [row.comment_id, row.holder_mention_id].filter((id) => id !== null),
+  );
   const [tasks, actors, moves, comments] = await Promise.all([
     summaries(
       db,
@@ -310,10 +304,7 @@ export async function shownNotifications(
         ? noExcerpt
         : {
             excerpt: body.slice(0, commentExcerptLength),
-            text: lineExcerpt(
-              body,
-              firstLines.has(id) ? { length: 120, firstLine: true } : undefined,
-            ),
+            text: lineExcerpt(body),
           },
     ]),
   );

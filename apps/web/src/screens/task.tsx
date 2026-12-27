@@ -193,26 +193,21 @@ export function TaskScreen({ identifier }: { identifier: string }) {
     if (!line) return;
     const listeners = new AbortController();
     const { signal } = listeners;
+    const screen = line.parentElement;
     const check = () => {
-      const heading = line.nextElementSibling?.querySelector("h1");
-      const edge = Number.parseFloat(getComputedStyle(line).top);
+      const heading = screen?.querySelector("h1");
+      const edge = line.getBoundingClientRect().top;
       line.classList.toggle(
         "invisible",
         !heading || heading.getBoundingClientRect().bottom > edge,
       );
     };
     check();
-    line.nextElementSibling?.addEventListener(
-      "focusin",
-      ({ target }) => {
-        if (
-          target instanceof HTMLElement &&
-          !line.classList.contains("invisible")
-        )
-          target.scrollIntoView({ block: "nearest" });
-      },
-      { signal },
-    );
+    const reveal = ({ target }: FocusEvent) => {
+      if (target instanceof Element && !line.classList.contains("invisible"))
+        target.scrollIntoView({ block: "nearest" });
+    };
+    screen?.addEventListener("focusin", reveal, { signal });
     window.addEventListener("scroll", check, { signal, passive: true });
     window.addEventListener("resize", check, { signal });
     return () => listeners.abort();
@@ -467,7 +462,7 @@ function TaskDetailView({
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
   const returned = useHandedBack(task, project, timeline.data);
-  const notification = useOpenedNotification(task);
+  const notification = useOpenedNotification(task.id, task.identifier);
   useComposeProject(project.id);
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);

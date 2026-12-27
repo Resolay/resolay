@@ -6558,7 +6558,8 @@
             ]
           },
           "waitingForYou": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the task currently waits for the reader, omitted by older servers."
           },
           "comment": {
             "type": [

@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { membersQuery, meQuery } from "../api.ts";
 import { handedBack } from "../hand-back.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
+import { useTeamActors } from "../team-actors.ts";
 import { useActorLookup } from "../ui/actor-name.tsx";
 import { loadMarkdownView, type MentionSource } from "../ui/markdown.tsx";
 import { ShortWhen } from "../ui/when.tsx";
@@ -22,11 +23,13 @@ export function useHandedBack(
 ) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  const eligible = useTeamActors(project, members);
   const shown = handedBack(timeline, task, me.id);
   const { actor, name } = useActorLookup()(shown?.item.change.actorId ?? null);
   if (!shown || !actor) return null;
-  const isMember = members.some((each) => each.actor.id === actor.id);
-  const canGiveBack = shown.canReturn && isMember && !actor.deactivatedAt;
+  const canGiveBack =
+    shown.canReturn &&
+    [...eligible.members, ...eligible.others].some(({ id }) => id === actor.id);
   const hint = `${name} does not get this comment unless you mention it.`;
   return {
     ...shown,
