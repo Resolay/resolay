@@ -2,10 +2,9 @@ import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { hits } from "../people-search.ts";
 import { composing } from "../shell-keys.ts";
-import { duplicateNames } from "../team-actors.ts";
+import { duplicateNames, type EligibleActor } from "../team-actors.ts";
 import { focusMenuStart, MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
 
-type Listed = { id: ActorId; displayName: string; handle: string };
 const limit = 50;
 
 export function ActorChoices({
@@ -16,14 +15,16 @@ export function ActorChoices({
   emptyMessage,
   onChoose,
   showHandles = false,
+  groupAgents,
 }: {
-  actors: readonly Listed[];
-  others?: readonly Listed[];
+  actors: readonly EligibleActor[];
+  others?: readonly EligibleActor[];
   current?: ActorId | null;
   emptyLabel?: string;
   emptyMessage?: string;
   onChoose: (id: ActorId | null) => void;
   showHandles?: boolean;
+  groupAgents?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -40,15 +41,20 @@ export function ActorChoices({
   const shown = (
     q ? hits(all, q, (a) => `${a.displayName} ${a.handle}`) : actors
   ).slice(0, limit);
-  const extra = q ? [] : others.slice(0, limit - shown.length);
-  const firstId = q ? (shown[0]?.id ?? extra[0]?.id) : undefined;
+  const outside = q ? [] : others.slice(0, limit - shown.length);
+  const isAgent = (actor: EligibleActor) =>
+    groupAgents && actor.kind === "agent";
+  const people = shown.filter((actor) => !isAgent(actor));
+  const extra = outside.filter((actor) => !isAgent(actor));
+  const agents = [...shown, ...outside].filter(isAgent);
+  const firstId = q ? (people[0]?.id ?? agents[0]?.id) : undefined;
   const up = (e: KeyboardEvent) => {
     if (searchable && e.key === "ArrowUp") {
       e.preventDefault();
       inputRef.current?.focus();
     }
   };
-  const render = (list: readonly Listed[]) =>
+  const render = (list: readonly EligibleActor[]) =>
     list.map(({ id, displayName, handle }) => (
       <MenuItem
         key={id}
@@ -104,10 +110,10 @@ export function ActorChoices({
           onSelect={() => onChoose(null)}
           onKeyDown={up}
         >
-          {emptyLabel}
+          {emptyLabel ?? "Unassigned"}
         </MenuItem>
       )}
-      {render(shown)}
+      {render(people)}
       {extra.length > 0 && (
         <>
           <MenuSeparator />
@@ -115,7 +121,9 @@ export function ActorChoices({
           {render(extra)}
         </>
       )}
-      {shown.length + extra.length === 0 && note && (
+      {agents.length > 0 && <MenuLabel>Agents</MenuLabel>}
+      {render(agents)}
+      {shown.length + outside.length === 0 && note && (
         <p className="px-2 py-1.5 text-xs text-ink-muted">{note}</p>
       )}
     </>

@@ -5,6 +5,7 @@ import {
   useLocation,
   useNavigate,
   useParams,
+  useRouter,
 } from "@tanstack/react-router";
 import {
   createContext,
@@ -156,6 +157,7 @@ export function whenNothingHasFocus(focus = focusPageHeading) {
 
 export function CommandHost({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const router = useRouter();
   const routeKey = useParams({ strict: false, select: (params) => params.key });
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
@@ -266,6 +268,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   function pageContext(): ComposeContext | null {
+    const path = router.state.location.pathname.replace(/\/+$/, "");
+    if (path === "/my-tasks/assigned") return { start: { assigneeId: me.id } };
     return [...composeProjects.current].at(-1)?.() ?? null;
   }
 
