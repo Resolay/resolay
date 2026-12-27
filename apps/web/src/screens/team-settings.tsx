@@ -963,6 +963,7 @@ function Templates({ project }: { project: Project }) {
   const [editing, setEditing] = useState<TaskTemplate | null>();
   const opener = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [invalidName, setInvalidName] = useState(false);
   const save = useSettingsWrite(project, async (form: FormData | null) => {
     const body = form && TemplateFields.parse(Object.fromEntries(form));
@@ -996,6 +997,17 @@ function Templates({ project }: { project: Project }) {
     setEditing(undefined);
     save.reset();
   };
+  const dismiss = () => {
+    if (save.isPending) return;
+    const fields =
+      formRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input, textarea",
+      ) ?? [];
+    const changed = Array.from(fields).some(
+      ({ value, defaultValue }) => value !== defaultValue,
+    );
+    if (!changed || window.confirm("Discard template changes?")) close();
+  };
   const submit = (form: FormData | null) =>
     save.mutate(form, { onSuccess: close });
   function open(button: HTMLButtonElement, item: TaskTemplate | null) {
@@ -1004,6 +1016,7 @@ function Templates({ project }: { project: Project }) {
   }
   const field = (name: keyof typeof TemplateFields.shape) => ({
     name,
+    readOnly: save.isPending,
     defaultValue: editing?.[name],
     maxLength: TemplateFields.shape[name].maxLength ?? undefined,
   });
@@ -1034,7 +1047,7 @@ function Templates({ project }: { project: Project }) {
             "This team has reached the limit of 50 templates."}
         </li>
       </ul>
-      <Dialog open={editing !== undefined} onOpenChange={close}>
+      <Dialog open={editing !== undefined} onOpenChange={dismiss}>
         <DialogContent
           title={editing ? "Edit template" : "New template"}
           onCloseAutoFocus={(event) => {
@@ -1045,6 +1058,7 @@ function Templates({ project }: { project: Project }) {
           }}
         >
           <form
+            ref={formRef}
             className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
@@ -1085,7 +1099,9 @@ function Templates({ project }: { project: Project }) {
                   description="Tasks created from this template will stay as they are."
                 />
               )}
-              <Button onClick={close}>Cancel</Button>
+              <Button onClick={dismiss} disabled={disabled}>
+                Cancel
+              </Button>
               <Button type="submit" disabled={disabled} variant="primary">
                 Save
               </Button>

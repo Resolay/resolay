@@ -2,7 +2,7 @@ type Stored<T> = { userId: string; drafts: T };
 
 export type TabDraftStore<T> = {
   read(userId: string): T | undefined;
-  write(userId: string, value: T | undefined): void;
+  write(userId: string, value: T | undefined): boolean;
   forget(keepForUserId?: string): void;
 };
 
@@ -31,11 +31,14 @@ export function createTabDraftStore<T>(
     }
   }
 
-  function clear(): void {
+  function clear(): boolean {
     memory = undefined;
     try {
-      globalThis.sessionStorage?.removeItem(key);
-    } catch {}
+      globalThis.sessionStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   return {
@@ -52,13 +55,11 @@ export function createTabDraftStore<T>(
         if (globalThis.sessionStorage) {
           globalThis.sessionStorage.setItem(key, JSON.stringify(next));
           memory = undefined;
-          return;
+          return true;
         }
-      } catch {
-        if (!fallback) return;
-        clear();
-      }
+      } catch {}
       if (fallback) memory = next;
+      return false;
     },
     forget(keepForUserId) {
       if (!keepForUserId || readRaw()?.userId !== keepForUserId) clear();
