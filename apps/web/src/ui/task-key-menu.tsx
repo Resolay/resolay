@@ -1,7 +1,7 @@
 import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   actorsQuery,
   labelsQuery,
@@ -15,7 +15,7 @@ import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { eligibleActors } from "../team-actors.ts";
+import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog } from "./dialog.tsx";
@@ -102,6 +102,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     setOpened((now) =>
       now && now === opened ? { ...now, closed: true, draft: undefined } : now,
     );
+  const trigger = open && opened?.from === opened?.anchor ? opened?.from : null;
+  useLayoutEffect(() => {
+    trigger?.setAttribute("aria-expanded", "true");
+    return () => trigger?.setAttribute("aria-expanded", "false");
+  }, [trigger]);
+  useLayoutEffect(() => {
+    if (trigger?.isConnected === false) close();
+  });
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   useEffect(() => {
     const resized = new ResizeObserver(([entry]) => {
@@ -117,6 +125,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   }, []);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const ownerFor: Parameters<TaskWrite["change"]>[2] = (task, to) =>
+    becomesOwner(task, projectById(projects, task.projectId), me.id, to)
+      ? { assigneeId: me.id }
+      : null;
   const count = selection.rows.length;
   const all = groups.flatMap((group) => group.rows);
   const one = opened?.row;
@@ -182,8 +194,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
       return setOpened({ key, row, anchor: link.closest("li"), from: link });
     }
-    const canTake = team.visibility === "public" || team.myRole !== null;
-    if (canTake && row.task.assigneeId !== me.id)
+    if (mayOwn(team) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
   const assignable = key === "assignee" || key === "delegate" ? teams : [];
@@ -211,16 +222,17 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     me.id,
   );
   const hasAgent = delegable.members.some((a) => a.kind === "agent");
-  const canDelegate = ({ id }: { id: ActorId }) =>
+  const accepts = ({ projectId }: TaskRowData["task"], to: string) =>
+    !to ||
     eligible.some(
       ({ members, others }, index) =>
-        [...members, ...others].some((actor) => actor.id === id) &&
-        rows.some(
-          ({ task: t }) =>
-            t.projectId === assignable[index]?.id &&
-            id !== t.assigneeId &&
-            id !== t.delegateId,
-        ),
+        assignable[index]?.id === projectId &&
+        [...members, ...others].some((actor) => actor.id === to),
+    );
+  const canDelegate = ({ id }: { id: ActorId }) =>
+    rows.some(
+      ({ task: t }) =>
+        id !== t.assigneeId && id !== t.delegateId && accepts(t, id),
     );
   const peopleReady = Boolean(actors.data && members.every(({ data }) => data));
   const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
@@ -237,12 +249,23 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const task = rows[0]?.task;
   const same = (field: "statusId" | "priority" | "assigneeId" | "dueOn") =>
     rows.every((row) => row.task[field] === task?.[field]);
+  write.pick = (k, row, el) => setOpened({ key: k, row, anchor: el, from: el });
   const choose = async (body: TaskChange) => {
     if (typeof body !== "function") close();
+    if (
+      one &&
+      typeof body === "object" &&
+      (("statusId" in body && body.statusId === task?.statusId) ||
+        ("priority" in body && body.priority === task?.priority))
+    )
+      return true;
     const refused =
       one && task
         ? (await write.change([task], body)).size === 0
-        : await selection.change(write, body);
+        : await selection.change(
+            { ...write, change: (some) => write.change(some, body, ownerFor) },
+            body,
+          );
     if (refused) close();
     if (
       refused instanceof Set &&
@@ -266,7 +289,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const returnFocus = (event: Event) => {
     if (event.defaultPrevented) return;
     event.preventDefault();
-    if (opened?.from instanceof HTMLElement) opened.from.focus();
+    if (opened?.from instanceof HTMLElement && opened.from.isConnected)
+      opened.from.focus({ preventScroll: true });
     if (task) write.followFocus(task);
   };
   return (
@@ -318,9 +342,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       </div>
       <MenuTrigger
         hidden={!open}
-        aria-label={key}
+        aria-label={opened?.from?.getAttribute("aria-label") ?? key}
         className="fixed"
-        style={{ left: place?.left, top: place?.top, height: place?.height }}
+        style={{
+          left: place?.left,
+          top: place?.top,
+          height: place?.height,
+          width: place?.width,
+        }}
       />
       <MenuContent align="start" onCloseAutoFocus={returnFocus}>
         {key === "status" ? (
@@ -371,6 +400,11 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             }
             initialDraft={opened?.draft}
             many={rows.length > 1}
+            total={rows.length}
+            owned={(to) =>
+              rows.filter(({ task: t }) => ownerFor(t, to) && accepts(t, to))
+                .length
+            }
             candidates={{
               members: delegable.members.filter(canDelegate),
               others: delegable.others.filter(canDelegate),

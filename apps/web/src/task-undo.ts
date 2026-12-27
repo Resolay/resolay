@@ -14,8 +14,8 @@ import { inTurn, notChanged, withASlot } from "./task-writes.ts";
 const words = {
   statusId: "status",
   priority: "priority",
-  assigneeId: "assignee",
   delegateId: "delegate",
+  assigneeId: "assignee",
   dueOn: "due date",
   labelIds: "labels",
 };
@@ -48,11 +48,16 @@ export function undoOf(
       const restored = await saveArchived(saved, false, `${key}:${saved.id}`);
       return showSavedTask(client, restored.task, session, saved);
     }
-    const { delegateId } = before;
-    const cleared = field === "assigneeId" && delegateId !== saved.delegateId;
+    const { assigneeId, delegateId } = before;
+    const both =
+      (field === "assigneeId" && delegateId !== saved.delegateId) ||
+      (field === "delegateId" && assigneeId !== saved.assigneeId);
     const values = (latest: Task): UpdateTask => {
       if (field !== "labelIds")
-        return { [field]: before[field], ...(cleared && { delegateId }) };
+        return {
+          [field]: before[field],
+          ...(both && { assigneeId, delegateId }),
+        };
       const old = new Set(before.labelIds);
       const applied = new Set(saved.labelIds);
       const labelIds = new Set(latest.labelIds)
