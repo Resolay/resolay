@@ -59,7 +59,7 @@ const options = infiniteQueryOptions({
   }),
   getNextPageParam: (p, all) => nextClosuresCursor(p, all[0]?.start ?? 0),
   retry: false,
-  staleTime: Number.POSITIVE_INFINITY,
+  staleTime: 600_000,
 });
 
 const statusOf = (n: number) =>
