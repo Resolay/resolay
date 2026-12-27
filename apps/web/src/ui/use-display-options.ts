@@ -33,7 +33,6 @@ export function useListLayout(key: string) {
   const narrow = useSyncExternalStore(subscribe, () => phone.matches);
   const [, redraw] = useState(0);
   return {
-    narrow,
     display(stored: Display, linked: boolean) {
       const shown = layoutFor(narrow, linked, phoneLayouts.get(key));
       return shown ? { ...stored, ...layoutChange(shown, stored) } : stored;
@@ -64,7 +63,7 @@ export type DisplayOptions = {
 export function useDisplayOptions(
   view: DisplayView,
   forThisVisit: Partial<Display> = {},
-): DisplayOptions & { narrow: boolean; persisted: Display } {
+): DisplayOptions & { persisted: Display } {
   const layout = useListLayout(JSON.stringify(view));
   const queryClient = useQueryClient();
   const query = viewPreferencesQuery(view);
@@ -134,7 +133,6 @@ export function useDisplayOptions(
     view,
     display: layout.display(display, forThisVisit.layout !== undefined),
     persisted: display,
-    narrow: layout.narrow,
     hasPersonal:
       (local.base === "personal" && current.personal !== null) ||
       Object.keys(local.changes).length > 0,

@@ -424,10 +424,9 @@ function ViewTasks({ project, view, draft }: At) {
   const display = displayOf(shown);
   const layout = useListLayout(view.id);
   const linked = change?.display;
-  const presented = layout.display(
-    display,
-    linked?.layout !== undefined || linked?.showTimeline !== undefined,
-  );
+  const hasLinkedLayout =
+    linked?.layout !== undefined || linked?.showTimeline !== undefined;
+  const presented = layout.display(display, hasLinkedLayout);
   const refiltered = !sameFilter(view, shown);
   const today = useToday(view.timeZone);
   const [day, setDay] = useState(today);
@@ -486,7 +485,7 @@ function ViewTasks({ project, view, draft }: At) {
     display: presented,
     saved: legacy || !personal.isError,
     change(changes) {
-      if (layout.choose(changes)) return;
+      if (!hasLinkedLayout && layout.choose(changes)) return;
       if (legacy) edit(filters, { ...display, ...changes });
       else remember(changes);
     },

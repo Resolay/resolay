@@ -105,10 +105,11 @@ test("a phone opens lists and shares ordering with a desktop without saving its 
     await pressed(desktop, "Board");
     await expect(desktop).toHaveURL(`${path}?priority=1`);
 
-    await phone.goto(`${path}?view=board`);
+    await phone.goto(`${path}?view=board&priority=1`);
     await pressed(phone, "Board");
     await layout(phone, "List").click();
-    await pressed(phone, "Board");
+    await pressed(phone, "List");
+    await expect(phone).toHaveURL(`${path}?priority=1`);
     const savedPath = `${path}/views/${view.id}`;
     await phone.goto(savedPath);
     await pressed(phone, "List");
@@ -135,6 +136,13 @@ test("a phone opens lists and shares ordering with a desktop without saving its 
     await pressed(phone, "List");
     await phone.goto(address({ ...draft, display: { layout: "board" } }));
     await pressed(phone, "Board");
+    await layout(phone, "Timeline").click();
+    await pressed(phone, "Timeline");
+    expect(
+      JSON.parse(new URL(phone.url()).searchParams.get("draft") ?? "null"),
+    ).toMatchObject({ ...draft, display: { showTimeline: true } });
+    await phone.getByRole("button", { name: "Reset", exact: true }).click();
+    await pressed(phone, "List");
     expect(writes).toHaveLength(1);
   } finally {
     await context.close();

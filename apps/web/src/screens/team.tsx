@@ -151,7 +151,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const options: DisplayOptions = {
     ...saved,
     change: (changes) => {
-      if (!saved.narrow && changes.layout && layout !== undefined) {
+      if (changes.layout && layout !== undefined) {
         void navigate({
           to: ".",
           search: searchWithFilters(filters),
