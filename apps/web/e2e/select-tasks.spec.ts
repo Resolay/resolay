@@ -340,7 +340,7 @@ test("after a partial failure only the refused tasks stay selected, one message 
   const alert = page.getByRole("alert");
   await choose("High");
   await expect(alert).toHaveText(
-    "4 of 6 tasks not changed. The harbor master says no.",
+    /^Could not change priority\. 4 of 6 tasks not changed\. The harbor master says no\.\s*Undo\s*Dismiss$/,
   );
   await expectSelected(page, refused);
   expect((await stored(shown)).map(({ priority }) => priority)).toEqual([
@@ -352,7 +352,7 @@ test("after a partial failure only the refused tasks stay selected, one message 
   refused = shown.slice(0, 2);
   await choose("Low");
   await expect(alert).toHaveText(
-    /^2 of 4 tasks not changed \((\S+), (\S+)\)\. The harbor master says no\.$/,
+    /^Could not change priority\. 2 of 4 tasks not changed \((\S+), (\S+)\)\. The harbor master says no\.\s*Undo\s*Dismiss$/,
   );
   for (const { identifier } of refused)
     await expect(alert).toContainText(identifier);
@@ -819,7 +819,9 @@ test("when the session ends during a change of many tasks, the ones that wait ar
   await expect(
     page.getByRole("dialog", { name: "Sign in again" }),
   ).toBeVisible();
-  await expect(page.getByText(/^8 of 8 tasks not changed\. /)).toBeAttached();
+  await expect(
+    page.getByText(/^Could not change priority\. 8 of 8 tasks not changed\. /),
+  ).toBeAttached();
   expect(sent).toHaveLength(4);
   await expect(page.locator("main li[data-selected]")).toHaveCount(
     tasks.length,

@@ -275,12 +275,16 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     );
     const undo = typeof body === "function" ? "labelIds" : body;
     const step = undo === "archive" ? "archivedAt" : undo;
-    notice?.record(step, writing, tasks.length);
+    const bulk = tasks.length > 1 && notice;
+    const refusal = () =>
+      session?.isCurrent() ? notChanged(tasks, changed, reasons) : null;
+    notice?.record(step, writing, tasks.length, bulk ? refusal : undefined);
     await writing;
     if (!session?.isCurrent()) return changed;
-    const refused = notChanged(tasks, changed, reasons);
-    if (refused) setProblem(refused);
-    else if (!done.length && typeof body === "object" && body.delegateId) {
+    const refused = refusal();
+    if (refused) {
+      if (!bulk) setProblem(refused);
+    } else if (!done.length && typeof body === "object" && body.delegateId) {
       setProblem("The selected tasks already have this recipient.");
       return new Set<string>();
     }

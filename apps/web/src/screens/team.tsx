@@ -73,6 +73,7 @@ import {
   type DisplayOptions,
   useDisplayOptions,
 } from "../ui/use-display-options.ts";
+import { useConnectivity } from "../ui/use-online.ts";
 import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -233,6 +234,11 @@ export function TeamTasks({
     statuses.find(({ type }) => type === "unstarted");
   const start = startOf(forReader(filters, me.id));
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
+  const offline = useConnectivity() !== "online";
+  const unavailable =
+    offline &&
+    (shownFilters.pullRequest.some((state) => state !== "none") ||
+      (tasks.isError && tasks.data === undefined && hasFilters(shownFilters)));
   if (status && !filterHasStatus) start.statusId = status.id;
   useComposeProject(project.id, start);
   const newTask: ComposeContext = { projectId: project.id, start };
@@ -243,7 +249,7 @@ export function TeamTasks({
     statuses,
     today,
   );
-  const count = tasks.data && filtered.length;
+  const count = unavailable ? undefined : tasks.data && filtered.length;
   return (
     <div className="px-4 py-6">
       <ProjectTaskHeader
@@ -254,7 +260,11 @@ export function TeamTasks({
         newTask={newTask}
       />
       {conditions(statuses, count)}
-      {tasks.data !== undefined ? (
+      {unavailable ? (
+        <EmptyState title="These filters are unavailable offline">
+          Reconnect or remove the filters to see tasks.
+        </EmptyState>
+      ) : tasks.data !== undefined ? (
         <ProjectTaskResults
           {...results}
           tasks={filtered}

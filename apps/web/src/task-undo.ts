@@ -125,5 +125,6 @@ export function undoOf(
       undo.problem = problem;
     },
   };
-  return undo;
+  const action = field === archive ? "archive tasks" : `change ${words[field]}`;
+  return Object.assign(undo, { action });
 }

@@ -12,7 +12,7 @@ const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: false };
 export const readVisitKey = ["read-visit"];
 const settingsPage = /^\/(settings|teams\/[^/]+\/settings)(\/|$)/i;
 const openOverlay =
-  ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-state="open"], [data-link-popover]';
+  ':is([role="dialog"]:not(:has([data-task-peek])), [role="alertdialog"], [role="menu"])[data-state="open"], [data-link-popover]';
 
 const isBusy = (client: QueryClient) =>
   !navigator.onLine ||

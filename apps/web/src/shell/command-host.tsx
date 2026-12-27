@@ -165,6 +165,8 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const href = useLocation({ select: (location) => location.href });
   const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
+  const refusal =
+    typeof message === "object" ? message?.step.refusal : undefined;
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
   useEffect(() => {
@@ -488,13 +490,14 @@ export function CommandHost({ children }: { children: ReactNode }) {
         {children}
         <div
           ref={notice}
-          role="status"
+          role={refusal ? "alert" : "status"}
           className="fixed top-4 left-1/2 z-40 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 not-empty:rounded-lg not-empty:border not-empty:border-line not-empty:bg-surface not-empty:py-1 not-empty:pr-1 not-empty:pl-3 not-empty:text-[13px] not-empty:shadow-lg"
         >
           {message &&
             (typeof message === "string"
               ? `${message} created`
-              : `${message.step.done}${message.error ? `. ${message.error}` : ""}`)}
+              : (refusal ??
+                `${message.step.done}${message.error ? `. ${message.error}` : ""}`))}
           {typeof message === "string" ? (
             <Link
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
@@ -510,7 +513,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
             >
               Open
             </Link>
-          ) : message && !message.step.problem ? (
+          ) : message && !message.step.waiting && !message.step.problem ? (
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
@@ -520,6 +523,11 @@ export function CommandHost({ children }: { children: ReactNode }) {
               Undo
             </Button>
           ) : null}
+          {refusal && (
+            <Button variant="ghost" onClick={() => setMessage(null)}>
+              Dismiss
+            </Button>
+          )}
         </div>
       </UndoNotice>
       <Dialog

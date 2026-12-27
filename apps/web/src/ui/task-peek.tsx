@@ -157,7 +157,11 @@ export function TaskPeek({
           }
         }}
       >
-        <p aria-live="polite" className="wrap-anywhere font-medium">
+        <p
+          data-task-peek
+          aria-live="polite"
+          className="wrap-anywhere font-medium"
+        >
           {task.title}
         </p>
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 text-[13px] wrap-anywhere [&>dt]:text-ink-muted">

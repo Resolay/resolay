@@ -26,6 +26,7 @@ import { liveOnlyHeader } from "../offline.ts";
 import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
+import { pageOption } from "./menu.tsx";
 import { StatusDot } from "./status-dot.tsx";
 
 export const taskSearchLimit = 10;
@@ -256,12 +257,19 @@ export function CommandPalette({
         }}
         onKeyDown={(event) => {
           if (composing(event.nativeEvent)) return;
+          if (event.ctrlKey || event.metaKey || event.altKey) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             move(event.key === "ArrowDown" ? 1 : -1);
           } else if (event.key === "Enter") {
             event.preventDefault();
             options[activeIndex]?.run();
+          } else if (!event.shiftKey && /^Page(Up|Down)$/.test(event.key)) {
+            const list = document.getElementById(listId);
+            event.preventDefault();
+            setChosen(
+              options[pageOption(list, activeIndex, event.key)]?.key ?? null,
+            );
           }
         }}
         className="h-12 shrink-0 rounded-t-xl border-line border-b bg-transparent px-4 text-sm text-ink placeholder:text-ink-muted focus-visible:-outline-offset-2"
