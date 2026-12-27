@@ -103,7 +103,6 @@ export const inventory = {
   "github-status": {
     actions: [
       "changeOnGitHub",
-      "enableDefaultOnly",
       "beginRead",
       "storeRead",
       "removeSecondLink",
@@ -1239,12 +1238,12 @@ export const checks = {
     valueIs("status", "done"),
     valueIs("stored", "unread", "second"),
   ),
-  "formal/mutants/github-status-early-rule.tla.ts": mutant(
+  "formal/mutants/github-status-record-held-merge.tla.ts": mutant(
     "github-status",
     "currentRuleApplies",
-    'changeOnGitHub("first","merged") beginRead("first") enableDefaultOnly storeRead("first")',
-    valueIs("defaultOnly", true),
-    valueIs("status", "done"),
+    'changeOnGitHub("second","elsewhere") storeRead("second") removeSecondLink storeRead("first")',
+    valueIs("stage", "merged"),
+    valueIs("status", "todo"),
   ),
   "formal/mutants/github-status-every-read.tla.ts": mutant(
     "github-status",

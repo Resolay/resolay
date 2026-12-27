@@ -207,7 +207,6 @@ export function registerProjectRoutes(
           ? null
           : await holdTeamForVisibility(tx, auth.caller, team, visibility);
       if (visibility === undefined) await holdCallerRole(tx, auth.caller);
-      if (change.mergedDefaultOnly !== undefined) await lockTaskGraph(tx);
       const strength = change.key === undefined ? "no key update" : "update";
       const lookup =
         held?.lookup ??

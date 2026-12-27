@@ -1509,22 +1509,23 @@ export async function followStages(
   const events: NewEvent[] = [];
   for (const { id, last } of locked) {
     const link = await stageOf(tx, id);
-    const stage = link === "waits" ? last : (link?.stage ?? null);
-    if (stage === last) continue;
-    await saveStage(tx, id, stage);
-    if (!link || link === "waits") continue;
+    if (!link) {
+      if (last) await saveStage(tx, id, null);
+      continue;
+    }
+    if (link === "waits" || link.stage === last) continue;
+    const { url, stage, allIntoDefault } = link;
     const before = await loadTask(tx, id);
     const { projectId } = before.task;
     const { pullRequestStatuses: chosen, mergedDefaultOnly } =
       await pullRequestRulesOf(tx, projectId);
-    if (stage === "merged" && mergedDefaultOnly && !link.allIntoDefault)
-      continue;
+    if (stage === "merged" && mergedDefaultOnly && !allIntoDefault) continue;
+    await saveStage(tx, id, stage);
     const statuses = await statusesOf(tx, projectId);
     const statusId = statusForStage(before.task, last, stage, chosen, statuses);
     if (!statusId) continue;
     const by = await systemWriter(tx);
-    const { url, stage: at } = link;
-    const extra = { movedBy: { from: url, to: url, stage: at } };
+    const extra = { movedBy: { from: url, to: url, stage } };
     events.push(
       ...(await writeTaskOrThrow(
         tx,

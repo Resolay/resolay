@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { type Event, type Task, TaskDetail } from "@resolay/schema";
+import {
+  type Event,
+  type PullRequestStatuses,
+  type Task,
+  TaskDetail,
+} from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { deleteGitHubApp } from "../src/db/github.ts";
@@ -37,6 +42,7 @@ import {
   newTask,
   patchTask,
   person,
+  projectStatuses,
   readTask,
   written,
 } from "./task-fixtures.ts";
@@ -1470,6 +1476,7 @@ const merge = {
 async function setDefaultOnly(
   { workspace, team }: Setup,
   mergedDefaultOnly: boolean,
+  pullRequestStatuses: Partial<PullRequestStatuses> = {},
 ) {
   const response = await send(
     workspace.app,
@@ -1477,7 +1484,7 @@ async function setDefaultOnly(
     `/api/v1/teams/${team.key}`,
     {
       as: workspace.admin,
-      body: { mergedDefaultOnly },
+      body: { mergedDefaultOnly, pullRequestStatuses },
     },
   );
   expect(response.status, response.text).toBe(200);
@@ -1548,7 +1555,7 @@ test("the first merge target survives a 304 and a rename until a reopen or remov
   expect((await setup.row()).merged_into_default).toBeNull();
 });
 
-test("the merge target rule in effect when a read is stored applies once", async () => {
+test("a held merge counts on the next read after the rule is turned off", async () => {
   const setup = await readerWithGitHub();
   const { workspace, team } = setup;
   const task = await readOnce(setup);
@@ -1566,38 +1573,96 @@ test("the merge target rule in effect when a read is stored applies once", async
   await pending;
   expect(await status()).toBe(team.pullRequestStatuses?.opened);
   await setDefaultOnly(setup, false);
-  await setup.read();
   expect(await status()).toBe(team.pullRequestStatuses?.opened);
+  await setup.read();
+  expect(await status()).toBe(team.pullRequestStatuses?.merged);
 });
 
-test("the merge target of each closing pull request counts even when the last one went to the default branch", async () => {
+test("a held merge cannot move a manually advanced task backwards on a later read", async () => {
   const setup = await readerWithGitHub();
   const { workspace, team } = setup;
-  await setDefaultOnly(setup, true);
-  const task = await newTask(workspace, workspace.admin, {
-    projectId: team.id,
-    title: "Two changes",
-    pullRequests: [{ url: web }, { url: web.replace("/7", "/8") }],
-  });
-  await setup.reader.listRepositories();
-  setup.change({ ...merge, target: "stack", defaultBranch: "main" });
-  setup.pulls.set(
-    "42/8",
-    pullOf({
-      ...merge,
-      closedAt: new Date(Date.now() + 172_800_000).toISOString(),
-      target: "main",
-      defaultBranch: "main",
-    }),
+  const todo = (await projectStatuses(workspace, team.key)).find(
+    ({ name }) => name === "Todo",
   );
-  for (const number of [7, 8]) {
-    await workspace.pool.query(
-      "UPDATE pull_request SET next_read_at = CASE WHEN number = $1 THEN now() END",
-      [number],
-    );
-    expect(await readDuePullRequest(setup.reader)).toBe(true);
-  }
+  if (!todo) throw new Error("Missing Todo status");
+  await setDefaultOnly(setup, true, { merged: todo.id });
+  setup.change({ ...merge, target: "stack", defaultBranch: "main" });
+  const task = await readOnce(setup);
+  const statusId = team.pullRequestStatuses?.opened;
+  written(await patchTask(workspace, workspace.admin, task.id, { statusId }));
+  await setDefaultOnly(setup, false);
+  await setup.read();
   expect((await readTask(workspace, workspace.admin, task.id)).statusId).toBe(
-    task.statusId,
+    statusId,
   );
 });
+
+test("a held merge leaves Review free to use the same status", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const statusId = team.pullRequestStatuses?.merged;
+  if (!statusId) throw new Error("Missing Merged status");
+  await setDefaultOnly(setup, true, { review: statusId });
+  setup.change({ ...merge, target: "stack", defaultBranch: "main" });
+  const task = await readOnce(setup);
+  const status = async () =>
+    (await readTask(workspace, workspace.admin, task.id)).statusId;
+  expect(await status()).toBe(task.statusId);
+  setup.change(pullOf({ requestedReviewers: 1 }));
+  await setup.read();
+  expect(await status()).toBe(statusId);
+});
+
+test.each([false, true])(
+  "a held merge counts after the other closing link is removed, linked after its merge = %s",
+  async (old) => {
+    const setup = await readerWithGitHub();
+    const { workspace, team } = setup;
+    await setDefaultOnly(setup, true);
+    const task = await newTask(workspace, workspace.admin, {
+      projectId: team.id,
+      title: "Two changes",
+      pullRequests: [{ url: web }, { url: web.replace("/7", "/8") }],
+    });
+    await setup.reader.listRepositories();
+    await workspace.pool.query(
+      "UPDATE github_repository SET connected_at = now() - interval '1 hour'",
+    );
+    setup.change({
+      ...merge,
+      target: "stack",
+      defaultBranch: "main",
+      closedAt: old
+        ? new Date(Date.now() - 60_000).toISOString()
+        : merge.closedAt,
+    });
+    setup.pulls.set(
+      "42/8",
+      pullOf({
+        ...merge,
+        closedAt: new Date(Date.now() + 172_800_000).toISOString(),
+        target: "main",
+        defaultBranch: "main",
+      }),
+    );
+    for (const number of [7, 8]) {
+      await workspace.pool.query(
+        "UPDATE pull_request SET next_read_at = CASE WHEN number = $1 THEN now() END",
+        [number],
+      );
+      expect(await readDuePullRequest(setup.reader)).toBe(true);
+    }
+    expect((await readTask(workspace, workspace.admin, task.id)).statusId).toBe(
+      task.statusId,
+    );
+    written(
+      await patchTask(workspace, workspace.admin, task.id, {
+        removePullRequests: [web],
+      }),
+    );
+    await setup.read();
+    expect((await readTask(workspace, workspace.admin, task.id)).statusId).toBe(
+      team.pullRequestStatuses?.merged,
+    );
+  },
+);

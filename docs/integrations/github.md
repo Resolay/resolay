@@ -84,7 +84,7 @@ Turn on **Only merges into the default branch** under **Merged** if your Team us
 
 For example, a pull request for a button merges into the branch for a new toolbar. With the option on, the button task keeps its status. The pull request still shows as merged. When the toolbar reaches `main`, check the button task and update it by hand.
 
-Every pull request that closes the task must merge into its repository's default branch. Resolay checks the target and the default branch when it first sees the merge. If either is unknown, the task keeps its status. Changing the setting leaves earlier merges alone.
+Every pull request that closes the task must merge into its repository's default branch. Resolay checks the target and the default branch when it first sees the merge. If either is unknown, the task keeps its status. If you turn the option off, a merge that it held back counts the next time Resolay reads the task's pull requests.
 
 ## What the app may do
 

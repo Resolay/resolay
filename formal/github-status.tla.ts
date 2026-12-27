@@ -1,14 +1,14 @@
 type Pull = "first" | "second";
-type Hosted = "open" | "merged" | "closed" | "mergedLongAgo";
+type Hosted = "open" | "merged" | "closed" | "mergedLongAgo" | "elsewhere";
 type Stored = { first: Hosted | "unread"; second: Hosted | "unread" };
 type Stage = "opened" | "merged" | null;
 type Status = "todo" | "started" | "done";
 
-type Read = { value: Hosted; seen: Stored; defaultOnly: boolean };
+type Read = { value: Hosted; seen: Stored };
 
 const mutation = {};
 const githubStatusOptions = {
-  readRuleAtStore: true,
+  recordHeldMerge: false,
   readOthersUnderLock: true,
   lookAtOthers: true,
   moveOnlyOnNewStage: true,
@@ -30,28 +30,26 @@ let stage: Stage = null;
 let status: Status = "todo";
 let setByHand = false;
 let handStatusUndone = false;
-let defaultOnly = false;
-let movedAgainstRule = false;
 
-function stageOf(seen: Stored): Stage | "waits" {
+function stageOf(seen: Stored): Stage | "waits" | "held" {
   const values =
     secondIs === "linked" ? [seen.first, seen.second] : [seen.first];
   if (values.includes("unread")) return "waits";
   if (values.includes("open")) return "opened";
+  if (values.includes("elsewhere")) return "held";
   return values.includes("merged") ? "merged" : null;
 }
 
-function follow(next: Stage | "waits", only = defaultOnly) {
+function follow(next: ReturnType<typeof stageOf>) {
+  if (next === "held") {
+    if (githubStatusOptions.recordHeldMerge) stage = "merged";
+    return;
+  }
   if (next === "waits") return;
   const same = next === stage;
   stage = next;
   if (same && githubStatusOptions.moveOnlyOnNewStage) return;
   if (next === null || status === "done") return;
-  const mergedElsewhere = stored.first === "merged";
-  if (next === "merged" && mergedElsewhere) {
-    if (only) return;
-    if (defaultOnly) movedAgainstRule = true;
-  }
   if (next === "opened" && status === "started") return;
   if (same && setByHand) handStatusUndone = true;
   status = next === "merged" ? "done" : "started";
@@ -60,14 +58,10 @@ function follow(next: Stage | "waits", only = defaultOnly) {
 
 export const changeOnGitHub = (pull: Pull, to: Hosted) => {
   if (hosted[pull] !== "open" || to === "open") return;
+  if (to === "elsewhere" && pull !== "second") return;
   if (to === "mergedLongAgo" && stored[pull] !== "unread") return;
   hosted = { ...hosted, [pull]: to };
   due = { ...due, [pull]: true };
-};
-
-export const enableDefaultOnly = () => {
-  if (hosted.first === "merged" && stored.first !== "merged")
-    defaultOnly = true;
 };
 
 export const beginRead = (pull: Pull) => {
@@ -76,7 +70,7 @@ export const beginRead = (pull: Pull) => {
   due = { ...due, [pull]: false };
   reading = {
     ...reading,
-    [pull]: { value: hosted[pull], seen: stored, defaultOnly },
+    [pull]: { value: hosted[pull], seen: stored },
   };
 };
 
@@ -88,10 +82,7 @@ export const storeRead = (pull: Pull) => {
   const before = githubStatusOptions.readOthersUnderLock ? stored : read.seen;
   const seen = { ...before, [pull]: read.value };
   stored = { ...stored, [pull]: read.value };
-  const only = githubStatusOptions.readRuleAtStore
-    ? defaultOnly
-    : read.defaultOnly;
-  if (githubStatusOptions.lookAtOthers) follow(stageOf(seen), only);
+  if (githubStatusOptions.lookAtOthers) follow(stageOf(seen));
   else follow(stageOf({ first: read.value, second: read.value }));
 };
 
@@ -119,7 +110,7 @@ const settled = () =>
   (secondIs !== "linked" || (!due.second && !reading.second));
 
 export const stageFollowsEveryLink = () =>
-  !settled() || stage === stageOf(stored);
+  !settled() || stageOf(stored) === "held" || stage === stageOf(stored);
 
 export const taskWaitsForEveryMerge = () => {
   const open = hosted.first === "open" || hosted.second === "open";
@@ -128,4 +119,10 @@ export const taskWaitsForEveryMerge = () => {
 
 export const handStatusStays = () => !handStatusUndone;
 
-export const currentRuleApplies = () => !movedAgainstRule;
+export const currentRuleApplies = () => {
+  if (stored.second !== "elsewhere") return true;
+  if (secondIs === "linked") return status !== "done";
+  if (secondIs === "unlinked" && settled() && stored.first === "merged")
+    return status === "done";
+  return true;
+};

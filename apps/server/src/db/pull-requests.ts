@@ -324,13 +324,13 @@ export async function stageOf(
     const values = valuesOf(at);
     if (!values || values.state === "closed") return [];
     const { state, draft, review } = values;
+    const closes = link.kind !== "contributes";
+    if (closes && at.mergedIntoDefault !== true) allIntoDefault = false;
     const byHand = link.kind === null && link.createdAt > connectedAt;
     const since = byHand ? link.createdAt : connectedAt;
     if (state === "merged" && !(at.closedAt && at.closedAt >= since)) return [];
     const opened = review === "none" ? "opened" : "review";
     const stage = state === "merged" ? state : draft ? "draft" : opened;
-    const closes = link.kind !== "contributes";
-    if (closes && at.mergedIntoDefault !== true) allIntoDefault = false;
     return [{ url: urlOf(at), closes, stage } as const];
   });
   const deciding = decidingLink(links);
