@@ -2629,6 +2629,32 @@ describe("the unread mention by the agent that holds the task", () => {
     expect(await cue()).toBeNull();
   });
 
+  test("holderMentionOnly finds it past newer groups of a full page", async () => {
+    const { workspace, ada, bob, byBot, task, listed } = await heldByAnAgent();
+    const { id: commentId } = await byBot("@bob Euro or dollar?");
+    const newer = await newTask(workspace, ada.credentials, {
+      projectId: task.projectId,
+      title: "Print the flyers",
+      assigneeId: bob.id,
+    });
+    await comment(workspace, ada.credentials, newer.id, "@bob seen this?");
+    expect(await listed("limit=1")).toMatchObject({
+      task: { id: newer.id },
+      unreadMention: true,
+      holderMention: null,
+    });
+    const found = await inbox(
+      workspace,
+      bob.credentials,
+      "holderMentionOnly=true&limit=1",
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      task: { id: task.id },
+      holderMention: { commentId },
+    });
+  });
+
   test("ends when the reader marks the notification as read", async () => {
     const { byBot, changeNotification, cue, listed } = await heldByAnAgent();
     await byBot("@bob Euro or dollar?");

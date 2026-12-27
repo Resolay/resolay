@@ -27309,6 +27309,20 @@
             "description": "`true` also lists snoozed groups.",
             "name": "includeSnoozed",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` keeps groups with a `holderMention` only."
+            },
+            "required": false,
+            "description": "`true` keeps groups with a `holderMention` only.",
+            "name": "holderMentionOnly",
+            "in": "query"
           }
         ],
         "responses": {

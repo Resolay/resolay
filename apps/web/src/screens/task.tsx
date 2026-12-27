@@ -52,6 +52,7 @@ import {
   captureSession,
   connectionEventsQuery,
   discardRefusedOutcome,
+  everyActorQuery,
   invalidateOutcomeProgress,
   labelsQuery,
   membersQuery,
@@ -438,11 +439,7 @@ function TaskDetailView({
         <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
-        <AgentMentionBox
-          key={`mention-${task.id}`}
-          task={task}
-          mentions={mentions}
-        />
+        <AgentMentionBox key={`mention-${task.id}`} taskId={task.id} />
         <Activity
           identifier={task.identifier}
           names={names}
@@ -1543,6 +1540,7 @@ function Activity({
     ...timelineQuery(identifier),
     select: ({ data }) => data,
   });
+  const { data: actors } = useSuspenseQuery(everyActorQuery);
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
   const [checked, setChecked] = useState<{
@@ -1573,7 +1571,7 @@ function Activity({
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
       <ol className="mt-3 grid gap-3 wrap-anywhere">
-        {rowsOf(items).map((row) => (
+        {rowsOf(items, actors).map((row) => (
           <li
             key={keyOf(row)}
             data-thread={row.kind === "comment" ? "" : undefined}

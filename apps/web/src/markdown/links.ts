@@ -2,6 +2,8 @@ import { taskIdentifierPattern } from "@resolay/schema";
 
 export { safeHref } from "@resolay/schema";
 
+export const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+
 export function linkDestination(url: string, original: string): string {
   return url === original
     ? url

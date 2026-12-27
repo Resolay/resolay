@@ -6,12 +6,15 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  listNotificationsRoute,
   listStatusesRoute,
   setProjectMemberRoute,
   type Task,
+  updateCommentRoute,
+  updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, answered } from "./api.ts";
+import { agentApi, answered, stopFollowingChanges } from "./api.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -19,7 +22,7 @@ import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block" });
 
-const mentionsRequest = /\/api\/v1\/notifications\?unreadOnly=true&limit=200/;
+const mentionsRequest = /\/api\/v1\/notifications\?.*holderMentionOnly=true/;
 
 async function setUp() {
   const { api } = await workspace();
@@ -63,7 +66,7 @@ async function setUp() {
         type,
       },
     });
-  return { api, reader, agent, give, shared, say };
+  return { api, reader, agent, juniper, give, shared, say };
 }
 
 const group = (page: Page, name: string) =>
@@ -178,7 +181,7 @@ test("the Inbox and the group agree after a mention is marked as read or unread 
   }
 });
 
-test("Assigned stays as it is when the mentions cannot load or the server does not name them, and says when there are more", async ({
+test("Assigned stays as it is when the mentions cannot load or the server neither knows the filter nor names them", async ({
   page,
 }) => {
   const { reader, shared, say } = await setUp();
@@ -197,35 +200,71 @@ test("Assigned stays as it is when the mentions cannot load or the server does n
     const response = await route.fetch();
     const { data } = await response.json();
     for (const each of data) delete each.holderMention;
-    await route.fulfill({ json: { data, nextCursor: "more" } });
-  });
-  await page.getByRole("button", { name: "Retry" }).click();
-  await expect(
-    page.getByRole("link", { name: "More in the Inbox" }),
-  ).toBeVisible();
-  await expect(problem).toHaveCount(0);
-  await expect(row).toHaveCount(1);
-  await expect(mentionGroup(page)).toHaveCount(0);
-
-  await page.unroute(mentionsRequest);
-  await page.route(mentionsRequest, async (route) => {
-    const response = await route.fetch();
-    const { data } = await response.json();
-    for (const each of data) delete each.holderMention;
     await route.fulfill({ json: { data, nextCursor: null } });
   });
-  await page.reload();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(problem).toHaveCount(0);
   await expect(row).toHaveCount(1);
   await expect(mentionGroup(page)).toHaveCount(0);
-  await expect(problem).toHaveCount(0);
+  await expect(page.getByText("more in the Inbox")).toHaveCount(0);
 
   await page.unroute(mentionsRequest);
   await page.reload();
   await expect(mentionGroup(page)).toBeVisible();
   await expect(row).toHaveCount(1);
-  await expect(
-    page.getByRole("link", { name: "More in the Inbox" }),
-  ).toHaveCount(0);
+});
+
+test("at 390 px a mention that was read in another tab leaves Assigned within 30 seconds", async ({
+  page,
+}) => {
+  const { reader, shared, say } = await setUp();
+  const task = await shared("Set the prices");
+  await say(task, "@me Euro or dollar?");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stopFollowingChanges(page);
+  await page.clock.install();
+  await signIn(page, reader.credentials);
+  await expect(mentionGroup(page)).toBeVisible();
+  const readOnceMore = page.waitForResponse(mentionsRequest);
+  await page.clock.fastForward(5_000);
+  await readOnceMore;
+  const { data } = await reader.api.request(listNotificationsRoute, {
+    query: { holderMentionOnly: "true" },
+  });
+  await reader.api.request(updateNotificationRoute, {
+    params: { id: data[0]?.id as never },
+    body: { read: true },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(mentionGroup(page)).toHaveCount(0);
+  await expect(page.locator("main a[data-row]")).toHaveCount(1);
+});
+
+test("from the words of a mention j and k go to the next rows, and Space opens Peek", async ({
+  page,
+}) => {
+  const { reader, shared, say } = await setUp();
+  for (const title of ["Set the prices", "Order the lamps", "Clean the stalls"])
+    await say(await shared(title), "@me when?");
+  await signIn(page, reader.credentials);
+  const rows = page.locator("main a[data-row]");
+  await expect(rows).toHaveCount(3);
+  const words = mentionGroup(page)
+    .getByRole("link", { name: "Juniper mentions you" })
+    .nth(1);
+  await words.focus();
+  await page.keyboard.press("j");
+  await expect(rows.nth(2)).toBeFocused();
+  await words.focus();
+  await page.keyboard.press("k");
+  await expect(rows.nth(0)).toBeFocused();
+  await words.focus();
+  await page.keyboard.press("Space");
+  const peek = page.getByRole("dialog", { name: /^Peek at/ });
+  await expect(peek).toContainText("Order the lamps");
+  await page.keyboard.press("Escape");
+  await expect(peek).toHaveCount(0);
+  await expect(words).toBeFocused();
 });
 
 test("the page Agents shows the mention on the row of its task until it is marked as read", async ({
@@ -289,30 +328,82 @@ test("the task page answers the mention in its thread, and a reply in another th
   await expect(thread(first.id)).toContainText("Euro.");
 });
 
-test("the task page answers a mention in a progress update, and loses the line when it is marked as read", async ({
+test("a progress update that mentions the reader has a thread of its own, which keeps its draft", async ({
   page,
 }) => {
   const { reader, shared, say } = await setUp();
   const task = await shared("Set the prices");
-  await say(task, "@me two lists are ready", null, undefined, "agent_progress");
+  const update = (body: string) =>
+    say(task, body, null, undefined, "agent_progress");
+  await update("Reading the old list.");
+  const first = await update("@me two lists are ready");
+  const second = await update("@me Euro or dollar?");
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
-  await box(page).getByRole("button", { name: "Reply" }).click();
-  const editor = page.getByRole("textbox", { name: "Reply to Juniper" });
-  await expect(editor).toBeFocused();
-  await page.keyboard.type("Use the first.");
-  await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(box(page)).toHaveCount(0);
-  await expect(editor).toHaveCount(0);
-  await expect(page.getByText("Use the first.")).toBeVisible();
-
-  await say(task, "@me Euro or dollar?");
-  await expect(box(page)).toContainText("Euro or dollar?", untilRead);
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(
+    activity.getByText("Juniper posted a progress update"),
+  ).toBeVisible();
+  const thread = (id: string) =>
+    page
+      .locator("[data-thread]")
+      .filter({ has: page.locator(`#comment-${id}`) });
+  const editor = (id: string) => thread(id).getByRole("textbox");
+  const reply = box(page).getByRole("button", { name: "Reply" });
+  await expect(box(page)).toContainText("two lists are ready");
+  await reply.click();
+  await expect(editor(first.id)).toBeFocused();
+  await page.keyboard.type("Only for the first");
   await box(page).getByRole("button", { name: "Mark as read" }).click();
   await expect(box(page)).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: task.title, level: 1 }),
   ).toBeFocused();
+  await expect(editor(first.id)).toHaveText("Only for the first");
+
+  await page.reload();
+  await expect(editor(first.id)).toHaveText("Only for the first");
+  const third = await update("@me which tax?");
+  await expect(box(page)).toContainText("which tax?", untilRead);
+  await reply.click();
+  await expect(editor(third.id)).toBeFocused();
+  await expect(editor(third.id)).toHaveText("");
+  await page.keyboard.type("The low one.");
+  const posted = answered(page, "POST", /\/comments$/);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  expect((await posted).request().postDataJSON()).toMatchObject({
+    parentId: third.id,
+  });
+  await expect(thread(third.id)).toContainText("The low one.");
+  await expect(box(page)).toHaveCount(0);
+  await expect(editor(first.id)).toHaveText("Only for the first");
+  await expect(thread(second.id).getByRole("textbox")).toHaveCount(0);
+});
+
+test("Reply opens the field for a new comment when the mention was edited out of a progress update", async ({
+  page,
+}) => {
+  const { reader, juniper, shared, say } = await setUp();
+  const task = await shared("Set the prices");
+  const { id } = await say(
+    task,
+    "@me Euro or dollar?",
+    null,
+    undefined,
+    "agent_progress",
+  );
+  await juniper.request(updateCommentRoute, {
+    params: { id },
+    body: { body: "Euro or dollar?" },
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await box(page).getByRole("button", { name: "Reply" }).click();
+  const editor = page.locator("[data-new-comment]").getByRole("textbox");
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("Euro.");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(box(page)).toHaveCount(0);
 });
 
 test("the task page loses the line when somebody else gets the task", async ({

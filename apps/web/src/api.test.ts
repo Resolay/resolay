@@ -383,7 +383,7 @@ describe("apiFetch", () => {
   });
 });
 
-test("the unread badge asks for one page of 100 and shows 99+ without following the next page", async () => {
+function stubTwoPages(): string[] {
   const requested: string[] = [];
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
@@ -397,6 +397,11 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
       nextCursor: search.includes("cursor=") ? null : "next",
     });
   });
+  return requested;
+}
+
+test("the unread badge asks for one page of 100 and shows 99+ without following the next page", async () => {
+  const requested = stubTwoPages();
 
   const badge = await new QueryClient().fetchQuery(unreadInboxBadgeQuery);
 
@@ -406,7 +411,17 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
   ]);
 });
 
-test("unreadInboxBadgeQuery invalidates the held inbox list and mentions only when the unread count changes", async () => {
+test("the mentions ask only for the groups that have one, on every page", async () => {
+  const requested = stubTwoPages();
+
+  await new QueryClient().fetchQuery(holderMentionsQuery);
+
+  const path =
+    "/api/v1/notifications?unreadOnly=true&holderMentionOnly=true&limit=200";
+  expect(requested).toEqual([path, `${path}&cursor=next`]);
+});
+
+test("unreadInboxBadgeQuery invalidates the held inbox list only when the unread count changes, and never the mentions", async () => {
   vi.stubGlobal("location", {
     href: "https://resolay.example.test/",
     origin: "https://resolay.example.test",
@@ -454,19 +469,12 @@ test("unreadInboxBadgeQuery invalidates the held inbox list and mentions only wh
   await client.fetchQuery(unreadInboxBadgeQuery);
   expect(client.getQueryState(inboxQuery.queryKey)?.isInvalidated).toBe(true);
 
-  const held = holderMentionsQuery.queryKey;
-  client.removeQueries();
   await client.fetchQuery(holderMentionsQuery);
+  unread = [];
   await client.fetchQuery(unreadInboxBadgeQuery);
-  expect(client.getQueryState(held)?.isInvalidated).toBe(false);
-
-  unread = [notice];
-  await client.fetchQuery(unreadInboxBadgeQuery);
-  expect(client.getQueryState(held)?.isInvalidated).toBe(true);
-
-  await client.fetchQuery(holderMentionsQuery);
-  await client.invalidateQueries({ queryKey: inboxQuery.queryKey });
-  expect(client.getQueryState(held)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(holderMentionsQuery.queryKey)).toMatchObject({
+    isInvalidated: false,
+  });
 });
 
 describe("saveChange", () => {

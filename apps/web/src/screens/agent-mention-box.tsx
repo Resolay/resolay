@@ -1,40 +1,22 @@
-import type { CommentId, TaskDetail } from "@resolay/schema";
-import { useRef, useState } from "react";
-import { useActorNames } from "../names.ts";
+import type { TaskId } from "@resolay/schema";
 import { focusPageHeading } from "../shell/command-host.tsx";
 import { MentionLine, useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
-import type { MentionSource } from "../ui/markdown.tsx";
-import { CommentForm } from "./task.tsx";
 
-export function AgentMentionBox({
-  task: { id, identifier },
-  mentions,
-}: {
-  task: TaskDetail;
-  mentions: MentionSource;
-}) {
-  const { byTask, problem } = useAgentMentions();
-  const mention = byTask.get(id);
-  const actorName = useActorNames();
-  const [reply, setReply] = useState<{ to: CommentId; name: string }>();
-  const opener = useRef<HTMLButtonElement>(null);
-  const openReply = () => {
-    const to = mention?.commentId;
-    const thread = document
-      .getElementById(`comment-${to}`)
+function openReply(commentId: string) {
+  const reply =
+    document
+      .getElementById(`comment-${commentId}`)
       ?.closest("[data-thread]")
-      ?.querySelector<HTMLElement>("[data-reply]");
-    if (thread instanceof HTMLButtonElement) thread.click();
-    else if (thread) thread.focus();
-    else if (to && mention.task.holderId)
-      setReply({ to, name: actorName(mention.task.holderId) });
-  };
-  const close = () => {
-    setReply(undefined);
-    if (opener.current) opener.current.focus();
-    else focusPageHeading();
-  };
+      ?.querySelector<HTMLElement>("[data-reply]") ??
+    document.querySelector<HTMLElement>("[data-new-comment]");
+  if (reply instanceof HTMLButtonElement) reply.click();
+  else reply?.focus();
+}
+
+export function AgentMentionBox({ taskId }: { taskId: TaskId }) {
+  const { byTask, problem } = useAgentMentions();
+  const mention = byTask.get(taskId);
   return (
     <>
       {problem}
@@ -44,7 +26,10 @@ export function AgentMentionBox({
             mention={mention}
             className="rounded-lg border border-line bg-surface px-3 py-2 text-[13px] max-sm:flex-wrap"
           >
-            <Button ref={opener} className="ml-auto" onClick={openReply}>
+            <Button
+              className="ml-auto"
+              onClick={() => openReply(mention.commentId)}
+            >
               Reply
             </Button>
             <Button
@@ -59,13 +44,6 @@ export function AgentMentionBox({
             </Button>
           </MentionLine>
         </section>
-      )}
-      {reply && (
-        <CommentForm
-          taskId={id}
-          {...{ identifier, mentions }}
-          reply={{ ...reply, focusOnMount: true, onClose: close }}
-        />
       )}
     </>
   );

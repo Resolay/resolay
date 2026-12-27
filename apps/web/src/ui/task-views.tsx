@@ -763,6 +763,7 @@ function TaskRow(item: ItemProps) {
           id={ids.mention}
           mention={row.mention}
           onOpen={onOpen}
+          onKeyDown={item.peek.onRowKey(task.id)}
           className="w-full text-xs md:absolute md:bottom-1 md:left-5 md:w-auto md:max-w-[calc(100%-3.75rem)]"
         />
       )}

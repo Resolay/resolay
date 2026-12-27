@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { MouseEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { holderMentionsQuery } from "../api.ts";
 import { useInboxChanges } from "../screens/inbox.tsx";
 import type { AgentMention } from "../task-list.ts";
@@ -13,7 +13,7 @@ import { ShortWhen } from "./when.tsx";
 export function useAgentMentions(enabled = true) {
   const list = useQuery({ ...holderMentionsQuery, enabled });
   const inbox = useInboxChanges();
-  const mentions = ((enabled && list.data?.data) || [])
+  const mentions = ((enabled && list.data) || [])
     .flatMap(({ id, task, holderMention }): AgentMention[] => {
       const markRead = () => inbox.markRead(id, true);
       return holderMention ? [{ ...holderMention, task, markRead }] : [];
@@ -33,19 +33,20 @@ export function useAgentMentions(enabled = true) {
         )}
       </div>
     ),
-    hasMore: enabled && Boolean(list.data?.nextCursor),
   };
 }
 
 export function MentionLine({
   mention: { task, commentId, text, at, markRead },
   onOpen,
+  onKeyDown,
   id,
   className,
   children,
 }: {
   mention: AgentMention;
   onOpen?: (identifier: string, click: MouseEvent) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLAnchorElement>) => void;
   id?: string;
   className: string;
   children?: ReactNode;
@@ -55,6 +56,8 @@ export function MentionLine({
     <div className={`flex min-w-0 items-center gap-2 ${className}`}>
       <Link
         id={id}
+        data-mention=""
+        onKeyDown={onKeyDown}
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         hash={`comment-${commentId}`}

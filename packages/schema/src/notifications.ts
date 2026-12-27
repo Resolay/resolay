@@ -197,6 +197,11 @@ export const NotificationListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description: "`true` also lists snoozed groups.",
   }),
+  holderMentionOnly: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "`true` keeps groups with a `holderMention` only.",
+  }),
 });
 export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 

@@ -792,12 +792,13 @@ export const inboxQuery = queryOptions({
 });
 
 export const holderMentionsQuery = queryOptions({
-  queryKey: [...inboxQuery.queryKey, "holder-mentions"],
+  queryKey: ["notifications", "holder-mentions"],
   queryFn: ({ signal }) =>
-    api.request(listNotificationsRoute, {
-      query: { unreadOnly: "true", limit: 200 },
+    api.requestAll(listNotificationsRoute, {
+      query: { unreadOnly: "true", holderMentionOnly: "true", limit: 200 },
       signal,
     }),
+  refetchInterval: 30_000,
 });
 
 export const unreadInboxBadgeQuery = queryOptions({
@@ -810,11 +811,7 @@ export const unreadInboxBadgeQuery = queryOptions({
       }),
     );
     const held = client.getQueryData(inboxQuery.queryKey);
-    const mentions = client.getQueryData(holderMentionsQuery.queryKey);
-    if (
-      (held !== undefined && unreadCountOf(undefined, held) !== badge) ||
-      (mentions !== undefined && unreadBadgeOf(mentions) !== badge)
-    ) {
+    if (held !== undefined && unreadCountOf(undefined, held) !== badge) {
       void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
     }
     return badge;

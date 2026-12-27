@@ -151,6 +151,7 @@ export const archivedNow = { archivedAt: sql`now()` };
 export type InboxFilter = {
   unreadOnly: boolean;
   includeSnoozed: boolean;
+  holderMentionOnly?: boolean;
   taskId?: TaskId;
   beforeId?: string;
   limit: number;
@@ -164,6 +165,15 @@ export async function inboxGroups(
   filter: InboxFilter,
 ): Promise<InboxGroup[]> {
   const reader = caller.actor;
+  const asked = (group: string) => sql`
+    SELECT n.comment_id, n.created_at FROM ${notification} n
+    JOIN ${task} ON ${task.id} = n.task_id AND ${task.holderId} = n.actor_id
+    JOIN ${actor} ON ${actor.id} = n.actor_id AND ${actor.kind} = 'agent'
+    JOIN ${comment} ON ${comment.id} = n.comment_id AND ${comment.deletedAt} IS NULL
+    WHERE n.user_id = ${reader.id} AND n.task_id = ${sql.raw(group)}.task_id
+      AND n.archived_at IS NULL AND n.read_at IS NULL
+      AND ${inArray(sql.raw("n.type"), mentionTypes)}
+    ORDER BY n.event_seq LIMIT 1`;
   const { rows } = await db.execute(sql`
     WITH active AS (
       SELECT n.* FROM ${notification} n JOIN ${task} ON ${task.id} = n.task_id
@@ -195,6 +205,7 @@ export async function inboxGroups(
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
     WHERE ${filter.includeSnoozed ? sql`true` : sql`NOT s.snoozed`}
       ${filter.unreadOnly ? sql`AND s.unread` : sql``}
+      ${filter.holderMentionOnly ? sql`AND s.unread_mention AND EXISTS (${asked("s")})` : sql``}
       ${
         filter.beforeId
           ? sql`AND s.newest_seq < (SELECT event_seq FROM ${notification} WHERE id = ${filter.beforeId} AND user_id = ${reader.id})`
@@ -204,16 +215,7 @@ export async function inboxGroups(
     LIMIT ${filter.limit}
     )
     SELECT listed.*, asked.comment_id AS holder_mention_id, asked.created_at AS holder_mention_at
-    FROM listed LEFT JOIN LATERAL (
-      SELECT n.comment_id, n.created_at FROM ${notification} n
-      JOIN ${task} ON ${task.id} = n.task_id AND ${task.holderId} = n.actor_id
-      JOIN ${actor} ON ${actor.id} = n.actor_id AND ${actor.kind} = 'agent'
-      JOIN ${comment} ON ${comment.id} = n.comment_id AND ${comment.deletedAt} IS NULL
-      WHERE n.user_id = ${reader.id} AND n.task_id = listed.task_id
-        AND n.archived_at IS NULL AND n.read_at IS NULL
-        AND ${inArray(sql.raw("n.type"), mentionTypes)}
-      ORDER BY n.event_seq LIMIT 1
-    ) asked ON true
+    FROM listed LEFT JOIN LATERAL (${asked("listed")}) asked ON true
     ORDER BY listed.newest_seq DESC`);
   return shownNotifications(
     db,
@@ -321,13 +323,14 @@ export async function shownNotifications(
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
       unreadMention: row.unread_mention,
       unreadMentionCommentId: row.mention_comment_id,
-      holderMention: mention
-        ? {
-            commentId: row.holder_mention_id,
-            at: row.holder_mention_at?.toISOString(),
-            text: mention.text,
-          }
-        : null,
+      holderMention:
+        mention && mention !== noExcerpt
+          ? {
+              commentId: row.holder_mention_id,
+              at: row.holder_mention_at?.toISOString(),
+              text: mention.text,
+            }
+          : null,
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,

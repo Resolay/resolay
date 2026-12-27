@@ -228,9 +228,7 @@ function MyTasksResults({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
-  const { byTask, hasMore, problem } = useAgentMentions(
-    view === "assigneeOrDelegate",
-  );
+  const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
@@ -265,10 +263,9 @@ function MyTasksResults({
   const elsewhere = [...byTask.keys()].filter((id) =>
     shown.every((task) => task.id !== id),
   ).length;
-  const counted = elsewhere ? `${elsewhere}${hasMore ? "+" : ""} more` : "More";
-  const more = (elsewhere > 0 || hasMore) && (
+  const more = elsewhere > 0 && (
     <Link to="/inbox" className="mx-2 mt-2 inline-block text-sm underline">
-      {counted} in the Inbox
+      {elsewhere} more in the Inbox
     </Link>
   );
   const named = groups.some(({ key }) => key === "mentions");
