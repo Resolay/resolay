@@ -74,7 +74,13 @@ export const PullRequestStatuses = z
 export type PullRequestStatuses = z.infer<typeof PullRequestStatuses>;
 export type PullRequestStage = keyof PullRequestStatuses;
 
+const mergedDefaultOnly = z.boolean().openapi({
+  description:
+    "Apply the Merged status only when every closing pull request merged into its repository's default branch. Off by default.",
+});
+
 const projectFields = {
+  mergedDefaultOnly: mergedDefaultOnly.optional(),
   id: ProjectId,
   key: ProjectKey,
   name: z.string(),
@@ -146,6 +152,7 @@ export const UpdateProject = z
     name: ProjectName,
     agentGuidance: AgentGuidance.nullable(),
     pullRequestStatuses: PullRequestStatuses.partial(),
+    mergedDefaultOnly,
     visibility: TeamVisibility.openapi({
       description:
         "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined, except workspace owners, and returns the tasks delegated to people who have not joined to their assignees.",
