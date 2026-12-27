@@ -38,6 +38,7 @@ async function capture(page: Page, name: string) {
     [1280, 900],
     [390, 844],
   ] as const) {
+    if (name === "sub-task-warning" && width !== 390) continue;
     await page.setViewportSize({ width, height });
     await page
       .getByText(
@@ -92,7 +93,7 @@ test("dismissing an edited template asks before discarding and an untouched temp
   await expect(description).toHaveValue("");
 });
 
-test("a sub-task draft keeps its title, label and partial date for its task and person", async ({
+test("a sub-task draft keeps its title, label and native date for its task and person", async ({
   page,
   context,
 }) => {
@@ -124,14 +125,21 @@ test("a sub-task draft keeps its title, label and partial date for its task and 
   await relations.getByRole("button", { name: "Labels", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: label.name }).click();
   await page.keyboard.press("Escape");
-  await date.fill("2026-12-");
+  await expect(date).toHaveAttribute("type", "date");
+  await date.focus();
+  await page.keyboard.type("12");
+  await expect(date).toHaveValue("");
+  await page.reload();
+  await expect(title).toHaveValue("Check the cover proof");
+  await expect(date).toHaveValue("");
+  await date.fill("2026-12-30");
   await context.setOffline(true);
   await expect(add).toHaveCount(0);
   await context.setOffline(false);
   await expect(add).toBeVisible();
   await page.reload();
   await expect(title).toHaveValue("Check the cover proof");
-  await expect(date).toHaveValue("2026-12-");
+  await expect(date).toHaveValue("2026-12-30");
   await expect(
     relations.getByRole("button", { name: label.name }),
   ).toBeVisible();
@@ -139,7 +147,7 @@ test("a sub-task draft keeps its title, label and partial date for its task and 
   await add.click();
   await expect(title).toHaveValue("");
   await page.goto(url(task.identifier));
-  await date.fill("2026-12-30");
+  await expect(date).toHaveValue("2026-12-30");
   await title.press("Enter");
   await expect(
     relations.getByRole("link", { name: /Check the cover proof/ }),
@@ -156,6 +164,22 @@ test("a sub-task draft keeps its title, label and partial date for its task and 
   ]);
   await page.reload();
   await expect(title).toHaveCount(0);
+  for (const broken of ["{", '{"title":"Older draft"}']) {
+    await add.click();
+    await title.fill("Replace this draft");
+    await page.evaluate(
+      ({ taskId, broken }) => {
+        const key = "resolay-comment-drafts";
+        const stored = JSON.parse(sessionStorage.getItem(key) ?? "null");
+        stored.drafts[`sub-task/${taskId}`] = broken;
+        sessionStorage.setItem(key, JSON.stringify(stored));
+      },
+      { taskId: task.id, broken },
+    );
+    await page.reload();
+    await expect(add).toBeVisible();
+    await expect(title).toHaveCount(0);
+  }
   await add.click();
   await title.fill("Clear at sign-out");
   await signOut();
@@ -174,15 +198,7 @@ test("a sub-task draft keeps its title, label and partial date for its task and 
   await expect(title).toHaveValue("");
 });
 
-test("a draft storage failure announces one warning and typing continues until storage recovers", async ({
-  page,
-}) => {
-  const { makeTask } = await team();
-  const task = await makeTask("Review the proof");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
-  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
-  await expect(comment).toBeVisible();
+async function refuseDraftWrites(page: Page) {
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -194,10 +210,21 @@ test("a draft storage failure announces one warning and typing continues until s
       write.call(this, key, value);
     };
   });
-  const warning = page.getByRole("alert").filter({
-    hasText:
-      "This text is not saved in this browser. It goes away when you close the page.",
-  });
+}
+
+test("a draft storage failure announces one warning and typing continues until storage recovers", async ({
+  page,
+}) => {
+  const { makeTask } = await team();
+  const task = await makeTask("Review the proof");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  await expect(comment).toBeVisible();
+  await refuseDraftWrites(page);
+  const warningText =
+    "This text is not saved in this browser. It goes away when you close the page.";
+  const warning = page.getByRole("alert").filter({ hasText: warningText });
   await comment.fill("The proof is ready");
   await expect(warning).toHaveCount(1);
   await comment.press("End");
@@ -215,4 +242,13 @@ test("a draft storage failure announces one warning and typing continues until s
   await expect(comment).toHaveText(
     "The proof is ready for review. Check the trim.",
   );
+  const relations = page.getByRole("region", { name: "Relations" });
+  await relations.getByRole("button", { name: "Add sub-task" }).click();
+  await refuseDraftWrites(page);
+  await relations
+    .getByRole("textbox", { name: "Sub-task title" })
+    .fill("Check the trim");
+  await relations.getByLabel("Sub-task due date").fill("2026-12-30");
+  await expect(relations.getByRole("alert")).toHaveText(warningText);
+  await capture(page, "sub-task-warning");
 });

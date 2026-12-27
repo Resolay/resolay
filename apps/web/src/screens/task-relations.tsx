@@ -1,7 +1,7 @@
 import {
   type ActorId,
+  CreateTask,
   createTaskRoute,
-  DueOn,
   type GraphNode,
   type LabelId,
   type Project,
@@ -302,6 +302,21 @@ type Draft = { title: string; labelIds: LabelId[]; dueOn: string | null };
 type Submission = Draft & { key: string; parent?: TaskDetail };
 type Sent = Mutation<unknown, Error, Submission>;
 
+const draftFields = CreateTask.pick({ labelIds: true, dueOn: true }).required();
+
+function readDraft(text: string): Draft | null {
+  if (!text) return null;
+  try {
+    const { title, ...fields } = JSON.parse(text);
+    const parsed = draftFields.safeParse(fields);
+    return typeof title === "string" && parsed.success
+      ? { title, ...parsed.data }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function AddSubtask({ task, project }: Shown) {
   const queryClient = useQueryClient();
   const editable = useOnline();
@@ -312,7 +327,7 @@ function AddSubtask({ task, project }: Shown) {
   const { data: me } = useSuspenseQuery(meQuery);
   const slot = `sub-task/${task.id}` as const;
   const [draft, setDraft] = useState<Draft | null>(() =>
-    JSON.parse(keptCommentDraft(me.id, slot) || "null"),
+    readDraft(keptCommentDraft(me.id, slot)),
   );
   const [draftSaved, setDraftSaved] = useState(true);
   const save = (next: Draft | null) => {
@@ -375,11 +390,7 @@ function AddSubtask({ task, project }: Shown) {
   };
   const press = () => {
     const title = draft?.title.trim();
-    const validDate = !draft?.dueOn || DueOn.safeParse(draft.dueOn).success;
-    date.current?.setCustomValidity(
-      validDate ? "" : "Enter a date as YYYY-MM-DD.",
-    );
-    if (date.current?.reportValidity() === false || !validDate) return;
+    if (date.current?.reportValidity() === false) return;
     if (title === "" && (draft?.labelIds.length || draft?.dueOn))
       return field.current?.focus();
     if (title === "") return create.isPending ? undefined : close();
@@ -431,7 +442,7 @@ function AddSubtask({ task, project }: Shown) {
           </PropertyChip>
           <input
             ref={date}
-            placeholder="YYYY-MM-DD"
+            type="date"
             aria-label="Sub-task due date"
             className="h-9 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
             value={draft.dueOn ?? ""}

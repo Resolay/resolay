@@ -218,7 +218,7 @@ test("sub-tasks take labels and a due date by keyboard, and the next one starts 
     await page.keyboard.type(`Check box ${round}`);
     await atOnce(page, ["Tab", "Enter", "Enter", "Escape", "Tab"]);
     await expect(date).toBeFocused();
-    await page.keyboard.type("2026-12-29");
+    await page.keyboard.type("12292026");
     await page.keyboard.press("Enter");
   }
   await expect(

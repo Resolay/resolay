@@ -1294,6 +1294,7 @@ function Handoff(props: HandoffProps) {
 }
 
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
+  const queryClient = useQueryClient();
   const write = useTaskWrite(props.task, undefined, false);
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
@@ -1308,14 +1309,13 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(keptDetail(me.id, slot));
-  const [noteDraft, setNoteDraft] = useState(keptCommentDraft(me.id, slot));
+  const noteDraft = useRef(keptCommentDraft(me.id, slot));
   const [draftSaved, setDraftSaved] = useState(true);
   const chosenId = all.some((actor) => actor.id === selectedId)
     ? selectedId
     : "";
-  useEffect(() => {
-    setDraftSaved(keepCommentDraft(me.id, slot, [noteDraft, selectedId]));
-  }, [me.id, slot, noteDraft, selectedId]);
+  const keepNote = (text: string, recipient: string) =>
+    setDraftSaved(keepCommentDraft(me.id, slot, [text, recipient]));
   const option = (actor: (typeof all)[number]) => {
     const name = actorText(actor.id);
     const label = duplicates.has(actor.displayName)
@@ -1357,12 +1357,17 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           event.preventDefault();
           if (!event.currentTarget.querySelector('[role="textbox"]')) return;
           if (candidates !== null && chosenId === "") return;
-          const form = new FormData(event.currentTarget);
-          const note = textOf(form, "note").trim();
+          const note = noteDraft.current.trim();
           const delegateId = candidates === null ? null : (chosenId as ActorId);
+          const session = captureSession(queryClient);
+          const storedNote = keptCommentDraft(me.id, slot);
+          const storedRecipient = keptDetail(me.id, slot);
           const sent = () => {
-            const sameRecipient = keptDetail(me.id, slot) === chosenId;
-            if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
+            if (!session?.isCurrent()) return;
+            if (
+              keptDetail(me.id, slot) === storedRecipient &&
+              keptCommentDraft(me.id, slot) === storedNote
+            )
               keepCommentDraft(me.id, slot, "");
             props.onDone();
           };
@@ -1383,7 +1388,10 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
             name="to"
             required
             value={chosenId}
-            onChange={(event) => setSelectedId(event.target.value)}
+            onChange={(event) => {
+              setSelectedId(event.target.value);
+              keepNote(noteDraft.current, event.target.value);
+            }}
           >
             <option value="" disabled>
               Choose a person or agent
@@ -1400,9 +1408,11 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
             if (!write.isPending && !empty) formRef.current?.requestSubmit();
           }}
           label="Hand-off note"
-          name="note"
-          defaultValue={noteDraft}
-          onChange={setNoteDraft}
+          defaultValue={noteDraft.current}
+          onChange={(note) => {
+            noteDraft.current = note;
+            keepNote(note, chosenId);
+          }}
           placeholder="What they need to know. Optional."
           mentions={props.mentions}
         />
