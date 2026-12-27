@@ -8030,6 +8030,79 @@
           "display": {
             "$ref": "#/components/schemas/ViewDisplay"
           },
+          "personalDisplay": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
           "timeZone": {
             "type": "string",
             "description": "The time zone whose days `due` is compared with."
@@ -8412,10 +8485,84 @@
             },
             "additionalProperties": false,
             "description": "An option that is left out gets its default."
+          },
+          "personalDisplay": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "showTimeline": {
+                "type": "boolean",
+                "description": "`true` shows the timeline instead of `layout`."
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Send alone to change only these options for yourself. Send {} to reset them. People only."
           }
         },
         "additionalProperties": false,
-        "description": "Each field that is sent replaces the stored one whole."
+        "description": "Send personalDisplay alone or replace any of the other fields in full."
       },
       "Favorite": {
         "type": "object",

@@ -2174,6 +2174,7 @@ test("a changed filter with a deleted label is not saved until the label is out 
   await button(page, "Save").focus();
   await page.keyboard.press("Enter");
   await expect(bar(page)).toHaveCount(0);
+  await expect(main(page).getByText("Your display")).toHaveCount(0);
   const kept = await ada.api.request(getViewRoute, { params: { id } });
   expect(kept.display.layout).toBe("board");
   expect(kept.filter).toEqual(bugs(bug.id));
@@ -2294,12 +2295,13 @@ test("a change back to the state before, made while a save is under way, stays a
   await expect(question(page, ada)).toBeVisible();
 });
 
-test("a finished save leaves an earlier change that Back opened as it was, and saving that one asks", async ({
+test("with an older server a finished save leaves the change that Back opened, and saving that one asks", async ({
   page,
 }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Everything");
   await rereading(page);
+  await answering(page, oneView, ({ personalDisplay: _, ...view }) => view);
   await signIn(page, ben.credentials);
   await page.goto(`/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Low");
@@ -2568,3 +2570,86 @@ test("Pull request filters a list and its saved view by what the rows show, stay
     /1 pull request, merged/,
   );
 });
+
+for (const width of widths)
+  test(`a personal display follows its reader between tabs and devices at ${width} px`, async ({
+    browser,
+  }, testInfo) => {
+    const { key, ada, ben, task, view } = await seed();
+    await task("Inspect the dock");
+    const first = await view(ada, "Harbor checks");
+    const second = await view(ada, "Deliveries");
+    const path = `/teams/${key}/views/${first.id}`;
+    const device = {
+      viewport: { width, height: 1050 },
+      colorScheme: "light",
+    };
+    const initial = await openAs(browser, ben, path, device);
+    const other = await initial.context().newPage();
+    await other.goto(path);
+    await expect(heading(other)).toHaveText(first.name);
+    const mine = async () => (await storedView(ben, first.id)).personalDisplay;
+    await button(initial, "Board").click();
+    await expect.poll(mine).toEqual({ layout: "board" });
+    await displayBy(other, "Grouping", "Priority");
+    await expect
+      .poll(mine)
+      .toEqual({ layout: "board", taskGrouping: "priority" });
+    const defaults = {
+      ...display,
+      showTimeline: true,
+      viewOrdering: "dateCreated" as const,
+    };
+    await ada.api.request(updateViewRoute, {
+      params: { id: first.id },
+      body: { display: defaults },
+    });
+    await initial.context().close();
+    const page = await openAs(browser, ben, path, device);
+    await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+    const menu = () => button(page, "Display options").click();
+    await menu();
+    const reset = page.getByRole("menuitem", { name: "Reset to the view" });
+    await expect(reset).toBeEnabled();
+    for (const [group, name] of [
+      ["Layout", "Board"],
+      ["Grouping", "Priority"],
+      ["Ordering", "Newest created"],
+    ] as const)
+      await expect(
+        page
+          .getByRole("group", { name: group })
+          .getByRole("menuitemradio", { name, exact: true }),
+      ).toBeChecked();
+    await reset.scrollIntoViewIfNeeded();
+    await expectWholeText(page);
+    await page.screenshot({
+      path: testInfo.outputPath(`display-${width}.png`),
+    });
+    await page.keyboard.press("Escape");
+    await tab(page).click();
+    await page.getByRole("link", { name: second.name }).first().click();
+    await expect(heading(page)).toHaveText(second.name);
+    await menu();
+    await expect(reset).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.goBack();
+    await page.goBack();
+    await expect(heading(page)).toHaveText(first.name);
+    await menu();
+    await reset.click();
+    await expect.poll(mine).toEqual({});
+    expect((await storedView(ada, first.id)).display).toEqual(defaults);
+    await expect(button(page, "Timeline")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await button(page, "Board").click();
+    await menu();
+    await page.getByRole("menuitem", { name: "Save for everyone" }).click();
+    await expect
+      .poll(async () => (await storedView(ada, first.id)).display.layout)
+      .toBe("board");
+    expect(await mine()).toEqual({});
+    await page.context().close();
+  });

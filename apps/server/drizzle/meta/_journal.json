@@ -470,6 +470,13 @@
       "when": 1798333902610,
       "tag": "0066_merged_default_only",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798337993535,
+      "tag": "0067_view_display",
+      "breakpoints": true
     }
   ]
 }

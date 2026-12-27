@@ -8,7 +8,7 @@ import type {
   ViewPreferencesValues,
   ViewType,
 } from "@resolay/schema";
-import { viewPreferencesOf } from "@resolay/schema";
+import { optionalDefaults, viewPreferencesOf } from "@resolay/schema";
 
 type Stored = Omit<ViewPreferencesValues, "viewOrderingDirection">;
 
@@ -32,17 +32,6 @@ export type DisplayChoices = {
   viewOrdering: Choices<Ordering>;
   showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
 };
-
-const optionalDefaults = {
-  fieldParent: true,
-  fieldSubTasks: true,
-  fieldLastHandoff: false,
-  fieldTimeInStatus: true,
-  fieldTimeWithHolder: true,
-  orderByTimeInStatus: false,
-  orderByRecentlyFinished: false,
-  showTimeline: false,
-} as const;
 
 const commonDefaults = {
   fieldPriority: true,
@@ -227,7 +216,7 @@ function withOrdering(options: Partial<Display>) {
     : options;
 }
 
-function optionsOf(record: ViewPreferences | null): Partial<Display> {
+export function optionsOf(record: Pick<ViewPreferences, "preferences"> | null) {
   if (record === null) return {};
   const { viewOrderingDirection: _, ...options } = record.preferences;
   return withOrdering({

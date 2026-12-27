@@ -857,3 +857,78 @@ test.each(
   },
   30_000,
 );
+
+test("personal displays merge across tabs, follow view access and disappear with the view", async () => {
+  const { workspace, lead, mia, vera, eng, open } = await world();
+  await open("public");
+  const made = result(await lead.create({ teamId: eng.id, shared: true }), 201);
+  const { id } = made;
+  const board = { personalDisplay: { layout: "board" } };
+  const group = { personalDisplay: { taskGrouping: "priority" } };
+  const reset = { personalDisplay: {} };
+  const rows = async () =>
+    (
+      await workspace.pool.query(
+        "SELECT preferences FROM view_display WHERE view_id = $1",
+        [id],
+      )
+    ).rows;
+  const hidden = async (reader: typeof mia) => {
+    for (const read of [reader.get, (key: string) => reader.edit(key, reset)]) {
+      const answer = async (key: string) => {
+        const sent = await read(key);
+        expect(sent.status).toBe(404);
+        return sent.body;
+      };
+      expect(await answer(id)).toEqual(await answer(randomUUID()));
+    }
+  };
+  const tabs = await Promise.all([mia.edit(id, board), mia.edit(id, group)]);
+  for (const sent of tabs) expect(result(sent).version).toBe(made.version);
+  expect(await rows()).toEqual([
+    { preferences: { layout: "board", taskGrouping: "priority" } },
+  ]);
+  expect(result(await vera.get(id)).personalDisplay).toEqual({});
+  expect(result(await vera.edit(id, board))).toMatchObject(board);
+  expect(result(await lead.get(id))).toMatchObject({ ...made, ...reset });
+  const agent = await addAgent(workspace, "reader");
+  await setMember(workspace, "ENG", agent.id, "member", lead.credentials);
+  const bot = views(workspace, { as: await agentToken(workspace, agent) });
+  expect((await bot.get(id)).body).not.toHaveProperty("personalDisplay");
+  expect((await bot.edit(id, board)).status).toBe(403);
+  result(
+    await lead.edit(id, {
+      display: { taskGrouping: "priority", fieldLabels: false },
+    }),
+  );
+  expect(result(await mia.get(id))).toMatchObject({
+    ...board,
+    display: { fieldLabels: false },
+  });
+  expect(await rows()).toEqual(
+    Array(2).fill({ preferences: board.personalDisplay }),
+  );
+  result(await lead.edit(id, { shared: false }));
+  await hidden(mia);
+  result(await lead.edit(id, { shared: true }));
+  await open("private");
+  await hidden(vera);
+  await act(
+    workspace,
+    mia.credentials,
+    "DELETE",
+    `/api/v1/teams/ENG/members/${mia.id}`,
+  );
+  await hidden(mia);
+  await setMember(workspace, "ENG", mia.id, "member", lead.credentials);
+  expect(result(await mia.get(id))).toMatchObject(board);
+  result(await mia.edit(id, reset));
+  expect(result(await mia.get(id)).personalDisplay).toEqual({});
+  result(await mia.edit(id, board));
+  result(await mia.edit(id, { display: made.display, filter: made.filter }));
+  expect(result(await mia.get(id)).personalDisplay).toEqual({});
+  expect(await rows()).toHaveLength(1);
+  expect((await lead.remove(id)).status).toBe(204);
+  await hidden(mia);
+  expect(await rows()).toEqual([]);
+}, 30_000);

@@ -3,6 +3,7 @@ import {
   ActorId,
   type CreateView,
   type LabelId,
+  optionalDefaults,
   type ProjectId,
   SavedView,
   type UpdateView,
@@ -39,7 +40,14 @@ import { holdEachTeam } from "./held-teams.ts";
 import { holdCallerRole } from "./locks.ts";
 import { callerInSnapshot } from "./outcomes.ts";
 import { projectFor, projectKeyIs, readsTeam } from "./projects.ts";
-import { actor, label, project, savedView, status } from "./schema.ts";
+import {
+  actor,
+  label,
+  project,
+  savedView,
+  status,
+  viewDisplay,
+} from "./schema.ts";
 
 type Row = typeof savedView.$inferSelect;
 type Filtered = Pick<Row, "projectId" | "filter">;
@@ -145,12 +153,63 @@ async function shown(db: Queryable, rows: Row[]): Promise<SavedView[]> {
   );
 }
 
+function ownDisplay(viewId: ViewId, userId: ActorId) {
+  return and(eq(viewDisplay.viewId, viewId), eq(viewDisplay.userId, userId));
+}
+
+async function forReader(db: Queryable, caller: Caller, view: SavedView) {
+  if (caller.actor.kind !== "human") return view;
+  const [row] = await db
+    .select()
+    .from(viewDisplay)
+    .where(ownDisplay(view.id, caller.actor.id));
+  const personalDisplay = acceptedPreferences(view.viewType, row?.preferences);
+  return SavedView.parse({ ...view, personalDisplay });
+}
+
+async function changeDisplay(
+  tx: Transaction,
+  viewId: ViewId,
+  userId: ActorId,
+  display: SavedView["display"],
+  changes?: SavedView["personalDisplay"],
+) {
+  const own = ownDisplay(viewId, userId);
+  if (changes && Object.keys(changes).length) {
+    await tx
+      .insert(viewDisplay)
+      .values({ viewId, userId, preferences: changes })
+      .onConflictDoUpdate({
+        target: [viewDisplay.viewId, viewDisplay.userId],
+        set: {
+          preferences: sql`${viewDisplay.preferences} || excluded.preferences`,
+        },
+      });
+  } else {
+    await tx.delete(viewDisplay).where(own);
+    if (changes) return;
+  }
+  const scope = changes ? own : eq(viewDisplay.viewId, viewId);
+  const defaults = JSON.stringify({ ...optionalDefaults, ...display });
+  await tx
+    .update(viewDisplay)
+    .set({
+      preferences: sql`(select coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
+      from jsonb_each(${viewDisplay.preferences})
+      where (${defaults}::jsonb -> key) is distinct from value)`,
+    })
+    .where(scope);
+  await tx
+    .delete(viewDisplay)
+    .where(and(scope, sql`${viewDisplay.preferences} = '{}'::jsonb`));
+}
+
 export function findView(db: Database, authenticated: Caller, id: ViewId) {
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     const rows = caller ? await readableView(tx, caller, id) : [];
     const [found] = await shown(tx, rows);
-    return found ?? null;
+    return found && caller ? forReader(tx, caller, found) : null;
   }, readSnapshot);
 }
 
@@ -237,15 +296,20 @@ export async function updateView(
   tx: Transaction,
   authenticated: Caller,
   id: ViewId,
-  patch: UpdateView,
+  { personalDisplay, ...patch }: UpdateView,
   expectedVersion: number | null,
   now: Date,
 ): Promise<Refusable<SavedView, EditRefusal>> {
   const held = await holdView(tx, authenticated, id, patch.filter);
   if (!held) return notFound;
   const { caller, row, isMember, isOwn, unknown } = held;
+  if (
+    personalDisplay &&
+    (caller.actor.kind !== "human" || Object.keys(patch).length)
+  )
+    return forbidden;
   const { shared = row.shared } = patch;
-  if ((row.shared || shared) && !isMember) return forbidden;
+  if (!personalDisplay && (row.shared || shared) && !isMember) return forbidden;
   if (shared !== row.shared && !isOwn) return forbidden;
   const { version } = row;
   if (expectedVersion !== null && expectedVersion !== version)
@@ -253,6 +317,12 @@ export async function updateView(
   if (unknown.length)
     return { refusal: { problem: "validation", errors: unknown } };
   const before = one(await shown(tx, [row]));
+  if (personalDisplay || patch.display) {
+    const display = patch.display ?? before.display;
+    await changeDisplay(tx, id, caller.actor.id, display, personalDisplay);
+  }
+  if (personalDisplay)
+    return { result: await forReader(tx, caller, before), events: [] };
   const changed = Object.entries(patch).some(
     ([key, value]) => !isDeepStrictEqual(value, before[key as keyof SavedView]),
   );
@@ -267,7 +337,10 @@ export async function updateView(
     })
     .where(eq(savedView.id, id))
     .returning();
-  return { result: one(await shown(tx, updated)), events: [] };
+  return {
+    result: await forReader(tx, caller, one(await shown(tx, updated))),
+    events: [],
+  };
 }
 
 export async function deleteView(

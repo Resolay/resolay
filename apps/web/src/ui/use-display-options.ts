@@ -28,6 +28,7 @@ export type DisplayOptions = {
   saved: boolean;
   change: (changes: Partial<Display>) => void;
   setAsDefault?: () => void;
+  saveForEveryone?: () => void;
   resetToDefault?: () => void;
 };
 

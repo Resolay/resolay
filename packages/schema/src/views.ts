@@ -14,6 +14,21 @@ import { IdempotencyKey } from "./tasks.ts";
 import { ViewId } from "./view-id.ts";
 import { TeamViewType, viewPreferencesOf } from "./view-preferences.ts";
 
+export const optionalDefaults = {
+  fieldParent: true,
+  fieldSubTasks: true,
+  fieldLastHandoff: false,
+  fieldTimeInStatus: true,
+  fieldTimeWithHolder: true,
+  orderByTimeInStatus: false,
+  orderByRecentlyFinished: false,
+  showTimeline: false,
+} as const;
+
+const personalDisplay = viewPreferencesOf.allTasks
+  .omit({ viewOrderingDirection: true })
+  .optional();
+
 const options = viewPreferencesOf.allTasks.shape;
 const display = {
   layout: options.layout.unwrap().default("list"),
@@ -105,6 +120,7 @@ export const SavedView = z
     }),
     filter: z.array(ViewCondition),
     display: ViewDisplay,
+    personalDisplay,
     timeZone: z.string().openapi({
       description: "The time zone whose days `due` is compared with.",
     }),
@@ -154,9 +170,18 @@ export const CreateView = writable
   .openapi("CreateView");
 export type CreateView = z.infer<typeof CreateView>;
 
-export const UpdateView = writable.partial().openapi("UpdateView", {
-  description: "Each field that is sent replaces the stored one whole.",
-});
+export const UpdateView = writable
+  .partial()
+  .extend({
+    personalDisplay: personalDisplay.openapi({
+      description:
+        "Send alone to change only these options for yourself. Send {} to reset them. People only.",
+    }),
+  })
+  .openapi("UpdateView", {
+    description:
+      "Send personalDisplay alone or replace any of the other fields in full.",
+  });
 export type UpdateView = z.infer<typeof UpdateView>;
 
 export const ViewListQuery = PageQuery.extend({

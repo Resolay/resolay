@@ -2917,3 +2917,34 @@ test("migration 0066 keeps linked tasks, leaves past targets unknown and allows 
   );
   expect(added.rows).toEqual([{ merged_into_default: null }]);
 });
+
+test("personal view displays start empty and team lists still accept older writes", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0058_pull_request_statuses"),
+  });
+  const teamId = randomUUID();
+  await pool.query(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', $1)",
+    [teamId],
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name) VALUES ($1, 'ENG', 'Eng')",
+    [teamId],
+  );
+  const save = (layout: string) =>
+    pool.query(
+      "INSERT INTO view_preferences (type, view_type, project_id, preferences) VALUES ('workspace', 'allTasks', $1, $2) ON CONFLICT (type, view_type, project_id, user_id) DO UPDATE SET preferences = excluded.preferences RETURNING preferences",
+      [teamId, JSON.stringify({ layout })],
+    );
+  const before = await save("list");
+  await migrate(db, { migrationsFolder });
+  expect(
+    (await pool.query("SELECT preferences FROM view_preferences")).rows,
+  ).toEqual(before.rows);
+  expect((await pool.query("SELECT * FROM view_display")).rows).toEqual([]);
+  expect((await save("board")).rows).toEqual([
+    { preferences: { layout: "board" } },
+  ]);
+});

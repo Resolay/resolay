@@ -298,6 +298,10 @@ export const inventory = {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
   },
+  "view-display": {
+    actions: ["readDisplay", "changeField"],
+    invariants: ["bothChoicesStay"],
+  },
   "favorite-moves": {
     actions: ["readList", "saveMove"],
     invariants: ["movesFollowOneAnother"],
@@ -808,6 +812,10 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
+  },
+  "formal/view-display.tla.ts": {
+    inventory: inventory["view-display"],
+    minimumStates: 6,
   },
   "formal/favorite-moves.tla.ts": {
     inventory: inventory["favorite-moves"],
@@ -1585,6 +1593,12 @@ export const checks = {
     "othersChangesStay",
     "send(*) changeByOther(*) undo",
     valueIs("changeLost", true),
+  ),
+  "formal/mutants/view-display-no-lock.tla.ts": mutant(
+    "view-display",
+    "bothChoicesStay",
+    "readDisplay(*) readDisplay(*) changeField(*) changeField(*)",
+    valueIs("committed", 2),
   ),
   "formal/mutants/favorite-moves-no-lock.tla.ts": mutant(
     "favorite-moves",
