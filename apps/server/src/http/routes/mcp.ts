@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/requestBody.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { isJsonContentType } from "@modelcontextprotocol/sdk/shared/mediaType.js";
-import { createMcpServer, writeToolScopes } from "@resolay/mcp";
+import { createMcpServer, writeScopesOf } from "@resolay/mcp";
 import { mcpEndpoints, mcpReadOnlyRoute, type Scope } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { Context } from "hono";
@@ -20,14 +20,12 @@ import { problem } from "../problem.ts";
 
 const ToolCall = z.object({
   method: z.literal("tools/call"),
-  params: z.object({ name: z.string() }),
+  params: z.object({ name: z.string(), arguments: z.unknown() }),
 });
 
-function writeScopeOfCall(message: unknown): Scope | null {
-  const call = ToolCall.safeParse(message);
-  return call.success
-    ? (writeToolScopes.get(call.data.params.name) ?? null)
-    : null;
+function writeScopesOfCall(message: unknown): Scope[] {
+  const { data } = ToolCall.safeParse(message);
+  return data ? writeScopesOf(data.params.name, data.params.arguments) : [];
 }
 
 const forwardedHeaders = ["user-agent", "x-forwarded-for"];
@@ -338,8 +336,8 @@ export function registerMcpRoutes(
       }
       const body = await oneMessageOf(c);
       if ("refused" in body) return body.refused;
-      const needed = readOnly ? null : writeScopeOfCall(body.message);
-      if (needed !== null && !caller.scopes.has(needed)) {
+      const needed = readOnly ? [] : writeScopesOfCall(body.message);
+      if (needed.length && !needed.some((scope) => caller.scopes.has(scope))) {
         const { credential } = caller;
         const readAtMost =
           credential.kind === "oauth" && credential.maximumAccess === "read";
