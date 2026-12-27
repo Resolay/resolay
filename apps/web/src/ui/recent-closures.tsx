@@ -1,11 +1,12 @@
+import type { ListedTask, TaskListPage } from "@resolay/schema";
+import { listTasksRoute } from "@resolay/schema";
 import {
-  type ListedTask,
-  listTasksRoute,
-  type TaskListPage,
-} from "@resolay/schema";
-import { useInfiniteQuery } from "@tanstack/react-query";
+  infiniteQueryOptions,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { api } from "../api.ts";
 import { problemMessage } from "../problem-message.ts";
 import { mergeInSortOrder } from "../task-list.ts";
@@ -13,14 +14,21 @@ import { Button } from "./button.tsx";
 import { LoadingRows } from "./loading-rows.tsx";
 import { row, rows } from "./section.tsx";
 import { useOnline } from "./use-online.ts";
-import { When } from "./when.tsx";
+import { useReturnFocus } from "./use-return-focus.ts";
+import { ShortWhen } from "./when.tsx";
 
-const day = 86_400_000;
+const heading = "Closed in the last 24 hours";
+const empty = "Nothing closed in the last 24 hours";
+const statusSearch = { teams: "all", kind: "status" } as const;
+const rowClass = `${row} flex-wrap gap-y-1 hover:bg-hover sm:flex-nowrap`;
+const linkClass =
+  "flex min-w-0 basis-full items-baseline gap-2 hover:underline focus-visible:underline sm:basis-auto sm:flex-1";
+const monoClass = "shrink-0 font-mono text-xs text-ink-muted";
+const titleClass = "min-w-0 wrap-anywhere sm:truncate";
+const metaClass = "flex shrink-0 items-center gap-2 text-xs text-ink-muted";
 const closedAt = (t: ListedTask) => t.completedAt ?? t.canceledAt;
-const inWindow = (t: ListedTask, start: number) => {
-  const at = closedAt(t);
-  return at !== null && Date.parse(at) >= start;
-};
+const inWindow = (t: ListedTask, start: number) =>
+  Date.parse(closedAt(t) ?? "") >= start;
 
 export const recentClosures = (pages: readonly TaskListPage[], start: number) =>
   mergeInSortOrder(
@@ -33,143 +41,120 @@ export const nextClosuresCursor = (page: TaskListPage, start: number) =>
     ? page.nextCursor
     : undefined;
 
-export function RecentClosures({ id }: { id: string }) {
+const options = infiniteQueryOptions({
+  queryKey: ["recent-closures"],
+  initialPageParam: undefined as string | undefined,
+  queryFn: async ({ pageParam: cursor, signal }) => ({
+    ...(await api.request(listTasksRoute, {
+      query: {
+        open: "false",
+        archived: "false",
+        sort: "-finishedAt",
+        limit: 50,
+        cursor,
+      },
+      signal,
+    })),
+    start: cursor ? 0 : Date.now() - 86_400_000,
+  }),
+  getNextPageParam: (p, all) => nextClosuresCursor(p, all[0]?.start ?? 0),
+  retry: false,
+  staleTime: Number.POSITIVE_INFINITY,
+});
+
+const statusOf = (n: number) =>
+  n ? `${n} ${n === 1 ? "task" : "tasks"} closed in the last 24 hours` : empty;
+const errorOf = (e: unknown) =>
+  e instanceof Error ? problemMessage(e) : "Could not load closed tasks.";
+
+export function RecentClosures() {
   const online = useOnline();
-  const [win, setWin] = useState(() => ({ start: Date.now() - day, run: 0 }));
-  const query = useInfiniteQuery({
-    queryKey: ["recent-closures", win.run],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam: cursor, signal }) =>
-      api.request(listTasksRoute, {
-        query: {
-          open: "false",
-          archived: "false",
-          sort: "-finishedAt",
-          limit: 50,
-          cursor,
-        },
-        signal,
-      }),
-    getNextPageParam: (page) => nextClosuresCursor(page, win.start),
-    enabled: online,
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-  const tasks = recentClosures(query.data?.pages ?? [], win.start);
+  const client = useQueryClient();
+  const listRef = useRef<HTMLUListElement>(null);
+  const remember = useReturnFocus(listRef);
+  const feed = useInfiniteQuery({ ...options, enabled: online });
+  const pages = feed.data?.pages ?? [];
+  const tasks = recentClosures(pages, pages[0]?.start ?? 0);
   const focusAt = useRef<number | null>(null);
   useLayoutEffect(() => {
-    const i = focusAt.current;
-    if (i === null || query.isFetchingNextPage) return;
+    if (focusAt.current === null || feed.isFetchingNextPage) return;
+    const added = tasks[focusAt.current];
     focusAt.current = null;
-    if (tasks[i]) document.getElementById(`closed-${tasks[i].id}`)?.focus();
-  }, [tasks, query.isFetchingNextPage]);
-  const refresh = () => {
-    if (!online || query.isFetching) return;
-    focusAt.current = null;
-    setWin(({ run }) => ({ start: Date.now() - day, run: run + 1 }));
+    if (added) document.getElementById(`closed-${added.id}`)?.focus();
+  }, [tasks, feed.isFetchingNextPage]);
+  const busy = !online || feed.isFetching;
+  const run = (more: boolean) => {
+    if (busy) return;
+    focusAt.current = more ? tasks.length : null;
+    const next = more
+      ? feed.fetchNextPage()
+      : client.fetchInfiniteQuery({ ...options, pages: 1, staleTime: 0 });
+    void next.catch(() => undefined);
   };
-  const loadMore = () => {
-    if (!online || query.isFetching) return;
-    focusAt.current = tasks.length;
-    void query.fetchNextPage();
-  };
-  const err =
-    query.error instanceof Error
-      ? problemMessage(query.error)
-      : "Could not load closed tasks.";
-  const empty = "Nothing closed in the last 24 hours";
-  const status =
-    !query.isSuccess || query.isFetching
-      ? ""
-      : tasks.length
-        ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} closed in the last 24 hours`
-        : empty;
+  const refresh = () => run(false);
+  const more = () => run(!feed.isError || feed.isFetchNextPageError);
+  const note =
+    !online && !feed.data
+      ? "Not available offline"
+      : feed.isSuccess && !tasks.length
+        ? empty
+        : "";
+  const action = feed.isError
+    ? "Try again"
+    : feed.isFetchingNextPage
+      ? "Loading…"
+      : "Show more";
   return (
     <section
-      id={id}
-      aria-label="Closed in the last 24 hours"
-      className="mt-3 mb-4 space-y-2 px-2"
+      id="recent-closures"
+      aria-label={heading}
+      className="mt-3 mb-4 space-y-2"
     >
       <p role="status" className="sr-only">
-        {status}
+        {feed.isSuccess && !feed.isFetching ? statusOf(tasks.length) : ""}
       </p>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-ink-muted">
-        <span>All visible teams</span>
-        <div className="flex items-center gap-3">
-          <Link
-            to="/activity"
-            search={{ teams: "all", kind: "status" }}
-            className="underline"
-          >
-            All status changes
-          </Link>
-          <Button
-            variant="ghost"
-            disabled={!online || query.isFetching}
-            onClick={refresh}
-          >
-            Refresh
-          </Button>
-        </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs text-ink-muted">
+        <span className="mr-auto">All visible teams</span>
+        <Link to="/activity" search={statusSearch} className="underline">
+          All status changes
+        </Link>
+        <Button variant="ghost" aria-disabled={busy} onClick={refresh}>
+          Refresh
+        </Button>
       </div>
-      {!online && !query.data ? (
-        <p className="text-sm text-ink-muted">Not available offline</p>
-      ) : query.isPending ? (
+      {note ? (
+        <p className="px-2 text-sm text-ink-muted">{note}</p>
+      ) : feed.isPending ? (
         <LoadingRows />
-      ) : query.isSuccess && !tasks.length ? (
-        <p className="text-sm text-ink-muted">{empty}</p>
       ) : (
         tasks.length > 0 && (
-          <ul className={rows}>
-            {tasks.map((t) => {
-              const at = closedAt(t);
-              return (
-                at && (
-                  <li
-                    key={t.id}
-                    className={`${row} flex-wrap gap-y-1 hover:bg-hover sm:flex-nowrap`}
-                  >
-                    <Link
-                      id={`closed-${t.id}`}
-                      to="/tasks/$identifier"
-                      params={{ identifier: t.identifier }}
-                      className="flex min-w-0 basis-full items-baseline gap-2 hover:underline focus-visible:underline sm:basis-auto sm:flex-1"
-                    >
-                      <span className="shrink-0 font-mono text-xs text-ink-muted">
-                        {t.identifier}
-                      </span>
-                      <span className="min-w-0 wrap-anywhere sm:truncate">
-                        {t.title}
-                      </span>
-                    </Link>
-                    <span className="flex shrink-0 items-center gap-2 text-xs text-ink-muted">
-                      <span>{t.completedAt ? "Completed" : "Canceled"}</span>
-                      <When at={at} />
-                    </span>
-                  </li>
-                )
-              );
-            })}
+          <ul ref={listRef} className={rows}>
+            {tasks.map((t) => (
+              <li key={t.id} className={rowClass}>
+                <Link
+                  id={`closed-${t.id}`}
+                  to="/tasks/$identifier"
+                  params={{ identifier: t.identifier }}
+                  onClick={(e) => remember(t.identifier, e)}
+                  className={linkClass}
+                >
+                  <span className={monoClass}>{t.identifier}</span>
+                  <span className={titleClass}>{t.title}</span>
+                </Link>
+                <span className={metaClass}>
+                  {t.completedAt ? "Completed" : "Canceled"}
+                  <ShortWhen at={closedAt(t) ?? ""} />
+                </span>
+              </li>
+            ))}
           </ul>
         )
       )}
-      {(query.isError || query.hasNextPage) && (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          {query.isError && <p role="alert">{err}</p>}
-          <Button
-            disabled={!online || query.isFetching}
-            onClick={
-              query.isLoadingError ? () => void query.refetch() : loadMore
-            }
-          >
-            {query.isError
-              ? "Try again"
-              : query.isFetchingNextPage
-                ? "Loading…"
-                : "Show more"}
+      {(feed.isError || feed.hasNextPage) && (
+        <div className="flex flex-wrap items-center gap-3 px-2 text-sm">
+          {feed.isError && <p role="alert">{errorOf(feed.error)}</p>}
+          <Button aria-disabled={busy} onClick={more}>
+            {action}
           </Button>
         </div>
       )}

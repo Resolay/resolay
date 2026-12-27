@@ -11,8 +11,8 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
-import { Suspense, useId, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Suspense, useId } from "react";
 import * as queries from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { projectKeysOf } from "../my-tasks.ts";
@@ -77,12 +77,13 @@ function agentTasks(holder: ActorId, visit: string, former: boolean) {
 
 export function AgentWorkScreen() {
   const online = useOnline();
-  const { agent } = useSearch({ from: "/app/agents" });
+  const { agent, closed } = useSearch({ from: "/app/agents" });
+  const navigate = useNavigate({ from: "/agents" });
   const { data } = useQuery(queries.everyActorQuery);
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
-  const [showClosed, setShowClosed] = useState(false);
-  const closedId = useId();
+  const toggleClosed = () =>
+    void navigate({ search: closed ? {} : { closed: true }, replace: true });
   const offline = <EmptyState title="Not available offline" />;
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -100,16 +101,16 @@ export function AgentWorkScreen() {
         ) : (
           <Button
             variant="ghost"
-            aria-expanded={showClosed}
-            aria-controls={closedId}
-            onClick={() => setShowClosed((was) => !was)}
+            aria-expanded={Boolean(closed)}
+            aria-controls="recent-closures"
+            onClick={toggleClosed}
           >
             Closed in the last 24 hours
-            <Chevron className={showClosed ? "rotate-180" : ""} />
+            <Chevron className={closed ? "rotate-180" : ""} />
           </Button>
         )}
       </header>
-      {!agent && showClosed && <RecentClosures id={closedId} />}
+      {closed && <RecentClosures />}
       <Suspense fallback={<LoadingRows />}>
         {online ? <AgentGroups only={agent} /> : offline}
       </Suspense>

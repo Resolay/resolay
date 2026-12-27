@@ -101,6 +101,7 @@ test("closed in the last 24 hours stays closed until pressed, spans visible team
 
   await toggle.focus();
   await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/agents\?closed=true$/);
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   const panel = page.getByRole("region", {
     name: "Closed in the last 24 hours",
@@ -177,16 +178,43 @@ test("closed in the last 24 hours stays closed until pressed, spans visible team
   expect(closedReads).toBe(1);
   await expect(panel.getByText(`Ship invoice ${tag}`)).toHaveCount(0);
 
-  await panel.getByRole("button", { name: "Refresh" }).click();
+  const refreshButton = panel.getByRole("button", { name: "Refresh" });
+  await refreshButton.focus();
+  await page.keyboard.press("Enter");
   const items = panel.locator("li");
   await expect(items).toHaveCount(2);
+  await expect(refreshButton).toBeFocused();
   await expect(items.nth(0)).toContainText(`Drop legacy queue ${tag}`);
   await expect(items.nth(0)).toContainText("Canceled");
+  await expect(items.nth(0).locator("time")).toHaveAttribute("title", /.+/);
   await expect(items.nth(1)).toContainText(`Ship invoice ${tag}`);
   await expect(items.nth(1)).toContainText("Completed");
   await expect(panel).not.toContainText(`Cedar ${tag}`);
   await expect(panel).not.toContainText(`Reopened item ${tag}`);
   await expect(panel).not.toContainText(`Secret item ${tag}`);
+
+  const closedBox = await panel.locator("ul").boundingBox();
+  const agentListBox = await page
+    .getByRole("region", { name: `Cedar ${tag}`, exact: true })
+    .locator("ul")
+    .boundingBox();
+  if (!closedBox || !agentListBox) throw new Error("Missing list boxes");
+  expect(Math.abs(closedBox.x - agentListBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(closedBox.width - agentListBox.width)).toBeLessThanOrEqual(1);
+
+  const readsBeforeOpen = closedReads;
+  const openedLink = panel.getByRole("link", {
+    name: new RegExp(`Ship invoice ${tag}`),
+  });
+  await openedLink.click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${completed.identifier}$`));
+  await page.goBack();
+  await expect(page).toHaveURL(/\/agents\?closed=true$/);
+  await expect(panel).toBeVisible();
+  await expect(
+    panel.getByRole("link", { name: new RegExp(`Ship invoice ${tag}`) }),
+  ).toBeFocused();
+  expect(closedReads).toBe(readsBeforeOpen);
 
   const { task: late } = await api.request(createTaskRoute, {
     body: { projectId: teamA.id, title: `Closed later ${tag}` },
@@ -196,8 +224,10 @@ test("closed in the last 24 hours stays closed until pressed, spans visible team
     body: { statusId: doneA.id },
   });
   await expect(panel.getByText(`Closed later ${tag}`)).toHaveCount(0);
-  await panel.getByRole("button", { name: "Refresh" }).click();
+  await refreshButton.focus();
+  await page.keyboard.press("Space");
   await expect(panel.getByText(`Closed later ${tag}`)).toBeVisible();
+  await expect(refreshButton).toBeFocused();
 });
 
 test("handles ties across pages, cutoff equality, second-page retry, focus on added link, and 390 px layout", async ({
