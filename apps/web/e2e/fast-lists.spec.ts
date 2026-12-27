@@ -640,9 +640,12 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
         projectsAnswered.resolve();
       }
     });
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 60_000);
     const opening = page.goto("/inbox");
     await projectsAnswered.promise;
-    await twoFrames(page);
+    await page.clock.runFor(32);
     releaseFavorites.resolve();
     await opening;
     const sidebar = page.getByRole("navigation", { name: "Main" });
@@ -652,6 +655,7 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     await expect(
       sidebar.getByRole("list", { name: "Favorites" }).getByRole("link"),
     ).toHaveCount(4);
+    await page.clock.resume();
     expect(await readLayoutShift(page)).toBeLessThan(shiftLimit);
 
     const { data: listedFavorites } =
