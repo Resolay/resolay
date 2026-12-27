@@ -7,6 +7,7 @@ type Change = InboxChange | "visit";
 type Arrival = { seq: number; task: Task };
 type Row = Arrival & {
   id: NotificationId;
+  mention: boolean;
   read: boolean;
   deadline: number | null;
 };
@@ -32,6 +33,7 @@ const mutation = {};
 const inboxOptions = {
   boundReadAll: true,
   boundVisit: true,
+  keepSnoozedMention: true,
   lookupLatest: false,
   ignoreRead: false,
   boundSnooze: true,
@@ -41,6 +43,7 @@ const inboxOptions = {
   oldestGroup: false,
   showHidden: false,
   hideExpired: false,
+  keepLateReturnUnread: false,
   ...mutation,
 };
 
@@ -52,6 +55,7 @@ let groups: Group[] = [];
 let shownIds: NotificationId[] = [];
 let badge: string | null = null;
 const snoozeDeadline = 1;
+const giveBackSeq = 2;
 let snoozedOnce = false;
 let now = 0;
 let coveredChange: "stale-snooze" | "post-view-read" | null = null;
@@ -64,6 +68,8 @@ let wrongView = false;
 let wrongBadge = false;
 let wrongGroup = false;
 let wrongVisibility = false;
+let returnUndone = false;
+let wrongReturn = false;
 
 export const appendEvent = (task: Task) => {
   const fixedTask =
@@ -79,13 +85,26 @@ export const beginNotificationFanOut = () => {
   }
 };
 
+export const undoGiveBack = () => {
+  if (returnUndone || events[giveBackSeq - 1]?.task !== "alpha") return;
+  returnUndone = true;
+  const notice = rows.find((row) => row.seq === giveBackSeq);
+  if (notice) notice.read = true;
+  wrongReturn ||= rows.some((row) => row.seq === giveBackSeq && !row.read);
+  refreshInbox();
+};
+
 export const commitNotificationFanOut = () => {
   if (fanoutThrough === 0) return;
   for (const event of events.slice(fanoutSeq, fanoutThrough)) {
+    const undone = returnUndone && event.seq === giveBackSeq;
+    const read = undone && !inboxOptions.keepLateReturnUnread;
+    wrongReturn ||= undone && !read;
     rows.push({
       ...event,
       id: String(event.seq) as NotificationId,
-      read: false,
+      mention: event.seq === 1,
+      read,
       deadline: null,
     });
   }
@@ -262,7 +281,12 @@ export const applyInboxChange = () => {
     if (bulk) {
       if (awakeTasks.has(row.task) || inboxOptions.readHidden) row.read = true;
     } else if (visit) {
-      if (row.task === named.task && awakeTasks.has(row.task)) row.read = true;
+      if (
+        row.task === named.task &&
+        awakeTasks.has(row.task) &&
+        (!row.mention || awake(row) || !inboxOptions.keepSnoozedMention)
+      )
+        row.read = true;
     } else if (row.task === named.task) {
       if (isSnooze) row.deadline = change === "snooze" ? snoozeDeadline : null;
       else if (!inboxOptions.ignoreRead || change !== "read")
@@ -280,7 +304,9 @@ export const applyInboxChange = () => {
       (bulk
         ? shownAtUpdate
         : visit
-          ? before.task === task && shownAtUpdate
+          ? before.task === task &&
+            shownAtUpdate &&
+            (!before.mention || expectedAwake(before, now))
           : before.task === task);
     const expectedRead =
       inScope && !isSnooze ? change !== "unread" : before.read;
@@ -339,6 +365,8 @@ export const unreadCountMatchesRows = () => !wrongBadge;
 export const newestNotificationPerTask = () => !wrongGroup;
 
 export const snoozedGroupsFollowAwakeRows = () => !wrongVisibility;
+
+export const undoneGiveBackIsRead = () => !wrongReturn;
 
 export const inboxCoverage = {
   get staleSnooze() {
