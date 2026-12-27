@@ -55,10 +55,13 @@ const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
   { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
   {
-    path: /^\/api\/v1\/(?:projects|favorites|actors|labels)$/,
+    path: /^\/api\/v1\/(?:projects|actors|labels)$/,
     ruleOf: () => personal,
   },
-  { path: /^\/api\/v1\/notifications$/, ruleOf: () => acrossTeams },
+  {
+    path: /^\/api\/v1\/(?:favorites|notifications)$/,
+    ruleOf: () => acrossTeams,
+  },
   {
     path: /^\/api\/v1\/projects\/[^/]+\/(?:members|statuses)$/,
     ruleOf: () => personal,

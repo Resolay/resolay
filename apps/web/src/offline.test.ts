@@ -35,7 +35,6 @@ describe("offlineRuleFor", () => {
 
   test.each([
     "/api/v1/projects?limit=200",
-    "/api/v1/favorites",
     "/api/v1/actors?limit=200&includeDeactivated=true",
     "/api/v1/projects/ENG/members?limit=200",
     "/api/v1/projects/ENG/statuses",
@@ -46,6 +45,7 @@ describe("offlineRuleFor", () => {
   });
 
   test.each([
+    "/api/v1/favorites",
     "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
     "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",

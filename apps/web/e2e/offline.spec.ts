@@ -845,7 +845,7 @@ test("a list that was first read for the suggestions of an editor is stored when
 
 async function holdsATaskOf({ key }: Project, { user, api: own }: Reader) {
   const { api } = await workspace();
-  await api.request(updateTaskRoute, {
+  const { task } = await api.request(updateTaskRoute, {
     params: { ref: `${key}-1` },
     body: { assigneeId: user.id },
   });
@@ -859,10 +859,13 @@ async function holdsATaskOf({ key }: Project, { user, api: own }: Reader) {
       { timeout: 15_000 },
     )
     .toContain(`${key}-1`);
+  return task;
 }
 
 async function leave(page: Page, { name }: Project) {
-  await page.getByRole("button", { name: `${name} actions` }).click();
+  await page
+    .getByRole("button", { name: `${name} actions`, exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Leave team…" }).click();
   await page.getByRole("button", { name: "Leave team" }).click();
 }
@@ -909,7 +912,8 @@ test("when the connection is lost right after the person left a private team, no
   const left = await hullTeam();
   const kept = await hullTeam();
   const { reader } = await readerOf([left, kept]);
-  await holdsATaskOf(left, reader);
+  const { id } = await holdsATaskOf(left, reader);
+  await reader.api.request(createFavoriteRoute, { body: { type: "task", id } });
   await signInWithTheWorker(page, reader.credentials);
   const personalPages = ["/my-tasks/assigned", "/inbox"];
   for (const path of personalPages) {
@@ -923,7 +927,11 @@ test("when the connection is lost right after the person left a private team, no
         .map(({ key }) => key.split("?")[0]),
     )
     .toEqual(
-      expect.arrayContaining(["/api/v1/notifications", "/api/v1/tasks"]),
+      expect.arrayContaining([
+        "/api/v1/favorites",
+        "/api/v1/notifications",
+        "/api/v1/tasks",
+      ]),
     );
   await openTheHull(page, kept, hullTasks.length);
   await page.goto(`/tasks/${left.key}-1`);

@@ -1702,6 +1702,7 @@ describe("the list of a team", () => {
       myTasks,
       "/api/v1/tasks?delegate=me&limit=200",
       "/api/v1/notifications?includeSnoozed=true&limit=200",
+      "/api/v1/favorites",
     ];
     for (const path of acrossTeams) await answered(device, path, rows);
     await answered(device, "/api/v1/tasks/GAR-1", {});
