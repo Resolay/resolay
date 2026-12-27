@@ -535,7 +535,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
               disabled={message.step.sent}
               onClick={() => undo.takeBack(message.step)}
             >
-              Undo
+              {message.step.undoLabel ?? "Undo"}
             </Button>
           ) : null}
         </div>
