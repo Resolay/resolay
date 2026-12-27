@@ -4,7 +4,7 @@ import { createTabDraftStore } from "./tab-draft.ts";
 export type DraftSlot =
   | `sub-task/${TaskId}`
   | TaskId
-  | `${TaskId}/${CommentId | `${CommentId}/edit` | `${TaskChangeId}/give` | "to" | "back"}`;
+  | `${TaskId}/${CommentId | `${CommentId}/edit` | `${TaskChangeId}/give` | `${ActorId | "unassigned"}/back` | "to"}`;
 
 type Draft = string | [text: string, detail: string];
 const store = createTabDraftStore<Record<string, string>>(
