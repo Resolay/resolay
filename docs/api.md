@@ -208,6 +208,12 @@ Entries have kind `created`, `change`, or `comment`. Each entry gives the actor 
 
 Use `actorId` for one actor and `kind` for `created`, `status`, `assignment`, `comment`, or `other`. Repeat `kind` or separate values with commas to match any selected kind. A change touching both status and assignment appears once. Use `joined=true` to keep only tasks of teams you have joined. Continue an activity cursor with the same signed-in actor and filters. A cursor issued to another actor or for different filters answers `400 validation` with the pointer `/cursor`.
 
+### Task report
+
+Use `GET /api/v1/activity/tasks?mode=report&since={instant}` with `read` for a snapshot of unarchived tasks. Supply a start within 90 days, with `Z` or an offset. The default covers teams you joined. Use `joined=false` for all teams you can read or to apply a saved `view` by ID. Check its name and version in the response. An unavailable view returns `404`.
+
+Count `rows` by `outcome`. Each task appears once if it is open at `asOf` or its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open (`openMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers. The final span uses the current waiting state. Unknown times are null.
+
 ## Since when, and for whom a task waits
 
 Every task answer carries these fields:

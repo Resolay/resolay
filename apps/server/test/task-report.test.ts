@@ -1,0 +1,392 @@
+import { randomUUID } from "node:crypto";
+import { TaskReport, TaskSpansPage } from "@resolay/schema";
+import { expect, test, vi } from "vitest";
+import { appFor, send } from "./client.ts";
+import {
+  addAgent,
+  addUser,
+  adminId,
+  agentToken,
+  changeVisibility,
+  createProject,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { postMcp, toolCall } from "./mcp-client.ts";
+import {
+  act,
+  addStatus,
+  link,
+  newTask,
+  patchTask,
+  statusIdOf,
+  taskAction,
+  written,
+} from "./task-fixtures.ts";
+
+vi.setConfig({ testTimeout: 30000 });
+const start = Date.now() - 86_400_000;
+const at = (minutes: number) => new Date(start + minutes * 60000).toISOString();
+const since = at(0);
+const path = "/api/v1/activity/tasks";
+const query = `mode=report&since=${since}`;
+
+async function report(w: Workspace, as = w.admin, filters = "", from = since) {
+  const response = await send(
+    w.app,
+    "GET",
+    `${path}?mode=report&since=${from}${filters}`,
+    { as },
+  );
+  expect(response.status, response.text).toBe(200);
+  return TaskReport.parse(response.body);
+}
+
+async function team() {
+  const w = await setUpWorkspace();
+  const project = await createProject(w, w.admin, "ENG");
+  const { id: projectId } = project;
+  const todo = await statusIdOf(w, "ENG", "unstarted");
+  const done = await statusIdOf(w, "ENG", "completed");
+  const create = (fields: Record<string, unknown> = {}) =>
+    newTask(w, w.admin, {
+      projectId,
+      statusId: todo,
+      title: "Draft",
+      ...fields,
+    });
+  const write = async (
+    id: string,
+    body: Record<string, unknown>,
+    as = w.admin,
+  ) => written(await patchTask(w, as, id, body)).task;
+  return { w, projectId, todo, done, create, write };
+}
+
+test("joined and all teams follow task list access for sessions, keys, agents and both MCP routes", async () => {
+  const { w, create } = await team();
+  const member = await addUser(w, "reader");
+  const manager = await addUser(w, "manager", "admin", undefined, false);
+  const agent = await addAgent(w, "helper");
+  const agentKey = await agentToken(w, agent);
+  for (const user of [member, manager, agent])
+    await setMember(w, "ENG", user.id);
+  const joined = await create();
+  const other = await addUser(w, "creator");
+  const visited = await createProject(w, other.credentials, "VIS");
+  const hidden = await createProject(w, other.credentials, "HID");
+  for (const project of [visited, hidden])
+    await newTask(w, other.credentials, {
+      title: project.key,
+      projectId: project.id,
+    });
+  expect(
+    (await changeVisibility(w, other.credentials, "VIS", "public")).status,
+  ).toBe(200);
+  const elevated = await personalToken(w, w.admin, ["read", "admin"]);
+  const adminKey = await personalToken(w, manager.credentials, [
+    "read",
+    "admin",
+  ]);
+  const limited = await personalToken(w, w.admin, ["read"]);
+  const read = await personalToken(w, member.credentials, ["read"]);
+  const expected = ["ENG-1", "VIS-1"];
+  const all = ["ENG-1", "HID-1", "VIS-1"];
+  for (const [as, keys] of [
+    [w.admin, all],
+    [elevated, all],
+    [manager.credentials, expected],
+    [adminKey, expected],
+    [member.credentials, expected],
+    [limited, ["ENG-1"]],
+    [read, ["ENG-1"]],
+    [agentKey, ["ENG-1"]],
+  ] as const) {
+    expect((await report(w, as)).rows.map((r) => r.task.id)).toEqual([
+      joined.id,
+    ]);
+    const list = await send(w.app, "GET", "/api/v1/tasks", { as });
+    const actual = (await report(w, as, "&joined=false")).rows
+      .map((r) => r.task.identifier)
+      .sort();
+    expect(actual).toEqual(keys);
+    expect(actual).toEqual(
+      (list.body as { data: { identifier: string }[] }).data
+        .map((t) => t.identifier)
+        .sort(),
+    );
+  }
+  for (const as of [elevated, agentKey, read])
+    for (const route of ["/mcp", "/mcp/readonly"] as const) {
+      const result = await postMcp(
+        w.app,
+        route,
+        as,
+        toolCall("get_task_report", { since, joined: false }),
+      );
+      expect(await result.json()).toMatchObject({
+        result: {
+          structuredContent: {
+            counts: { open: 1, completed: 0, canceled: 0 },
+            rows: [{ identifier: "ENG-1" }],
+          },
+        },
+      });
+    }
+  await act(w, w.admin, "DELETE", `/api/v1/projects/ENG/members/${member.id}`);
+  expect((await report(w, read, "&joined=false")).rows).toEqual([]);
+});
+
+test("a saved view uses the current reader, base types and version and hides other readers' private views", async () => {
+  const { w, create, projectId, done } = await team();
+  const member = await addUser(w, "reader");
+  await setMember(w, "ENG", member.id);
+  const mine = await create({ assigneeId: member.id });
+  await create({ assigneeId: member.id, statusId: done });
+  await create();
+  const save = async (shared: boolean) => {
+    const response = await send(w.app, "POST", "/api/v1/views", {
+      as: w.admin,
+      body: {
+        teamId: projectId,
+        name: "Assigned",
+        viewType: "activeTasks",
+        shared,
+        filter: [{ field: "assignee", operator: "is", values: ["me"] }],
+      },
+    });
+    expect(response.status, response.text).toBe(201);
+    return (response.body as { id: string }).id;
+  };
+  const view = await save(true);
+  const filters = `&joined=false&view=${view}`;
+  expect(await report(w, member.credentials, filters)).toMatchObject({
+    view: { id: view, version: 1, name: "Assigned" },
+    rows: [{ task: { id: mine.id } }],
+  });
+  expect((await report(w, w.admin, filters)).rows).toEqual([]);
+  const key = await personalToken(w, member.credentials, ["read"]);
+  for (const id of [await save(false), randomUUID()]) {
+    const response = await send(
+      w.app,
+      "GET",
+      `${path}?${query}&joined=false&view=${id}`,
+      { as: key },
+    );
+    expect(response.status).toBe(404);
+    const reply = await postMcp(
+      w.app,
+      "/mcp/readonly",
+      key,
+      toolCall("get_task_report", { since, joined: false, view: id }),
+    );
+    expect(await reply.json()).toMatchObject({
+      result: { isError: true, structuredContent: { status: 404 } },
+    });
+  }
+});
+
+test("the report requires an explicit mode and bounded instant and rejects unsupported filters", async () => {
+  const { w } = await team();
+  const now = new Date();
+  w.app = appFor(w, { now: () => now });
+  for (const input of [
+    `since=${since}`,
+    "mode=report",
+    "mode=report&since=invalid",
+    `mode=changes&since=${since}`,
+    `${query}&after=0`,
+    `${query}&joined=1`,
+    `${query}&view=${randomUUID()}`,
+    `${query}&other=true`,
+    ...[-90 * 86_400_000 - 1, 1].map(
+      (delta) => `mode=report&since=${new Date(+now + delta).toISOString()}`,
+    ),
+  ]) {
+    expect(
+      (await send(w.app, "GET", `${path}?${input}`, { as: w.admin })).status,
+      input,
+    ).toBe(400);
+  }
+  expect(
+    await report(
+      w,
+      w.admin,
+      "",
+      new Date(+now - 90 * 86_400_000).toISOString().replace("Z", "%2B00:00"),
+    ),
+  ).toMatchObject({ asOf: now.toISOString(), pruned: false, rows: [] });
+});
+
+test("the timeline and report agree through an agent return, a closed gap and a second finish", async () => {
+  const { w, create, write, todo, done } = await team();
+  const helper = await addAgent(w, "helper");
+  await setMember(w, "ENG", helper.id);
+  const key = await agentToken(w, helper);
+  const owner = await adminId(w);
+  const { id } = await create({
+    assigneeId: owner,
+    delegateId: helper.id,
+    statusId: await statusIdOf(w, "ENG", "backlog"),
+  });
+  await write(id, { delegateId: null }, key);
+  await write(id, { delegateId: helper.id });
+  await write(id, { statusId: done }, key);
+  await write(id, { statusId: todo });
+  await write(id, { statusId: done }, key);
+  await w.pool.query(
+    `with ordered as (select id,row_number() over(order by id) as n from task_change where task_id=$1)
+ update task_change set created_at=($2::timestamptz[])[n] from ordered where task_change.id=ordered.id`,
+    [id, [-60, 60, 80, 120, 240, 300].map(at)],
+  );
+  await w.pool.query(
+    "update task set created_at=$2,completed_at=$3,holder_since=$4,status_since=$3 where id=$1",
+    [id, at(-60), at(300), at(240)],
+  );
+  const spans = await send(
+    w.app,
+    "GET",
+    `/api/v1/task-spans?since=${since}&ids=${id}`,
+    { as: w.admin },
+  );
+  expect(
+    TaskSpansPage.parse(spans.body).data[0]?.spans.map((s) => [
+      s.from,
+      s.to,
+      s.holderId,
+      s.waiting,
+    ]),
+  ).toEqual([
+    [since, at(60), helper.id, false],
+    [at(60), at(80), owner, true],
+    [at(80), at(120), helper.id, false],
+    [at(120), at(240), helper.id, false],
+    [at(240), at(300), helper.id, true],
+    [at(300), null, helper.id, false],
+  ]);
+  const row = {
+    outcome: "completed",
+    finishedAt: at(300),
+    closer: { id: helper.id, kind: "agent", name: "helper" },
+    openMs: 10800000,
+    agentMs: 9600000,
+    waitMs: 1200000,
+  };
+  expect((await report(w)).rows).toMatchObject([row]);
+  expect((await report(w, w.admin, "", at(300))).rows).toMatchObject([
+    { ...row, openMs: 0, agentMs: 0, waitMs: 0 },
+  ]);
+  expect((await report(w, w.admin, "", at(301))).rows).toEqual([]);
+  w.app = appFor(w, { now: () => new Date(at(300)) });
+  expect((await report(w)).rows).toEqual([]);
+});
+
+test("one current outcome per task includes creation, cancellation, reopening and restored work", async () => {
+  const { w, create, write, todo, done } = await team();
+  const owner = await adminId(w);
+  const second = await addStatus(w, "ENG", "Released", "completed");
+  const finished = await create({ statusId: done });
+  const helper = await addAgent(w, "helper");
+  await setMember(w, "ENG", helper.id);
+  await write(
+    finished.id,
+    { statusId: second.id },
+    await agentToken(w, helper),
+  );
+  const canceled = await create({ statusId: done });
+  await write(canceled.id, {
+    statusId: await statusIdOf(w, "ENG", "canceled"),
+  });
+  const open = await create({ statusId: done });
+  await write(open.id, { statusId: todo });
+  const archived = await create();
+  await taskAction(w, w.admin, archived.id, "archive");
+  const restored = await create({ assigneeId: helper.id });
+  await taskAction(w, w.admin, restored.id, "archive");
+  await taskAction(w, w.admin, restored.id, "restore");
+  await link(w, w.admin, restored.id, open.id);
+  await w.pool.query(
+    "update actor set display_name='Service',deactivated_at=now() where id=$1",
+    [helper.id],
+  );
+  const end = Date.now() + 1000;
+  w.app = appFor(w, { now: () => new Date(end) });
+  const { rows } = await report(w);
+  expect(rows).toHaveLength(4);
+  const find = (id: string) => rows.find((r) => r.task.id === id);
+  expect(find(finished.id)).toMatchObject({
+    outcome: "completed",
+    closer: { id: owner },
+    finishedAt: finished.createdAt,
+    openMs: 0,
+  });
+  expect(find(canceled.id)).toMatchObject({
+    outcome: "canceled",
+    closer: { id: owner },
+  });
+  expect(find(open.id)).toMatchObject({
+    outcome: "open",
+    closer: null,
+    finishedAt: null,
+  });
+  const elapsed = end - Date.parse(restored.createdAt);
+  expect(find(restored.id)).toMatchObject({
+    holder: { id: helper.id, name: "Service (suspended)" },
+    isBlocked: true,
+    isWaiting: false,
+    openMs: elapsed,
+    agentMs: elapsed,
+    waitMs: 0,
+  });
+});
+
+test("moved work has only its current key and unreadable or incomplete history leaves times unknown", async () => {
+  const { w, create, write, done } = await team();
+  const reader = await addUser(w, "reader");
+  const destination = await createProject(w, w.admin, "DST");
+  await setMember(w, "DST", reader.id);
+  const before = await create({ statusId: done });
+  await write(before.id, { projectId: destination.id });
+  const moved = await report(w, reader.credentials);
+  expect(moved.rows).toMatchObject([
+    {
+      task: { identifier: "DST-1", projectId: destination.id },
+      closer: null,
+      openMs: null,
+      agentMs: null,
+      waitMs: null,
+    },
+  ]);
+  expect(JSON.stringify(moved)).not.toContain(before.statusId);
+  const broken = await create();
+  await w.pool.query("delete from task_change where task_id=$1", [broken.id]);
+  const tied = await create();
+  await write(tied.id, { statusId: done });
+  await w.pool.query(
+    "update task_change set created_at=(select completed_at from task where id=$1) where task_id=$1",
+    [tied.id],
+  );
+  const former = await create({ assigneeId: await adminId(w) });
+  await write(former.id, { assigneeId: null });
+  await w.pool.query(
+    `update task_change set changes=replace(changes::text,$2,$3)::jsonb where task_id=$1`,
+    [former.id, await adminId(w), randomUUID()],
+  );
+  const { rows, asOf } = await report(w);
+  expect(rows.find((r) => r.task.id === former.id)).toMatchObject({
+    openMs: Date.parse(asOf) - Date.parse(former.createdAt),
+    agentMs: null,
+    waitMs: null,
+  });
+  expect(rows.find((r) => r.task.id === broken.id)).toMatchObject({
+    openMs: null,
+    agentMs: null,
+    waitMs: null,
+  });
+  expect(rows.find((r) => r.task.id === tied.id)).toMatchObject({
+    closer: null,
+    openMs: null,
+  });
+});

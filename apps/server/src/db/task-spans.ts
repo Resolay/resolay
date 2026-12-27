@@ -1,25 +1,33 @@
-import { type TaskSpansQuery, taskSpanDays } from "@resolay/schema";
+import * as schema from "@resolay/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { spansOf } from "../domain/task-spans.ts";
+import { isResolved } from "../domain/graph.ts";
+import { elapsedTimes, spansOf } from "../domain/task-spans.ts";
+import { headSeq } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
-import { type Database, readSnapshot } from "./client.ts";
+import { type Database, readSnapshot, type Transaction } from "./client.ts";
 import { callerInSnapshot } from "./outcomes.ts";
 import { actor, status, task, taskChange } from "./schema.ts";
-import { readTasks, taskPage, visibleTo } from "./tasks.ts";
+import { inReport, readTasks, readView, taskPage, visibleTo } from "./tasks.ts";
+
+function spanError(start: Date, now: Date) {
+  const age = now.getTime() - start.getTime();
+  if (age < 0 || age > schema.taskSpanDays * 86_400_000) {
+    const detail = `Use a time in the last ${schema.taskSpanDays} days.`;
+    const errors = [{ in: "query" as const, pointer: "/since", detail }];
+    return { problem: "validation", errors } as const;
+  }
+  return null;
+}
 
 export async function listTaskSpans(
   db: Database,
   caller: Caller,
-  { since, ids: named, ...query }: TaskSpansQuery,
+  { since, ids: named, ...query }: schema.TaskSpansQuery,
   now: Date,
 ) {
   const start = new Date(since);
-  const age = now.getTime() - start.getTime();
-  if (age < 0 || age > taskSpanDays * 86_400_000) {
-    const detail = `Use a time in the last ${taskSpanDays} days.`;
-    const errors = [{ in: "query" as const, pointer: "/since", detail }];
-    return { problem: "validation", errors } as const;
-  }
+  const error = spanError(start, now);
+  if (error) return error;
   return db.transaction(async (tx) => {
     const current = await callerInSnapshot(tx, caller);
     if (!current) return { problem: "not-found" } as const;
@@ -30,11 +38,28 @@ export async function listTaskSpans(
         }
       : await taskPage(tx, current, query, now);
     if ("problem" in page) return page;
+    const history = await spanReader(tx, current);
+    const { entriesOf, types } = await history(page.data.map((row) => row.id));
+    const data = page.data.map((shown) => ({
+      taskId: shown.id,
+      spans: spansOf(shown, entriesOf.get(shown.id) ?? [], types, start).spans,
+    }));
+    return { ...page, data };
+  }, readSnapshot);
+}
+
+async function spanReader(tx: Transaction, current: Caller) {
+  const statuses = await tx
+    .select({ id: status.id, type: status.type })
+    .from(status)
+    .where(visibleTo(current, status.projectId));
+  const types = new Map(statuses.map((row) => [row.id, row.type]));
+  return async (ids: schema.TaskId[]) => {
     const { changes, taskId, actorId, createdAt, id } = taskChange;
     const by = { id: actorId, kind: actor.kind };
-    const ids = page.data.map((shown) => shown.id);
+    const fields = sql<schema.TaskChanges>`jsonb_build_object('statusId', ${changes}->'statusId', 'assigneeId', ${changes}->'assigneeId', 'delegateId', ${changes}->'delegateId', 'archivedAt', ${changes}->'archivedAt')`;
     const entries = await tx
-      .select({ id, taskId, by, at: sql<string>`${createdAt}`, changes })
+      .select({ taskId, by, at: sql<string>`${createdAt}`, changes: fields })
       .from(taskChange)
       .innerJoin(actor, eq(actor.id, actorId))
       .where(
@@ -42,18 +67,72 @@ export async function listTaskSpans(
           inArray(taskId, ids),
           sql`${changes} ?| array['statusId', 'assigneeId', 'delegateId', 'archivedAt']`,
         ),
-      );
-    entries.sort((a, b) => (a.id < b.id ? -1 : 1));
+      )
+      .orderBy(taskId, id);
     const entriesOf = Map.groupBy(entries, (entry) => entry.taskId);
-    const statuses = await tx
-      .select({ id: status.id, type: status.type })
-      .from(status)
-      .where(visibleTo(current, status.projectId));
-    const types = new Map(statuses.map((row) => [row.id, row.type]));
-    const data = page.data.map((shown) => ({
-      taskId: shown.id,
-      spans: spansOf(shown, entriesOf.get(shown.id) ?? [], types, start),
-    }));
-    return { ...page, data };
+    return { entriesOf, types };
+  };
+}
+
+export function listActivityTasks(
+  db: Database,
+  caller: Caller,
+  { since, joined, view }: schema.ActivityTasksQuery,
+  now: () => Date,
+) {
+  return db.transaction(async (tx) => {
+    const current = await callerInSnapshot(tx, caller);
+    if (!current) return { problem: "not-found" } as const;
+    const end = now(),
+      start = new Date(since);
+    const error = spanError(start, end);
+    if (error) return error;
+    const saved = view && (await readView(tx, current, view, end));
+    if (saved?.problem) return { problem: saved.problem } as const;
+    const result: schema.TaskReport = {
+      asOf: end.toISOString(),
+      lastSeq: await headSeq(tx),
+      pruned: false,
+      ...(saved && { view: { ...saved.shown, name: saved.name } }),
+      rows: [],
+    };
+    const filter = saved?.matching;
+    const { rows } = await inReport(tx, current, joined, start, end, filter);
+    if (!rows.length) return result;
+    const history = await spanReader(tx, current);
+    const { rows: directory } = await tx.execute<schema.ActivityActor>(sql`
+      select id, kind, case when kind = 'system' then 'Resolay' when deactivated_at is null then display_name
+        else display_name || ' (suspended)' end as name from actor`);
+    const actors = new Map(directory.map((a) => [a.id, a]));
+    for (let i = 0; i < rows.length; i += 500) {
+      const batch = rows.slice(i, i + 500);
+      const { entriesOf, types } = await history(batch.map((r) => r.task.id));
+      for (const row of batch) {
+        const { createdAt, statusId, holderId, ...item } = row;
+        const entries = entriesOf.get(item.task.id) ?? [];
+        const replay = spansOf(row, entries, types, start);
+        const { type } = item.status;
+        const outcome = isResolved(type) ? type : "open";
+        const at = Date.parse(item.finishedAt ?? "");
+        const closes = entries.filter(
+          (e) => e.changes.statusId && Date.parse(e.at) === at,
+        );
+        const [close] = closes;
+        const closer =
+          close?.changes.statusId &&
+          closes.length === 1 &&
+          types.get(close.changes.statusId.to) === outcome
+            ? actors.get(close.by.id)
+            : null;
+        result.rows.push({
+          ...item,
+          outcome,
+          closer: closer ?? null,
+          holder: holderId ? (actors.get(holderId) ?? null) : null,
+          ...elapsedTimes(replay, actors, end),
+        });
+      }
+    }
+    return result;
   }, readSnapshot);
 }
