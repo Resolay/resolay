@@ -291,14 +291,17 @@ Through a session or a personal token with the `admin` scope, you can also read 
 
 `filter` is a list of conditions that must all hold. Each has a `field`, an `operator` and 1 to 100 `values`, and each field appears at most once. With `is` a task matches any of the values, and with `isNot` none of them.
 
-| `field`    | `values`                                                                             |
-| ---------- | ------------------------------------------------------------------------------------ |
-| `status`   | IDs of the team's statuses                                                           |
-| `assignee` | IDs of people and agents, `me` for whoever reads the view, `none`                    |
-| `holder`   | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
-| `priority` | `"0"` to `"4"`                                                                       |
-| `label`    | IDs of labels of the team or the workspace, `none`                                   |
-| `due`      | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
+| `field`       | `values`                                                                             |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `status`      | IDs of the team's statuses                                                           |
+| `assignee`    | IDs of people and agents, `me` for whoever reads the view, `none`                    |
+| `holder`      | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
+| `priority`    | `"0"` to `"4"`                                                                       |
+| `label`       | IDs of labels of the team or the workspace, `none`                                   |
+| `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
+| `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
+
+A task whose linked pull requests show no `details` has no value of `pullRequest`, so `isNot` keeps it.
 
 A later version can add fields, operators, values and other keys of a condition. If you do not know every part of a condition, show no tasks instead of leaving the condition or that part out. `timeZone` is the IANA name of the zone whose days `due` uses, and it cannot be changed later.
 
