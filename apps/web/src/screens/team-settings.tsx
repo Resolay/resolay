@@ -75,6 +75,7 @@ export async function loadProjectSettings(
     queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(labelGroupsQuery(project.key)),
     queryClient.ensureQueryData(labelsQuery(project.key)),
+    queryClient.ensureQueryData(templatesQuery(project.key)),
     queryClient.ensureQueryData(actorsQuery),
     managesProject(project, me)
       ? queryClient.ensureQueryData(projectChatIntegrationsQuery(project.key))

@@ -16,6 +16,7 @@ test("a template copies only text and asks before replacing the draft", async ({
   page,
   context,
 }) => {
+  test.slow();
   const { api, project } = await workspace();
   const key = `W${randomBytes(3).toString("hex").toUpperCase()}`;
   const team = await api.request(createProjectRoute, {

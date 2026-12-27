@@ -408,29 +408,29 @@ test("Holder groups and filters follow delegated work across team layouts and sa
 
   const options = await command("theme");
   await expect(options.getByRole("option")).toHaveText([
-    "System appearance",
-    "Light appearance",
-    "Dark appearance",
+    "Appearance: Same as the system (current)",
+    "Appearance: Light",
+    "Appearance: Dark",
   ]);
   await options.getByRole("combobox").fill("dark");
-  await options.getByRole("option", { name: "Dark appearance" }).click();
+  await options.getByRole("option", { name: "Appearance: Dark" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-appearance", "dark");
   await (await command("light"))
-    .getByRole("option", { name: "Light appearance" })
+    .getByRole("option", { name: "Appearance: Light" })
     .click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-appearance",
     "light",
   );
   await (await command("appearance"))
-    .getByRole("option", { name: "System appearance" })
+    .getByRole("option", { name: "Appearance: Same as the system" })
     .click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-appearance",
     "system",
   );
   await (await command("views"))
-    .getByRole("option", { name: `Views of ${project.name}`, exact: true })
+    .getByRole("option", { name: `Go to Views of ${project.name}` })
     .click();
   await expect(main.getByRole("link", { name: "Seed work" })).toBeVisible();
 

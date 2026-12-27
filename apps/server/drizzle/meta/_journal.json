@@ -456,6 +456,13 @@
       "when": 1798327915616,
       "tag": "0064_task_template",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798332159871,
+      "tag": "0065_resolve_thread",
+      "breakpoints": true
     }
   ]
 }

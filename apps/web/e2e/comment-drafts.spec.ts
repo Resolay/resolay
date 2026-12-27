@@ -269,15 +269,19 @@ test("a hand-off note closed with Escape or a click outside is there again for t
     editor.dispatchEvent(
       new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
     );
-    editor.closest("form")?.requestSubmit();
   });
-  expect(await arrived.promise).toBe("The key is under the pot.");
   await expect(dialog.getByRole("alert")).toContainText(
     "This text is not saved",
   );
   await page.evaluate(() =>
     document.dispatchEvent(new Event("restore-draft-writes")),
   );
+  await note.press("Backspace");
+  await page.keyboard.type(".");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
+  expect(await arrived.promise).toBe("The key is under the pot.");
+  await expect(note).toHaveAttribute("contenteditable", "false");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   held.resolve();

@@ -509,6 +509,8 @@ export function applyTaskPatch(
           deletedAt: null,
           type: "handoff",
           changeId: change.id,
+          resolvedById: null,
+          resolvedAt: null,
         };
 
   const refOf = (id: ActorId | null): ActorRef | null => {
