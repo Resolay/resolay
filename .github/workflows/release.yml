@@ -9,6 +9,9 @@ permissions:
 jobs:
   verify:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,20 +41,17 @@ jobs:
             exit 1
           fi
           scripts/highest-release-tag.sh
-
-  ci:
-    needs: verify
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
-      packages: write
+      - name: CI passed on the tagged commit's push to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/verify-release-ci.sh
 
   authentik-checklist:
     needs: verify
     uses: ./.github/workflows/authentik-checklist.yml
 
   publish:
-    needs: [verify, ci, authentik-checklist]
+    needs: [verify, authentik-checklist]
     concurrency:
       group: release-publish
       cancel-in-progress: false
