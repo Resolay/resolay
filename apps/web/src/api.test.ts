@@ -100,6 +100,23 @@ describe("apiFetch", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  test.each(["<html>Sign in</html>", '{"data":['])(
+    "a saved view response that is not JSON does not ask for a reload: %s",
+    async (body) => {
+      inABrowser();
+      const show = vi.fn();
+      vi.stubGlobal("document", {
+        getElementById: () => ({ removeAttribute: show }),
+      });
+      theNetwork(async () => new Response(body));
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      await expect(client.fetchQuery(viewsQuery())).rejects.toThrow();
+      expect(show).not.toHaveBeenCalled();
+    },
+  );
+
   test("saved views are not asked for while navigator.onLine is false, and are asked for again after that", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, networkMode: "always" } },

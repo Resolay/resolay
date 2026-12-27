@@ -4,6 +4,31 @@ import { createClient } from "@resolay/sdk";
 import { expect, test } from "vitest";
 import { createMcpServer } from "../src/index.ts";
 
+async function connect(api: ReturnType<typeof createClient>) {
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(api).connect(serverSide);
+  const client = new Client({ name: "reader", version: "1" });
+  await client.connect(clientSide);
+  return client;
+}
+
+test("an empty list response with status 204 has no tool content", async () => {
+  const client = await connect(
+    createClient({
+      fetch: async () => new Response(null, { status: 204 }),
+    }),
+  );
+  try {
+    const empty = await client.callTool({
+      name: "list_templates",
+      arguments: { team: "ENG" },
+    });
+    expect(empty).toEqual({ content: [] });
+  } finally {
+    await client.close();
+  }
+});
+
 test("listing reports a skipped status but a lookup needs the whole list", async () => {
   const status = {
     id: "0190f6a0-0000-7000-8000-000000000001",
@@ -28,10 +53,7 @@ test("listing reports a skipped status but a lookup needs the whole list", async
         nextCursor: null,
       }),
   });
-  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
-  await createMcpServer(api).connect(serverSide);
-  const client = new Client({ name: "reader", version: "1" });
-  await client.connect(clientSide);
+  const client = await connect(api);
   try {
     const list = await client.callTool({
       name: "list_task_statuses",

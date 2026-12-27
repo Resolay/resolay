@@ -110,7 +110,6 @@ type Route = {
 };
 
 type Options = {
-  offset?: number;
   onUnreadable?: (index: number, item: unknown) => void;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
@@ -207,7 +206,7 @@ export function createClient(options: ClientOptions = {}): Client {
           options,
         );
 
-  async function call(route: Route, options: Options = {}): Promise<unknown> {
+  async function call(route: Route, options: Options = {}, pos = { row: 0 }) {
     const { params, query, body, signal } = options;
     const headers = new Headers();
     if (body !== undefined) headers.set("content-type", "application/json");
@@ -240,14 +239,13 @@ export function createClient(options: ClientOptions = {}): Client {
     const raw = schema && !empty ? await response.json() : undefined;
     const result = schema && !empty ? schema.safeParse(raw) : undefined;
     let answer = result?.data;
-    const { onUnreadable, offset = 0 } = options;
+    const { onUnreadable } = options;
     const rows = (raw as Partial<Page> | null)?.data;
-    if (options.offset !== undefined) options.offset += rows?.length ?? 0;
+    const skipped = new Set<number>();
     if (schema && result?.error) {
       if (!onUnreadable) onMismatch?.(response);
       if (!onUnreadable || !Array.isArray(rows)) throw result.error;
       const isText = (v: unknown) => typeof v === "string";
-      const skipped = new Set<number>();
       for (const e of result.error.issues) {
         const [field, index] = e.path;
         if (field !== "data" || typeof index !== "number") throw result.error;
@@ -262,19 +260,20 @@ export function createClient(options: ClientOptions = {}): Client {
       }
       const data = rows.filter((_, i) => !skipped.has(i));
       answer = schema.parse({ ...(raw as object), data });
-      for (const i of skipped) onUnreadable(offset + i, rows[i]);
     }
     if (view !== undefined) refuseOtherView(answer, String(view));
+    for (const i of skipped) onUnreadable?.(pos.row + i, rows?.[i]);
+    pos.row += rows?.length ?? 0;
     return answer;
   }
 
   async function callAll(route: Route, options: Options = {}) {
     const items: unknown[] = [];
-    const next = { ...options, offset: 0 };
+    const pos = { row: 0 };
     let cursor: string | null = null;
     do {
-      next.query = { ...options.query, cursor: cursor ?? undefined };
-      const page = (await call(route, next)) as Page;
+      const query = { ...options.query, cursor: cursor ?? undefined };
+      const page = (await call(route, { ...options, query }, pos)) as Page;
       items.push(...page.data);
       cursor = page.nextCursor;
     } while (cursor !== null);

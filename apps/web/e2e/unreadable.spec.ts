@@ -37,10 +37,29 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
   await page.reload();
   await expect(warning).toBeVisible();
   await expect(page.getByText("Something went wrong")).toBeVisible();
-  await context.unroute(tasks);
-  const reloaded = page.waitForEvent("load");
-  await warning.getByRole("button", { name: "Reload" }).click();
-  await reloaded;
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  const reload = warning.getByRole("button", { name: "Reload" });
+  await reload.focus();
+  await expect(reload).toBeFocused();
+  await context.route(
+    page.url(),
+    async (route) => {
+      const response = await fetchFromItsOwnAddress(route, context);
+      const html = await response.text();
+      await context.unroute(tasks);
+      await route.fulfill({
+        response,
+        body: html.replace("<body>", '<body data-build="updated">'),
+      });
+    },
+    { times: 1 },
+  );
+  await reload.click();
+  await expect(page.locator("body")).toHaveAttribute("data-build", "updated");
   await expect(rows).toHaveCount(2);
   await expect(warning.getByRole("button", { name: "Reload" })).toHaveCount(0);
 

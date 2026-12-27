@@ -243,10 +243,10 @@ export function createMcpServer(
   const server = new McpServer({ name: "resolay", version });
 
   async function list<R extends ContractRoute>(r: R, opts: RequestOptions<R>) {
-    let unreadableCount = 0;
-    const onUnreadable = () => unreadableCount++;
+    let count = 0;
+    const onUnreadable = () => count++;
     const page = await client.request(r, { ...opts, onUnreadable });
-    return Object.assign({}, page, unreadableCount ? { unreadableCount } : {});
+    return count ? Object.assign({}, page, { unreadableCount: count }) : page;
   }
 
   function register<Input extends z.ZodObject | undefined = undefined>(

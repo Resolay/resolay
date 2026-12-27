@@ -454,10 +454,7 @@ const clientFor = (understands: (answer: unknown) => boolean) =>
     fetch: async (input, init) => {
       const response = await apiFetch(input, init);
       if (!response.ok) return response;
-      const answer = await response
-        .clone()
-        .json()
-        .catch(() => null);
+      const answer = await response.clone().json();
       if (savedAnswerReasonOf(response) !== null || !understands(answer)) {
         onMismatch(response);
         throw new ReloadNeeded();
