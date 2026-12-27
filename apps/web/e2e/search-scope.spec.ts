@@ -214,8 +214,8 @@ for (const state of ["waiting", "failed"] as const) {
     }
     await context.setOffline(true);
     const texts = [
-      "Check the print margins.",
-      "Use the larger format.",
+      "Please use the print margins we agreed on yesterday.",
+      "Please use the print margins we agreed on today.",
     ] as const;
     const unsent = page.getByRole("region", { name: "Unsent comment" });
     for (const [index, text] of texts.entries()) {
@@ -240,7 +240,7 @@ for (const state of ["waiting", "failed"] as const) {
         : /2 changes need your decision/,
     );
     await summary.click();
-    const link = page.getByRole("link", { name: new RegExp(texts[1]) });
+    const link = page.getByRole("link", { name: /^2\. .* comment/ });
     await expect(link).toBeVisible();
     await link.click();
     const target = unsent.filter({ hasText: texts[1] });
@@ -250,7 +250,7 @@ for (const state of ["waiting", "failed"] as const) {
   });
 }
 
-test("the sticky task actions open Find in comments from the end of a long discussion", async ({
+test("closing Find in comments returns to the end of a long discussion", async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -265,12 +265,26 @@ test("the sticky task actions open Find in comments from the end of a long discu
   await expect(
     activity(page).getByRole("button", { name: find }),
   ).not.toBeInViewport();
-  await actions.click();
-  const menuAction = page.getByRole("menuitem", { name: find });
-  await expect(menuAction).toBeVisible();
-  await menuAction.click();
-  await expect(searchComments(page)).toBeFocused();
-  await expect(searchComments(page)).toBeInViewport();
+  const originalTop = await page.evaluate(() => window.scrollY);
+  for (const close of ["Escape", "button"]) {
+    await actions.click();
+    await page.getByRole("menuitem", { name: find }).click();
+    const search = searchComments(page);
+    await expect(search).toBeFocused();
+    await expect(search).toBeInViewport();
+    await search.fill("Proof note 1.");
+    await activity(page)
+      .getByRole("button", { name: /Proof note 1\./ })
+      .click();
+    await expect(activity(page).getByRole("article").first()).toBeFocused();
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await activity(page).getByRole("button", { name: find }).click();
+    await expect(search).toHaveCount(0);
+    await expect(actions).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBe(originalTop);
+  }
 });
 
 test("the task history names the recipient of an undone hand-off", async ({

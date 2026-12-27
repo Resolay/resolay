@@ -175,8 +175,13 @@ const handedBackColumn = sql<boolean>`(${task.awaitsHolder} and exists(select 1 
 
 const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and (${status.type} in ('unstarted', 'started') or ${status.type} in ('backlog', 'triage') and ${handedBackColumn}) and not ${waitsOnBlocker})`;
 
+const lastBlockerFinish = sql`(select max(coalesce(blocker.completed_at, blocker.canceled_at))
+  from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id
+  where edge.blocked_id = ${task.id}
+    and coalesce(blocker.completed_at, blocker.canceled_at) >= edge.created_at)`;
+
 const waitingSinceColumn =
-  sql<Date | null>`case when ${isWaitingColumn} then greatest(${task.statusSince}, ${task.holderSince}, (select max(${taskChange.createdAt}) from ${taskChange} where ${taskChange.taskId} = ${task.id} and ${taskChange.createdAt} > greatest(${task.statusSince}, ${task.holderSince}) and ${taskChange.changes} ? 'archivedAt')) end`.mapWith(
+  sql<Date | null>`case when ${isWaitingColumn} then greatest(${task.statusSince}, ${task.holderSince}, (select max(${taskChange.createdAt}) from ${taskChange} where ${taskChange.taskId} = ${task.id} and ${taskChange.createdAt} > greatest(${task.statusSince}, ${task.holderSince}) and ${taskChange.changes} ? 'archivedAt'), ${lastBlockerFinish}) end`.mapWith(
     task.statusSince,
   );
 

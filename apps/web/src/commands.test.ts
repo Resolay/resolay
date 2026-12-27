@@ -6,6 +6,7 @@ import {
   matchingCommands,
   mergedByLabel,
   splitAtMatches,
+  taskExcerpt,
 } from "./commands.ts";
 
 const action = { icon: null, run: () => {} };
@@ -96,6 +97,26 @@ describe("splitAtMatches", () => {
 });
 
 describe("matchExcerpt", () => {
+  test("shows and highlights the description excerpt for a quoted phrase", () => {
+    const query = '"color plate"';
+    const task = {
+      title: "Color choices",
+      description: "Use the **color** plate.",
+    };
+    const excerpt = taskExcerpt(task, query);
+    expect(excerpt).toBe("Use the color plate.");
+    expect(
+      taskExcerpt({ ...task, title: "Check the color plate" }, query),
+    ).toBeNull();
+    expect(splitAtMatches(excerpt ?? "", query)).toEqual([
+      "Use the ",
+      "color",
+      " ",
+      "plate",
+      ".",
+    ]);
+  });
+
   test("returns null when the description does not match", () => {
     expect(matchExcerpt("Nothing here", "ferrocyan")).toBeNull();
     expect(matchExcerpt("", "ferrocyan")).toBeNull();
