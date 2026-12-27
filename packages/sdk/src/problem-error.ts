@@ -15,13 +15,15 @@ export class ProblemError extends Error {
   readonly problem: Problem;
   readonly status: number;
   readonly slug: ProblemSlug | null;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(problem: Problem) {
+  constructor(problem: Problem, retryAfterSeconds: number | null = null) {
     super(problem.detail ?? problem.title);
     this.name = "ProblemError";
     this.problem = problem;
     this.status = problem.status;
     this.slug = slugOf(problem.type);
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
