@@ -16,6 +16,7 @@ import {
 } from "@tanstack/react-router";
 import { activitySearchOf } from "./activity.ts";
 import {
+  actorsQuery,
   findProject,
   inboxQuery,
   instanceQuery,
@@ -239,9 +240,16 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: signInFirst,
   loader: ({ context: { queryClient }, location }) => {
-    if (!location.pathname.startsWith("/settings"))
-      void queryClient.prefetchQuery(favoritesQuery);
-    return queryClient.ensureQueryData(projectsQuery);
+    const aside = !location.pathname.startsWith("/settings");
+    return Promise.all([
+      queryClient.ensureQueryData(projectsQuery),
+      aside && queryClient.prefetchQuery({ ...actorsQuery, retry: false }),
+      aside &&
+        Promise.race([
+          queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
+          new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+        ]),
+    ]);
   },
   component: AppShell,
   notFoundComponent: NotFound,

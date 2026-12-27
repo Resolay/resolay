@@ -30,6 +30,9 @@ const inboxColumns = {
   actorKind: event.actorKind,
   occurredAt: event.occurredAt,
   notifications: event.notifications,
+  resolver: sql<
+    string | null
+  >`CASE WHEN ${event.type} = 'comment.resolution_changed' THEN ${event.data} #>> '{object,resolvedById}' END`,
   pullRequestUrl: sql<
     string | null
   >`CASE WHEN ${event.type} = 'pull_request.updated' THEN ${event.data} -> 'object' ->> 'url' END`,
@@ -171,9 +174,11 @@ export async function fanOutEventsAfter(
   }
   await readAnsweredMentions(
     tx,
-    events.flatMap(({ type, subject, seq, actorKind }) =>
-      type === "comment.created" && actorKind === "human"
-        ? [{ id: subject.id, beforeSeq: seq }]
+    events.flatMap(({ type, subject, seq, actorKind, resolver }) =>
+      actorKind === "human" &&
+      (type === "comment.created" ||
+        (type === "comment.resolution_changed" && resolver))
+        ? [{ id: subject.id, beforeSeq: seq, resolver }]
         : [],
     ),
   );

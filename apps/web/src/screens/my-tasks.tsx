@@ -24,6 +24,8 @@ import {
 import { createPortal } from "react-dom";
 import {
   everyActorQuery,
+  holderMentionsQuery,
+  labelsQuery,
   meQuery,
   myTasksQuery,
   projectsQuery,
@@ -61,6 +63,7 @@ import { SwitchTrack } from "../ui/switch-track.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
+import { useSnoozed } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMyTasks(
@@ -68,24 +71,32 @@ export async function loadMyTasks(
   view: MyTasksView,
 ): Promise<void> {
   const { viewType } = myTasksViews[view];
+  const mentions =
+    view === "assigneeOrDelegate" &&
+    queryClient
+      .ensureQueryData({ ...holderMentionsQuery, retry: false })
+      .catch(() => {});
+  let showLabels = false;
   const [tasks, projects] = await Promise.all([
     queryClient
       .ensureQueryData(viewPreferencesQuery({ viewType }))
-      .then((records) =>
-        queryClient.ensureQueryData(
-          myTasksQuery(
-            view,
-            resolveDisplay(viewType, storedDisplay(records), untouched),
-          ),
-        ),
-      ),
+      .then((records) => {
+        const d = resolveDisplay(viewType, storedDisplay(records), untouched);
+        showLabels = d.fieldLabels;
+        return queryClient.ensureQueryData(myTasksQuery(view, d));
+      }),
     queryClient.ensureQueryData(projectsQuery),
   ]);
-  await Promise.all(
-    projectKeysOf(tasks, projects).map((key) =>
+  await Promise.all([
+    mentions,
+    ...projectKeysOf(tasks, projects).flatMap((key) => [
       queryClient.ensureQueryData(statusesQuery(key)),
-    ),
-  );
+      showLabels &&
+        queryClient
+          .ensureQueryData({ ...labelsQuery(key), retry: false })
+          .catch(() => {}),
+    ]),
+  ]);
 }
 
 const DisplayContext = createContext<Display | null>(null);
@@ -229,6 +240,8 @@ function MyTasksResults({
     combine: (results) => results.flatMap((result) => result.data),
   });
   const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
+  const waits = myTasksViews[view].viewType === "myTasks";
+  const snoozed = useSnoozed(waits);
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
@@ -258,8 +271,8 @@ function MyTasksResults({
   ];
   const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
-    myTasksViews[view].viewType === "myTasks"
-      ? waitingFirst(rows, me.id, mentionsFirst, atWaiting)
+    waits
+      ? waitingFirst(rows, me.id, mentionsFirst, atWaiting, snoozed)
       : grouped(rows),
     atWaiting ? "waiting" : undefined,
   );
@@ -291,7 +304,7 @@ function MyTasksResults({
             group.key === "mentions" ? { ...group, footer: more } : group,
           )}
           presentation={{
-            fields: display,
+            fields: { ...display, fieldLastHandoff: true },
             statusInHeading: false,
             holder: "role",
           }}

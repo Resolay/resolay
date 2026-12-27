@@ -98,7 +98,7 @@ import {
 import type { TaskKey } from "../shell-keys.ts";
 import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
-import { duplicateNames, useTeamActors } from "../team-actors.ts";
+import { becomesOwner, duplicateNames, useTeamActors } from "../team-actors.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
@@ -232,7 +232,7 @@ export function TaskScreen({ identifier }: { identifier: string }) {
         ref={context}
         data-task-context
         aria-hidden
-        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 md:top-0"
+        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 sidebar:top-0"
       >
         {task.identifier} · {task.title}
       </div>
@@ -1351,6 +1351,8 @@ type HandoffProps = {
   mentions: MentionSource;
   many?: boolean;
   teamWithoutAgents?: Project | undefined;
+  owned?: (to: string) => number;
+  total?: number;
   onCloseAutoFocus?: (event: Event) => void;
   onSent?: () => void;
 } & (
@@ -1404,10 +1406,8 @@ export function HandoffForm(
   const write = useTaskWrite(task, undefined, false, save);
   const send = async (change: UpdateTask) => {
     if (!task) return props.onSend?.(change);
-    if (!props.onRetry)
-      return Boolean(await write.mutateAsync(() => change).catch(() => null));
     const saved = (await write.record(change, () => change)).length > 0;
-    props.onRetry(saved ? null : change);
+    props.onRetry?.(saved ? null : change);
     return saved;
   };
   const returned = "returned" in props ? props.returned : undefined;
@@ -1464,6 +1464,12 @@ export function HandoffForm(
   const readOnly = write.isPending || over;
   const blocked = readOnly || empty || (needsNote && blank);
   const targets = props.many ? "these tasks" : "this task";
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const home = projects.find(({ id }) => id === task?.projectId);
+  const to = "delegateId" in props ? props.delegateId : chosenId;
+  const owns = task && to !== null && becomesOwner(task, home, me.id, to);
+  const { total = 1, owned = () => Number(owns) } = props;
+  const mine = owned(chosenId);
   return (
     <DialogContent
       title={props.title}
@@ -1500,7 +1506,10 @@ export function HandoffForm(
             if (formRef.current) props.onDone();
             props.onSent?.();
           };
-          const change = note === "" ? {} : { handoffNote: note };
+          const change = {
+            ...(note && { handoffNote: note }),
+            ...(owns && { assigneeId: me.id }),
+          };
           void send({ delegateId, ...change }).then(sent);
         }}
       >
@@ -1530,6 +1539,12 @@ export function HandoffForm(
           </SelectField>
         )}
         {team && <p className="[&_a]:underline">{agentHelp}</p>}
+        {!empty && mine > 0 && (
+          <p className="text-[13px] text-ink-muted">
+            You become the assignee
+            {mine < total && ` of ${mine} ${mine > 1 ? "tasks" : "task"}`}.
+          </p>
+        )}
         <MarkdownField
           onSubmit={() => {
             if (!blocked) formRef.current?.requestSubmit();
