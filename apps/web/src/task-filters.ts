@@ -6,7 +6,7 @@ import {
   type Status,
   StatusId,
 } from "@resolay/schema";
-import type { ComposeStart } from "./compose-draft.ts";
+import type { ComposeDraft, ComposeStart } from "./compose-draft.ts";
 import type { Layout } from "./display-options.ts";
 import { dueOf } from "./due.ts";
 import { composing, insideKeyOwner, type KeyPress } from "./shell-keys.ts";
@@ -115,26 +115,30 @@ export const startOf = (f: TaskFilters): ComposeStart => {
 const pass = (f: TaskFilters, k: FilterKey, hit: boolean) =>
   !f[k].length || hit !== f.not.includes(k);
 
+type FilterTask =
+  | ListedTask
+  | (ComposeDraft & { statusId: StatusId; holderId: ActorId | null });
 const pullRequestOf = (t: ListedTask) =>
   t.pullRequestDraft
     ? "draft"
     : (t.pullRequestState ?? (t.pullRequestCount === 0 ? "none" : "unknown"));
 
-export function filterTasks(
-  tasks: readonly ListedTask[],
+export function filterTasks<T extends FilterTask>(
+  tasks: readonly T[],
   f: TaskFilters,
   statuses: readonly Status[],
   today: string,
-): ListedTask[] {
+): T[] {
   if (!hasFilters(f)) return [...tasks];
   const byId = f.due.length ? new Map(statuses.map((s) => [s.id, s])) : null;
   return tasks.filter((t) => {
+    const pr = "pullRequestCount" in t ? pullRequestOf(t) : "none";
     const ok =
       pass(f, "status", f.status.includes(t.statusId)) &&
       pass(f, "assignee", f.assignee.includes(t.assigneeId ?? "none")) &&
       pass(f, "holder", f.holder.includes(t.holderId ?? "none")) &&
       pass(f, "priority", f.priority.includes(String(t.priority))) &&
-      pass(f, "pullRequest", f.pullRequest.includes(pullRequestOf(t))) &&
+      pass(f, "pullRequest", f.pullRequest.includes(pr)) &&
       pass(
         f,
         "label",

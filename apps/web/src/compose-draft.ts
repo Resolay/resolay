@@ -25,6 +25,7 @@ export type ComposeDraft = {
   statusId: StatusId | null;
   priority: Priority;
   assigneeId: ActorId | null;
+  delegateId: ActorId | null;
   labelIds: LabelId[];
   dueOn: string | null;
   start?: ComposeStart | undefined;
@@ -36,6 +37,7 @@ export type ComposeStart = Partial<ComposeDraft>;
 export type ComposeContext = {
   projectId: ProjectId;
   column?: ComposeStart;
+  hidden?: (draft: ComposeDraft) => boolean;
   start?: ComposeStart | undefined;
 };
 
@@ -47,6 +49,7 @@ export const emptyDraft: ComposeDraft = {
   statusId: null,
   priority: 0,
   assigneeId: null,
+  delegateId: null,
   labelIds: [],
   dueOn: null,
 };
@@ -86,6 +89,7 @@ export function inProject(
   return {
     ...draft,
     start: undefined,
+    delegateId: null,
     chosen: draft.chosen?.filter((field) => field === "assigneeId"),
     retry: undefined,
     projectId,
@@ -117,6 +121,7 @@ export const fieldOrder = [
   "statusId",
   "priority",
   "assigneeId",
+  "delegateId",
   "labelIds",
   "dueOn",
 ] as const;
@@ -181,6 +186,7 @@ export function createBody(
     ...(outcomeId === null ? {} : { outcomeId }),
     ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
+    ...(draft.delegateId && { delegateId: draft.delegateId }),
     ...(draft.dueOn === null ? {} : { dueOn: draft.dueOn }),
   };
 }

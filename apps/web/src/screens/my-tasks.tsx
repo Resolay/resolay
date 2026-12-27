@@ -239,6 +239,7 @@ function MyTasksResults({
   );
   const grouped = (some: typeof rows) =>
     groupRows(some, display.taskGrouping, {
+      finishedFirst: display.orderByRecentlyFinished,
       statuses,
       activityDate: localActivityDate,
       assignee: { me: me.id, actors: actors?.data ?? [] },

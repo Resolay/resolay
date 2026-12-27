@@ -254,6 +254,10 @@ export function DisplayMenu({
                   : chosen,
               orderByTimeInStatus: chosen === timeInStatus,
               orderByRecentlyFinished: chosen === recentlyFinished,
+              ...(chosen === recentlyFinished &&
+                display.showCompletedTasks === "none" && {
+                  showCompletedTasks: "all",
+                }),
             })
           }
         />
