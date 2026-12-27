@@ -161,6 +161,13 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
         onInteractOutside={() => {
           place.current = null;
         }}
+        onEscapeKeyDown={(event) => {
+          const back = place.current;
+          if (back?.at !== location.href || back.from.isConnected) return;
+          event.preventDefault();
+          setOpen(false);
+          focusFilterButton();
+        }}
         onCloseAutoFocus={(event) => {
           const back = place.current;
           place.current = null;
