@@ -2100,7 +2100,9 @@ type ReportItem = Omit<
   TaskReport["rows"][number],
   "holder" | "closer" | "openMs" | "agentMs" | "waitMs" | "outcome"
 > &
-  Pick<Task, "holderId" | "createdAt" | "statusId">;
+  Pick<Task, "holderId" | "createdAt" | "statusId"> & {
+    waitingSince: string | null;
+  };
 
 export async function inReport(
   tx: Transaction,
@@ -2127,7 +2129,7 @@ export async function inReport(
       ${iso(sql`task.updated_at`)} as "updatedAt", ${iso(sql`task.archived_at`)} as "archivedAt",
       ${iso(sql`task.created_at`)} as "createdAt",
       ${isBlockedColumn} as "isBlocked", ${isWaitingColumn} as "isWaiting",
-      ${iso(finish)} as "finishedAt"
+      ${iso(waitingSinceColumn)} as "waitingSince", ${iso(finish)} as "finishedAt"
     ${scope} ${changed ? sql`` : sql`and not ${quiet} and (${openTasks} or (${finish} >= ${start} and ${finish} < ${end}))`}
     order by coalesce(${finish}, task.updated_at) desc, task.id desc limit ${taskReportLimit + 1}`);
   if (changed) return { rows, quietOpen: 0 };

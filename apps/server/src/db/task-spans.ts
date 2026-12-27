@@ -167,7 +167,7 @@ export function listActivityTasks(
       );
       const historyOf = await history(needed.map((r) => r.task.id));
       for (const row of batch) {
-        const { createdAt, statusId, holderId, ...item } = row;
+        const { createdAt, statusId, holderId, waitingSince: _, ...item } = row;
         const timeline = historyOf(item.task.id);
 
         const { type } = item.status;
