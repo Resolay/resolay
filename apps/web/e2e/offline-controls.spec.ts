@@ -25,11 +25,22 @@ async function listWithTask(page: Page) {
   return { api, task, link };
 }
 
-async function checkPickers(page: Page, scope: Locator, names: RegExp[]) {
+async function checkPickers(
+  page: Page,
+  scope: Locator,
+  names: RegExp[],
+  showsValue = true,
+) {
   for (const name of names) {
     const picker = scope.getByRole("button", { name });
     await expect(picker).toHaveAttribute("aria-disabled", "true");
     await expect(picker).toHaveAccessibleDescription("You're offline");
+    if (showsValue) {
+      await expect(picker).toHaveCSS("opacity", "1");
+      await picker.hover();
+      await expect(picker).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(picker).toHaveCSS("cursor", "not-allowed");
+    }
     await picker.focus();
     await picker.press("Enter");
     await picker.click({ force: true });
@@ -39,7 +50,7 @@ async function checkPickers(page: Page, scope: Locator, names: RegExp[]) {
   }
 }
 
-test("offline property pickers say why they are unavailable and read menus still open", async ({
+test("offline property values stay readable and read menus still open", async ({
   page,
   context,
 }) => {
@@ -69,8 +80,8 @@ test("offline property pickers say why they are unavailable and read menus still
     /^Assignee:/,
     /^Labels:/,
     /^Due date:/,
-    /^Delegate to/,
   ]);
+  await checkPickers(page, properties, [/^Delegate to/], false);
 
   await page.keyboard.press("Control+k");
   const commands = page.getByRole("dialog", { name: "Command menu" });
@@ -115,6 +126,23 @@ test("an unopened task has a way back when its details are unavailable offline",
   ).toBeVisible();
   await page.getByRole("link", { name: "Back to My tasks" }).click();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+});
+
+test("an unopened task reloads when the connection returns", async ({
+  page,
+  context,
+}) => {
+  const { link, task } = await listWithTask(page);
+  await context.setOffline(true);
+  await expect(page.getByText(savedData, { exact: true })).toBeVisible();
+  await link.click();
+  await expect(
+    page.getByText("This task isn't available offline"),
+  ).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
 
 test("at 390 pixels the task picker keeps keyboard focus when the connection changes", async ({

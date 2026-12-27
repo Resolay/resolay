@@ -318,7 +318,7 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
 }
 
 const pickerTrigger =
-  "relative z-10 grid size-6 shrink-0 place-items-center rounded hover:bg-hover disabled:opacity-50 aria-disabled:opacity-50";
+  "relative z-10 grid size-6 shrink-0 place-items-center rounded not-aria-disabled:hover:bg-hover disabled:opacity-50 aria-disabled:cursor-not-allowed";
 
 const ifLost = (go: () => void) => (e: Event) => e.defaultPrevented || go();
 function StatusPicker({

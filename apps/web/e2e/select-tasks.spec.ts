@@ -432,7 +432,9 @@ test("offline the bar says so and nothing is sent", async ({
   await selectAll(page);
   const sent = patchesOf(page);
   await context.setOffline(true);
-  await expect(bar(page)).toContainText("You're offline.");
+  await expect(
+    bar(page).getByText("You're offline", { exact: true }),
+  ).toBeVisible();
   for (const name of [
     "Status",
     "Priority",

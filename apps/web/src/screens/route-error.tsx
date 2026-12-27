@@ -4,6 +4,7 @@ import {
   Link,
   useRouter,
 } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { problemMessage } from "../problem-message.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -32,7 +33,12 @@ export function RouteError({ error }: ErrorComponentProps) {
 }
 
 export function TaskRouteError(props: ErrorComponentProps) {
-  if (useOnline()) return <RouteError {...props} />;
+  const reload = useRouter().invalidate;
+  const online = useOnline();
+  const [retry, setRetry] = useState(!online);
+  if (!online && !retry) setRetry(true);
+  useEffect(() => void (online && retry && reload()), [online, retry, reload]);
+  if (online && !retry) return <RouteError {...props} />;
   return (
     <EmptyState title="This task isn't available offline">
       <Link to="/my-tasks/assigned" className="underline">
