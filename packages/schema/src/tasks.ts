@@ -1021,6 +1021,26 @@ export const listTasksRoute = createRoute({
   },
 });
 
+export const getAgentTaskCountsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/agent-task-counts",
+  operationId: "getAgentTaskCounts",
+  security: authenticated,
+  responses: {
+    200: {
+      description: "Counts of visible open and blocked tasks held by agents.",
+      ...json(
+        z.object({
+          open: z.int().nonnegative(),
+          blocked: z.int().nonnegative(),
+        }),
+      ),
+    },
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+  },
+});
+
 export const taskSpanDays = 90;
 
 const maxSpannedTasks = 50;

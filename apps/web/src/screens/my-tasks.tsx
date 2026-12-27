@@ -1,6 +1,9 @@
+import { getAgentTaskCountsRoute } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  focusManager,
+  useQuery,
   useQueryErrorResetBoundary,
   useSuspenseQueries,
   useSuspenseQuery,
@@ -20,9 +23,11 @@ import {
   Suspense,
   useContext,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  api,
   everyActorQuery,
   meQuery,
   myTasksQuery,
@@ -110,7 +115,8 @@ function MyTasksDisplay({
 }
 
 export function MyTasksLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const online = useOnline();
   const normalized = pathname.replace(/\/+$/, "");
   const current = myTasksTabs.find((tab) => tab.path === normalized);
   const [controls, setControls] = useState<HTMLElement | null>(null);
@@ -142,6 +148,12 @@ export function MyTasksLayout() {
           </Link>
         ))}
       />
+      {current?.tab === "assigned" && (
+        <div className="mt-3 grid min-h-8 grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2">
+          <OnlyWhatIHold on={search.holder === "me"} />
+          {online && <AgentTaskCounts />}
+        </div>
+      )}
       <CatchBoundary getResetKey={() => viewType} errorComponent={MyTasksError}>
         <Suspense fallback={<LoadingRows />}>
           <MyTasksDisplay
@@ -166,11 +178,54 @@ function OnlyWhatIHold({ on }: { on: boolean }) {
       role="switch"
       aria-checked={on}
       onClick={() => navigate({ to: "/my-tasks/assigned", search })}
-      className="mt-3 inline-flex h-7 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
+      className="inline-flex h-7 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
     >
       Only what I hold
       <SwitchTrack on={on} />
     </button>
+  );
+}
+
+function AgentTaskCounts() {
+  const visible = useSyncExternalStore(focusManager.subscribe, () =>
+    focusManager.isFocused(),
+  );
+  const { data, isSuccess, isFetchedAfterMount } = useQuery({
+    queryKey: ["agent-task-counts"],
+    queryFn: () =>
+      api
+        .request(getAgentTaskCountsRoute, {
+          signal: AbortSignal.timeout(10_000),
+        })
+        .catch((error: unknown) => {
+          if (isProblem(error, "not-found")) return null;
+          throw error;
+        }),
+    enabled: visible,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: visible ? 30_000 : false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  if (!isSuccess || !isFetchedAfterMount || !data?.open) return null;
+  const { open, blocked } = data;
+  const openLabel = `${open} open ${open === 1 ? "task" : "tasks"}`;
+  const blockedLabel = `${blocked} blocked ${blocked === 1 ? "task" : "tasks"}`;
+  return (
+    <Link
+      to="/agents"
+      aria-label={`All agents, ${openLabel}${blocked ? `, ${blockedLabel}` : ""}`}
+      className="justify-self-start text-[13px] leading-4 text-ink-muted underline max-[420px]:max-w-36"
+    >
+      All agents <span className="whitespace-nowrap">· {open} open</span>
+      {blocked > 0 && (
+        <>
+          {" "}
+          <span className="whitespace-nowrap">· {blocked} blocked</span>
+        </>
+      )}
+    </Link>
   );
 }
 
@@ -200,16 +255,12 @@ export function MyTasksError({ error, reset }: ErrorComponentProps) {
 }
 
 export function MyTasksList({ view }: { view: MyTasksView }) {
-  const { viewType } = myTasksViews[view];
   const display = useContext(DisplayContext);
   if (display === null) return null;
   return (
-    <>
-      {viewType === "myTasks" && <OnlyWhatIHold on={view === "holder"} />}
-      <Suspense fallback={<LoadingRows />}>
-        <MyTasksResults view={view} display={display} />
-      </Suspense>
-    </>
+    <Suspense fallback={<LoadingRows />}>
+      <MyTasksResults view={view} display={display} />
+    </Suspense>
   );
 }
 

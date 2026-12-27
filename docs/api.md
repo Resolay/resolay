@@ -190,6 +190,8 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
 
+`GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.
+
 `GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. List filters apply to the returned rows only.
 
 `GET /tasks?handoffLine=true` includes the current `statusName` and `statusType` and the latest assignment or delegation change as `lastHandoff`. Its `at` and `actorId` identify the change and its writer. Its `text` shows up to 120 plain characters from the first nonblank line of the current note, or is `null` when there is no readable note. A null `lastHandoff` means there has been no such change. An omitted field means the server did not supply it.
