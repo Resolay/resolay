@@ -2,6 +2,8 @@
 
 [Stability and deprecation](api.md#stability-and-deprecation) is the policy for changes to the API and the MCP tools. This page describes the check that CI runs for it, for people who change the API.
 
+Responses can gain optional fields, enum values, and tagged union variants. Ignore unfamiliar fields and never grant access based on an unfamiliar role or scope.
+
 ## What the check compares
 
 The check compares two generated files against the previous release:

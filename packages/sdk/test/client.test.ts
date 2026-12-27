@@ -8,6 +8,7 @@ import {
   getNotificationSettingsRoute,
   getTaskGraphRoute,
   getTaskRoute,
+  getTaskTimelineRoute,
   listNotificationsRoute,
   listOutcomesRoute,
   listProjectsRoute,
@@ -879,6 +880,73 @@ describe("notifications", () => {
   };
   const noContent = () => new Response(null, { status: 204 });
 
+  test("a request leaves a caller's position alone when options are reused or frozen", async () => {
+    const unknown = { ...notification, type: "later" };
+    const page = () =>
+      json({ data: [notification, unknown], nextCursor: null });
+    const client = createClient(fakeServer(page(), page(), page()));
+    const options = { offset: 5, onUnreadable: vi.fn() };
+    await client.request(listNotificationsRoute, options);
+    expect(options.offset).toBe(5);
+    await client.request(listNotificationsRoute, Object.freeze(options));
+    await client.requestAll(listNotificationsRoute, options);
+    expect(options.onUnreadable.mock.calls).toEqual([
+      [1, unknown],
+      [1, unknown],
+      [1, unknown],
+    ]);
+  });
+
+  test("unknown notification values keep their places across pages, including an unreadable page", async () => {
+    const later = { ...notification, type: "later" };
+    const last = {
+      ...notification,
+      id: "0190f6a0-0000-7000-8000-00000000000b",
+      task: { ...notification.task, identifier: "ENG-8", title: "Task 8" },
+    };
+    const mixed = () =>
+      createClient(
+        fakeServer(json({ data: [notification, later], nextCursor: null })),
+      );
+    await expect(mixed().request(listNotificationsRoute)).rejects.toThrow();
+    await expect(mixed().requestAll(listNotificationsRoute)).rejects.toThrow();
+    const server = fakeServer(
+      json({ data: [notification, later], nextCursor: "a" }),
+      json({ data: [{ ...later, category: "later" }], nextCursor: "b" }),
+      json({ data: [{ ...last, extra: true }], nextCursor: null }),
+    );
+    const skipped = vi.fn();
+    const client = createClient({ fetch: server.fetch });
+    expect(
+      await client.requestAll(listNotificationsRoute, {
+        onUnreadable: skipped,
+      }),
+    ).toEqual([notification, last]);
+    expect(skipped.mock.calls).toEqual([
+      [1, later],
+      [2, { ...later, category: "later" }],
+    ]);
+    expect(server.sent[1]?.url).toContain("cursor=a");
+    expect(server.sent.at(-1)?.url).toContain("cursor=b");
+    for (const value of [
+      { ...later, readAt: 1 },
+      { ...notification, type: 1 },
+    ]) {
+      const invalid = fakeServer(json({ data: [value], nextCursor: null }));
+      await expect(
+        createClient(invalid).request(listNotificationsRoute, {
+          onUnreadable: skipped,
+        }),
+      ).rejects.toThrow();
+    }
+    await expect(
+      createClient(fakeServer(json(later))).request(updateNotificationRoute, {
+        params: { id: ids.notification },
+        body: { read: true },
+      }),
+    ).rejects.toThrow();
+  });
+
   test("the inbox list sends unreadOnly, includeSnoozed, limit, and cursor, and parses each notification", async () => {
     const server = fakeServer(json({ data: [notification], nextCursor: "c2" }));
     const inbox = await createClient({ fetch: server.fetch }).request(
@@ -1061,6 +1129,30 @@ describe("notifications", () => {
     expect(server.sent[0]?.url).toBe("/api/v1/tasks?subscriber=me");
   });
 
+  test("only the requested view can report unreadable tasks", async () => {
+    const mismatch = { ...task(7), pullRequestState: "later" };
+    const page = (id: string) =>
+      json({
+        view: { id, version: 3 },
+        data: [mismatch],
+        nextCursor: null,
+      });
+    const client = createClient(fakeServer(page(ids.agent), page(ids.view)));
+    const onUnreadable = vi.fn();
+    const options = { query: { view: ids.view }, onUnreadable };
+    await expect(client.request(listTasksRoute, options)).rejects.toThrow(
+      "the answer names view",
+    );
+    expect(onUnreadable).not.toHaveBeenCalled();
+    await expect(
+      client.request(listTasksRoute, options),
+    ).resolves.toMatchObject({
+      data: [],
+      view: { id: ids.view },
+    });
+    expect(onUnreadable.mock.calls).toEqual([[0, mismatch]]);
+  });
+
   test("tasks of a view come only from pages that name the view", async () => {
     const page = (view?: string, nextCursor: string | null = null) =>
       json({
@@ -1134,6 +1226,100 @@ describe("notifications", () => {
       },
     ]);
   });
+});
+
+test("task activity keeps the progress update and sequence beside unknown entries", async () => {
+  const progress = {
+    kind: "comment",
+    comment: {
+      id: ids.notification,
+      taskId: ids.task,
+      authorId: ids.agent,
+      parentId: null,
+      body: "Checking the pier.",
+      createdAt: at,
+      editedAt: null,
+      deletedAt: null,
+      type: "agent_progress",
+      changeId: null,
+      resolvedById: null,
+      resolvedAt: null,
+    },
+  };
+  const server = fakeServer(
+    json({
+      data: [
+        { kind: "later" },
+        progress,
+        { kind: "comment", comment: { type: "later" } },
+      ],
+      lastSeq: 28,
+    }),
+  );
+  const skipped: number[] = [];
+  const page = await createClient(server).request(getTaskTimelineRoute, {
+    params: { ref: "ENG-7" },
+    onUnreadable: (index) => skipped.push(index),
+  });
+  expect(page).toEqual({ data: [progress], lastSeq: 28 });
+  expect(skipped).toEqual([0, 2]);
+});
+
+test("a newer grouping leaves the shared default available", async () => {
+  const common = {
+    projectId: null,
+    viewType: "myTasks",
+    createdAt: at,
+    updatedAt: at,
+  };
+  const shared = {
+    ...common,
+    id: ids.view,
+    type: "workspace",
+    preferences: { taskGrouping: "priority" },
+  };
+  const mine = {
+    ...common,
+    id: ids.viewPreferences,
+    type: "user",
+    preferences: { taskGrouping: "holder", fieldLabels: true },
+  };
+  const server = fakeServer(
+    json({ data: [mine, { ...shared, teamId: null }] }),
+  );
+  const route = listViewPreferencesRoute;
+  const page = route.responses[200].content["application/json"].schema;
+  const record = page.shape.data.element;
+  const values = record.shape.preferences;
+  const taskGrouping = values.shape.taskGrouping
+    .unwrap()
+    .extract(["status", "statusType", "priority", "activityDate", "none"]);
+  const released = page.extend({
+    data: record
+      .extend({
+        preferences: values.extend({ taskGrouping: taskGrouping.optional() }),
+      })
+      .array(),
+  });
+  const earlier = {
+    ...route,
+    responses: {
+      ...route.responses,
+      200: {
+        ...route.responses[200],
+        content: { "application/json": { schema: released } },
+      },
+    },
+  };
+  const skipped = vi.fn();
+  expect(page.parse({ data: [mine] }).data).toEqual([mine]);
+  await expect(
+    createClient(server).request(earlier as typeof route, {
+      onUnreadable: skipped,
+      query: { viewType: "myTasks" },
+    }),
+  ).resolves.toEqual({ data: [shared] });
+  expect(skipped.mock.calls).toEqual([[0, mine]]);
 });
 
 describe("view preferences", () => {
