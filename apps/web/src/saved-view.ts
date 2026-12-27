@@ -51,8 +51,12 @@ const KnownView = SavedView.extend({
 export const isKnownView = (at: unknown) => KnownView.safeParse(at).success;
 
 const parts = { version: true, filter: true, display: true } as const;
-const KnownDraft = KnownView.pick(parts).strict().optional();
-export type ViewDraft = Pick<CreateView, "filter" | "display"> &
+const KnownDraft = KnownView.pick(parts)
+  .partial({ display: true })
+  .strict()
+  .optional();
+export type ViewDraft = Pick<CreateView, "filter"> &
+  Partial<Pick<CreateView, "display">> &
   Pick<SavedView, "version">;
 
 export const isKnownDraft = (at: unknown): at is ViewDraft | undefined =>

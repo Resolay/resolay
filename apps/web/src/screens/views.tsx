@@ -1,10 +1,12 @@
 import {
+  type CreateView,
   deleteViewRoute,
   type Project,
   type ProjectId,
   type SavedView,
   type UpdateView,
   updateViewRoute,
+  type ViewDisplay,
   type ViewId,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
@@ -16,7 +18,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   api,
   managesProject,
@@ -102,7 +104,7 @@ function ViewsPage({
   children,
 }: {
   project: Project;
-  children: ReactNode;
+  children: React.ReactNode;
 }) {
   return (
     <div className="px-4 py-6">
@@ -190,11 +192,14 @@ function focusView(id: ViewId) {
 const focusSave = () =>
   document.querySelector<HTMLElement>("[data-save]")?.focus();
 
-function useViewChange() {
+function useViewChange(id?: ViewId) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...(id && { scope: { id } }),
     mutationFn: ({ view, body }: { view: SavedView; body?: UpdateView }) => {
       const params = { id: view.id };
+      if (body?.personalDisplay)
+        return api.request(updateViewRoute, { params, body });
       const headers = { "if-match": `"${view.version}"` };
       return body
         ? api.request(updateViewRoute, { params, headers, body })
@@ -203,11 +208,13 @@ function useViewChange() {
     onSuccess: (view) =>
       view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
     onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
-    onSettled: () =>
-      queryClient.invalidateQueries({
+    onSettled: (_, error, { body }) => {
+      if (body?.personalDisplay && !error) return;
+      return queryClient.invalidateQueries({
         predicate: ({ queryKey: [subject] }) =>
           subject === "views" || subject === "favorites",
-      }),
+      });
+    },
   });
 }
 
@@ -380,16 +387,36 @@ function ViewTasks({ project, view, draft }: At) {
   const { goneIn } = useFilterWords(project.key, statuses);
   const wordsOf = useViewWords(project);
   const { copyLink, said } = useLinkCopy(project);
-  const save = useViewChange();
+  const save = useViewChange(view.id);
+  const personal = useViewChange(view.id);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const [local, setLocal] = useState<ViewDisplay>();
+  const confirmed = () => setLocal(undefined);
+  function remember(changes?: Partial<Display>) {
+    const next = changes ? { ...local, ...changes } : {};
+    const body = { personalDisplay: next as ViewDisplay };
+    setLocal(body.personalDisplay);
+    personal.mutate({ view, body }, { onSuccess: confirmed });
+  }
   const isSaved = (at: unknown) =>
     !save.isPending &&
     isKnownDraft(at) &&
+    (!at?.display || !view.personalDisplay || !!save.data) &&
     [view, save.data ?? view].some((now) => at && !isChanged(now, at));
   const isLeft = isSaved(draft);
   const change = isLeft ? undefined : draft;
+  const legacy = !!change?.display || !view.personalDisplay;
+  const preferences =
+    local && !Object.keys(local).length
+      ? {}
+      : { ...view.personalDisplay, ...local };
   const sent = isProblem(save.error, "precondition-failed") && save.variables;
   const asks = !!change && !!sent && sent.view.version !== view.version;
-  const own = change ? { ...view, ...change, version: view.version } : view;
+  const own = {
+    ...view,
+    filter: change?.filter ?? view.filter,
+    display: change?.display ?? { ...view.display, ...preferences },
+  };
   const shown = asks ? view : own;
   const display = displayOf(shown);
   const refiltered = !sameFilter(view, shown);
@@ -431,21 +458,31 @@ function ViewTasks({ project, view, draft }: At) {
     return <NotShown project={project} query={wanted} />;
   const show = (search: { draft?: ViewDraft }) =>
     void navigate({ to: ".", search, resetScroll: false });
+  const asDisplay = (d: Display) =>
+    viewDisplay(view.viewType, d) as CreateView["display"];
   const edit = (filters: TaskFilters, display: Display) => {
     const next = {
       version: (change ?? view).version,
       filter: viewFilterOf(filters),
-      display: viewDisplay(view.viewType, display) as ViewDraft["display"],
+      ...(legacy && { display: asDisplay(display) }),
     };
     if (!save.isPending) save.reset();
-    show(save.isPending || isChanged(view, next) ? { draft: next } : {});
+    const linked = change?.display && view.personalDisplay;
+    const keep = save.isPending || linked || isChanged(view, next);
+    show(keep ? { draft: next } : {});
   };
   const onChange = (next: TaskFilters) => edit(next, display);
   const options: DisplayOptions = {
     view: { viewType: view.viewType, project: project.key },
     display,
-    saved: true,
-    change: (changes) => edit(filters, { ...display, ...changes }),
+    saved: legacy || !personal.isError,
+    change: legacy
+      ? (changes) => edit(filters, { ...display, ...changes })
+      : remember,
+    ...(!legacy && {
+      hasPersonal: !!Object.keys(preferences).length,
+      resetToDefault: () => remember(),
+    }),
   };
   const send = ({ version, ...body }: ViewDraft) =>
     save.mutate({ view: { ...view, version }, body });
@@ -455,6 +492,22 @@ function ViewTasks({ project, view, draft }: At) {
   const failed = asks ? null : save.error;
   const alert = isGone ? goneText(gone) : failed && problemMessage(failed);
   const joined = project.myRole !== null || me.workspaceRole === "owner";
+  function published(saved: typeof personal.data) {
+    confirmed();
+    if (!saved || !change) return;
+    const search = (at: { draft?: unknown }) =>
+      isKnownDraft(at.draft) && at.draft?.version === view.version
+        ? { draft: { ...at.draft, version: saved.version } }
+        : at;
+    void navigate({ to: ".", search, replace: true, resetScroll: false });
+  }
+  if (joined && view.shared && options.hasPersonal && !save.isPending)
+    options.saveForEveryone = () => {
+      const body = { display: asDisplay(display) };
+      personal.mutate({ view, body }, { onSuccess: published });
+    };
+  if (options.hasPersonal || change)
+    options.saveAsNew = () => copyButton.current?.click();
   const small = "h-7 px-2 text-xs aria-disabled:opacity-50";
   const saveAsNew = (
     <SaveView
@@ -463,6 +516,7 @@ function ViewTasks({ project, view, draft }: At) {
       filters={ownFilters}
       display={displayOf(own)}
       label="Save as new view"
+      ref={copyButton}
     />
   );
   const bar = change && (
@@ -507,6 +561,7 @@ function ViewTasks({ project, view, draft }: At) {
           <LayoutSwitch options={options} />
           <TaskFilterMenu {...props} statuses={shown} tasks={found} saved />
           <DisplayMenu options={options} />
+          {!change && options.hasPersonal && <div hidden>{saveAsNew}</div>}
         </>
       )}
       conditions={(_, count) => (
