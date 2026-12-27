@@ -376,6 +376,28 @@ describe("events that involve an agent", () => {
     );
   });
 
+  test("an agent that is the assignee hears that its delegate gave the task back through the note", async () => {
+    const workspace = await setUpWorkspace();
+    const alice = await person(workspace, "alice");
+    const eng = await projectWithStatuses(workspace, alice.credentials, "ENG");
+    const coder = await agentWithWebhook(workspace, "coder");
+    await setMember(workspace, "ENG", coder.id);
+    const task = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Ship",
+      assigneeId: coder.id,
+      delegateId: alice.id,
+    });
+    const from = await lastSeq(workspace);
+    const givenBack = await patchTask(workspace, alice.credentials, task.id, {
+      delegateId: null,
+      handoffNote: "Use the red paint.",
+    });
+    expect(givenBack.status).toBe(200);
+    const delivered = await deliveredAfter(workspace, coder.receiver, from);
+    expect(delivered.map((event) => event.type)).toEqual(["comment.created"]);
+  });
+
   test("a hand-off context names a neighbor in a project the agent has not joined only as a hidden placeholder, while a workspace admin reads it", async () => {
     const workspace = await setUpWorkspace();
     const alice = await person(workspace, "alice");
