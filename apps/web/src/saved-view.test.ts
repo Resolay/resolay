@@ -21,6 +21,7 @@ const none = {
   priority: [],
   label: [],
   due: [],
+  pullRequest: [],
   not: [],
 };
 const fields = [
@@ -30,6 +31,7 @@ const fields = [
   ["priority", ["0", "1", "2", "3", "4"]],
   ["label", ["none", id]],
   ["due", ["overdue", "soon", "none"]],
+  ["pullRequest", ["open", "draft", "merged", "closed", "none"]],
 ] as const;
 
 describe("the filter of a view", () => {
@@ -65,6 +67,7 @@ describe("the filter of a view", () => {
       "is",
       "is",
       "isNot",
+      "is",
     ]);
     expect(filtersOfView(viewFilterOf(filters))).toEqual(filters);
     expect(viewFilterOf(filtersFromSearch({}))).toEqual([]);

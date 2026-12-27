@@ -18,6 +18,7 @@ export const filterKeys = [
   "priority",
   "label",
   "due",
+  "pullRequest",
 ] as const;
 export type FilterKey = (typeof filterKeys)[number];
 export type TaskFilters = Record<FilterKey, string[]> & { not: FilterKey[] };
@@ -32,6 +33,7 @@ const valid: Record<FilterKey, (t: string) => boolean> = {
   priority: (t) => /^[0-4]$/.test(t) && Priority.safeParse(Number(t)).success,
   label: (t) => t === "none" || LabelId.safeParse(t).success,
   due: (t) => t === "overdue" || t === "soon" || t === "none",
+  pullRequest: (t) => /^(open|draft|merged|closed|none)$/.test(t),
 };
 
 export const filtersFromSearch = (s: Record<string, unknown>) => {
@@ -113,6 +115,11 @@ export const startOf = (f: TaskFilters): ComposeStart => {
 const pass = (f: TaskFilters, k: FilterKey, hit: boolean) =>
   !f[k].length || hit !== f.not.includes(k);
 
+const pullRequestOf = (t: ListedTask) =>
+  t.pullRequestDraft
+    ? "draft"
+    : (t.pullRequestState ?? (t.pullRequestCount === 0 ? "none" : "unknown"));
+
 export function filterTasks(
   tasks: readonly ListedTask[],
   f: TaskFilters,
@@ -127,6 +134,7 @@ export function filterTasks(
       pass(f, "assignee", f.assignee.includes(t.assigneeId ?? "none")) &&
       pass(f, "holder", f.holder.includes(t.holderId ?? "none")) &&
       pass(f, "priority", f.priority.includes(String(t.priority))) &&
+      pass(f, "pullRequest", f.pullRequest.includes(pullRequestOf(t))) &&
       pass(
         f,
         "label",
