@@ -17,6 +17,8 @@ export function answered(page: Page, method: string, path: RegExp) {
 
 const changesRequest = /\/api\/v1\/events\?.*changesOnly=true/;
 
+export const nextChangeCheck = (page: Page) => page.clock.fastForward(5_000);
+
 export async function stopFollowingChanges(page: Page) {
   await page.route(changesRequest, (route) => {
     const { searchParams } = new URL(route.request().url());

@@ -1,4 +1,3 @@
-import { randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { passphrases } from "./passphrases.ts";
 
@@ -16,9 +15,16 @@ export const trustedProxy = serverUrl.hostname;
 
 export const forwardedFor = "x-forwarded-for";
 
+const worker = Number(process.env.TEST_WORKER_INDEX ?? 0) + 1;
+let next = 0;
+let address = 0;
+
+export function uniqueSuffix(width = 6) {
+  return `${worker.toString(32)}x${(++next).toString(32)}`.padStart(width, "0");
+}
+
 export function ownAddress(): string {
-  const group = () => randomInt(1, 0x10000).toString(16);
-  return `2001:db8:${group()}:${group()}::1`;
+  return `2001:db8:${worker.toString(16)}:${(++address).toString(16)}::1`;
 }
 
 export const anAddressOfItsOwn = /^2001:db8:[0-9a-f]{1,4}:[0-9a-f]{1,4}::1$/;
