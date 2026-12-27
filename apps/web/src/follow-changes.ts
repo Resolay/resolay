@@ -13,6 +13,7 @@ import { taskWritesUnderWay } from "./task-writes.ts";
 
 const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: true };
 const owed = new WeakMap<Query, object>();
+const reconnected = new WeakSet<QueryClient>();
 
 export const rememberRead: QueryPersister = async (read, context, query) => {
   const debt = owed.get(query);
@@ -61,6 +62,17 @@ const readAssignedAgain = (client: QueryClient) =>
     { cancelRefetch: false },
   );
 
+const restartWait = (error: unknown) =>
+  isProblem(error) && [502, 503, 504].includes(error.status)
+    ? Math.min(60_000, (error.retryAfterSeconds ?? 0) * 1000)
+    : null;
+
+const pollOnReturn = ({
+  state: { error, errorUpdatedAt },
+}: {
+  state: Pick<Query["state"], "error" | "errorUpdatedAt">;
+}) => Date.now() >= errorUpdatedAt + (restartWait(error) ?? 0) && "always";
+
 export const changesQuery = queryOptions({
   queryKey: ["changes"],
   queryFn: async ({ client, queryKey }) => {
@@ -73,10 +85,11 @@ export const changesQuery = queryOptions({
     });
     held = client.getQueryData<typeof unknown>(queryKey) ?? held;
     if (isBusy(client)) return held;
+    const readOnceMore = reconnected.delete(client) || held.readOnceMore;
     const filters = { predicate: isFollowed };
     for (const query of client.getQueryCache().findAll(filters)) {
       const active = query.isActive() && !query.isStatic();
-      if (changed || held.readOnceMore) {
+      if (changed || readOnceMore) {
         query.invalidate();
         if (active) owed.set(query, {});
       }
@@ -87,17 +100,17 @@ export const changesQuery = queryOptions({
   },
   retry: false,
   refetchInterval: ({ state: { error } }) => {
+    const wait = restartWait(error);
+    if (wait !== null) return Math.max(5_000, wait);
     const timedOut =
       error instanceof DOMException && error.name === "TimeoutError";
     return error && !networkFailures.has(error) && !timedOut ? 60_000 : 5_000;
   },
-  refetchOnWindowFocus: "always",
-  refetchOnReconnect: "always",
+  refetchOnWindowFocus: pollOnReturn,
+  refetchOnReconnect: pollOnReturn,
 });
 
 export const readAfterReconnect = (client: QueryClient) =>
   connectivity.subscribe(() => {
-    if (connectivity.current() !== "online") return;
-    const key = changesQuery.queryKey;
-    client.setQueryData(key, (held) => held && { ...held, readOnceMore: true });
+    if (connectivity.current() === "online") reconnected.add(client);
   });
