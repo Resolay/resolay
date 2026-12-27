@@ -942,7 +942,7 @@ for (const [what, path, change, headers] of [
     await expect(main(page).getByRole("listitem")).toHaveCount(0);
     await expect(main(page)).not.toContainText("Lantern");
     await page.unroute(path);
-    await page.getByRole("button", { name: "Reload" }).focus();
+    await button(page, "Reload").focus();
     await page.keyboard.press("Enter");
     await expect(
       main(page).getByRole("link", { name: "Lantern" }),
@@ -987,7 +987,7 @@ test("a list with a display that the page does not know asks for a reload, and o
   await page.unroute(list);
   const filter = [{ ...condition, field: "estimate" }];
   await answering(page, list, eachView({ filter }));
-  await page.getByRole("button", { name: "Reload" }).click();
+  await button(page, "Reload").click();
   await expect(main(page).getByRole("listitem")).toHaveText(
     /^EverythingReload to use this view\./,
   );
@@ -1006,16 +1006,26 @@ test("a failed load and a lost connection show an error with Try again", async (
     [oneView, `/teams/${key}/views/${id}`, "Winch"],
     [/\/api\/v1\/views\?/, `/teams/${key}/views`, "Everything"],
   ] as const) {
-    for (const fail of [
-      (route: Route) => route.fulfill({ status: 400, body: "Unavailable" }),
-      (route: Route) => route.abort("internetdisconnected"),
-    ]) {
-      await page.route(path, fail);
+    for (const offline of [false, true]) {
+      await page.route(path, async (route) => {
+        if (!offline)
+          return route.fulfill({ status: 400, body: "Unavailable" });
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, "onLine", {
+            configurable: true,
+            value: false,
+          });
+        });
+        await route.abort("internetdisconnected");
+      });
       await page.goto(address);
-      await expect(
-        page.getByText(/^(Something went wrong|Not available offline)$/),
-      ).toBeVisible();
+      const message = offline
+        ? "Not available offline"
+        : "Something went wrong";
+      await expect(page.getByText(message, { exact: true })).toBeVisible();
       await page.unroute(path);
+      if (offline)
+        await page.evaluate(() => Reflect.deleteProperty(navigator, "onLine"));
       await again.focus();
       await page.keyboard.press("Enter");
       await expect(main(page).getByRole("link", { name: shown })).toBeVisible();

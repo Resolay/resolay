@@ -439,9 +439,6 @@ async function leaveTeam(ref: string): Promise<void> {
   const teams: TeamPage | undefined = await readSaved(cache, teamsUrl);
   const data = teams?.data.filter(({ key }) => `${key}-` !== ref);
   if (data) await cache.put(teamsUrl, Response.json({ ...teams, data }));
-  const opened: string[] = (await readSaved(cache, openedTeams)) ?? [];
-  const others = opened.filter((key) => `${key}-` !== ref);
-  if (opened.length) await cache.put(openedTeams, Response.json(others));
 }
 
 async function lostTeams(
@@ -486,7 +483,14 @@ function forgetRefs(cache: Cache, refs: Set<string>): Promise<Cache> {
   const forgets = (rule: OfflineRule | null, url: string) =>
     (rule !== null && "ref" in rule && refs.has(rule.ref)) ||
     refs.has(`${/[/=]([A-Z][A-Z0-9]+)\b/.exec(url)?.[1]}-`);
-  const forgotten = forgetWhere(cache, forgets).then(() => cache);
+  const forgotten = forgetWhere(cache, forgets).then(async () => {
+    const opened: string[] = (await readSaved(cache, openedTeams)) ?? [];
+    const keep = (key: string) => !refs.has(key) && !refs.has(`${key}-`);
+    const others = opened.filter(keep);
+    if (others.length < opened.length)
+      await cache.put(openedTeams, Response.json(others));
+    return cache;
+  });
   return forgotten.catch(() => forgetThePerson());
 }
 
@@ -497,6 +501,10 @@ async function recordOpened(
   const key = `/offline/opened-${kind}s`;
   const before = (await readSaved(cache, key)) ?? [];
   const { order, evicted } = openTask(before, ref, openedLimits[kind]);
-  await cache.put(key, Response.json(order));
+  await cache.put(key, Response.json(order)).catch(async (error) => {
+    if (kind === "team" && !before.includes(ref))
+      await forgetRefs(cache, new Set([ref]));
+    throw error;
+  });
   if (evicted.length > 0) await forgetRefs(cache, new Set(evicted));
 }

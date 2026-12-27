@@ -6,10 +6,11 @@ import {
   QueryObserver,
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { myTasksQuery } from "./api.ts";
+import { apiFetch, myTasksQuery } from "./api.ts";
 import { displayViews } from "./display-options.ts";
-import { changesQuery } from "./follow-changes.ts";
+import { changesQuery, readAfterReconnect } from "./follow-changes.ts";
 import type { MyTasksView } from "./my-tasks.ts";
+import { savedAnswerHeader } from "./offline.ts";
 import { inTurn } from "./task-writes.ts";
 
 const asInTheApp = {
@@ -70,7 +71,12 @@ const unavailable = () => Response.json({}, { status: 503 });
 const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
 
 async function follow() {
-  stop = new QueryObserver(client, changesQuery).subscribe(() => {});
+  const unsubscribe = readAfterReconnect(client);
+  const leave = new QueryObserver(client, changesQuery).subscribe(() => {});
+  stop = () => {
+    unsubscribe();
+    leave();
+  };
   await pass(0);
 }
 
@@ -334,6 +340,45 @@ for (const [name, begin] of [
 const listOf = (view: MyTasksView) =>
   myTasksQuery(view, displayViews.myTasks.builtIn).queryKey;
 const assigned = listOf("assigneeOrDelegate");
+
+test.each(["labels", "the next poll"])(
+  "a live answer from %s after a saved team list refreshes the shown lists without a change event",
+  async (first) => {
+    await followAndSettle();
+    vi.stubGlobal("navigator", {
+      ...browser,
+      serviceWorker: { controller: {} },
+    });
+    vi.stubGlobal("location", new URL(page.href));
+    const key = ["tasks", "project", "ENG", "priority", undefined];
+    const path =
+      "/api/v1/tasks?project=ENG&sort=priority&limit=200&rowContext=true";
+    const mine = shown("tasks", undefined, assigned);
+    const inbox = shown("notifications");
+    const fetch = globalThis.fetch;
+    let saved = true;
+    vi.stubGlobal("fetch", (request: Request) =>
+      request.url.endsWith(path)
+        ? Response.json(
+            { data: [{ title: saved ? "Saved" : "Current" }] },
+            { headers: saved ? { [savedAnswerHeader]: "network" } : {} },
+          )
+        : fetch(request),
+    );
+    const read = vi.fn(async () => (await (await apiFetch(path)).json()).data);
+    shown("tasks", read, key);
+    await pass(0);
+    expect(client.getQueryData(key)).toEqual([{ title: "Saved" }]);
+    saved = false;
+    if (first === "labels")
+      await apiFetch("/api/v1/labels?project=ENG&limit=200");
+    await pass(5);
+    expect(client.getQueryData(key)).toEqual([{ title: "Current" }]);
+    await pass(5);
+    for (const list of [mine, inbox, read])
+      expect(list).toHaveBeenCalledTimes(2);
+  },
+);
 
 test("the open list of assigned tasks is read every thirty seconds without a change, and the other lists are not", async () => {
   await followAndSettle();

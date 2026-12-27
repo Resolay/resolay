@@ -24,6 +24,7 @@ import { serviceWorkerOn } from "./browser-push.ts";
 import { forgetCommentDrafts } from "./comment-draft.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity } from "./connectivity.ts";
+import { readAfterReconnect } from "./follow-changes.ts";
 import { createAppRouter } from "./router.tsx";
 import { startOverWhenTold } from "./session-tabs.ts";
 import "./styles.css";
@@ -69,6 +70,7 @@ startOverWhenTold((nextPerson) => {
 }, checkTheSession);
 
 const router = createAppRouter(queryClient);
+readAfterReconnect(queryClient);
 
 window.addEventListener("online", () =>
   connectivity.observe({ kind: "browser-online" }),
