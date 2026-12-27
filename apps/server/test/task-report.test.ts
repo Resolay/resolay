@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  ChangedTasks,
   listActivityTasksRoute,
   TaskReport,
   TaskSpansPage,
@@ -23,11 +24,13 @@ import { postMcp, toolCall } from "./mcp-client.ts";
 import {
   act,
   addStatus,
+  commentOn,
   link,
   newTask,
   patchTask,
   statusIdOf,
   taskAction,
+  writeText,
   written,
 } from "./task-fixtures.ts";
 
@@ -135,6 +138,25 @@ test("the report rejects 5001 rows and returns all 5000 when one task becomes qu
       },
     ],
   });
+  await w.pool.query(`insert into task_change(task_id,actor_id,changes)
+    select id,creator_id,'{"priority":{"from":1,"to":2}}' from task`);
+  const overflow = await send(
+    w.app,
+    "GET",
+    `${path}?mode=changes&since=${since}`,
+    { as: w.admin },
+  );
+  expect(overflow.status).toBe(400);
+  expect(overflow.body).toMatchObject({
+    errors: [
+      { pointer: "/since", detail: expect.stringContaining("later start") },
+    ],
+  });
+  await w.pool.query(
+    "update task_change set created_at=$1 where task_id=(select id from task where number=1)",
+    [at(-1)],
+  );
+  expect((await changes(w)).rows).toHaveLength(5000);
   const key = await personalToken(w, w.admin, ["read"]);
   const mcp = await postMcp(
     w.app,
@@ -209,6 +231,23 @@ test("joined and all teams follow task list access for sessions, keys, agents an
     expect(result.quietOpen).toBe(keys.length);
     const actual = result.rows.map((r) => r.task.identifier).sort();
     expect(actual).toEqual(keys);
+    for (const suffix of ["", "&after=0"]) {
+      const snapshot = await changes(w, as, `&joined=false${suffix}`);
+      const expectedKeys = suffix
+        ? keys.filter((k) => k !== "VIS-2" || as === w.admin || as === elevated)
+        : keys;
+      expect(
+        snapshot.rows
+          .map((r) => r.task.identifier)
+          .filter((k) => k.endsWith("-2"))
+          .sort(),
+      ).toEqual(expectedKeys);
+      expect(
+        (await changes(w, as, suffix)).rows.every((r) =>
+          r.task.identifier.startsWith("ENG-"),
+        ),
+      ).toBe(true);
+    }
     expect(actual).toEqual(
       (list.body as { data: { identifier: string }[] }).data
         .map((t) => t.identifier)
@@ -235,6 +274,8 @@ test("joined and all teams follow task list access for sessions, keys, agents an
       });
     }
   await act(w, w.admin, "DELETE", `/api/v1/projects/ENG/members/${member.id}`);
+  for (const filter of ["", "&after=0"])
+    expect((await changes(w, read, filter)).rows).toEqual([]);
   expect(await report(w, read, "&joined=false")).toMatchObject({
     quietOpen: 0,
     rows: [],
@@ -310,7 +351,12 @@ test("the report requires an explicit mode and bounded instant and rejects unsup
     `since=${since}`,
     "mode=report",
     "mode=report&since=invalid",
-    `mode=changes&since=${since}`,
+    `mode=changes&since=${since}&after=-1`,
+    `mode=changes&since=${since}&after=`,
+    `mode=changes&since=${since}&after=1.5`,
+    `mode=changes&since=${since}&after=99999`,
+    `mode=changes&since=${new Date(+now + 1).toISOString()}`,
+    `mode=changes&since=${since}&joined=false&view=${randomUUID()}`,
     `${query}&after=0`,
     `${query}&joined=1`,
     `${query}&view=${randomUUID()}`,
@@ -524,6 +570,14 @@ test("moved work has only its current key and unreadable or incomplete history l
     },
   ]);
   expect(JSON.stringify(moved)).not.toContain(before.statusId);
+  for (const suffix of ["", "&after=0"]) {
+    const changed = await changes(w, reader.credentials, suffix);
+    expect(changed.rows).toMatchObject([
+      { task: { identifier: "DST-1" }, closer: null },
+    ]);
+    expect(JSON.stringify(changed)).not.toContain(before.identifier);
+    expect(JSON.stringify(changed)).not.toContain(before.statusId);
+  }
   const broken = await create();
   await w.pool.query("delete from task_change where task_id=$1", [broken.id]);
   const tied = await create();
@@ -553,4 +607,162 @@ test("moved work has only its current key and unreadable or incomplete history l
     closer: null,
     openMs: null,
   });
+});
+
+async function changes(w: Workspace, as = w.admin, filters = "", from = since) {
+  const response = await send(
+    w.app,
+    "GET",
+    `${path}?mode=changes&since=${from}${filters}`,
+    { as },
+  );
+  expect(response.status, response.text).toBe(200);
+  return ChangedTasks.parse(response.body);
+}
+
+test("changes include an earlier write committed after the snapshot and fall back to dates after pruning", async () => {
+  const { w, create } = await team();
+  const task = await create();
+  const tx = await w.pool.connect();
+  try {
+    await tx.query("begin");
+    await tx.query(
+      `with head as (update event_log_head set last_seq=last_seq+1 returning last_seq)
+ insert into event(seq,type,occurred_at,actor_id,actor_kind,subject_type,subject_id,task_id,project_id,data)
+ select last_seq,'task.updated',$1,actor_id,actor_kind,subject_type,subject_id,task_id,project_id,data from head,event where task_id=$2 and type='task.created'`,
+      [at(-1), task.id],
+    );
+    const mark = await changes(w);
+    await tx.query("commit");
+    const next = await changes(w, w.admin, `&after=${mark.lastSeq}`, mark.asOf);
+    expect(next).toMatchObject({
+      lastSeq: mark.lastSeq + 1,
+      pruned: false,
+      rows: [{ task: { id: task.id }, action: "updated", at: at(-1) }],
+    });
+    await w.pool.query("delete from event");
+    expect(await changes(w, w.admin, `&after=${mark.lastSeq}`)).toMatchObject({
+      pruned: true,
+      rows: [{ action: "created" }],
+    });
+    expect(await changes(w, w.admin, `&after=${next.lastSeq}`)).toMatchObject({
+      pruned: false,
+      rows: [],
+    });
+  } finally {
+    tx.release(true);
+  }
+});
+
+test("changes show the live handoff before discussion, then the reader's unread mention, even when blocked", async () => {
+  const { w, create } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const task = await create();
+  const edit = await writeText(
+    w,
+    w.admin,
+    task,
+    reader.id,
+    "assigneeId",
+    "Old request",
+  );
+  await edit("\n **Which label?**\nAnother line");
+  const mark = await changes(w, reader.credentials);
+  const ask = await commentOn(w, w.admin, task.id, "@reader Please check.");
+  const last = await commentOn(w, w.admin, task.id, "Later");
+  const read = async (as = reader.credentials) =>
+    (await changes(w, as)).rows.find((r) => r.task.id === task.id);
+  expect(await read()).toMatchObject({
+    isWaiting: true,
+    action: "commented",
+    request: { source: "handoff", excerpt: "Which label?" },
+    unreadComments: 0,
+    waitingSince: expect.any(String),
+  });
+  await link(w, w.admin, task.id, (await create()).id);
+  expect(await read()).toMatchObject({
+    isBlocked: true,
+    request: { source: "handoff", excerpt: "Which label?" },
+  });
+  await edit(null);
+  await w.pool.query(
+    `insert into notification (user_id,event_seq,type,task_id,comment_id,created_at)
+ select $1,n,case when n=2 then 'taskCommentMention' else 'taskNewComment' end,$2,case when n=3 then $4::uuid else $3::uuid end,now() from generate_series(1,3)n`,
+    [reader.id, task.id, ask.id, last.id],
+  );
+  expect(await read()).toMatchObject({
+    unreadComments: 2,
+    request: { source: "mention", excerpt: ask.body },
+  });
+  const after = `&after=${mark.lastSeq}`;
+  const next = async () =>
+    (await changes(w, reader.credentials, after, mark.asOf)).rows.find(
+      (r) => r.task.id === task.id,
+    );
+  expect(await next()).toMatchObject({
+    unreadComments: 2,
+    request: { source: "mention", excerpt: ask.body },
+  });
+  expect(await read(w.admin)).toMatchObject({
+    unreadComments: 0,
+    request: { source: "comment", excerpt: last.body },
+  });
+  await w.pool.query(
+    "update notification set snoozed_until_at=now()+interval '1 day'",
+  );
+  expect(await read()).toMatchObject({ snoozed: true, unreadComments: 0 });
+  await w.pool.query(
+    "update notification set snoozed_until_at=null,read_at=now() where event_seq=3",
+  );
+  expect(await read()).toMatchObject({ snoozed: false, unreadComments: 0 });
+  expect(await read(w.admin)).toMatchObject({ snoozed: false });
+  await act(w, w.admin, "DELETE", `/api/v1/comments/${last.id}`);
+  await act(w, w.admin, "DELETE", `/api/v1/comments/${ask.id}`);
+  expect(await read()).toMatchObject({ request: null });
+  expect(await next()).toBeUndefined();
+  const limit = await changes(w, reader.credentials);
+  const remove = await writeText(
+    w,
+    w.admin,
+    task,
+    reader.id,
+    "comment",
+    "Draft only",
+  );
+  await remove(null);
+  expect(
+    (
+      await changes(
+        w,
+        reader.credentials,
+        `&after=${limit.lastSeq}`,
+        limit.asOf,
+      )
+    ).rows,
+  ).toEqual([]);
+});
+
+test("changes put the oldest awake request first and keep the latest archive and closure", async () => {
+  const { w, create, done, write } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const first = await create({ assigneeId: reader.id });
+  await ageTasks(w);
+  const second = await create({ assigneeId: reader.id });
+  const closed = await create();
+  await write(closed.id, { statusId: done });
+  await taskAction(w, w.admin, closed.id, "archive");
+  await commentOn(w, w.admin, first.id, "Question");
+  const result = await changes(w, reader.credentials);
+  expect(result.rows).toMatchObject([
+    { task: { id: first.id }, waitingSince: at(-60) },
+    { task: { id: second.id } },
+    {
+      task: { id: closed.id },
+      action: "archived",
+      archivedAt: expect.any(String),
+      closer: { id: await adminId(w) },
+    },
+  ]);
 });

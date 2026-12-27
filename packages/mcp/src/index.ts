@@ -373,6 +373,8 @@ export function createMcpServer(
           query: { mode: "report", since, joined: flag(joined), view },
           signal,
         });
+        if (!("quietOpen" in report))
+          throw new Error("Expected a task report.");
         const includeOpen = filter === "all" || filter === "open";
         const quietOpen = includeOpen ? report.quietOpen : 0;
         const counts = { completed: 0, canceled: 0, open: quietOpen };

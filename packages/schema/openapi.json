@@ -16017,6 +16017,176 @@
           "rows"
         ]
       },
+      "ChangedTasks": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pruned": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "$ref": "#/components/schemas/ActivityTask"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ActivityStatus"
+                },
+                "holder": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActivityActor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "holderSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "isBlocked": {
+                  "type": "boolean"
+                },
+                "isWaiting": {
+                  "type": "boolean"
+                },
+                "archivedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "canceled",
+                    "open"
+                  ]
+                },
+                "finishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "closer": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActivityActor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "created",
+                    "updated",
+                    "archived",
+                    "restored",
+                    "commented"
+                  ]
+                },
+                "actor": {
+                  "$ref": "#/components/schemas/ActivityActor"
+                },
+                "request": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "handoff",
+                        "mention",
+                        "comment"
+                      ]
+                    },
+                    "author": {
+                      "$ref": "#/components/schemas/ActivityActor"
+                    },
+                    "excerpt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "author",
+                    "excerpt"
+                  ]
+                },
+                "snoozed": {
+                  "type": "boolean"
+                },
+                "unreadComments": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "waitingSince": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "task",
+                "status",
+                "holder",
+                "holderSince",
+                "isBlocked",
+                "isWaiting",
+                "archivedAt",
+                "updatedAt",
+                "outcome",
+                "finishedAt",
+                "closer",
+                "at",
+                "action",
+                "actor",
+                "request",
+                "snoozed",
+                "unreadComments"
+              ]
+            },
+            "maxItems": 5000
+          }
+        },
+        "required": [
+          "asOf",
+          "lastSeq",
+          "pruned",
+          "rows"
+        ]
+      },
       "OAuthTokenResponse": {
         "type": "object",
         "properties": {
@@ -35598,7 +35768,8 @@
             "schema": {
               "type": "string",
               "enum": [
-                "report"
+                "report",
+                "changes"
               ]
             },
             "required": true,
@@ -35608,11 +35779,20 @@
           {
             "schema": {
               "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "required": false,
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "format": "date-time",
-              "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
+              "description": "Start with Z or a UTC offset. Reports cover up to 90 days."
             },
             "required": true,
-            "description": "The start of the time to answer, at most 90 days ago, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+            "description": "Start with Z or a UTC offset. Reports cover up to 90 days.",
             "name": "since",
             "in": "query"
           },
@@ -35640,11 +35820,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+            "description": "Changes returns one row per changed task. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TaskReport"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TaskReport"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChangedTasks"
+                    }
+                  ]
                 }
               }
             }
