@@ -39,6 +39,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -142,7 +143,7 @@ import {
   markdownViewQuery,
   useHandedBack,
 } from "./handed-back.tsx";
-import { OpenedNotification, UndoNotice } from "./inbox.tsx";
+import { UndoNotice, useOpenedNotification } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import {
   BlockerOpener,
@@ -161,21 +162,19 @@ export async function loadTask(
   queryClient: QueryClient,
   identifier: string,
 ): Promise<TaskDetail> {
-  const [task, projects, timeline, actors, me] = await Promise.all([
+  const [task, projects, timeline, me] = await Promise.all([
     queryClient.ensureQueryData(taskQuery(identifier)),
     queryClient.ensureQueryData(projectsQuery),
     queryClient.ensureQueryData(timelineQuery(identifier)),
-    queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(meQuery),
+    queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(taskSubscribersQuery(identifier)),
   ]);
   const project = projectById(projects, task.projectId);
   if (!project) return task;
   const returned = handedBack(timeline.data, task, me.id);
-  const giver = actors.find(({ id }) => id === returned?.change.actorId);
   await Promise.all([
-    giver?.kind === "agent" &&
-      returned?.handoff?.deletedAt === null &&
+    returned?.item.handoff?.deletedAt === null &&
       queryClient.prefetchQuery(markdownViewQuery),
     queryClient.ensureQueryData(membersQuery(project.key)),
     ...projectsOfHistory(task, timeline.data, projects).flatMap(({ key }) => [
@@ -190,6 +189,29 @@ export function TaskScreen({ identifier }: { identifier: string }) {
   const { data: task } = useSuspenseQuery(taskQuery(identifier));
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project = projectById(projects, task.projectId);
+  const context = useCallback((line: HTMLDivElement | null) => {
+    if (!line) return;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const screen = line.parentElement;
+    const check = () => {
+      const heading = screen?.querySelector("h1");
+      const edge = line.getBoundingClientRect().top;
+      line.classList.toggle(
+        "invisible",
+        !heading || heading.getBoundingClientRect().bottom > edge,
+      );
+    };
+    check();
+    const reveal = ({ target }: FocusEvent) => {
+      if (target instanceof Element && !line.classList.contains("invisible"))
+        target.scrollIntoView({ block: "nearest" });
+    };
+    screen?.addEventListener("focusin", reveal, { signal });
+    window.addEventListener("scroll", check, { signal, passive: true });
+    window.addEventListener("resize", check, { signal });
+    return () => listeners.abort();
+  }, []);
   if (!project)
     return (
       <>
@@ -197,7 +219,19 @@ export function TaskScreen({ identifier }: { identifier: string }) {
         <UnsentComment taskId={task.id} />
       </>
     );
-  return <TaskDetailView key={task.id} task={task} project={project} />;
+  return (
+    <>
+      <div
+        ref={context}
+        data-task-context
+        aria-hidden
+        className="invisible pointer-events-none sticky top-12 z-20 -mb-8 h-8 truncate border-line border-b bg-surface px-6 text-[13px] leading-8 md:top-0"
+      >
+        {task.identifier} · {task.title}
+      </div>
+      <TaskDetailView key={task.id} task={task} project={project} />
+    </>
+  );
 }
 
 function projectsOfHistory(
@@ -428,6 +462,7 @@ function TaskDetailView({
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
   const returned = useHandedBack(task, project, timeline.data);
+  const notification = useOpenedNotification(task.id, task.identifier);
   useComposeProject(project.id);
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
@@ -438,13 +473,16 @@ function TaskDetailView({
         project={project}
         branchCopy={branchCopy}
         relations={relations}
+        notificationActions={notification.actions}
       />
       {narrow && (
         <div ref={setUnderTitle} className="-mx-2 -my-4 flex flex-wrap" />
       )}
       <div className="min-w-0 lg:col-start-1 lg:row-start-2">
         <Suspense fallback={null}>
-          <HandedBackBox {...{ task, mentions, returned }} />
+          <HandedBackBox
+            {...{ task, mentions, returned, onSent: notification.onGiveBack }}
+          />
         </Suspense>
         <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
@@ -489,11 +527,13 @@ function TaskHeader({
   project,
   branchCopy,
   relations,
+  notificationActions,
 }: {
   task: TaskDetail;
   project: Project;
   branchCopy: BranchCopy;
   relations: ReturnType<typeof useRelations>;
+  notificationActions: ReactNode;
 }) {
   const archive = useArchive(task);
   return (
@@ -552,7 +592,7 @@ function TaskHeader({
         </div>
       )}
       <ErrorAlert error={archive.error} />
-      <OpenedNotification taskId={task.id} />
+      {notificationActions}
     </header>
   );
 }
@@ -1299,6 +1339,7 @@ type HandoffProps = {
   mentions: MentionSource;
   many?: boolean;
   onCloseAutoFocus?: (event: Event) => void;
+  onSent?: () => void;
 } & (
   | {
       delegateId: ActorId | null;
@@ -1439,6 +1480,7 @@ export function HandoffForm(
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               setDraftSaved(keepCommentDraft(me.id, slot, ""));
             if (formRef.current) props.onDone();
+            props.onSent?.();
           };
           const change = note === "" ? {} : { handoffNote: note };
           void send({ delegateId, ...change }).then(sent);

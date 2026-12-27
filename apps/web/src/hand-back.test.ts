@@ -125,7 +125,7 @@ describe("handedBack", () => {
       null,
     ],
   ])("when %s", (_, timeline, expected) => {
-    const found = handedBack(timeline, task(), reader);
+    const found = handedBack(timeline, task(), reader)?.item ?? null;
     expect(found).toBe(
       typeof expected === "number" ? timeline[expected] : expected,
     );

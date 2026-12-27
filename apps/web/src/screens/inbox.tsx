@@ -50,11 +50,12 @@ import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
 import { type UndoChange, undoOf, type Written } from "../task-undo.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
+import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
-import { NotificationIcon } from "../ui/icons.tsx";
+import { NotificationIcon, WaitingIcon } from "../ui/icons.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -65,6 +66,8 @@ import { ShortWhen, When } from "../ui/when.tsx";
 
 export type Undo = {
   done: string;
+  undoLabel?: string;
+  failure?: string;
   task?: { identifier: string };
   archivedTask?: TaskId | undefined;
   paths: string[];
@@ -74,7 +77,7 @@ export type Undo = {
   waiting?: "pending" | "refused" | undefined;
 };
 
-type Opened = { id: NotificationId; tab: InboxTab };
+type Opened = { id: NotificationId; tab: InboxTab; showSnoozed?: boolean };
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -91,22 +94,26 @@ type Restore = {
 type Notice = ReturnType<typeof useInboxUndo>["context"];
 export const UndoNotice = createContext<Notice | null>(null);
 type Change = { send: () => Promise<unknown>; undo?: Undo };
+type ArchiveTarget = { id: NotificationId; task: { identifier: string } };
 
 const scope = { id: "notifications" };
 const notifications = { queryKey: [scope.id] };
+const giveBackArchiveFailed =
+  "Task given back. The notification could not be archived.";
 
 export function useInboxChanges(onDone?: (undo: Undo) => void) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
-    onSettled: async (answer, error, { undo }) => {
+    onMutate: () => onDone,
+    onSettled: async (answer, error, { undo }, advance) => {
       const changed = error === null && answer !== null;
       if (undo) undo.waiting = changed ? undefined : "refused";
       await queryClient.invalidateQueries(notifications);
       if (undo && changed && !undo.sent) {
         notice?.show(undo);
-        onDone?.(undo);
+        advance?.(undo);
       }
     },
     scope,
@@ -120,8 +127,9 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
   };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
+  const failure = change.error && change.variables?.undo?.failure;
   return {
-    error: change.error,
+    error: failure ? new Error(failure) : change.error,
     pending: change.isPending,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
@@ -140,9 +148,13 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
         paths: ["/inbox"],
         request: () => update(id, { snoozedUntilAt }),
       }),
-    archive: ({ id, task }: Notification) =>
+    archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
-        done: `Archived ${task.identifier}`,
+        done: `${givenBack ? "Task given back. " : ""}Notification archived · ${task.identifier}`,
+        ...(givenBack && {
+          undoLabel: "Undo notification archive",
+          failure: giveBackArchiveFailed,
+        }),
         task,
         paths: ["/inbox"],
         request: () =>
@@ -445,6 +457,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
             <InboxRow
               key={item.task.id}
               item={item}
+              opened={{ id: item.id, tab, showSnoozed }}
               onOpen={(click) => {
                 rememberOpened(item.task.identifier, click);
               }}
@@ -476,10 +489,12 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
 
 function InboxRow({
   item,
+  opened,
   onOpen,
   onCommand,
 }: {
   item: Notification;
+  opened: Opened;
   onOpen: (click: MouseEvent) => void;
   onCommand: (command: InboxCommand) => void;
 }) {
@@ -506,7 +521,7 @@ function InboxRow({
         to="/tasks/$identifier"
         params={{ identifier: item.task.identifier }}
         hash={taskHref(item).hash}
-        state={{ opened: { id: item.id, tab: item.inboxTab ?? "priority" } }}
+        state={{ opened }}
         data-row
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
@@ -547,6 +562,15 @@ function InboxRow({
             <span className="font-mono text-xs text-ink-muted">
               {item.task.identifier}
             </span>
+            {item.waitingForYou && (
+              <span
+                role="img"
+                aria-label="Waiting for you"
+                title="Waiting for you"
+              >
+                <WaitingIcon />
+              </span>
+            )}
             <ShortWhen at={item.createdAt} />
           </span>
         </span>
@@ -784,48 +808,59 @@ export function useInboxUndo(
   };
 }
 
-export function OpenedNotification({ taskId }: { taskId: TaskId }) {
-  const opened = useLocation({ select: ({ state }) => state.opened });
-  return opened && <NotificationKeys {...opened} taskId={taskId} />;
-}
-
-function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
-  const { data = [] } = useQuery(inboxQuery);
+export function useOpenedNotification(taskId: TaskId, identifier: string) {
+  const { opened, __TSR_key: entry } = useLocation().state;
+  const { id, tab = "priority", showSnoozed } = opened ?? {};
+  const { data = [] } = useQuery({ ...inboxQuery, enabled: !!opened });
   const item = data.find(({ task }) => task.id === taskId);
-  const next = data.find(
-    ({ id: other, inboxTab = tab, snoozedUntilAt }) =>
-      other < id && inboxTab === tab && snoozedUntilAt === null,
+  const visible = data.filter(
+    (each) =>
+      (each.inboxTab ?? tab) === tab &&
+      (showSnoozed || each.snoozedUntilAt === null),
   );
+  const index = item ? visible.indexOf(item) : -1;
+  const neighbors = index < 0 ? [] : [visible[index - 1], visible[index + 1]];
   const from = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
   const [snoozing, setSnoozing] = useState(false);
-  const here = () => location.pathname === `/tasks/${item?.task.identifier}`;
-  const inbox = useInboxChanges(async ({ done }) => {
-    if (!here() || done.startsWith("Unsnoozed ")) return;
+  const session = currentSession();
+  const here = () =>
+    history.state?.__TSR_key === entry && session === currentSession();
+  const go = async (next?: Notification) => {
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
+    const destination = next && taskHref(next);
     await navigate({
-      href: next ? taskHref(next).href : inboxHref,
-      state: next ? { opened: { id: next.id, tab } } : {},
+      href: destination?.href ?? inboxHref,
+      state: next ? { opened: { ...opened, id: next.id, tab } } : {},
       replace: true,
     });
-    focusPageHeading();
+    if (!destination?.hash) focusPageHeading();
+  };
+  const inbox = useInboxChanges(({ done }) => {
+    if (!id || !here() || done.startsWith("Unsnoozed ")) return;
+    void go(neighbors[1]);
   });
   useKeyDown((event) => {
-    const command = here() && singleKeyShortcutsOn() && inboxCommandOf(event);
-    if (!item || (command !== "archive" && command !== "snooze")) return;
-    if (getSelection()?.isCollapsed === false) return;
+    const command =
+      here() && singleKeyShortcutsOn() && inboxCommandOf(event, true);
+    if (!item || !id || inbox.pending || getSelection()?.isCollapsed === false)
+      return;
+    if (command === "next" || command === "previous") {
+      const next = neighbors[command === "previous" ? 0 : 1];
+      if (next) void go(next);
+    } else if (command === "snooze" || command === "archive") {
+      from.current = document.activeElement as HTMLElement;
+      if (command === "snooze") setSnoozing(true);
+      else inbox.archive({ ...item, id });
+    } else return;
     event.preventDefault();
-    from.current = document.activeElement as HTMLElement;
-    if (command === "snooze") setSnoozing(true);
-    else if (!inbox.pending) inbox.archive({ ...item, id });
   });
-  if (!item) return null;
   const shortcuts = singleKeyShortcutsOn();
-  return (
+  const actions = item && id && (
     <>
       <fieldset
         aria-label="Notification actions"
-        className="flex flex-wrap gap-2 any-pointer-coarse:[&_button]:h-11"
+        className="flex flex-wrap gap-1 any-pointer-coarse:[&_button]:h-11"
         disabled={inbox.pending}
       >
         <Button
@@ -847,6 +882,17 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
         >
           Snooze…
         </Button>
+        {["K", "J"].map((key, index) => (
+          <Button
+            key={key}
+            title={index === 0 ? "Previous notification" : "Next notification"}
+            aria-keyshortcuts={shortcuts ? key : undefined}
+            disabled={!neighbors[index]}
+            onClick={() => void go(neighbors[index])}
+          >
+            <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
+          </Button>
+        ))}
       </fieldset>
       <ErrorAlert error={inbox.error} />
       <Dialog open={snoozing} onOpenChange={setSnoozing}>
@@ -861,4 +907,9 @@ function NotificationKeys({ id, tab, taskId }: Opened & { taskId: TaskId }) {
       </Dialog>
     </>
   );
+  const onGiveBack = () => {
+    if (id && session === currentSession())
+      inbox.archive({ id, task: { identifier } }, true);
+  };
+  return { actions, onGiveBack };
 }

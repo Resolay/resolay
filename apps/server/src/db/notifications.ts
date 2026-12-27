@@ -198,7 +198,7 @@ export async function inboxGroups(
       FROM grouped g
     ), listed AS (
     SELECT s.newest_seq, a.id, a.type, s.inbox_tab, a.task_id,
-      coalesce(a.comment_id, CASE WHEN a.type IN ('taskDelegatedToYou', 'taskReturnedToYou') THEN (SELECT (e.data -> 'handoff' ->> 'id')::uuid FROM ${event} e WHERE e.seq = a.event_seq) END) AS comment_id,
+      coalesce(a.comment_id, CASE WHEN a.type IN ('taskAssignedToYou', 'taskDelegatedToYou', 'taskReturnedToYou') THEN (SELECT (e.data -> 'handoff' ->> 'id')::uuid FROM ${event} e WHERE e.seq = a.event_seq) END) AS comment_id,
       a.actor_id, a.pull_request_url, a.created_at,
       a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.mention_comment_id, s.last_read_at,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
@@ -278,6 +278,7 @@ export async function shownNotifications(
       db,
       rows.map((row) => row.task_id),
       reader,
+      true,
     ),
     actorRefs(
       db,
@@ -336,6 +337,8 @@ export async function shownNotifications(
       emailedAt: row.emailed_at?.toISOString() ?? null,
       actor: (row.actor_id && actors.get(row.actor_id)) ?? null,
       task,
+      waitingForYou:
+        task.isWaiting === true && task.holderId === reader.actor.id,
       comment: row.comment_id
         ? {
             id: row.comment_id,
