@@ -1641,7 +1641,7 @@ export function HandoffForm(
             defaultValue={draft && !draft.statusId ? "" : reopen.id}
           >
             <option value={reopen.id}>Reopen as {reopen.name}</option>
-            <option value="">Keep it Done</option>
+            <option value="">Keep current status</option>
           </SelectField>
         )}
         {team && <p className="[&_a]:underline">{agentHelp}</p>}

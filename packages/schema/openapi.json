@@ -4355,7 +4355,7 @@
           "waitingSince": {
             "type": "string",
             "format": "date-time",
-            "description": "Start of waiting."
+            "description": "Since when the task waits for its holder. Omitted while the task does not wait. Events leave it out."
           },
           "isWaiting": {
             "type": "boolean",

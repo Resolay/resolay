@@ -218,7 +218,10 @@ export const Task = z
       description:
         "Since when `holderId` holds the task, or since it was reopened when that was later. `null` without a holder. Events leave it out.",
     }),
-    waitingSince: z.iso.datetime().optional().describe("Start of waiting."),
+    waitingSince: z.iso.datetime().optional().openapi({
+      description:
+        "Since when the task waits for its holder. Omitted while the task does not wait. Events leave it out.",
+    }),
     isWaiting: z.boolean().optional().openapi({
       description:
         "True while the task waits for its holder: it is `unstarted` or `started`, or in any open status when an agent that held it gave it to the holder. It is neither blocked nor archived, another actor or the server gave it to the holder or reopened it, and the holder has not changed its status since. Events leave it out.",

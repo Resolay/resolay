@@ -230,7 +230,7 @@ test("a read hand-back in Inbox shows the current holder in place of its old que
   ).toBeVisible();
   await page.goto("/inbox");
   await expect(notification).toContainText("Alder handed it back to you");
-  await expect(notification).toContainText("Back with Alder");
+  await expect(notification).toContainText("Now with Alder");
   await expect(notification).not.toContainText(question);
   await shot(page, "inbox");
   if (process.env.RESOLAY_TURN_CAPTURES) {
@@ -280,7 +280,7 @@ test("the delegate dialog can reopen or keep a closed task, while delegation by 
         await page.setViewportSize({ width: 1280, height: 844 });
       }
     } else {
-      await choice.selectOption({ label: "Keep it Done" });
+      await choice.selectOption({ label: "Keep current status" });
     }
     await dialog
       .getByRole("button", { name: /^(Reopen and delegate|Delegate)$/ })

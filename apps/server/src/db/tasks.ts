@@ -173,6 +173,11 @@ const handedBackColumn = sql<boolean>`(${task.awaitsHolder} and exists(select 1 
 
 const isWaitingColumn = sql<boolean>`(${task.awaitsHolder} and ${task.archivedAt} is null and (${status.type} in ('unstarted', 'started') or ${status.type} in ('backlog', 'triage') and ${handedBackColumn}) and not ${waitsOnBlocker})`;
 
+const waitingSinceColumn =
+  sql<Date | null>`case when ${isWaitingColumn} then greatest(${task.statusSince}, ${task.holderSince}, (select max(${taskChange.createdAt}) from ${taskChange} where ${taskChange.taskId} = ${task.id} and ${taskChange.createdAt} > greatest(${task.statusSince}, ${task.holderSince}) and ${taskChange.changes} ? 'archivedAt')) end`.mapWith(
+    task.statusSince,
+  );
+
 const childCountsOf = (counted: SQL) =>
   sql<
     Partial<ChildCounts>
@@ -206,10 +211,6 @@ const taskColumns = {
   completedAt: task.completedAt,
   canceledAt: task.canceledAt,
   archivedAt: task.archivedAt,
-  waitingSince:
-    sql<Date | null>`case when ${isWaitingColumn} then greatest(${task.statusSince}, ${task.holderSince}, (select max(${taskChange.createdAt}) from ${taskChange} where ${taskChange.taskId} = ${task.id} and ${taskChange.createdAt} > greatest(${task.statusSince}, ${task.holderSince}) and ${taskChange.changes} ? 'archivedAt')) end`.mapWith(
-      task.statusSince,
-    ),
   since: {
     statusSince: task.statusSince,
     holderSince: task.holderSince,
@@ -244,6 +245,8 @@ type TaskRow = Awaited<
   ReturnType<typeof tasksQuery<Record<never, never>>>
 >[number];
 
+type ReadTaskRow = TaskRow & { waitingSince: Date | null };
+
 const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
 
 const pullRequestStateColumn = (db: Queryable) =>
@@ -263,7 +266,6 @@ export function toTask(
     completedAt: isoOrNull(row.completedAt),
     canceledAt: isoOrNull(row.canceledAt),
     archivedAt: isoOrNull(row.archivedAt),
-    waitingSince: row.waitingSince?.toISOString(),
   });
 }
 
@@ -275,6 +277,16 @@ function standingOf({ statusType, since }: TaskRow): Standing {
     awaitsHolder: since.awaitsHolder,
     handedBack: since.handedBack,
   };
+}
+
+function toReadTask({ waitingSince, ...row }: ReadTaskRow): Task {
+  return withTimes(
+    {
+      ...toTask(row),
+      ...(waitingSince && { waitingSince: waitingSince.toISOString() }),
+    },
+    standingOf(row),
+  );
 }
 
 const nodeColumns = {
@@ -350,10 +362,13 @@ export async function readTasks(
 ): Promise<Task[]> {
   const rows = await tasksQuery(
     db,
-    { pullRequestState: pullRequestStateColumn(db) },
+    {
+      pullRequestState: pullRequestStateColumn(db),
+      waitingSince: waitingSinceColumn,
+    },
     caller,
   ).where(and(condition, visibleTo(caller)));
-  return rows.map((row) => withTimes(toTask(row), standingOf(row)));
+  return rows.map(toReadTask);
 }
 
 export async function findTask(
@@ -1769,7 +1784,7 @@ type MyActivity = ReturnType<typeof myActivity>;
 
 type HandoffLine = { at: string; actorId: ActorId; body: string | null };
 
-type ListedRow = TaskRow & {
+type ListedRow = ReadTaskRow & {
   myActivityAt: Date | null;
   parentIdentifier?: string | null;
   holderActivity?: { at: string | null } | null;
@@ -1893,7 +1908,7 @@ function decodeTaskCursor(
 function toListedTask(row: ListedRow): ListedTask {
   const { lastHandoff, statusName, statusType } = row;
   return {
-    ...withTimes(toTask(row), standingOf(row)),
+    ...toReadTask(row),
     ...(row.myActivityAt !== null && {
       myActivityAt: row.myActivityAt.toISOString(),
     }),
@@ -2324,6 +2339,7 @@ export async function taskPage(
   const listed = tasksQuery(
     db,
     {
+      waitingSince: waitingSinceColumn,
       ...(query.rowContext && {
         parentIdentifier: sql<
           string | null

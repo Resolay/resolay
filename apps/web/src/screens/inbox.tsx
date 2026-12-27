@@ -578,7 +578,7 @@ function InboxRow({
             ) : null}
             {commentText ? (
               <span dir="auto" className="min-w-0 grow basis-32 truncate">
-                {moved && holderId && "Back with "}
+                {moved && holderId && "Now with "}
                 {commentText}
               </span>
             ) : null}
