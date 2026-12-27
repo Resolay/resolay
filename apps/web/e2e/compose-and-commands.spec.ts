@@ -1761,14 +1761,12 @@ for (const command of ["Hand back", "Take back"]) {
     await note.fill("The planting plan is ready.");
     await note.press("ControlOrMeta+Enter");
     await expect(dialog).toBeHidden();
-    await expect(
-      page.getByRole("region", { name: "Relay trail" }),
-    ).toContainText(
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText(
       ownTask ? "took back the task" : "handed the task back to the assignee",
     );
-    await expect(
-      page.getByRole("region", { name: "Relay trail" }),
-    ).toContainText("The planting plan is ready.");
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText(
+      "The planting plan is ready.",
+    );
     expect(
       await api.request(getTaskRoute, { params: { ref: task.id } }),
     ).toMatchObject({

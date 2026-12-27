@@ -165,6 +165,7 @@ test("Task actions offers no move to a member with no other project to move the 
   await expect(header(page)).toContainText(task.identifier);
   await page.getByRole("button", { name: "Task actions" }).click();
   await expect(page.getByRole("menuitem")).toHaveText([
+    "Delegate to…",
     "Set parent…",
     "Add blocker…",
     "Add blocked task…",
@@ -239,7 +240,7 @@ test("a notification opens its task from the Inbox with the comment in Activity,
   await expect(notification).toBeFocused();
 });
 
-test("Activity lists changes and comments oldest first, keeps each hand-off note with its change, folds only adjacent progress updates, and at 1440 pixels the Relay trail is open under Properties without a toggle", async ({
+test("Activity lists changes and comments oldest first, keeps each hand-off note with its change, and folds only adjacent progress updates", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -319,23 +320,8 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
   ).toBeVisible();
   await expect(activity(page).getByRole("article")).toHaveCount(4);
 
-  const relay = page.getByRole("region", { name: "Relay trail" });
-  await expect(page.getByRole("button", { name: "Relay trail" })).toBeHidden();
-  await expect(relay.getByRole("listitem")).toHaveCount(3);
-  await expect(relay).toContainText("Plan it first.");
-  await expect(relay).toContainText("Over to you.");
-  await expect(relay.getByText("Plan it first.")).toBeVisible();
-  await expect(relay.getByText("Over to you.")).toBeVisible();
-  await expect(
-    activity(page).getByRole("region", { name: "Relay trail" }),
-  ).toHaveCount(0);
-  await expect(
-    properties(page).getByRole("region", { name: "Relay trail" }),
-  ).toHaveCount(0);
   const composer = page.getByLabel("Comment", { exact: true });
   await expect(async () => {
-    expect(await top(relay)).toBeGreaterThan(await top(properties(page)));
-    expect(await left(relay)).toBe(await left(properties(page)));
     expect(await left(properties(page))).toBeGreaterThan(
       await left(activity(page)),
     );
@@ -727,7 +713,7 @@ test("of two quick changes, the first is kept and the second is refused when som
   expect((await serverTask(api, task)).priority).toBe(1);
 });
 
-test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclosures before Activity in one column, with no horizontal scrolling at 390 pixels even when the trail shows a long hand-off note", async ({
+test("below 1024 pixels Properties is a collapsed keyboard disclosure before Activity, and a long hand-off note does not scroll sideways", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -749,26 +735,18 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await page.goto(`/tasks/${task.identifier}`);
 
   const toggle = page.getByRole("button", { name: "Properties" });
-  const trailToggle = page.getByRole("button", { name: "Relay trail" });
-  const relay = page.getByRole("region", {
-    name: "Relay trail",
-    includeHidden: true,
-  });
-  const handoff = relay.getByText(handoffNote, { exact: true });
+  const handoff = activity(page).getByText(handoffNote, { exact: true });
   const activityHeading = activity(page).getByRole("heading", {
     name: "Activity",
   });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(properties(page)).toBeHidden();
-  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
-  await expect(handoff).toBeAttached();
-  await expect(handoff).toBeHidden();
+  await expect(handoff).toBeVisible();
   await expect(activityHeading).toBeInViewport({ ratio: 1 });
   const description = page.getByRole("region", { name: "Description" });
   await expect(async () => {
     expect(await top(toggle)).toBeGreaterThan(await top(description));
-    expect(await top(trailToggle)).toBeGreaterThan(await top(toggle));
-    expect(await top(activityHeading)).toBeGreaterThan(await top(trailToggle));
+    expect(await top(activityHeading)).toBeGreaterThan(await top(toggle));
   }).toPass();
 
   await toggle.focus();
@@ -778,7 +756,6 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
     name: "No due date",
   });
   await expect(firstInside).toBeVisible();
-  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
   await expect
     .poll(() => top(activity(page)))
     .toBeGreaterThan(await top(properties(page)));
@@ -791,23 +768,9 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(properties(page)).toBeHidden();
   await expect(activity(page)).toContainText("Start with the climbers.");
-
-  await trailToggle.focus();
-  const collapsedActivityTop = await top(activityHeading);
-  await page.keyboard.press("Enter");
-  await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
-  await expect(handoff).toBeVisible();
-  await expectNoHorizontalScroll(page);
-  await expect
-    .poll(() => top(activityHeading))
-    .toBeGreaterThan(collapsedActivityTop);
-  await page.keyboard.press("Space");
-  await expect(handoff).toBeHidden();
-
   await page.setViewportSize({ width: 1024, height: 800 });
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(toggle).toBeHidden();
-  await expect(trailToggle).toBeHidden();
   await expect(handoff).toBeVisible();
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),

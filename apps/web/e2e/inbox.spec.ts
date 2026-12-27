@@ -2111,7 +2111,7 @@ for (const width of [1280, 390]) {
         page.getByRole("heading", { level: 1 }),
       ).not.toBeInViewport();
       await expect(context).toBeVisible();
-      await expect(context).toContainText("Book the venue");
+      await expect(context).toHaveText(/^[A-Z0-9]+-\d+$/);
       await expect(context).toHaveAttribute("aria-hidden", "true");
       await expect(context).toBeInViewport({ ratio: 1 });
       expect((await target.boundingBox())?.y).toBeGreaterThan(
@@ -2137,11 +2137,7 @@ for (const width of [1280, 390]) {
       if (!id) throw new Error("The hand-off carries its note");
       await update();
       const note = await opensAt(page, reader, id, "knows the halls");
-      if (width < 1024) {
-        await page.getByRole("button", { name: /^Properties/ }).click();
-        await page.getByRole("button", { name: /^Relay trail/ }).click();
-      }
-      await expect(page.getByText("knows the halls")).toHaveCount(2);
+      await expect(page.getByText("knows the halls")).toHaveCount(1);
       await expect(note).toHaveCount(1);
     });
   });
@@ -3070,8 +3066,8 @@ test("Inbox flow previous and next stay in the tab and preserve notifications", 
   await page.keyboard.press("j");
   await expect(page).toHaveURL(new RegExp(`/tasks/${older.identifier}$`));
   await typeBelowTaskContext(page);
-  await expect(page.locator("[data-task-context]")).toContainText(
-    `${older.identifier} · First review`,
+  await expect(page.locator("[data-task-context]")).toHaveText(
+    older.identifier,
   );
   await previous.click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${newer.identifier}$`));
