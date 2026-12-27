@@ -2110,6 +2110,7 @@ export async function inReport(
   joined: boolean,
   start: Date,
   end: Date,
+  includeQuiet: boolean,
   filter?: SQL,
   changed?: TaskId[],
 ) {
@@ -2130,9 +2131,10 @@ export async function inReport(
       ${iso(sql`task.created_at`)} as "createdAt",
       ${isBlockedColumn} as "isBlocked", ${isWaitingColumn} as "isWaiting",
       ${iso(waitingSinceColumn)} as "waitingSince", ${iso(finish)} as "finishedAt"
-    ${scope} ${changed ? sql`` : sql`and not ${quiet} and (${openTasks} or (${finish} >= ${start} and ${finish} < ${end}))`}
+    ${scope} ${changed ? sql`` : sql`and (${openTasks} or (${finish} >= ${start} and ${finish} < ${end}))`}
+    ${changed || includeQuiet ? sql`` : sql`and not ${quiet}`}
     order by coalesce(${finish}, task.updated_at) desc, task.id desc limit ${taskReportLimit + 1}`);
-  if (changed) return { rows, quietOpen: 0 };
+  if (changed || includeQuiet) return { rows, quietOpen: 0 };
   const totals = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n ${scope} and ${quiet}`);
   return { rows, quietOpen: totals.rows[0]?.n ?? 0 };

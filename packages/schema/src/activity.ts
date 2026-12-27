@@ -217,10 +217,18 @@ export const ActivityTasksQuery = z
     }),
     joined: BooleanQuery.default(true).openapi({ default: "true" }),
     view: SavedView.shape.id.optional(),
+    includeQuiet: BooleanQuery.optional().openapi({
+      default: "false",
+      description: "Include quiet open tasks as rows in report mode.",
+    }),
   })
   .refine((q) => q.after === undefined || q.mode === "changes", {
     path: ["after"],
     message: "Use after only for changes.",
+  })
+  .refine((q) => q.includeQuiet === undefined || q.mode === "report", {
+    path: ["includeQuiet"],
+    message: "Use includeQuiet only for reports.",
   })
   .refine((q) => !q.view || (!q.joined && q.mode === "report"), {
     path: ["view"],
@@ -295,7 +303,7 @@ export const listActivityTasksRoute = createRoute({
     ...listTasksRoute.responses,
     200: {
       description:
-        "Changes returns one row per changed task. Unsnoozed tasks waiting for the caller come first, by waitingSince then task ID, both ascending. Other rows are ordered by change time then task ID, both descending. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks. Unknown durations are null.",
+        "Changes returns one row per changed task. Unsnoozed tasks waiting for the caller come first, by waitingSince then task ID, both ascending. Other rows are ordered by change time then task ID, both descending. Report returns tasks closed since the start and open tasks updated since then, started, delegated or waiting for a person. quietOpen counts other open tasks unless includeQuiet returns them as rows, in which case quietOpen is zero. Unknown durations are null.",
       content: {
         "application/json": { schema: z.union([TaskReport, ChangedTasks]) },
       },
