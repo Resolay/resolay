@@ -2490,3 +2490,81 @@ test("a view that moves to the other section before the next frame keeps the foc
   await page.evaluate(() => window.dispatchEvent(new Event("late-frame")));
   await expect(actions(page, "Bugs")).toBeFocused();
 });
+
+test("Pull request filters a list and its saved view by what the rows show, stays in the address, and follows a change", async ({
+  page,
+}) => {
+  const { key, ada, task } = await seed();
+  const linked = (number: number) => ({
+    pullRequests: [{ url: `https://github.com/acme/web/pull/${number}` }],
+  });
+  const open = await task("Open hatch", linked(1));
+  const draft = await task("Draft chart", linked(2));
+  const merged = await task("Merged lane", linked(3));
+  const unknown = await task("Unread log", linked(4));
+  const none = await task("Bare mast");
+  const states: Record<string, object> = {
+    [open.id]: { pullRequestState: "open" },
+    [draft.id]: { pullRequestState: "open", pullRequestDraft: true },
+    [merged.id]: { pullRequestState: "merged" },
+  };
+  await signIn(page, ada.credentials);
+  await answering(page, /\/api\/v1\/tasks\?/, (answer) => ({
+    ...answer,
+    data: (answer.data as Task[]).map((at) => ({ ...at, ...states[at.id] })),
+  }));
+  const rows = main(page).getByRole("listitem");
+  const expectOnly = async (...tasks: Task[]) => {
+    await expect(rows).toHaveCount(tasks.length);
+    for (const each of tasks) await expect(taskLink(page, each)).toBeVisible();
+  };
+  await page.goto(`/teams/${key}`);
+  await expectOnly(open, draft, merged, unknown, none);
+
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Pull request" }).click();
+  const choices = page
+    .getByRole("menu", { name: "Pull request" })
+    .getByRole("menuitemcheckbox");
+  await expect(choices).toHaveText([
+    "Open",
+    "Draft",
+    "Merged",
+    "Closed",
+    "No pull request",
+  ]);
+  await choices.filter({ hasText: "Merged" }).click();
+  await expectOnly(merged);
+  await choices.filter({ hasText: "No pull request" }).click();
+  await expectOnly(merged, none);
+  await choices.filter({ hasText: "No pull request" }).click();
+  await page.keyboard.press("Escape");
+  await conditions(page)
+    .getByRole("button", { name: "Pull request is, switch to is not" })
+    .click();
+  await expectOnly(open, draft, unknown, none);
+  await expect(page).toHaveURL(/\?pullRequest=(!|%21)merged$/);
+  await page.reload();
+  await expectOnly(open, draft, unknown, none);
+
+  await main(page).getByRole("button", { name: "Save view" }).click();
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Not merged yet");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(heading(page)).toHaveText("Not merged yet");
+  await expect(conditions(page)).toContainText("Pull request is not Merged");
+  await expectOnly(open, draft, unknown, none);
+
+  states[open.id] = { pullRequestState: "merged" };
+  await ada.api.request(updateTaskRoute, {
+    params: { ref: none.id },
+    body: { priority: 1 },
+  });
+  await expectOnly(draft, unknown, none);
+
+  await conditions(page).getByRole("button", { name: "Clear filters" }).click();
+  await expectOnly(open, draft, merged, unknown, none);
+  await expect(taskLink(page, open)).toHaveAccessibleDescription(
+    /1 pull request, merged/,
+  );
+});
