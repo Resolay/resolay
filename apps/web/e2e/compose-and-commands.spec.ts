@@ -347,7 +347,7 @@ test("a kept draft keeps its team when reopened from another team, and clears it
     await expect(dialog).toHaveCount(0);
     await page
       .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: orchard.name })
+      .getByRole("link", { name: orchard.name, exact: true })
       .click();
     await page.keyboard.press("c");
     await expect(team).toHaveValue(closed.id);
@@ -362,7 +362,7 @@ test("a kept draft keeps its team when reopened from another team, and clears it
     await expect(
       page
         .getByRole("navigation", { name: "Main" })
-        .getByRole("link", { name: closed.name }),
+        .getByRole("link", { name: closed.name, exact: true }),
     ).toHaveCount(0, { timeout: 20_000 });
     await page.keyboard.press("c");
     await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
@@ -1559,7 +1559,9 @@ test("the command menu puts a numbered task from the current or only joined team
 
   await join(api, kitchen, reader);
   await visit(page, "/my-tasks/assigned");
-  await expect(page.getByRole("link", { name: kitchen.name })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: kitchen.name, exact: true }),
+  ).toBeVisible();
   await search(number);
   await expect(match(text)).toBeVisible();
   await expect(match(rake)).toHaveCount(0);
