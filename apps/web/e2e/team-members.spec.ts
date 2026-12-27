@@ -178,7 +178,8 @@ test("at 390 pixels the list opens from the team's page, and long names wrap bes
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, member.credentials);
   await page.goto(`/teams/${team.key}`);
-  await membersLink(page).click();
+  await page.getByRole("button", { name: `${team.name} actions` }).click();
+  await page.getByRole("menuitem", { name: "Members" }).click();
   const { people, agents } = lists(page);
   await expect(people).toHaveCount(2);
   for (const item of [people.last(), agents]) {

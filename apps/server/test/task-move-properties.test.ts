@@ -173,6 +173,7 @@ test("a move lands the task in the target with a target status chosen by name, t
             statusSince: before.createdAt,
             holderSince: before.holderId && before.createdAt,
             awaitsHolder: false,
+            handedBack: false,
           },
           destination: {
             projectId: target,

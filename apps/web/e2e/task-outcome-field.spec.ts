@@ -197,10 +197,8 @@ async function checkRefusedOption(
       .getByRole("navigation", { name: "Breadcrumb" })
       .getByRole("link")
       .click();
-    await page
-      .getByRole("main")
-      .getByRole("link", { name: "Projects", exact: true })
-      .click();
+    await page.getByRole("button", { name: / actions$/ }).click();
+    await page.getByRole("menuitem", { name: "Projects" }).click();
     await expect(page.getByRole("link", { name: kept })).toBeVisible();
     await expect(page.getByRole("link", { name: refused })).toHaveCount(0);
   } finally {

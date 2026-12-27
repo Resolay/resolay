@@ -75,7 +75,7 @@ import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
 import { OutcomeScreen } from "./screens/outcome.tsx";
 import { OutcomesScreen, outcomeSearch } from "./screens/outcomes.tsx";
 import { PreferencesScreen } from "./screens/preferences.tsx";
-import { Pending, RouteError } from "./screens/route-error.tsx";
+import { Pending, RouteError, TaskRouteError } from "./screens/route-error.tsx";
 import {
   type LinkResultSearch,
   loadSecurityAndAccess,
@@ -295,8 +295,11 @@ function myTasksListRoute<Path extends `/my-tasks/${string}`>(
 const agentWorkRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/agents",
-  validateSearch: (s): { agent?: string } =>
-    typeof s.agent === "string" ? { agent: s.agent } : {},
+  validateSearch: (s): { agent?: string; closed?: true } => ({
+    ...(typeof s.agent === "string" && { agent: s.agent }),
+    ...(!s.agent &&
+      (s.closed === true || s.closed === "true") && { closed: true }),
+  }),
   component: AgentWorkScreen,
 });
 
@@ -707,6 +710,7 @@ const unknownSettingsRoute = createRoute({
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
+  errorComponent: TaskRouteError,
   loader: async ({ context: { queryClient }, params, location }) => {
     const task = await loadTask(queryClient, params.identifier);
     if (task.identifier !== params.identifier) {

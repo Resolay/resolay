@@ -7,7 +7,6 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
-  offlineMessage,
   projectById,
   projectsQuery,
 } from "../api.ts";
@@ -16,7 +15,7 @@ import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { eligibleActors } from "../team-actors.ts";
+import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog } from "./dialog.tsx";
@@ -118,6 +117,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   }, []);
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const ownerFor: Parameters<TaskWrite["change"]>[2] = (task, to) =>
+    becomesOwner(task, projectById(projects, task.projectId), me.id, to)
+      ? { assigneeId: me.id }
+      : null;
   const count = selection.rows.length;
   const all = groups.flatMap((group) => group.rows);
   const one = opened?.row;
@@ -183,8 +186,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
       return setOpened({ key, row, anchor: link.closest("li"), from: link });
     }
-    const canTake = team.visibility === "public" || team.myRole !== null;
-    if (canTake && row.task.assigneeId !== me.id)
+    if (mayOwn(team) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
   });
   const assignable = key === "assignee" || key === "delegate" ? teams : [];
@@ -211,16 +213,18 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     actors.data ?? [],
     me.id,
   );
-  const canDelegate = ({ id }: { id: ActorId }) =>
+  const hasAgent = delegable.members.some((a) => a.kind === "agent");
+  const accepts = ({ projectId }: TaskRowData["task"], to: string) =>
+    !to ||
     eligible.some(
       ({ members, others }, index) =>
-        [...members, ...others].some((actor) => actor.id === id) &&
-        rows.some(
-          ({ task: t }) =>
-            t.projectId === assignable[index]?.id &&
-            id !== t.assigneeId &&
-            id !== t.delegateId,
-        ),
+        assignable[index]?.id === projectId &&
+        [...members, ...others].some((actor) => actor.id === to),
+    );
+  const canDelegate = ({ id }: { id: ActorId }) =>
+    rows.some(
+      ({ task: t }) =>
+        id !== t.assigneeId && id !== t.delegateId && accepts(t, id),
     );
   const peopleReady = Boolean(actors.data && members.every(({ data }) => data));
   const withLabel = (ids: LabelId[], { label, on }: Waiting) =>
@@ -242,7 +246,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     const refused =
       one && task
         ? (await write.change([task], body)).size === 0
-        : await selection.change(write, body);
+        : await selection.change(
+            { ...write, change: (some) => write.change(some, body, ownerFor) },
+            body,
+          );
     if (refused) close();
     if (
       refused instanceof Set &&
@@ -311,7 +318,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             <p className="px-2 text-ink-muted">
               {write.available
                 ? !oneTeam && "Status and Labels need tasks of one team."
-                : offlineMessage}
+                : "You're offline"}
             </p>
           </>
         )}
@@ -343,6 +350,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           />
         ) : key === "assignee" && peopleReady ? (
           <ActorChoices
+            groupAgents
             actors={eligible[0]?.members.filter(fits) ?? []}
             others={eligible[0]?.others.filter(fits) ?? []}
             {...(same("assigneeId")
@@ -370,11 +378,17 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             }
             initialDraft={opened?.draft}
             many={rows.length > 1}
+            total={rows.length}
+            owned={(to) =>
+              rows.filter(({ task: t }) => ownerFor(t, to) && accepts(t, to))
+                .length
+            }
             candidates={{
               members: delegable.members.filter(canDelegate),
               others: delegable.others.filter(canDelegate),
             }}
             isPublic={isPublic}
+            teamWithoutAgents={oneTeam && !hasAgent ? teams[0] : undefined}
             mentions={{
               people: [...delegable.members, ...delegable.others].map((a) => ({
                 handle: a.handle,

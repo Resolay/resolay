@@ -406,6 +406,35 @@ test.each([
   },
 );
 
+test("a snoozed task stays in the group that waits, at its end, and neither the count nor the oldest time names it", () => {
+  const rows = rowsOf([1, 2, 3].map((n) => task(n, todo, mine, waitsSince(n))));
+  const until = "2026-12-28T09:00:00.000Z";
+  const groupOf = (...numbers: number[]) =>
+    waitingFirst(
+      rows,
+      me,
+      () => [],
+      false,
+      new Map(
+        rows.map(({ task: { id, number } }) => [
+          id,
+          numbers.includes(number) ? until : "",
+        ]),
+      ),
+    )[0];
+  expect(groupOf(1)).toMatchObject({
+    heading: { oldest: waitsSince(2).holderSince },
+    count: 2,
+    rows: [2, 3, 1].map((n) => ({ task: { number: n } })),
+  });
+  expect(groupOf(1)?.rows.at(-1)).toMatchObject({ snoozedUntil: until });
+  expect(groupOf(1, 2, 3)).toMatchObject({
+    heading: { oldest: undefined },
+    count: 0,
+    rows: [1, 2, 3].map((n) => ({ task: { number: n } })),
+  });
+});
+
 test("with nothing waiting, and with an answer without the fields, there is no group for it", () => {
   const rows = rowsOf([
     task(1, todo, mine),

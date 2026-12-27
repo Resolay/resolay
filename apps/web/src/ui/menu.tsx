@@ -1,8 +1,72 @@
 import { DropdownMenu } from "radix-ui";
-import type { ComponentProps, KeyboardEvent } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  type KeyboardEvent,
+  type SyntheticEvent,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+import { useOnline } from "./use-online.ts";
 
-export const Menu = DropdownMenu.Root;
-export const MenuTrigger = DropdownMenu.Trigger;
+const WriteMenu = createContext(false);
+export function Menu({
+  write = false,
+  open,
+  onOpenChange,
+  ...props
+}: ComponentProps<typeof DropdownMenu.Root> & { write?: boolean }) {
+  const online = useOnline();
+  const [wasOpen, setWasOpen] = useState(false);
+  const shown = !!open && (!write || online || wasOpen);
+  if (write && shown !== wasOpen) setWasOpen(shown);
+  useEffect(() => {
+    if (open && !shown) onOpenChange?.(false);
+  }, [open, shown, onOpenChange]);
+  return (
+    <WriteMenu value={write}>
+      <DropdownMenu.Root
+        {...props}
+        {...(open === undefined ? {} : { open: shown })}
+        onOpenChange={onOpenChange}
+      />
+    </WriteMenu>
+  );
+}
+
+export function useWriteTrigger(write = true) {
+  const online = useOnline();
+  if (!write || online) return {};
+  const block = (event: SyntheticEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const reason = "You're offline";
+  return {
+    "aria-disabled": true as const,
+    "aria-description": reason,
+    title: reason,
+    onClickCapture: block,
+    onPointerDownCapture: (event: SyntheticEvent) => event.stopPropagation(),
+    onKeyDownCapture: (event: KeyboardEvent) => {
+      if (["Enter", " ", "ArrowDown"].includes(event.key)) block(event);
+    },
+  };
+}
+
+export function MenuTrigger(
+  props: ComponentProps<typeof DropdownMenu.Trigger>,
+) {
+  const offline = useWriteTrigger(useContext(WriteMenu));
+  return (
+    <DropdownMenu.Trigger
+      {...props}
+      {...offline}
+      disabled={!offline["aria-disabled"] && props.disabled}
+    />
+  );
+}
 
 export function focusMenuStart(item: HTMLElement | null) {
   const menu = item?.closest<HTMLElement>('[role="menu"]');

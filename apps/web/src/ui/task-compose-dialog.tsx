@@ -79,8 +79,9 @@ import {
 } from "./menu.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "./priority.tsx";
 import { StatusChoices, StatusDot } from "./status-dot.tsx";
-import { TextField } from "./text-field.tsx";
 import { useOnline } from "./use-online.ts";
+
+const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ");
 
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
   return new Set(
@@ -112,7 +113,8 @@ function openingDraft(
   const wanted = isKept ? last : (context?.projectId ?? last);
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public") ??
+    projects.find((a) => !isKept && a.myRole);
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
@@ -212,15 +214,17 @@ export function TaskComposeDialog({
   const [replacement, setReplacement] = useState<TaskTemplate>();
   const lastTemplate = useRef<TaskTemplate | null>(null);
   const moveToTitle = useRef(false);
-  const titleInput = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLTextAreaElement>(null);
   const templateButton = useRef<HTMLButtonElement>(null);
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
     statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
   const chosenAssigneeId = draft.assigneeId;
+  const assignedToMe = chosenAssigneeId === me.id;
   const carriesAssignee =
-    carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
+    assignedToMe ||
+    (carriedAssignee !== null && carriedAssignee === chosenAssigneeId);
   const actors = useQuery(actorsQuery);
   const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const assigneeOutsideMembers =
@@ -235,6 +239,7 @@ export function TaskComposeDialog({
   const checkingAssignee =
     (chosenAssigneeId !== null || !!draft.delegateId) &&
     (members?.isPending || members?.isFetching || checkingActors);
+  const checkingName = assignedToMe && checkingAssignee ? me.displayName : null;
   const assigneeId =
     members?.isSuccess &&
     [...assigneeGroups.members, ...assigneeGroups.others].some(
@@ -319,7 +324,7 @@ export function TaskComposeDialog({
     formRef.current
       ?.closest('[role="dialog"]')
       ?.querySelector<HTMLElement>(
-        `[data-field="${field}"] :is(input, select, [role="textbox"], [aria-haspopup="menu"])`,
+        `[data-field="${field}"] :is(input, textarea, select, [role="textbox"], [aria-haspopup="menu"])`,
       )
       ?.focus();
   }
@@ -519,7 +524,10 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        if (!fromTemplate) focusField("title");
+        if (fromTemplate) return;
+        focusField("title");
+        const end = draft.title.length;
+        titleInput.current?.setSelectionRange(end, end);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDownCapture={(event) => {
@@ -543,7 +551,10 @@ export function TaskComposeDialog({
         if (create.isPending) event.preventDefault();
       }}
       titleStart={
-        <span data-field="projectId" className="min-w-0">
+        <span
+          data-field="projectId"
+          className="flex max-w-full min-w-0 items-center"
+        >
           <label htmlFor={projectFieldId} className="sr-only">
             Team
           </label>
@@ -563,7 +574,7 @@ export function TaskComposeDialog({
                   : (event.target.value as ProjectId),
               )
             }
-            className="h-7 max-w-56 truncate rounded-md border border-field-boundary bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
+            className="h-7 max-w-56 min-w-0 truncate rounded-md border border-field-boundary bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
           >
             <option value="">Choose a team</option>
             {projects.map((each) => (
@@ -572,7 +583,7 @@ export function TaskComposeDialog({
               </option>
             ))}
           </select>
-          <span aria-hidden className="ml-2 text-ink-faint">
+          <span aria-hidden className="ml-2 shrink-0 text-ink-faint">
             ›
           </span>
         </span>
@@ -592,27 +603,53 @@ export function TaskComposeDialog({
         onSubmit={submit}
         className="-mx-4 flex min-h-0 flex-col gap-2"
       >
-        <div className="grid min-h-0 scroll-py-2 gap-3 overflow-y-auto px-4 pb-1 [scrollbar-gutter:stable]">
-          <div data-field="title">
-            <TextField
-              label="Title"
-              ref={titleInput}
-              value={draft.title}
-              readOnly={create.isPending}
-              onChange={(event) => edit({ title: event.target.value })}
-              onKeyDown={(event) => {
-                const { ctrlKey, metaKey, altKey, shiftKey } = event;
-                if (ctrlKey || metaKey || altKey || shiftKey) return;
-                if (event.key === "Enter" && !composing(event.nativeEvent)) {
-                  event.preventDefault();
-                  if (!queued && !event.repeat)
-                    formRef.current?.requestSubmit();
+        <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] scroll-py-2 gap-3 px-4 pb-1 not-in-data-low:overflow-y-auto [scrollbar-gutter:stable]">
+          <div data-field="title" className="grid gap-1.5">
+            <label
+              htmlFor={`${projectFieldId}-title`}
+              className="text-[13px] font-medium text-ink"
+            >
+              Title
+            </label>
+            <div
+              data-value={`${draft.title} `}
+              className="grid min-w-0 text-sm wrap-anywhere *:[grid-area:1/1] after:invisible after:border after:px-2.5 after:py-1.75 after:whitespace-pre-wrap after:content-[attr(data-value)] after:[grid-area:1/1]"
+            >
+              <textarea
+                id={`${projectFieldId}-title`}
+                ref={titleInput}
+                rows={1}
+                value={draft.title}
+                readOnly={create.isPending}
+                aria-invalid={problems.title ? true : undefined}
+                aria-describedby={
+                  problems.title ? `${projectFieldId}-err` : undefined
                 }
-              }}
-              maxLength={500}
-              autoComplete="off"
-              error={problems.title}
-            />
+                onChange={(e) => edit({ title: oneLine(e.target.value) })}
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData("text");
+                  if (!/[\r\n]/.test(text)) return;
+                  e.preventDefault();
+                  document.execCommand("insertText", false, oneLine(text));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || composing(e.nativeEvent)) return;
+                  e.preventDefault();
+                  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+                  if (!queued && !e.repeat) formRef.current?.requestSubmit();
+                }}
+                maxLength={500}
+                autoComplete="off"
+                className="min-w-0 resize-none overflow-hidden rounded-md border border-field-boundary bg-surface px-2.5 py-1.75 text-sm text-ink wrap-anywhere aria-invalid:border-danger"
+              />
+            </div>
+            <div aria-live="polite" className="empty:sr-only">
+              {problems.title && (
+                <p id={`${projectFieldId}-err`} className="text-xs text-danger">
+                  {problems.title}
+                </p>
+              )}
+            </div>
           </div>
           <div key={`${created}-${revision}`} data-field="description">
             <Suspense fallback={<div className="min-h-24" />}>
@@ -640,10 +677,11 @@ export function TaskComposeDialog({
           {!submissionPending && hidden?.(resolved) && (
             <p className="text-sm">This task will not appear in this list.</p>
           )}
-          <div className="flex flex-wrap items-start gap-2">
+          <div className="flex flex-wrap items-start gap-2 *:min-w-0">
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
+              checkingName={checkingName}
               draft={{
                 ...resolved,
                 assigneeId:
@@ -705,7 +743,7 @@ export function TaskComposeDialog({
             </PropertyChip>
             <label
               data-field="dueOn"
-              className="flex h-9 items-center gap-2 rounded-md border border-field-boundary bg-surface px-2.5 text-sm"
+              className="flex min-h-9 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-field-boundary bg-surface px-2.5 py-1 text-sm"
             >
               Due date
               <input
@@ -715,6 +753,7 @@ export function TaskComposeDialog({
                 onChange={(event) =>
                   edit({ dueOn: event.target.value || null })
                 }
+                className="max-w-full min-w-0"
               />
             </label>
             {(problems.dueOn || (partDate && draft.dueOn === null)) && (
@@ -918,6 +957,7 @@ function DescriptionEditor({
 function PropertyRow({
   statuses,
   assigneeGroups,
+  checkingName,
   draft,
   problems,
   edit,
@@ -929,6 +969,7 @@ function PropertyRow({
 }: {
   statuses: readonly Status[];
   assigneeGroups: ReturnType<typeof useTeamActors>;
+  checkingName: string | null;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
@@ -998,6 +1039,7 @@ function PropertyRow({
           </svg>
         }
         value={
+          checkingName ??
           allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "Unassigned"
         }
@@ -1006,6 +1048,7 @@ function PropertyRow({
         retry={membersError || actorsError ? retryMembers : undefined}
       >
         <ActorChoices
+          groupAgents
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
           current={draft.assigneeId}

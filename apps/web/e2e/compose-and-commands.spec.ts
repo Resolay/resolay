@@ -2236,6 +2236,9 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
   await header.getByRole("button", { name: "Create new task" }).click();
   const dialog = composer(page);
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
+  const team = dialog.getByRole("combobox", { name: "Team" });
+  await expect(team).toHaveValue(garden.id);
+  await team.selectOption("");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog.getByText("Choose a team.")).toBeVisible();
   const sideways = () =>
@@ -2309,7 +2312,7 @@ test("command menu shows a plain marked excerpt once for a description match, wi
   const taskRequests: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.startsWith("/api/v1/tasks")) {
+    if (url.pathname === "/api/v1/tasks" && url.searchParams.has("q")) {
       taskRequests.push(`${url.pathname}${url.search}`);
     }
   });

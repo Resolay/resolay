@@ -35,7 +35,7 @@ export type ComposeDraft = {
 
 export type ComposeStart = Partial<ComposeDraft>;
 export type ComposeContext = {
-  projectId: ProjectId;
+  projectId?: ProjectId;
   column?: ComposeStart;
   hidden?: (draft: ComposeDraft) => boolean;
   start?: ComposeStart | undefined;

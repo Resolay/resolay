@@ -88,6 +88,7 @@ export const standingFixture = {
   statusSince: at,
   holderSince: null,
   awaitsHolder: false,
+  handedBack: false,
 } as const;
 
 export const targets: Record<PatchName, number> = {

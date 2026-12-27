@@ -315,7 +315,7 @@ test("Display saves the two properties independently and omits the built-in valu
 }) => {
   const { team, reader, parent, shown } = await seed();
   const view = await reader.api.request(createViewRoute, {
-    body: { teamId: team.id, name: "Workshop list" },
+    body: { teamId: team.id, name: "Workshop list", shared: true },
   });
   await signIn(page, reader.credentials);
   const menu = page.getByRole("menu", { name: "Display options" });
@@ -358,8 +358,7 @@ test("Display saves the two properties independently and omits the built-in valu
   await expect(row).toHaveAccessibleDescription(parentText);
   await openDisplay();
   await progressChoice.click();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Save for everyone" }).click();
   await expect
     .poll(
       async () =>

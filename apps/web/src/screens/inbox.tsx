@@ -133,6 +133,7 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
     pending: change.isPending,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
+      void queryClient.cancelQueries(inboxQuery);
       queryClient.setQueryData(inboxQuery.queryKey, (items) =>
         items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
       );
@@ -200,6 +201,14 @@ function useReloadWhenASnoozeEnds(wakeAt: number | null) {
     );
     return () => clearTimeout(timer);
   }, [wakeAt, queryClient]);
+}
+
+export function useSnoozed(enabled: boolean) {
+  const { data = [] } = useQuery({ ...inboxQuery, enabled });
+  useReloadWhenASnoozeEnds(enabled ? firstWakeAt(data) : null);
+  return new Map(
+    data.map(({ task, snoozedUntilAt }) => [task.id, snoozedUntilAt ?? ""]),
+  );
 }
 
 function useKeyDown(handle: (event: KeyboardEvent) => void) {

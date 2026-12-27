@@ -21,6 +21,8 @@ export async function stopFollowingChanges(page: Page) {
   await page.route(changesRequest, (route) => {
     const { searchParams } = new URL(route.request().url());
     const lastSeq = Number(searchParams.get("after"));
+    if (lastSeq === Number.MAX_SAFE_INTEGER)
+      return route.fulfill({ status: 429 });
     return route.fulfill({ json: { data: [], lastSeq, changed: false } });
   });
   return () => page.unroute(changesRequest);

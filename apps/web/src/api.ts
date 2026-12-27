@@ -144,7 +144,7 @@ import {
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
-export const offlineMessage = "You're offline. Showing saved data.";
+export const offlineMessage = "You're offline. This change was not saved.";
 
 export const serverNotRespondingMessage =
   "Resolay isn't responding. Showing saved data.";
@@ -378,20 +378,36 @@ const rowContext = "true";
 const withoutArchived = (rows: ListedTask[]) =>
   rows.filter((task) => task.archivedAt === null);
 
+const handed = { holder: "me", waiting: "true", handoffLine: "true" } as const;
+const handedToMe = (signal: AbortSignal) =>
+  api
+    .request(listTasksRoute, {
+      query: { ...handed, sort: "holderSince", limit: 200, rowContext },
+      signal,
+    })
+    .then(({ data }) =>
+      data.filter(
+        ({ lastHandoff, holderSince }) =>
+          lastHandoff?.text && lastHandoff.at === holderSince,
+      ),
+    )
+    .catch(() => []);
+
 export function myTasksQuery(view: MyTasksView, display: Display) {
   const requests = myTasksRequests(view, display);
   const sort = sortOf[display.viewOrdering];
   return queryOptions({
     queryKey: [...myTasksQueryKey, requests],
     queryFn: keepingNewerShownTasks(async ({ signal }) => {
-      const lists = await Promise.all(
-        requests.map((query) =>
+      const lists = await Promise.all([
+        ...(requests.length > 1 ? [handedToMe(signal)] : []),
+        ...requests.map((query) =>
           api.requestAll(listTasksRoute, {
             query: { ...query, limit: 200, rowContext },
             signal,
           }),
         ),
-      );
+      ]);
       const [only] = lists;
       return lists.length === 1 && only !== undefined
         ? uniqueById(only)
