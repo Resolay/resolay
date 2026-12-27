@@ -1,4 +1,5 @@
 import { listEventsRoute } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   focusManager,
   type Query,
@@ -17,7 +18,11 @@ export const rememberRead: QueryPersister = async (read, context, query) => {
   if (!debt) return read(context);
   const { signal } = context;
   savedReads.delete(signal);
-  const result = await read(context);
+  const result = await (async () => read(context))().catch((error: unknown) => {
+    if (owed.get(query) !== debt || !isProblem(error)) throw error;
+    if (error.status >= 400 && error.status < 500) owed.delete(query);
+    throw error;
+  });
   if (signal.aborted || savedReads.has(signal)) return result;
   if (owed.get(query) === debt && result !== undefined) owed.delete(query);
   return result;

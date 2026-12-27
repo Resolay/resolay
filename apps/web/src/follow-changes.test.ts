@@ -1,4 +1,4 @@
-import type { ListedTask, User } from "@resolay/schema";
+import { type ListedTask, listTasksRoute, type User } from "@resolay/schema";
 import {
   environmentManager,
   focusManager,
@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  api,
   apiFetch,
   captureSession,
   meQuery,
@@ -284,6 +285,49 @@ const awaitedText = async (signal: AbortSignal) => {
   if (!response.ok) throw new Error("Read failed");
   return response.text();
 };
+
+const listAnswer = () => Response.json({ data: [], nextCursor: null });
+const listRead = () =>
+  shown(
+    "tasks",
+    vi.fn(async ({ signal }: QueryFunctionContext) => {
+      await api.request(listTasksRoute, { signal });
+      return "read";
+    }),
+  );
+
+test("a refused list read waits for the next change before trying again", async () => {
+  await followAndSettle();
+  readTask = listAnswer;
+  const read = listRead();
+  await pass(0);
+  readTask = () => Response.json({}, { status: 404 });
+  log.lastSeq++;
+  await pass(20);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(client.getQueryState(["tasks"])?.error).toMatchObject({ status: 404 });
+  readTask = listAnswer;
+  log.lastSeq++;
+  await pass(5);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(client.getQueryState(["tasks"])?.status).toBe("success");
+});
+
+test("a list read with a 503 keeps trying at later looks until it succeeds", async () => {
+  await followAndSettle();
+  readTask = listAnswer;
+  const read = listRead();
+  await pass(0);
+  readTask = unavailable;
+  log.lastSeq++;
+  await pass(15);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(client.getQueryState(["tasks"])?.error).toMatchObject({ status: 503 });
+  readTask = listAnswer;
+  await pass(15);
+  expect(read).toHaveBeenCalledTimes(5);
+  expect(client.getQueryState(["tasks"])?.status).toBe("success");
+});
 
 test("an older list response leaves the page's saved task in place", async () => {
   await followAndSettle();
