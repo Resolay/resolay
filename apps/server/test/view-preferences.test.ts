@@ -589,6 +589,7 @@ describe("view preferences", () => {
       fieldTimeInStatus: false,
       fieldTimeWithHolder: false,
       orderByTimeInStatus: true,
+      orderByRecentlyFinished: true,
       layout: "list",
       showTimeline: true,
     };
