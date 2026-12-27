@@ -60,14 +60,16 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 
 ## Timeline
 
+On **Agents**, switch from **List** to **Timeline** to compare holders over the same 7 or 30 days. The address keeps the range as `timeline=7` or `timeline=30`. Each agent has a separate **Show more** button. A count of **50+** means more tasks are available.
+
 **Timeline**, next to **List** and **Board** on a team's pages and in its saved views, shows one line for each task with who had it over the last 7 or 30 days. It keeps the groups, filters, order, selection and keys of the list.
 
 - Four patterns tell apart the time with an agent, with a person, waiting for a person, and unassigned or closed. Pointing at a span says who had the task, how long and since when.
 - "For more than" before a time means that the span began before the days shown.
-- The first 50 tasks show at once, and **Show more** adds 50. Until all are there, the heading of a group counts them, as in **3 of 12**. A selected task stays, also when a change moves it behind the first 50.
+- On team pages, the first 50 tasks show at once, and **Show more** adds 50. Until all are there, the heading of a group counts them, as in **3 of 12**. A selected task stays, also when a change moves it behind the first 50.
 - Where a row has no room for the bars beside its columns, they stand below them. Below 768 pixels there are no bars, and each row names the current holder and the one before in text.
 - Labels and the time in the status do not show here. The choice between 7 and 30 days is not saved.
-- The timeline needs a connection. Without one, the page offers the list. When the times cannot be read, a line says so with **Try again**, and the bars that are there stay.
+- The timeline needs a connection. Offline, team pages offer the list and **Agents** hides its rows. When the times cannot be read, a line says so with **Try again**, and the bars that are there stay.
 - In forced colors, the bars take the color of the text.
 
 ## Changes by other people

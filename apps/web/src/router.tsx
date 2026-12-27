@@ -316,7 +316,13 @@ const agentWorkRoute = createRoute({
   path: "/agents",
   validateSearch: (
     s,
-  ): { agent?: string; closed?: true; blocked?: true; view?: string } => ({
+  ): {
+    agent?: string;
+    closed?: true;
+    blocked?: true;
+    view?: string;
+    timeline?: 7 | 30;
+  } => ({
     ...(s.view !== undefined && { view: ViewId.safeParse(s.view).data ?? "" }),
     ...(typeof s.agent === "string" && { agent: s.agent }),
     ...(!s.agent &&
@@ -324,6 +330,7 @@ const agentWorkRoute = createRoute({
       (s.closed === true || s.closed === "true") && { closed: true }),
     ...(!s.agent &&
       (s.blocked === true || s.blocked === "true") && { blocked: true }),
+    ...((s.timeline === 7 || s.timeline === 30) && { timeline: s.timeline }),
   }),
   beforeLoad: ({ search }) => {
     if (search.closed)

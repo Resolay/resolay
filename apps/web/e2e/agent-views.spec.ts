@@ -1,15 +1,18 @@
 import { randomBytes } from "node:crypto";
 import {
   createAgentRoute,
+  createCommentRoute,
   createProjectRoute,
   createTaskRoute,
   createViewRoute,
   listStatusesRoute,
   setProjectMemberRoute,
+  updateTaskRoute,
   updateViewRoute,
   ViewFilter,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
@@ -108,13 +111,17 @@ test("a saved view filters before paging and follows changes to the view", async
   await expect(main.getByText("Changed, not saved")).toBeVisible();
   await expect(link).toHaveCount(0);
   await main.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(link).toHaveAttribute("href", `/agents?view=${building.id}`);
+  const week = main.getByRole("link", { name: "This week" });
+  expect((await link.boundingBox())?.y).toEqual((await week.boundingBox())?.y);
+  await page.setViewportSize({ width: 1280, height: 850 });
   await link.click();
   await expect(main).toContainText(`${key} · In progress`);
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
   await expect(main).toContainText("Waiting for you (1) · All visible teams");
   await expect(main).not.toContainText("No visible open tasks");
-  await main.getByRole("link", { name: "Elm", exact: true }).click();
+  await main.getByRole("link", { name: /^Elm\b/ }).click();
   await expect(rows).toHaveText(["Build roof"]);
   await main.getByRole("link", { name: "All agents" }).click();
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
@@ -177,4 +184,135 @@ test("Agents requires a matching view on every task page", async ({ page }) => {
     await expect(page.getByText("View unavailable")).toBeVisible();
     await expect(page.locator("main a[data-row]")).toHaveCount(0);
   }
+});
+
+test("the agent timeline keeps each count and pager and shares its dates", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  const { reader, first, second, create, view } = await setup();
+  for (let i = 1; i <= 51; i++) await create(`Check package ${i}`);
+  const { task } = await create("Build scaffolding", second, true);
+  const agent = await agentApi(second);
+  await agent.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: `@${reader.user.handle} Please check the height` },
+  });
+  const { id } = await view("Packages");
+  await stopFollowingChanges(page);
+  await signIn(page, reader.credentials);
+  const path = `/agents?view=${id}`;
+  await page.goto(path);
+  const main = page.getByRole("main");
+  const button = (name: string) =>
+    main.getByRole("button", { name, exact: true });
+  const elm = main.getByRole("region", {
+    name: first.displayName,
+    exact: true,
+  });
+  const oak = main.getByRole("region", {
+    name: second.displayName,
+    exact: true,
+  });
+  await expect(button("List")).toHaveAttribute("aria-pressed", "true");
+  await button("Timeline").press("Enter");
+  await expect(page).toHaveURL(`${path}&timeline=7`);
+  await expect(elm.getByRole("heading")).toContainText("50+");
+  await expect(oak.locator("[data-span]")).toHaveCount(1);
+  await expect(main.locator("[data-span]")).toHaveCount(51);
+  await expect(button("Show more")).toHaveCount(1);
+  await elm.getByRole("button", { name: "Show more" }).click();
+  await expect(elm.getByRole("heading")).toContainText("51");
+  await expect(main.locator("[data-span]")).toHaveCount(52);
+  await expect(oak.getByRole("heading")).toContainText("1");
+  await expect(button("Show more")).toHaveCount(0);
+  await button("30 days").press("Enter");
+  await expect(page).toHaveURL(`${path}&timeline=30`);
+  await expect(main.locator("[data-span]")).toHaveCount(52);
+  const row = oak.locator("[data-row]");
+  await row.focus();
+  await expect(row).toHaveAccessibleDescription(/last update.*With Oak/i);
+  const mention = oak.locator("[data-mention]");
+  await expect(mention).toContainText("Please check the height");
+  for (const width of [1280, 1920, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expectNoHorizontalScroll(page);
+    await expect(oak.getByText(/With Oak /)).toBeVisible();
+    await expect(oak.getByText(/last update/)).toBeVisible();
+    if (width > 390) {
+      const marks = await main
+        .getByText("Now", { exact: true })
+        .evaluateAll((all) =>
+          all.map((el) => el.getBoundingClientRect().right),
+        );
+      expect(marks).toHaveLength(2);
+      expect(marks[0]).toEqual(marks[1]);
+      const bar = await oak.locator("[data-span]").boundingBox();
+      expect((await mention.boundingBox())?.y).toBeGreaterThanOrEqual(
+        (bar?.y ?? 0) + (bar?.height ?? 0),
+      );
+    }
+  }
+  await page.reload();
+  await expect(button("30 days")).toHaveAttribute("aria-pressed", "true");
+  await context.setOffline(true);
+  await expect(main.getByText("Not available offline")).toBeVisible();
+  await expect(main.locator("[data-row]")).toHaveCount(0);
+  await button("List").press("Enter");
+  await expect(page).toHaveURL(path);
+  await context.setOffline(false);
+  await expect(elm.getByRole("heading")).toBeVisible();
+  await page.goto(`${path}&blocked=true`);
+  await button("Timeline").click();
+  await expect(page).toHaveURL(`${path}&blocked=true&timeline=7`);
+  await button("List").click();
+  await expect(page).toHaveURL(`${path}&blocked=true`);
+});
+
+test("the timeline refreshes a stale holding once and can retry missing spans", async ({
+  page,
+}) => {
+  const { api, reader, first, create, view } = await setup();
+  const { task } = await create("Inspect the frame");
+  const { id } = await view("Frames");
+  await stopFollowingChanges(page);
+  await signIn(page, reader.credentials);
+  let reads = 0;
+  await page.route("**/api/v1/task-spans?*", async (route) => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    reads++;
+    if (reads === 1) answer.data[0].spans.at(-1).holderId = reader.user.id;
+    if (reads === 2) answer.data = [];
+    await route.fulfill({ response, json: answer });
+  });
+  await page.goto(`/agents?view=${id}&timeline=7`);
+  const main = page.getByRole("main");
+  const retry = main.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  expect(reads).toBe(2);
+  await expect(main.locator("[data-span]")).toHaveCount(0);
+  await expect(
+    main.getByRole("button", { name: "List", exact: true }),
+  ).toBeEnabled();
+  await retry.click();
+  await expect(main.locator("[data-span=agent]")).toBeVisible();
+  await expect(main.locator("[data-row]")).toHaveAccessibleDescription(
+    new RegExp(`With ${first.displayName}`),
+  );
+  await page.route(
+    "**/api/v1/task-spans?*",
+    async (route) => {
+      await api.request(updateTaskRoute, {
+        params: { ref: task.identifier },
+        body: { delegateId: null },
+      });
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await main.getByRole("button", { name: "30 days" }).click();
+  await expect(main.getByText("No agent tasks in this view")).toBeVisible();
+  await expect(main.locator("[data-row]")).toHaveCount(0);
 });
