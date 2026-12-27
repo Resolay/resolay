@@ -4,11 +4,13 @@ import { MentionLine, useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 
 function openReply(commentId: string) {
+  const thread = document
+    .getElementById(`comment-${commentId}`)
+    ?.closest("[data-thread]");
+  const resolved = thread?.querySelector("details");
+  if (resolved) resolved.open = true;
   const reply =
-    document
-      .getElementById(`comment-${commentId}`)
-      ?.closest("[data-thread]")
-      ?.querySelector<HTMLElement>("[data-reply]") ??
+    thread?.querySelector<HTMLElement>("[data-reply]") ??
     document.querySelector<HTMLElement>("[data-new-comment]");
   if (reply instanceof HTMLButtonElement) reply.click();
   else reply?.focus();

@@ -38,6 +38,8 @@ const progress = {
       deletedAt: null,
       type: "agent_progress",
       changeId: null,
+      resolvedById: null,
+      resolvedAt: null,
     },
     mentions: [ids.person],
   },

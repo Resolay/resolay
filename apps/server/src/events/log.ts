@@ -74,6 +74,16 @@ function preserveStoredOutcomeId(
   if (stored && !Object.hasOwn(stored, "outcomeId")) delete snapshot.outcomeId;
 }
 
+function preserveStoredResolution(
+  snapshot: { resolvedById?: unknown; resolvedAt?: unknown } | null,
+  stored: object | null | undefined,
+): void {
+  if (snapshot && stored && !Object.hasOwn(stored, "resolvedById")) {
+    delete snapshot.resolvedById;
+    delete snapshot.resolvedAt;
+  }
+}
+
 function contextWithTeamIds(
   context: ContextBundle,
   stored: StoredContext,
@@ -84,6 +94,10 @@ function contextWithTeamIds(
   if (!Object.hasOwn(stored.task, "pullRequestCount")) {
     delete counted.pullRequestCount;
   }
+  for (const [i, item] of context.comments.entries())
+    preserveStoredResolution(item, stored.comments[i]);
+  for (const [i, item] of context.relayTrail.entries())
+    preserveStoredResolution(item.handoff, stored.relayTrail[i]?.handoff);
   if (graph.parent) preserveStoredOutcomeId(graph.parent, stored.graph.parent);
   for (const direction of ["children", "blockers", "blocking"] as const) {
     for (const [index, node] of graph[direction].entries()) {
