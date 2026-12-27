@@ -50,6 +50,12 @@ describe("offlineRuleFor", () => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
 
+  test("task pages with hand-off lines stay out of the offline cache", () => {
+    const list = "/api/v1/tasks?assignee=me&handoffLine=";
+    expect(offlineRuleFor(get(`${list}true`))).toBeNull();
+    expect(offlineRuleFor(get(`${list}false`))).toEqual({ kind: "personal" });
+  });
+
   test.each([
     ["/api/v1/tasks/ENG-7?include=relay,graph,pullRequests", "ENG-7"],
     ["/api/v1/tasks/ENG-7", "ENG-7"],
