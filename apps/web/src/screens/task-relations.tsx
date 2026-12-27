@@ -58,6 +58,7 @@ import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { isClosed } from "../ui/elapsed.tsx";
 import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
@@ -81,6 +82,20 @@ function related({ task: { id, graph }, label }: Listed): GraphNode[] {
     edge.kind === kind && edge[near] === id ? edge[far] : null,
   );
   return graph?.nodes.filter((node) => ids?.includes(node.id)) ?? [];
+}
+
+export function BlockingTasks({ task }: { task: TaskDetail }) {
+  if (!task.isBlocked) return null;
+  return (
+    <div className="text-ink-muted">
+      Blocked by
+      {related({ task, label: "Blocked by" })
+        .filter((node) => isHiddenTask(node) || !isClosed(node.statusType))
+        .map((node) => (
+          <TaskLink key={node.id} node={node} />
+        ))}
+    </div>
+  );
 }
 
 export function ParentLink({ task }: { task: TaskDetail }) {

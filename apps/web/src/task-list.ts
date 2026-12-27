@@ -298,17 +298,18 @@ export function waitingFirst<Row extends GroupedRow>(
 ): TaskGroup<Row>[] {
   const waits = ({ task }: Row) =>
     task.isWaiting === true && task.holderId === me;
-  const inOrder = inSortOrder("holderSince");
+  const since = (task: ListedTask) => task.waitingSince ?? task.holderSince;
   const waiting = rows
     .filter(waits)
     .map((row) => ({ ...row, snoozedUntil: snoozed.get(row.task.id) }))
     .sort(
       (a, b) =>
         Number(Boolean(a.snoozedUntil)) - Number(Boolean(b.snoozedUntil)) ||
-        inOrder(a.task, b.task),
+        compare(since(a.task) ?? "", since(b.task) ?? "") ||
+        compare(a.task.id, b.task.id),
     );
   const awake = waiting.filter((row) => !row.snoozedUntil);
-  const oldest = awake[0]?.task.holderSince;
+  const oldest = awake[0] && (since(awake[0].task) ?? undefined);
   if (!waiting.length && !showEmpty) return group([...rows]);
   const heading = { kind: "text", label: "Waiting for you", oldest } as const;
   return [

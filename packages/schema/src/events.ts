@@ -290,6 +290,7 @@ export const TaskUpdatedEvent = z
         pullRequestDraft: true,
         statusSince: true,
         holderSince: true,
+        waitingSince: true,
         isWaiting: true,
       })
         .partial()

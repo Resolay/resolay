@@ -11,6 +11,7 @@ import {
   type ProjectId,
   readTaskNotificationsRoute,
   restoreTaskRoute,
+  type Status,
   subscribeToTaskRoute,
   type TaskChangeId,
   type TaskDetail,
@@ -914,6 +915,7 @@ function Properties({
           task={task}
           mentions={mentions}
           title="Delegate to…"
+          reopenTo={statuses.find(({ type }) => type === "started")}
           candidates={{
             members: assigneeGroups.members.filter(canDelegate),
             others: assigneeGroups.others.filter(canDelegate),
@@ -1418,6 +1420,7 @@ function LabelChip({ label }: { label: Label }) {
 type HandoffProps = {
   title: string;
   mentions: MentionSource;
+  reopenTo?: Status | undefined;
   many?: boolean;
   teamWithoutAgents?: Project | undefined;
   owned?: (to: string) => number;
@@ -1510,6 +1513,8 @@ export function HandoffForm(
   const how = "Add an agent under Members in team settings.";
   const agentHelp = manage ? <a href={members}>{how}</a> : how;
   const candidates = "candidates" in props ? props.candidates : null;
+  const closed = task?.completedAt ?? task?.canceledAt;
+  const reopen = closed && !task?.archivedAt && props.reopenTo;
   const isPublic = "candidates" in props && props.isPublic;
   const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
   const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
@@ -1598,6 +1603,7 @@ export function HandoffForm(
           const change = {
             ...(note && { handoffNote: note }),
             ...(owns && { assigneeId: me.id }),
+            ...(reopen && textOf(form, "reopenTo") && { statusId: reopen.id }),
           };
           void send({ delegateId, ...change }).then(sent);
         }}
@@ -1625,6 +1631,17 @@ export function HandoffForm(
               <optgroup label="Not in this team">{others.map(option)}</optgroup>
             )}
             {group("Agents", agents)}
+          </SelectField>
+        )}
+        {reopen && (
+          <SelectField
+            label="Status"
+            name="reopenTo"
+            disabled={readOnly}
+            defaultValue={draft && !draft.statusId ? "" : reopen.id}
+          >
+            <option value={reopen.id}>Reopen as {reopen.name}</option>
+            <option value="">Keep current status</option>
           </SelectField>
         )}
         {team && <p className="[&_a]:underline">{agentHelp}</p>}

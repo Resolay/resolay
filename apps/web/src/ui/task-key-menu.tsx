@@ -393,6 +393,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           <HandoffForm
             title="Delegate to…"
             task={one?.task}
+            reopenTo={one?.statusChoices.find(({ type }) => type === "started")}
             slot={
               one && opened?.anchor !== bar.current
                 ? `${one.task.id}/to`

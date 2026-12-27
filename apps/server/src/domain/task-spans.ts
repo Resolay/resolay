@@ -39,7 +39,8 @@ export function spansOf(
     starts.push({ from: Date.parse(at), ...place, waiting });
   }
   const { statusId, holderId, isWaiting: waiting = false } = task;
-  const from = starts.pop()?.from ?? Date.parse(task.createdAt);
+  const latest = starts.pop()?.from ?? Date.parse(task.createdAt);
+  const from = task.waitingSince ? Date.parse(task.waitingSince) : latest;
   const shown = [...starts, { from, statusId, holderId, waiting }].map(
     (span) => {
       const start = new Date(Math.max(span.from, since.getTime()));
