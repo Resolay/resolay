@@ -90,6 +90,9 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
     "CREATE TABLE team_pull_request_status (project_id uuid, stage text, status_id uuid)",
   );
   await previous.pool.query(
+    "CREATE TABLE outcome_team (outcome_id uuid, team_id uuid)",
+  );
+  await previous.pool.query(
     "ALTER TABLE app_user ADD COLUMN email_trusted boolean, ADD COLUMN owner boolean NOT NULL DEFAULT false",
   );
   await previous.pool.query(
@@ -118,7 +121,7 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query(
     "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage, DROP COLUMN status_since, DROP COLUMN holder_since, DROP COLUMN awaits_holder",
   );
-  await pool.query("DROP TABLE team_pull_request_status");
+  await pool.query("DROP TABLE team_pull_request_status, outcome_team");
   await pool.query(
     "ALTER TABLE app_user DROP COLUMN email_trusted, DROP COLUMN owner",
   );
@@ -2652,7 +2655,7 @@ test("migration 0061 fills since when each existing task has its status and its 
     (await pool.query("SELECT * FROM task ORDER BY number")).rows;
   const before = await stored();
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0061_task_since") });
 
   const at = (iso: string) => new Date(iso);
   expect(await stored()).toEqual([
@@ -2669,4 +2672,13 @@ test("migration 0061 fills since when each existing task has its status and its 
       awaits_holder: false,
     },
   ]);
+
+  await pool.query(
+    "UPDATE task SET status_since = '2026-12-03T00:00:00.123999Z' WHERE number = 2",
+  );
+  await migrate(db, { migrationsFolder });
+  const { rows } = await pool.query(
+    "SELECT to_char(status_since AT TIME ZONE 'UTC', 'SS.US') AS since FROM task ORDER BY number",
+  );
+  expect(rows).toEqual([{ since: "00.000000" }, { since: "00.123000" }]);
 });

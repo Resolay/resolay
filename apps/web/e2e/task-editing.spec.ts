@@ -835,11 +835,37 @@ test("a refused title is sent again by Enter or after a new edit, not by leaving
 
   await title.press("Enter");
   await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn"]);
-  await expect(title).toBeEditable();
-  await title.fill("Mow it");
+  await expect(async () => {
+    await title.fill("");
+    await title.fill("Mow it");
+    await expect(alert).toHaveCount(0, { timeout: 200 });
+  }).toPass();
   await title.blur();
   await expect.poll(() => sent).toEqual(["Mow lawn", "Mow lawn", "Mow it"]);
   await expect(alert).toContainText("Not allowed here");
+});
+
+test("a title confirmed while an earlier one is being refused is sent after it", async ({
+  page,
+}) => {
+  const { task } = await openedTask(page, "Rake leaves");
+  const title = titleField(page);
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") sent.push(request.postDataJSON().title);
+  });
+  await refuseTitles(page, task);
+  const path = `**/api/v1/tasks/${task.identifier}`;
+  const first = await holdFirst(page, "PATCH", path);
+  await title.fill("Rake the leaves");
+  await title.press("Enter");
+  await first.arrived;
+  await title.fill("Rake all leaves");
+  await title.press("Enter");
+  first.release();
+  await expect.poll(() => sent).toEqual(["Rake the leaves", "Rake all leaves"]);
+  await expect(page.getByRole("alert")).toContainText("Not allowed here");
+  await expect(title).toHaveValue("Rake all leaves");
 });
 
 test("a title that was refused does not count as known when someone else sets it", async ({

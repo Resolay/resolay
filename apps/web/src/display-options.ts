@@ -16,6 +16,7 @@ export type Display = {
   [Key in keyof Stored]-?: Exclude<Stored[Key], undefined>;
 };
 export type Layout = Display["layout"];
+export type ShownLayout = Layout | "timeline";
 export type Grouping = Display["taskGrouping"];
 export type Ordering = Display["viewOrdering"];
 
@@ -32,10 +33,13 @@ export type DisplayChoices = {
   showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
 };
 
-const timeDefaults = {
+const optionalDefaults = {
+  fieldParent: true,
+  fieldSubTasks: true,
   fieldTimeInStatus: true,
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
+  showTimeline: false,
 } as const;
 
 const commonDefaults = {
@@ -44,13 +48,14 @@ const commonDefaults = {
   fieldLabels: true,
   showEmptyGroupsList: false,
   showEmptyGroupsBoard: true,
-  ...timeDefaults,
+  ...optionalDefaults,
 } as const;
 
 export const emptyGroupsKey = {
   list: "showEmptyGroupsList",
   board: "showEmptyGroupsBoard",
-} as const satisfies Record<Layout, keyof Display>;
+  timeline: "showEmptyGroupsList",
+} as const satisfies Record<ShownLayout, keyof Display>;
 
 const statusTypeGrouping = { value: "statusType", label: "Status" } as const;
 const priorityGrouping = { value: "priority", label: "Priority" } as const;
@@ -66,6 +71,24 @@ export const layoutChoices = [
   { value: "list", label: "List" },
   { value: "board", label: "Board" },
 ] as const;
+
+export const teamLayouts = [
+  ...layoutChoices,
+  { value: "timeline", label: "Timeline" },
+] as const;
+
+type LayoutKeys = Pick<Display, "layout" | "showTimeline">;
+
+export const shownLayout = (display: LayoutKeys): ShownLayout =>
+  display.showTimeline ? "timeline" : display.layout;
+
+export const layoutChange = (
+  chosen: ShownLayout,
+  { layout }: LayoutKeys,
+): LayoutKeys =>
+  chosen === "timeline"
+    ? { layout, showTimeline: true }
+    : { layout: chosen, showTimeline: false };
 
 const myTasksChoices: DisplayChoices = {
   layout: null,
@@ -191,6 +214,7 @@ function optionsOf(record: ViewPreferences | null): Partial<Display> {
   const { viewOrderingDirection: _, ...options } = record.preferences;
   return {
     ...(options.viewOrdering && { orderByTimeInStatus: false }),
+    ...(options.layout && { showTimeline: false }),
     ...options,
   } as Partial<Display>;
 }
@@ -219,7 +243,7 @@ export function savable(
 }
 
 export function viewDisplay(viewType: ViewType, display: Display) {
-  const builtIn: Partial<Display> = timeDefaults;
+  const builtIn: Partial<Display> = optionalDefaults;
   return Object.fromEntries(
     Object.entries(savable(viewType, display)).filter(
       ([key, value]) => builtIn[key as keyof Display] !== value,

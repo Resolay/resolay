@@ -13,7 +13,9 @@ export function spansOf(
   types: ReadonlyMap<string, StatusType>,
   since: Date,
 ): TaskSpan[] {
-  const starts: (Omit<TaskSpan, "from" | "to"> & { from: number })[] = [];
+  const starts: (Omit<TaskSpan, "from" | "to" | "statusType"> & {
+    from: number;
+  })[] = [];
   let last = null as (Place & ReturnType<typeof standingAfter>) | null;
   const kept = { assigneeId: null, delegateId: null, archivedAt: null } as Kept;
   for (const { actorId: by, at, changes } of entries) {
@@ -42,7 +44,8 @@ export function spansOf(
   const shown = [...starts, { from, statusId, holderId, waiting }].map(
     (span) => {
       const start = new Date(Math.max(span.from, since.getTime()));
-      return { ...span, from: start.toISOString() };
+      const statusType = types.get(span.statusId) ?? null;
+      return { ...span, statusType, from: start.toISOString() };
     },
   );
   return shown.flatMap((span, n) => {
