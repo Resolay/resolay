@@ -74,9 +74,8 @@ export function groupReport(
       if (!by || r.closer?.id === by) items.push(facts(r));
     }
     const quiet = kind === "open" ? data.quietOpen : 0;
-    const note = quiet ? `${quiet} quiet open tasks are not listed.` : "";
     const heading = `${outcomes[kind]} ${items.length + quiet}`;
-    groups.push({ heading, note, items });
+    groups.push({ heading, quiet, items });
   }
   if (by && !actors.has(by)) actors.set(by, plain(actorName));
   const filter = outcomes[outcome] + (by ? ` · By ${actors.get(by)}` : "");
@@ -97,9 +96,9 @@ export function reportMarkdown(
 ) {
   const heading = `## ${md(report.scope)} · ${md(report.filter)} · ${md(range)} · Approximate times`;
   const format = new Intl.DateTimeFormat(undefined, dateStyle);
-  const sections = report.groups.flatMap(({ heading, note, items }) => [
+  const sections = report.groups.flatMap(({ heading, quiet, items }) => [
     `\n### ${heading}\n`,
-    ...(note ? [note, ""] : []),
+    ...(quiet ? [`${quiet} quiet open tasks are not listed.`, ""] : []),
     ...items.map((r) => {
       const details = [
         r.status.name,

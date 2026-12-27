@@ -63,7 +63,7 @@ import {
 const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
 const toolFields = {
-  get_task_report: ["since", "joined", "view", "outcome", "by"],
+  get_task_report: ["since", "joined", "view", "includeQuiet", "outcome", "by"],
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
   list_tasks: [...fieldsOf(TaskListInput), "compact"],
   save_task: [

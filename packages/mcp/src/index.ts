@@ -354,23 +354,30 @@ export function createMcpServer(
     "get_task_report",
     {
       description:
-        "Report tasks still open or closed since an instant in the last 90 days. Only teams you joined are included, even with joined=false. Use joined=false with a view. quietOpen counts open tasks without a row. rows[].closer names who closed each task when known. Filter by closing actor ID with completed or canceled.",
+        "Report tasks still open or closed since an instant in the last 90 days. Only teams you joined are included, even with joined=false. Use joined=false with a view. quietOpen counts open tasks without a row unless includeQuiet includes them as rows. rows[].closer names who closed each task when known. Filter by closing actor ID with completed or canceled.",
       inputSchema: z.strictObject({
         since: ActivityTasksQuery.shape.since,
         joined: z.boolean().default(true),
         view: ActivityTasksQuery.shape.view,
+        includeQuiet: z.boolean().default(false),
         outcome: z
           .enum(["all", "completed", "canceled", "closed", "open"])
           .default("all"),
         by: ActorId.optional(),
       }),
     },
-    ({ since, joined, view, outcome: filter, by }) => {
+    ({ since, joined, view, includeQuiet, outcome: filter, by }) => {
       if (by && filter !== "completed" && filter !== "canceled")
         return invalid("Choose completed or canceled with by.");
       return answer(async () => {
         const report = await client.request(listActivityTasksRoute, {
-          query: { mode: "report", since, joined: flag(joined), view },
+          query: {
+            mode: "report",
+            since,
+            joined: flag(joined),
+            view,
+            includeQuiet: includeQuiet ? "true" : undefined,
+          },
           signal,
         });
         if (!("quietOpen" in report))

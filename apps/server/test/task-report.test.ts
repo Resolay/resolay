@@ -86,11 +86,27 @@ test("quiet open tasks have only a count even when an agent waits or a person al
   const { w, create } = await team();
   const helper = await addAgent(w, "helper");
   await setMember(w, "ENG", helper.id);
-  await create();
-  await create({ assigneeId: helper.id });
-  await create({ assigneeId: await adminId(w) });
+  const quiet = [
+    await create(),
+    await create({ assigneeId: helper.id }),
+    await create({ assigneeId: await adminId(w) }),
+  ];
   await ageTasks(w);
-  expect(await report(w)).toMatchObject({ quietOpen: 3, rows: [] });
+  const recent = await create();
+  const summary = await report(w);
+  expect(summary).toMatchObject({
+    quietOpen: 3,
+    rows: [{ task: { id: recent.id } }],
+  });
+  const explicit = await report(w, w.admin, "&includeQuiet=false");
+  expect(explicit.quietOpen).toBe(summary.quietOpen);
+  expect(explicit.rows.map((row) => row.task.id)).toEqual([recent.id]);
+  const full = await report(w, w.admin, "&includeQuiet=true");
+  expect(full.quietOpen).toBe(0);
+  expect(full.rows.every((row) => row.outcome === "open")).toBe(true);
+  expect(full.rows.map((row) => row.task.id).sort()).toEqual(
+    [recent, ...quiet].map((task) => task.id).sort(),
+  );
 });
 
 test.each(["updated", "started", "delegated", "waiting for a person"])(
@@ -175,6 +191,18 @@ test("the report rejects 5001 rows and returns all 5000 when one task becomes qu
   const result = await report(w);
   expect(result.rows).toHaveLength(5000);
   expect(result.quietOpen).toBe(1);
+  const included = await send(
+    w.app,
+    "GET",
+    `${path}?${query}&includeQuiet=true`,
+    { as: w.admin },
+  );
+  expect(included.status).toBe(400);
+  expect(included.body).toMatchObject({ errors: [{ pointer: "/since" }] });
+  await w.pool.query("update task set archived_at=now() where number=5001");
+  const full = await report(w, w.admin, "&includeQuiet=true");
+  expect(full.quietOpen).toBe(0);
+  expect(full.rows).toHaveLength(5000);
 });
 
 test("joined and all teams follow task list access for sessions, keys, agents and both MCP routes", async () => {
@@ -288,7 +316,7 @@ test("a saved view uses the current reader, base types and version and hides oth
   const member = await addUser(w, "reader");
   await setMember(w, "ENG", member.id);
   await create();
-  await newTask(w, member.credentials, {
+  const quiet = await newTask(w, member.credentials, {
     title: "Assigned",
     projectId,
     statusId: await statusIdOf(w, "ENG", "unstarted"),
@@ -319,6 +347,12 @@ test("a saved view uses the current reader, base types and version and hides oth
     view: { id: view, version: 1, name: "Assigned" },
     rows: [{ task: { id: mine.id } }],
   });
+  expect(
+    await report(w, member.credentials, `${filters}&includeQuiet=true`),
+  ).toMatchObject({
+    quietOpen: 0,
+    rows: [{ task: { id: mine.id } }, { task: { id: quiet.id } }],
+  });
   expect(await report(w, w.admin, filters)).toMatchObject({
     quietOpen: 0,
     rows: [],
@@ -328,7 +362,7 @@ test("a saved view uses the current reader, base types and version and hides oth
     const response = await send(
       w.app,
       "GET",
-      `${path}?${query}&joined=false&view=${id}`,
+      `${path}?${query}&joined=false&view=${id}&includeQuiet=true`,
       { as: key },
     );
     expect(response.status).toBe(404);
@@ -358,8 +392,11 @@ test("the report requires an explicit mode and bounded instant and rejects unsup
     `mode=changes&since=${since}&after=99999`,
     `mode=changes&since=${new Date(+now + 1).toISOString()}`,
     `mode=changes&since=${since}&joined=false&view=${randomUUID()}`,
+    `mode=changes&since=${since}&includeQuiet=true`,
+    `mode=changes&since=${since}&includeQuiet=false`,
     `${query}&after=0`,
     `${query}&joined=1`,
+    `${query}&includeQuiet=1`,
     `${query}&view=${randomUUID()}`,
     `${query}&other=true`,
     ...[-90 * 86_400_000 - 1, 1].map(
