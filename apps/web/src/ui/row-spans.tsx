@@ -33,7 +33,7 @@ const legend = [
   ["agent", "With an agent"],
   ["person", "With a person"],
   ["waits", "Waits for a person"],
-  ["nobody", "With nobody, or closed"],
+  ["nobody", "Unassigned, or closed"],
 ] as const;
 const dayFormats = {
   7: new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric" }),
@@ -98,7 +98,7 @@ export function RowSpans({
   const heldIn = ({ statusType, holderId, waiting }: TaskSpan): Held => {
     const nobody = { holderId: null, kind: "nobody" } as const;
     if (isClosed(statusType)) return { ...nobody, who: "Closed" };
-    if (!holderId) return { ...nobody, who: "With nobody" };
+    if (!holderId) return { ...nobody, who: "Unassigned" };
     const { kind, who, waits } = holderWords(holderId, waiting);
     if (waits) return { holderId, kind: "waits", who: waits };
     return { holderId, kind: kind === "agent" ? "agent" : "person", who };

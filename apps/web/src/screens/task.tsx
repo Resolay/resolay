@@ -624,7 +624,6 @@ function Properties({
       setPicker(open ? name : null);
     },
   });
-  const actorName = useActorNames();
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const status = statuses.find((each) => each.id === task.statusId);
@@ -639,13 +638,10 @@ function Properties({
   const people = online ? Object.values(assigneeGroups).flat() : [];
   const canTake =
     task.assigneeId !== me.id && people.some(({ id }) => id === me.id);
-  const canHandBack = online && task.delegateId !== null;
-  const canTakeBack =
-    canHandBack &&
-    task.assigneeId === me.id &&
-    members.some(
-      ({ actor }) => actor.id === task.delegateId && actor.kind === "agent",
-    );
+  let backLabel = "End delegation";
+  if (task.assigneeId === me.id) backLabel = "Take back";
+  else if (task.delegateId === me.id && task.assigneeId)
+    backLabel = "Hand back";
   const set = (change: UpdateTask) => titled.record(change, () => change);
   const take = () => set({ assigneeId: me.id });
   const openPicker = (name: Picker) => {
@@ -664,7 +660,7 @@ function Properties({
     ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
     ["delegate", "Delegate to…", people.some(canDelegate)],
-    ["hand-back", "Hand back", canHandBack],
+    ["hand-back", backLabel, online && task.delegateId !== null],
   ];
   usePageCommands(task.identifier, () => [
     ...choices
@@ -674,15 +670,6 @@ function Properties({
         label,
         run: () => openPicker(name),
       })),
-    ...(canTakeBack
-      ? [
-          {
-            id: "take-back",
-            label: "Take back",
-            run: () => openPicker("hand-back"),
-          },
-        ]
-      : []),
     ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
   ]);
   useTaskKeys((key, event) => {
@@ -701,7 +688,7 @@ function Properties({
   const holderTime = <HolderTime row={row} inWords className="px-2" />;
   const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
   const assignee =
-    task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
+    task.assigneeId === null ? "Unassigned" : actorText(task.assigneeId);
   return (
     <DetailDisclosure
       label="Properties"
@@ -798,7 +785,6 @@ function Properties({
               actors={assigneeGroups.members}
               others={assigneeGroups.others}
               current={task.assigneeId}
-              emptyLabel="No assignee"
               emptyMessage="No active people can be assigned here."
               onChoose={(assigneeId) => set({ assigneeId })}
             />
@@ -834,8 +820,8 @@ function Properties({
             <Handoff
               task={task}
               mentions={mentions}
-              title="Hand back"
-              description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
+              title={backLabel}
+              description={`Assignee: ${assignee}`}
               delegateId={null}
               dialog={pickerState("hand-back")}
             />
@@ -1534,7 +1520,7 @@ export function HandoffForm(
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={blocked}>
-            {candidates ? "Delegate" : returned ? "Give back" : "Hand back"}
+            {candidates ? "Delegate" : returned ? "Give back" : props.title}
           </Button>
         </div>
       </form>
@@ -1604,7 +1590,7 @@ function ChangeLine({
         {byServer ? serverName : names.actor(actorId)}
       </span>{" "}
       <span className="text-ink-muted">
-        {describeChange(changes, names).join(", ")}
+        {describeChange(changes, { ...names, actorId }).join(", ")}
         {reason && (
           <>
             {` ${reason.lead} `}

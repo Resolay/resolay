@@ -100,7 +100,7 @@ async function commandsOf(page: Page, group: string) {
   return names;
 }
 
-test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on No assignee", async ({
+test("a quick Enter in the assignee menu keeps the assignee, and without one the menu starts on Unassigned", async ({
   page,
 }) => {
   const { me, other, newTask, stored, assign } = await team();
@@ -121,7 +121,7 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   await open(page, `/tasks/${free.identifier}`);
   await property(page, "Assignee").focus();
   await page.keyboard.press("Enter");
-  await expect(focusedItem(page)).toHaveText("No assignee");
+  await expect(focusedItem(page)).toHaveText("Unassigned");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await stored(free)).toMatchObject({
@@ -237,7 +237,7 @@ test("Escape in a menu opened by a command focuses its button when the next fram
     observer.observe(document.body, { childList: true, subtree: true });
   });
   await runCommand(page, "Change assignee…");
-  await expect(focusedItem(page)).toHaveText("No assignee");
+  await expect(focusedItem(page)).toHaveText("Unassigned");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(property(page, "Assignee")).toBeFocused();
@@ -434,7 +434,7 @@ for (const layout of ["list", "board"] as const)
     await expect(link).toBeFocused();
 
     await page.keyboard.press("a");
-    await expect(focusedItem(page)).toHaveText("No assignee");
+    await expect(focusedItem(page)).toHaveText("Unassigned");
     await page.keyboard.type(other.user.displayName);
     await expect(focusedItem(page)).toHaveText(other.user.displayName);
     await page.keyboard.press("Enter");
