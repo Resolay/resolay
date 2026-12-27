@@ -10,6 +10,7 @@ import { pullRequestUrlPattern } from "@resolay/schema";
 import { priorityOf } from "./ui/priority.tsx";
 
 export type Names = {
+  actorId?: ActorId;
   actor: (id: ActorId, missing?: string) => string;
   status: (id: StatusId) => string;
   label: (id: LabelId) => string;
@@ -59,6 +60,9 @@ export function pullRequestSentence({
   if (from === to) return `followed ${linked}`;
   return `${to === null ? "unlinked" : "linked"} ${linked}`;
 }
+
+export const delegationEnded = (returned: boolean) =>
+  returned ? "handed the task back to the assignee" : "took back the task";
 
 export function describeChange(changes: TaskChanges, names: Names): string[] {
   const created = changes.title !== undefined && changes.title.from === null;
@@ -118,11 +122,11 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
     }
   }
   if (changes.delegateId) {
-    const { to } = changes.delegateId;
+    const { from, to } = changes.delegateId;
     if (to !== null) {
       sentences.push(`delegated the task to ${names.actor(to)}`);
     } else if (!created) {
-      sentences.push("handed the task back to the assignee");
+      sentences.push(delegationEnded(names.actorId === from));
     }
   }
   if (changes.parentId && !created) {

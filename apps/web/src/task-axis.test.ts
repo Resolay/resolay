@@ -21,7 +21,7 @@ const at = (ago: number) => new Date(now - ago).toISOString();
 const heldIn = ({ holderId, waiting }: TaskSpan): Held => ({
   holderId,
   kind: holderId ? (waiting ? "waits" : "person") : "nobody",
-  who: holderId ? (waiting ? "Waits for Ada" : "With Ada") : "With nobody",
+  who: holderId ? (waiting ? "Waits for Ada" : "With Ada") : "Unassigned",
 });
 
 const spansOf = (...spans: [ago: number, holderId?: string, waits?: true][]) =>
@@ -38,7 +38,7 @@ test("the words name the spans in order, and only the start of the row is a capi
     [38 * minute, "ada"],
   );
   expect(staysInWords(staysOf(spans, start, now, heldIn))).toBe(
-    "With nobody 1 day, then waits for Ada 1 day, then with Ada 38 min",
+    "Unassigned 1 day, then waits for Ada 1 day, then with Ada 38 min",
   );
 });
 
@@ -51,7 +51,7 @@ test("spans that follow each other with the same holder and words are one, and t
 test("a span that began before the axis is cut there and says for more than, and one that ended before it is left out", () => {
   const spans = spansOf([20 * day], [7 * day, "ada"], [7 * day - minute / 2]);
   const stays = staysOf(spans, start, now, heldIn);
-  expect(stays.map(stayInWords)).toEqual(["With nobody 6 days"]);
+  expect(stays.map(stayInWords)).toEqual(["Unassigned 6 days"]);
   const [held] = staysOf(spansOf([20 * day, "ada"]), start, now, heldIn);
   expect(held).toMatchObject({ from: start, to: now, isCut: true });
   expect(held && stayInWords(held)).toBe("With Ada for more than 7 days");

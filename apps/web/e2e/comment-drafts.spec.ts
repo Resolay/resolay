@@ -287,17 +287,19 @@ test("a hand-off note closed with Escape or a click outside is there again for t
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   held.resolve();
-  await expect(page.getByRole("button", { name: "Hand back" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "End delegation" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Delegate to…" }).click();
   await expect(note).toHaveText("");
   await page.keyboard.press("Escape");
   read.resolve();
 
-  await open(task.identifier, "Hand back");
+  await open(task.identifier, "End delegation");
   await note.click();
   await page.keyboard.type("Done early.");
   await page.keyboard.press("Escape");
-  await open(task.identifier, "Hand back");
+  await open(task.identifier, "End delegation");
   await expect(note).toHaveText("Done early.");
   await page.keyboard.press("Escape");
   await (await openWorkspaceMenu(page))
@@ -305,6 +307,6 @@ test("a hand-off note closed with Escape or a click outside is there again for t
     .click();
   await expect(page).toHaveURL("/sign-in");
   await signIn(page, reader.credentials);
-  await open(task.identifier, "Hand back");
+  await open(task.identifier, "End delegation");
   await expect(note).toHaveText("");
 });
