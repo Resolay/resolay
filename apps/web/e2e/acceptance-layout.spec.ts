@@ -374,12 +374,12 @@ for (const width of [1440, 768, 390]) {
       ["my-tasks-activity", ["Display options"], myTasksLinks],
       [
         "project-list",
-        ["List", "Board", "Filter", "Display options"],
+        ["List", "Board", "Timeline", "Filter", "Display options"],
         teamLinks,
       ],
       [
         "project-board",
-        ["List", "Board", "Filter", "Display options"],
+        ["List", "Board", "Timeline", "Filter", "Display options"],
         teamLinks,
       ],
     ] as const) {
