@@ -2,7 +2,6 @@ import {
   type ActorId,
   type ChangeTimelineItem,
   type CommentId,
-  createCommentRoute,
   type DiscussionComment,
   deleteCommentRoute,
   type Label,
@@ -139,10 +138,18 @@ import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { DueDate } from "../ui/task-views.tsx";
+import { UnsentTexts } from "../ui/unsent-texts.tsx";
 import { useNarrow } from "../ui/use-narrow.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskKeys } from "../ui/use-task-keys.ts";
 import { ShortWhen } from "../ui/when.tsx";
+import {
+  changedSince,
+  forgetText,
+  lostTask,
+  sendText,
+  useUnsent,
+} from "../unsent.ts";
 import { AgentMentionBox } from "./agent-mention-box.tsx";
 import { CommentThread } from "./comment-thread.tsx";
 import {
@@ -310,11 +317,6 @@ function useNames(task: TaskDetail): StatusNames {
   };
 }
 
-const changedSince = ({ identifier }: TaskDetail) =>
-  new Error(
-    `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
-  );
-
 type TaskChange = (seen: TaskDetail) => UpdateTask;
 
 export function useTaskWrite(
@@ -471,6 +473,9 @@ function TaskDetailView({
   const returned = useHandedBack(task, project, timeline.data);
   const notification = useOpenedNotification(task.id, task.identifier);
   useComposeProject(project.id);
+  const unsent = useUnsent().filter(
+    ({ taskId, state, over }) => taskId === task.id && state && !over,
+  );
   const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
   return (
@@ -517,6 +522,7 @@ function TaskDetailView({
           mentions={mentions}
         />
         {me.role === "admin" && <AppConnections task={task} names={names} />}
+        <UnsentTexts texts={unsent} />
         <CommentForm
           key={task.id}
           taskId={task.id}
@@ -1405,13 +1411,29 @@ export function HandoffForm(
   const { task, slot, initialDraft: draft, teamWithoutAgents: team } = props;
   const [save] = useState(() => task && handOffOnce(task));
   const write = useTaskWrite(task, undefined, false, save);
+  const returned = "returned" in props ? props.returned : undefined;
+  const queryClient = useQueryClient();
+  const giveBack = useMutation({
+    mutationFn: async ({ handoffNote: text = "", ...to }: UpdateTask) => {
+      if (!task || !slot) return;
+      const { id: taskId, identifier } = task;
+      const answer = { seen: task, ...to };
+      const note = { kind: "note", slot, taskId, identifier, text } as const;
+      if (await sendText(queryClient, { ...note, answer })) props.onSent?.();
+    },
+    onError: () => formRef.current && slot && forgetText(slot),
+  });
   const send = async (change: UpdateTask) => {
     if (!task) return props.onSend?.(change);
+    if (returned)
+      return giveBack.mutateAsync(change).then(
+        () => true,
+        () => false,
+      );
     const saved = (await write.record(change, () => change)).length > 0;
     props.onRetry?.(saved ? null : change);
     return saved;
   };
-  const returned = "returned" in props ? props.returned : undefined;
   const over = "over" in props && props.over;
   const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
@@ -1462,7 +1484,7 @@ export function HandoffForm(
   const path = location.pathname;
   const [blank, setBlank] = useState(!note);
   const needsNote = returned && !("delegateId" in props && props.delegateId);
-  const readOnly = write.isPending || over;
+  const readOnly = write.isPending || giveBack.isPending || over;
   const blocked = readOnly || empty || (needsNote && blank);
   const targets = props.many ? "these tasks" : "this task";
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -1505,7 +1527,6 @@ export function HandoffForm(
             if (sameRecipient && keptCommentDraft(me.id, slot).trim() === note)
               setDraftSaved(keepCommentDraft(me.id, slot, ""));
             if (formRef.current) props.onDone();
-            props.onSent?.();
           };
           const change = {
             ...(note && { handoffNote: note }),
@@ -1563,7 +1584,9 @@ export function HandoffForm(
           mentions={props.mentions}
         />
         <DraftWarning saved={draftSaved} />
-        <ErrorAlert error={commentProblem(write.error, "note")} />
+        <ErrorAlert
+          error={commentProblem(write.error ?? giveBack.error, "note")}
+        />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={props.onDone}>
             Cancel
@@ -2200,9 +2223,6 @@ function keyOf(row: TimelineRow): string {
   return `progress-${row.comments[0].id}`;
 }
 
-const lostTask =
-  "This task cannot be found, or you no longer have access to it. Your text was not sent.";
-
 function commentProblem(error: Error | null, what = "comment"): Error | null {
   if (error?.message === offlineMessage)
     return new Error(
@@ -2285,18 +2305,27 @@ export function CommentForm({
     mutationFn: (text: string) => {
       const key = sendKeys.get(`${slot} ${text}`) ?? idempotencyKey();
       sendKeys.set(`${slot} ${text}`, key);
-      return api.request(createCommentRoute, {
-        params: { ref: identifier },
-        body: { body: text, parentId: reply?.to ?? null },
-        headers: { "idempotency-key": key },
+      return sendText(queryClient, {
+        id: key,
+        kind: reply ? "reply" : "comment",
+        slot,
+        taskId,
+        identifier,
+        text,
+        parentId: reply?.to ?? null,
       });
     },
     onMutate: () => {
       keepCommentDraft(me.id, slot, "");
     },
     onError: (_, sent) => {
-      const saved = restoreCommentDraft(me.id, slot, sent);
-      if (typed.current === sent) setDraftSaved(saved);
+      const inBox = form.current && typed.current.includes(sent);
+      if (!inBox) sendKeys.delete(`${slot} ${sent}`);
+      if (!form.current) return;
+      if (inBox) forgetText(sendKeys.get(`${slot} ${sent}`) ?? "");
+      else comment.reset();
+      if (typed.current === sent)
+        setDraftSaved(restoreCommentDraft(me.id, slot, sent));
     },
     onSuccess: async (_, sent) => {
       sendKeys.delete(`${slot} ${sent}`);
@@ -2308,8 +2337,8 @@ export function CommentForm({
         setBody("");
         setDraftSaved(true);
       }
-      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
-      await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
+      const task = { queryKey: ["tasks", identifier] };
+      await queryClient.invalidateQueries(task, { cancelRefetch: false });
       if (typed.current === "") reply?.onClose();
     },
   });
@@ -2337,13 +2366,6 @@ export function CommentForm({
     page.observe(document.body);
     return () => page.disconnect();
   }, []);
-  const online = useOnline();
-  const forgetOfflineFailure = useEffectEvent(() => {
-    if (comment.error?.message === offlineMessage) comment.reset();
-  });
-  useEffect(() => {
-    if (online) forgetOfflineFailure();
-  }, [online]);
   const send = () => {
     const text = typed.current;
     if (!comment.isPending && text.trim() !== "") comment.mutate(text);

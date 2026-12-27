@@ -265,6 +265,26 @@ export const inventory = {
       "titlesAreSavedInTheOrderTyped",
     ],
   },
+  "unsent-text": {
+    actions: [
+      "confirmText",
+      "copyTab",
+      "sendText",
+      "reachServer",
+      "receiveAnswer",
+      "loseAnswer",
+      "reloadTab",
+      "signInAsOther",
+      "noticeOther",
+      "forgetKeys",
+    ],
+    invariants: [
+      "noTextIsSavedTwice",
+      "noTextIsSavedAsAnother",
+      "textsAreSavedInTheOrderConfirmed",
+      "everyTextIsAccountedFor",
+    ],
+  },
   "task-updates": {
     actions: [
       "leaveStatusOut",
@@ -781,6 +801,11 @@ export const checks = {
   "formal/sub-task-queue.tla.ts": {
     inventory: inventory["sub-task-queue"],
     minimumStates: 400,
+    singleWorker: true,
+  },
+  "formal/unsent-text.tla.ts": {
+    inventory: inventory["unsent-text"],
+    minimumStates: 6000,
     singleWorker: true,
   },
   "formal/task-updates.tla.ts": {
@@ -1566,6 +1591,47 @@ export const checks = {
     "enterTitle enterTitle sendNext sendNext reachServer(1) reachServer(0)",
     valueIs("made", 1, 0, "title"),
     valueIs("made", 0, 1, "title"),
+  ),
+  "formal/mutants/unsent-text-new-key.tla.ts": mutant(
+    "unsent-text",
+    "noTextIsSavedTwice",
+    "confirmText sendText(0,0) reachServer(0) reloadTab(0) sendText(0,0) reachServer(1)",
+    valueIs("saved", 0, 0, "text"),
+    valueIs("saved", 0, 1, "text"),
+  ),
+  "formal/mutants/unsent-text-drop-lost.tla.ts": mutant(
+    "unsent-text",
+    "everyTextIsAccountedFor",
+    "confirmText sendText(0,0) loseAnswer(0)",
+    valueIs("confirmed", 1),
+    valueIs("saved", []),
+  ),
+  "formal/mutants/unsent-text-any-place.tla.ts": mutant(
+    "unsent-text",
+    "textsAreSavedInTheOrderConfirmed",
+    "confirmText confirmText copyTab sendText(0,0) sendText(1,1) reachServer(1) reachServer(0)",
+    valueIs("saved", 1, 0, "text"),
+    valueIs("saved", 0, 1, "text"),
+  ),
+  "formal/mutants/unsent-text-keep-for-another.tla.ts": mutant(
+    "unsent-text",
+    "noTextIsSavedAsAnother",
+    "confirmText signInAsOther noticeOther(0) sendText(0,0) reachServer(0)",
+    valueIs("saved", "grace", 0, "as"),
+  ),
+  "formal/mutants/unsent-text-no-person.tla.ts": mutant(
+    "unsent-text",
+    "noTextIsSavedAsAnother",
+    "confirmText sendText(0,0) signInAsOther reachServer(0)",
+    valueIs("saved", "grace", 0, "as"),
+    valueIs("requests", "ada", 0, "by"),
+  ),
+  "formal/mutants/unsent-text-send-after-a-day.tla.ts": mutant(
+    "unsent-text",
+    "noTextIsSavedTwice",
+    "confirmText sendText(0,0) reachServer(0) loseAnswer(0) forgetKeys sendText(0,0) reachServer(1)",
+    valueIs("saved", 0, 0, "text"),
+    valueIs("saved", 0, 1, "text"),
   ),
   "formal/mutants/task-updates-new-key.tla.ts": mutant(
     "task-updates",
