@@ -111,9 +111,7 @@ test("a priority change by key puts the focused task first as soon as it saves",
   await expect(
     page.getByRole("button", { name: "Priority: Urgent" }),
   ).toBeVisible();
-  await expect(links.first()).toHaveAttribute("href", path ?? "", {
-    timeout: 1500,
-  });
+  await expect(links.first()).toHaveAttribute("href", path ?? "");
   await expect(links.first()).toBeFocused();
 });
 

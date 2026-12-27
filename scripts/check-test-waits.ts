@@ -57,6 +57,23 @@ export function checkTestWaits(source: string) {
       const callee = node.expression;
       if (ts.isPropertyAccessExpression(callee)) {
         const name = callee.name.text;
+        if (
+          (name === "poll" ||
+            name === "toPass" ||
+            /^to(Be|Have|Contain)/.test(name)) &&
+          /^expect\b/.test(callee.getText())
+        ) {
+          const options = node.arguments.at(-1);
+          if (options && ts.isObjectLiteralExpression(options))
+            for (const option of options.properties)
+              if (
+                ts.isPropertyAssignment(option) &&
+                option.name.getText() === "timeout" &&
+                ts.isNumericLiteral(option.initializer) &&
+                Number(option.initializer.text) < 5000
+              )
+                report(option, "Use the default assertion timeout.");
+        }
         if (name === "setOffline")
           report(node, "Use setWorkerOffline for the page and its worker.");
         if (name === "waitForTimeout")

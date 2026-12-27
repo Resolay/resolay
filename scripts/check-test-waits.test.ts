@@ -50,3 +50,17 @@ test("a fixed team key needs a separate workspace", () => {
     ),
   ).toEqual([]);
 });
+
+test("page assertions use at least the usual time to observe the result", () => {
+  expect(
+    checkTestWaits(`
+    await expect(row).toBeVisible({ timeout: 4_999 });
+    await expect.soft(name).toHaveText("Ada", { timeout: 200 });
+    await expect.poll(read, { timeout: 1_000 }).toBe(2);
+    await expect(row).toHaveCount(0, { timeout: 1500 });
+    await expect(row).toBeVisible({ timeout: 5_000 });
+    await expect(row).toBeVisible();
+    await page.goto("/", { timeout: 3000 });
+  `).map((error) => Number.parseInt(error, 10)),
+  ).toEqual([2, 3, 4, 5]);
+});

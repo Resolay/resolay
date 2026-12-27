@@ -199,7 +199,6 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     await page.reload();
     await expect(listed.getByRole("alert")).toHaveText(
       "Posting stopped because the channel's URL is gone. Resume posts again.",
-      { timeout: 2_000 },
     );
     expect(received).toContain("POST /api/webhooks/1/gone");
     await expect(listed).toContainText("Stopped");

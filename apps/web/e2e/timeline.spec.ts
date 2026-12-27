@@ -874,7 +874,7 @@ test("a saved view whose filter another person changes shows the tasks of the ne
     body: { filter: filterOf("2") },
   });
   await page.clock.fastForward(31_000);
-  await expect(bars(page, high)).toHaveCount(1, { timeout: 1_000 });
+  await expect(bars(page, high)).toHaveCount(1);
   await expect(link(page, urgent)).toHaveCount(0);
 });
 
