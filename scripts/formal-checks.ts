@@ -113,6 +113,7 @@ export const inventory = {
       "stageFollowsEveryLink",
       "taskWaitsForEveryMerge",
       "handStatusStays",
+      "currentRuleApplies",
     ],
   },
   headers: {
@@ -1262,6 +1263,13 @@ export const checks = {
     'changeOnGitHub("first","merged") beginRead("first") storeRead("first")',
     valueIs("status", "done"),
     valueIs("stored", "unread", "second"),
+  ),
+  "formal/mutants/github-status-record-held-merge.tla.ts": mutant(
+    "github-status",
+    "currentRuleApplies",
+    'changeOnGitHub("second","elsewhere") storeRead("second") removeSecondLink storeRead("first")',
+    valueIs("stage", "merged"),
+    valueIs("status", "todo"),
   ),
   "formal/mutants/github-status-every-read.tla.ts": mutant(
     "github-status",

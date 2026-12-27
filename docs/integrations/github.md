@@ -78,6 +78,14 @@ A stage with **No change** uses the status of the stage above it, except **Merge
 
 The server's own actor makes the change, and the history names the pull request. When a merge also moves the task to a completed status, a subscriber gets one notification, the one for the status.
 
+### Stacked pull requests
+
+Turn on **Only merges into the default branch** under **Merged** if your Team uses stacked pull requests. By default, a merge into any branch counts.
+
+For example, a pull request for a button merges into the branch for a new toolbar. With the option on, the button task keeps its status. The pull request still shows as merged. When the toolbar reaches `main`, check the button task and update it by hand.
+
+Every pull request that closes the task must merge into its repository's default branch. Resolay checks the target and the default branch when it first sees the merge. If either is unknown, the task keeps its status. If you turn the option off, a merge that it held back counts the next time Resolay reads the task's pull requests.
+
 ## What the app may do
 
 The app has read access to four repository permissions: Metadata, Pull requests, Checks, and Commit statuses. It asks for no organization or account permission and no write access. It subscribes to the events Pull request, Pull request review, Check suite, Status, and Repository. Its webhook is inactive until you turn it on, and only the account that owns the app can install it. Compare these with the app's settings on GitHub after you create it.
