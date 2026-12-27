@@ -629,7 +629,9 @@
               "statusSince",
               "-statusSince",
               "holderSince",
-              "-holderSince"
+              "-holderSince",
+              "finishedAt",
+              "-finishedAt"
             ]
           },
           "team": {
@@ -820,6 +822,9 @@
                 "type": "null"
               }
             ]
+          },
+          "resolved": {
+            "type": "boolean"
           },
           "idempotencyKey": {
             "type": "string",

@@ -82,6 +82,12 @@ describe("offlineRuleFor", () => {
     expect(offlineRuleFor(get(path))).toBeNull();
   });
 
+  test("the comments alone, which a preview reads, do not count as an opened task", () => {
+    expect(
+      offlineRuleFor(get("/api/v1/tasks/ENG-7?include=comments")),
+    ).toBeNull();
+  });
+
   test("a request with an authorization header is never saved, because it acts for a token, not the signed-in person", () => {
     expect(
       offlineRuleFor(get("/api/v1/me", { authorization: "Bearer secret" })),

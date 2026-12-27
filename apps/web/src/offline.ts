@@ -64,7 +64,10 @@ const savedRoutes: readonly SavedRoute[] = [
   },
   {
     path: /^\/api\/v1\/tasks\/([^/]+)(?:\/timeline|\/subscribers)?$/,
-    ruleOf: ([, ref = ""]) => ({ kind: "task", ref: decodeURIComponent(ref) }),
+    ruleOf: ([, ref = ""], query) =>
+      query.get("include") === "comments"
+        ? null
+        : { kind: "task", ref: decodeURIComponent(ref) },
   },
 ];
 

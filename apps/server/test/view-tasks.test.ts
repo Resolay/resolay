@@ -24,6 +24,7 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { storeGitHubApp } from "./github-fixtures.ts";
 import {
   act,
   addStatus,
@@ -90,6 +91,13 @@ test("the server shows the tasks of each case of the table shared with the web a
     await setMember(workspace, "ENG", id);
     ids[name] = id;
   }
+  await storeGitHubApp(workspace, "unused");
+  await workspace.pool.query("UPDATE github_app SET listed_at = now()");
+  await workspace.pool.query(
+    "INSERT INTO github_repository (github_id, owner, name, private) VALUES (1, 'acme', 'web', false)",
+  );
+  const linkIn = (at: (typeof caseTasks)[number]) =>
+    `https://github.com/acme/${at.pullRequest === "unknown" ? "other" : "web"}/pull/${caseTasks.indexOf(at) + 1}`;
   for (const at of caseTasks)
     await task({
       title: at.title,
@@ -99,7 +107,17 @@ test("the server shows the tasks of each case of the table shared with the web a
       ...(at.assignee && { assigneeId: ids[at.assignee] }),
       ...(at.delegate && { delegateId: ids[at.delegate] }),
       ...(at.dueOn && { dueOn: at.dueOn }),
+      ...(at.pullRequest && { pullRequests: [{ url: linkIn(at) }] }),
     });
+  for (const [index, { pullRequest }] of caseTasks.entries())
+    await workspace.pool.query(
+      "UPDATE pull_request SET state = $2, draft = $3 WHERE number = $1 AND name = 'web'",
+      [
+        index + 1,
+        pullRequest === "draft" ? "open" : pullRequest,
+        pullRequest === "draft",
+      ],
+    );
   const views: string[] = [];
   for (const { shows, filter, ...body } of cases)
     views.push((await view({ ...body, filter: named(filter, ids) })).id);

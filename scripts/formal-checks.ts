@@ -113,6 +113,7 @@ export const inventory = {
       "stageFollowsEveryLink",
       "taskWaitsForEveryMerge",
       "handStatusStays",
+      "currentRuleApplies",
     ],
   },
   headers: {
@@ -287,6 +288,24 @@ export const inventory = {
   "favorite-moves": {
     actions: ["readList", "saveMove"],
     invariants: ["movesFollowOneAnother"],
+  },
+  "thread-resolution": {
+    actions: [
+      "beginResolve",
+      "removeMember",
+      "lockComment",
+      "commitResolve",
+      "lockForDelete",
+      "commitDelete",
+    ],
+    invariants: [
+      "resolutionChangesOnceOnLiveThread",
+      "removedCallerCannotResolve",
+    ],
+  },
+  "delegate-many": {
+    actions: ["changeByOther", "send", "retry", "undo"],
+    invariants: ["atMostOneDelegation", "concurrentHandoffsStay"],
   },
   visibility: {
     actions: [
@@ -776,6 +795,14 @@ export const checks = {
     inventory: inventory["favorite-moves"],
     minimumStates: 100,
   },
+  "formal/thread-resolution.tla.ts": {
+    inventory: inventory["thread-resolution"],
+    minimumStates: 40,
+  },
+  "formal/delegate-many.tla.ts": {
+    inventory: inventory["delegate-many"],
+    minimumStates: 25,
+  },
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
     minimumStates: 900,
@@ -1237,6 +1264,13 @@ export const checks = {
     valueIs("status", "done"),
     valueIs("stored", "unread", "second"),
   ),
+  "formal/mutants/github-status-record-held-merge.tla.ts": mutant(
+    "github-status",
+    "currentRuleApplies",
+    'changeOnGitHub("second","elsewhere") storeRead("second") removeSecondLink storeRead("first")',
+    valueIs("stage", "merged"),
+    valueIs("status", "todo"),
+  ),
   "formal/mutants/github-status-every-read.tla.ts": mutant(
     "github-status",
     "handStatusStays",
@@ -1526,6 +1560,31 @@ export const checks = {
     "movesFollowOneAnother",
     "readList(*,*,*) readList(*,*,*) saveMove(*) saveMove(*)",
     valueIs("saved", 2),
+  ),
+  "formal/mutants/thread-resolution-read-before-lock.tla.ts": mutant(
+    "thread-resolution",
+    "resolutionChangesOnceOnLiveThread",
+    "beginResolve(*) lockForDelete commitDelete lockComment(*) commitResolve",
+    valueIs("badTransition", true),
+  ),
+  "formal/mutants/thread-resolution-unheld-access.tla.ts": mutant(
+    "thread-resolution",
+    "removedCallerCannotResolve",
+    "beginResolve(0) commitResolve",
+    valueIs("unauthorizedWrite", true),
+    valueIs("member0", false),
+  ),
+  "formal/mutants/delegate-many-new-key.tla.ts": mutant(
+    "delegate-many",
+    "atMostOneDelegation",
+    "send(true) changeByOther(*) retry",
+    valueIs("delegations", 2),
+  ),
+  "formal/mutants/delegate-many-no-version.tla.ts": mutant(
+    "delegate-many",
+    "concurrentHandoffsStay",
+    'send(false) changeByOther(*) changeByOther("redelegate") undo',
+    valueIs("changeLost", true),
   ),
   "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
     "label-undo",

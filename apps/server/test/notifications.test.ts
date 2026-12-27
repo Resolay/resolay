@@ -2353,6 +2353,31 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(await typesOf(workspace, ada.id)).toEqual([]);
   });
 
+  test("a hand-off stored before its note was named in the notifications of the event still makes an Inbox row, with the note while the event is kept", async () => {
+    const { workspace, bob, cal } = await team();
+    const task = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Stored earlier",
+      assigneeId: bob.id,
+    });
+    await update(workspace, bob.credentials, task.id, {
+      delegateId: cal.id,
+      handoffNote: "Over to you",
+    });
+    const { rowCount } = await workspace.pool.query(
+      `UPDATE event SET notifications = jsonb_build_array((notifications -> 0) - 'commentId')
+       WHERE type = 'task.delegated' AND notifications -> 0 ? 'commentId'`,
+    );
+    expect(rowCount).toBe(1);
+    expect(await inbox(workspace, cal.credentials)).toMatchObject([
+      { type: "taskDelegatedToYou", comment: { text: "Over to you" } },
+    ]);
+    await workspace.pool.query("DELETE FROM event");
+    expect(await inbox(workspace, cal.credentials)).toMatchObject([
+      { type: "taskDelegatedToYou", comment: null },
+    ]);
+  });
+
   test("a mention by the agent holding the task stays unread until the agent no longer holds it", async () => {
     const { workspace, ada, bob } = await team();
     const bot = await agentMember(workspace);
@@ -2537,5 +2562,202 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     const [item] = await inbox(workspace, bob.credentials);
     expect(item?.type).toBe("taskNewComment");
     expect(item?.readAt).toBeNull();
+  });
+});
+
+describe("the unread mention by the agent that holds the task", () => {
+  async function heldByAnAgent() {
+    const setup = await team();
+    const { workspace, ada, bob } = setup;
+    const bot = await agentMember(workspace);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Prices",
+      assigneeId: bob.id,
+      delegateId: bot.id,
+    });
+    const request = async (
+      as: Credentials,
+      method: string,
+      path: string,
+      body?: unknown,
+    ) => {
+      const sent = await act(workspace, as, method, `/api/v1/${path}`, body);
+      expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
+      return sent.body as { id: string; lastSeq: number };
+    };
+    const say = (as: Credentials, body: string, parentId: string | null) =>
+      request(as, "POST", `tasks/${task.id}/comments`, { body, parentId });
+    const listed = async (query = "unreadOnly=true") =>
+      (await inbox(workspace, bob.credentials, query))[0];
+    return {
+      ...setup,
+      bot,
+      task,
+      request,
+      listed,
+      cue: async () => (await listed())?.holderMention ?? null,
+      byAda: (body: string) => say(ada.credentials, body, null),
+      byBot: (body: string) => say(bot.credentials, body, null),
+      byBob: (body: string, parentId: string | null = null) =>
+        say(bob.credentials, body, parentId),
+      changeNotification: async (body: UpdateNotification) =>
+        request(
+          bob.credentials,
+          "PATCH",
+          `notifications/${(await listed())?.id}`,
+          body,
+        ),
+      open: async () => {
+        const path = `tasks/${task.id}`;
+        const { lastSeq } = await request(
+          bob.credentials,
+          "GET",
+          `${path}/timeline`,
+        );
+        await request(bob.credentials, "POST", `${path}/notifications/read`, {
+          upToEventSeq: lastSeq,
+        });
+      },
+    };
+  }
+
+  test.each(["older", "newer"])(
+    "is named when the mention by another person is %s",
+    async (age) => {
+      const { byAda, byBot, listed } = await heldByAnAgent();
+      if (age === "older") await byAda("@bob seen this?");
+      const asked = await byBot("@bob **Euro** or dollar?\n\nBoth work.");
+      const at = (await listed())?.createdAt;
+      await byBot("@bob and which tax?");
+      if (age === "newer") await byAda("@bob seen this?");
+      const shown = await listed();
+      expect(shown?.holderMention).toEqual({
+        commentId: asked.id,
+        at,
+        text: "@bob Euro or dollar? Both work.",
+      });
+      expect(shown?.unreadMentionCommentId === asked.id).toBe(age === "newer");
+    },
+  );
+
+  test("stays after the task is opened and after a reply in another thread, and ends with a reply in its own", async () => {
+    const { byAda, byBob, byBot, cue, open } = await heldByAnAgent();
+    const other = await byAda("@bob seen this?");
+    const { id: commentId } = await byBot("@bob Euro or dollar?");
+    expect(await cue()).toMatchObject({ commentId });
+    await open();
+    expect(await cue()).toMatchObject({ commentId });
+    await byBob("Yes.", other.id);
+    expect(await cue()).toMatchObject({ commentId });
+    await byBob("Euro.", commentId);
+    expect(await cue()).toBeNull();
+  });
+
+  test("holderMentionOnly finds it past newer groups of a full page", async () => {
+    const { workspace, ada, bob, byBot, task, listed } = await heldByAnAgent();
+    const { id: commentId } = await byBot("@bob Euro or dollar?");
+    const newer = await newTask(workspace, ada.credentials, {
+      projectId: task.projectId,
+      title: "Print the flyers",
+      assigneeId: bob.id,
+    });
+    await comment(workspace, ada.credentials, newer.id, "@bob seen this?");
+    expect(await listed("limit=1")).toMatchObject({
+      task: { id: newer.id },
+      unreadMention: true,
+      holderMention: null,
+    });
+    const found = await inbox(
+      workspace,
+      bob.credentials,
+      "holderMentionOnly=true&limit=1",
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      task: { id: task.id },
+      holderMention: { commentId },
+    });
+  });
+
+  test("ends when the reader marks the notification as read", async () => {
+    const { byBot, changeNotification, cue, listed } = await heldByAnAgent();
+    await byBot("@bob Euro or dollar?");
+    expect(await cue()).not.toBeNull();
+    await changeNotification({ read: true });
+    expect((await listed(""))?.holderMention).toBeNull();
+  });
+
+  test("leaves the unread list while the task is snoozed, and is back with new activity", async () => {
+    const { byAda, byBot, changeNotification, cue, listed } =
+      await heldByAnAgent();
+    const { id: commentId } = await byBot("@bob Euro or dollar?");
+    await changeNotification({
+      snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(await listed()).toBeUndefined();
+    await byAda("No hurry.");
+    expect(await cue()).toMatchObject({ commentId });
+  });
+
+  test("ends when the comment is deleted, and stays with its new text when the mention is edited out", async () => {
+    const { bot, byBot, cue, request } = await heldByAnAgent();
+    const first = await byBot("@bob Euro or dollar?");
+    const second = await byBot("@bob which tax?");
+    expect(await cue()).toMatchObject({ commentId: first.id });
+    await request(bot.credentials, "DELETE", `comments/${first.id}`);
+    expect(await cue()).toMatchObject({ commentId: second.id });
+    await request(bot.credentials, "PATCH", `comments/${second.id}`, {
+      body: "Which tax?",
+    });
+    expect(await cue()).toMatchObject({
+      commentId: second.id,
+      text: "Which tax?",
+    });
+  });
+
+  test.each(["another agent", "a person", "nobody"])(
+    "ends when %s holds the task",
+    async (holder) => {
+      const { workspace, ada, bob, task, byBot, cue, listed } =
+        await heldByAnAgent();
+      await byBot("@bob Euro or dollar?");
+      expect(await cue()).not.toBeNull();
+      const next = await addAgent(workspace, "next");
+      await setMember(workspace, "ENG", next.id);
+      const change = {
+        "another agent": { delegateId: next.id },
+        "a person": { delegateId: bob.id },
+        nobody: { delegateId: null, assigneeId: null },
+      }[holder];
+      await update(workspace, ada.credentials, task.id, { ...change });
+      expect(await listed()).toMatchObject({
+        unreadMention: true,
+        holderMention: null,
+      });
+    },
+  );
+
+  test("is not named when a person who holds the task mentions the reader", async () => {
+    const { workspace, ada, task, byAda, listed } = await heldByAnAgent();
+    await update(workspace, ada.credentials, task.id, { delegateId: ada.id });
+    await byAda("@bob seen this?");
+    expect(await listed()).toMatchObject({
+      type: "taskCommentMention",
+      holderMention: null,
+    });
+  });
+
+  test("is hidden with the task once the reader has left its team", async () => {
+    const { workspace, bob, byBot, cue, listed } = await heldByAnAgent();
+    await byBot("@bob Euro or dollar?");
+    expect(await cue()).not.toBeNull();
+    await act(
+      workspace,
+      workspace.admin,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${bob.id}`,
+    );
+    expect(await listed("includeSnoozed=true")).toBeUndefined();
   });
 });

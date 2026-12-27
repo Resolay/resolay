@@ -27,6 +27,7 @@ const display = {
   fieldTimeInStatus: options.fieldTimeInStatus,
   fieldTimeWithHolder: options.fieldTimeWithHolder,
   orderByTimeInStatus: options.orderByTimeInStatus,
+  orderByRecentlyFinished: options.orderByRecentlyFinished,
   showTimeline: options.showTimeline,
   fieldParent: options.fieldParent,
   fieldSubTasks: options.fieldSubTasks,
@@ -58,6 +59,10 @@ export const ViewFilter = z
       condition("priority", z.enum(["0", "1", "2", "3", "4"])),
       condition("label", z.union([z.literal("none"), LabelId])),
       condition("due", z.enum(["overdue", "soon", "none"])),
+      condition(
+        "pullRequest",
+        z.enum(["open", "draft", "merged", "closed", "none"]),
+      ),
     ]),
   )
   .refine(
@@ -67,7 +72,7 @@ export const ViewFilter = z
   )
   .openapi("ViewFilter", {
     description:
-      "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out.",
+      "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values.",
   });
 export type ViewFilter = z.infer<typeof ViewFilter>;
 

@@ -40,6 +40,8 @@ import {
   meRoute,
   OutcomeListQuery,
   OutcomeState,
+  reopenCommentRoute,
+  resolveCommentRoute,
   type Scope,
   StatusId,
   TaskListInput,
@@ -448,7 +450,7 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, or edit the comment named by `id`. Pass `ifMatch` with `id` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost. To ask while you keep working, mention the person in a `comment`, which may stay unanswered. Report progress as `agent_progress` without a mention.",
+        "Post a comment on a task, edit the comment named by `id`, or set `resolved` with `id` to resolve or reopen a root comment thread. Pass `ifMatch` with `id` and `body` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost. To ask while you keep working, mention the person in a `comment`, which may stay unanswered. Report progress as `agent_progress` without a mention.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
@@ -457,16 +459,23 @@ export function createMcpServer(
           body: NewComment.shape.body,
           type: NewComment.shape.type.unwrap(),
           parentId: NewComment.shape.parentId.unwrap(),
+          resolved: z
+            .boolean()
+            .describe(
+              "With id alone, true resolves the root comment thread and false reopens it.",
+            ),
           idempotencyKey: IdempotencyKey,
         })
         .partial(),
     },
-    ({ id, ifMatch, idempotencyKey, ...fields }) => {
+    ({ id, ifMatch, idempotencyKey, resolved, ...fields }) => {
       if (id === undefined) {
         if (ifMatch !== undefined)
           return invalid(
             "ifMatch is only valid when editing a comment with id.",
           );
+        if (resolved !== undefined)
+          return invalid("resolved is only valid with id.");
         const comment = NewComment.safeParse(fields);
         if (!comment.success) return invalid(comment.error);
         const { taskId, ...body } = comment.data;
@@ -482,6 +491,12 @@ export function createMcpServer(
         return invalid(
           "idempotencyKey can only be used when creating a comment without id.",
         );
+      if (resolved !== undefined) {
+        if (ifMatch !== undefined || Object.keys(fields).length > 0)
+          return invalid("Pass only id and resolved.");
+        const route = resolved ? resolveCommentRoute : reopenCommentRoute;
+        return answer(() => client.request(route, { params: { id } }));
+      }
       const body = UpdateComment.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>

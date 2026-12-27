@@ -51,6 +51,7 @@ import {
   waitingFirst,
   withoutEmptyGroups,
 } from "../task-list.ts";
+import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -227,6 +228,7 @@ function MyTasksResults({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
+  const { byTask, problem } = useAgentMentions(view === "assigneeOrDelegate");
   const shown = inDisplayOrder(tasks, display).filter(
     (task) => view !== "holder" || task.holderId === me.id,
   );
@@ -241,19 +243,55 @@ function MyTasksResults({
       activityDate: localActivityDate,
       assignee: { me: me.id, actors: actors?.data ?? [] },
     });
+  const mentionsFirst = (others: typeof rows) => [
+    {
+      key: "mentions",
+      heading: { kind: "text", label: "Mentions from agents" } as const,
+      rows: [...byTask].flatMap(([id, mention]) =>
+        others
+          .filter(({ task }) => task.id === id)
+          .map((row) => ({ ...row, mention })),
+      ),
+    },
+    ...grouped(others.filter(({ task }) => !byTask.has(task.id))),
+  ];
+  const atWaiting = useLocation().hash === "waiting";
   const groups = withoutEmptyGroups(
     myTasksViews[view].viewType === "myTasks"
-      ? waitingFirst(rows, me.id, grouped)
+      ? waitingFirst(rows, me.id, mentionsFirst, atWaiting)
       : grouped(rows),
+    atWaiting ? "waiting" : undefined,
   );
-  if (groups.length === 0) {
-    const { empty } = myTasksViews[view];
-    return <EmptyState title={empty.title}>{empty.body}</EmptyState>;
-  }
+  const elsewhere = [...byTask.keys()].filter((id) =>
+    shown.every((task) => task.id !== id),
+  ).length;
+  const more = elsewhere > 0 && (
+    <Link to="/inbox" className="mx-2 mt-2 inline-block text-sm underline">
+      {elsewhere} more in the Inbox
+    </Link>
+  );
+  const named = groups.some(({ key }) => key === "mentions");
+  const { empty } = myTasksViews[view];
   return (
-    <TaskList
-      groups={groups}
-      presentation={{ fields: display, statusInHeading: false, holder: "role" }}
-    />
+    <>
+      {problem}
+      {!named && more && (
+        <p className="px-2 text-sm">Mentions from agents:{more}</p>
+      )}
+      {groups.length === 0 ? (
+        <EmptyState title={empty.title}>{empty.body}</EmptyState>
+      ) : (
+        <TaskList
+          groups={groups.map((group) =>
+            group.key === "mentions" ? { ...group, footer: more } : group,
+          )}
+          presentation={{
+            fields: display,
+            statusInHeading: false,
+            holder: "role",
+          }}
+        />
+      )}
+    </>
   );
 }

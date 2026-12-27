@@ -33,9 +33,6 @@ const inboxColumns = {
   pullRequestUrl: sql<
     string | null
   >`CASE WHEN ${event.type} = 'pull_request.updated' THEN ${event.data} -> 'object' ->> 'url' END`,
-  handoffCommentId: sql<
-    string | null
-  >`CASE WHEN ${event.type} = 'task.delegated' THEN ${event.data} -> 'handoff' ->> 'id' END`,
 };
 
 async function checksFailureState(
@@ -115,7 +112,7 @@ export async function fanOutEventsAfter(
   for (const row of events) {
     if (row.taskId === null) continue;
     const taskId = TaskId.parse(row.taskId);
-    for (const { userId, type } of row.notifications) {
+    for (const { userId, type, commentId = null } of row.notifications) {
       if (!visibleTo(await viewer(userId), row)) continue;
       let headSha: string | null = null;
       if (type === "pullRequestChecksFailed" && row.pullRequestUrl) {
@@ -139,9 +136,7 @@ export async function fanOutEventsAfter(
         commentId:
           row.subject.type === "comment"
             ? CommentId.parse(row.subject.id)
-            : row.handoffCommentId
-              ? CommentId.parse(row.handoffCommentId)
-              : null,
+            : commentId,
         actorId: row.actorKind === "system" ? null : ActorId.parse(row.actorId),
         pullRequestUrl: row.pullRequestUrl,
         pullRequestHeadSha: headSha,

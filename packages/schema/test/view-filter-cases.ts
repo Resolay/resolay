@@ -17,6 +17,7 @@ type CaseTask = {
   delegate?: (typeof people)[number];
   labels?: (typeof labelNames)[number][];
   dueOn?: string;
+  pullRequest?: "open" | "draft" | "merged" | "closed" | "unknown";
 };
 
 export const caseTasks: CaseTask[] = [
@@ -28,6 +29,7 @@ export const caseTasks: CaseTask[] = [
     assignee: "leaver",
     labels: ["docs"],
     dueOn: "2027-01-03",
+    pullRequest: "open",
   },
   {
     title: "yesterday",
@@ -36,6 +38,7 @@ export const caseTasks: CaseTask[] = [
     assignee: "reader",
     labels: ["bug"],
     dueOn: "2026-12-25",
+    pullRequest: "draft",
   },
   {
     title: "seventh day",
@@ -45,6 +48,7 @@ export const caseTasks: CaseTask[] = [
     delegate: "reader",
     labels: ["bug", "docs"],
     dueOn: "2027-01-02",
+    pullRequest: "merged",
   },
   {
     title: "today",
@@ -53,6 +57,7 @@ export const caseTasks: CaseTask[] = [
     assignee: "reader",
     delegate: "other",
     dueOn: "2026-12-26",
+    pullRequest: "closed",
   },
   {
     title: "done late",
@@ -61,6 +66,7 @@ export const caseTasks: CaseTask[] = [
     assignee: "reader",
     labels: ["bug"],
     dueOn: "2026-12-01",
+    pullRequest: "unknown",
   },
   {
     title: "canceled",
@@ -152,6 +158,16 @@ export const cases: Case[] = [
   ),
   ...both("label", ["gone label"], []),
   ...both("label", ["gone label", "none"], ["triaged", "today", "canceled"]),
+  ...both("pullRequest", ["open"], ["eighth day"]),
+  ...both("pullRequest", ["draft"], ["yesterday"]),
+  ...both("pullRequest", ["merged"], ["seventh day"]),
+  ...both("pullRequest", ["closed"], ["today"]),
+  ...both("pullRequest", ["none"], ["triaged", "canceled", "done undated"]),
+  ...both(
+    "pullRequest",
+    ["open", "draft", "merged", "closed", "none"],
+    but("done late"),
+  ),
   ...due("Asia/Tokyo", ["overdue"], ["yesterday"]),
   ...due("Asia/Tokyo", ["soon"], ["seventh day", "today"]),
   ...due("Asia/Tokyo", ["none"], ["triaged", "done undated"]),

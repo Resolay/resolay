@@ -496,7 +496,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(24);
+    expect(tools).toHaveLength(25);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
@@ -1850,4 +1850,70 @@ test("HTTP /mcp and CLI stdio enforce ifMatch contention, idempotencyKey replay,
     type: problemType("precondition-failed"),
     version: winningVersion,
   });
+});
+
+test("only team managers can change the merge rule and both MCP transports read it", {
+  timeout: 30000,
+}, async () => {
+  const { workspace, project, mia, asMia } = await team();
+  const { admin, app } = workspace;
+  const update = (as: typeof admin, route = "teams") =>
+    send(app, "PATCH", `/api/v1/${route}/${project.key}`, {
+      as,
+      body: { mergedDefaultOnly: true },
+    });
+  const outside = await addUser(
+    workspace,
+    "outside",
+    "admin",
+    "outside@example.test",
+    false,
+  );
+  expect((await update(outside.credentials)).status).toBe(404);
+  expect((await update(mia.credentials)).status).toBe(403);
+  expect(project.mergedDefaultOnly).toBe(false);
+  await setMember(workspace, project.key, mia.id, "admin");
+  const changed = await update(mia.credentials, "projects");
+  expect(changed.status, changed.text).toBe(200);
+  expect(changed.body).toMatchObject({ mergedDefaultOnly: true });
+  const events = await send(
+    app,
+    "GET",
+    "/api/v1/events?types=project.updated",
+    { as: admin },
+  );
+  expect(events.body).toMatchObject({
+    data: [
+      {
+        data: {
+          object: { mergedDefaultOnly: true },
+          previous: { mergedDefaultOnly: false },
+        },
+      },
+    ],
+  });
+  const oldPage = await send(app, "PATCH", `/api/v1/teams/${project.key}`, {
+    as: admin,
+    body: { pullRequestStatuses: { draft: null } },
+  });
+  expect(oldPage.body).toMatchObject({ mergedDefaultOnly: true });
+  const url = await listen(app);
+  const http = await overHttp(url, asMia.secret, "/mcp/readonly");
+  const stdio = await connected(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["--conditions=@resolay/source", cliMain, "mcp"],
+      env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
+      stderr: "pipe",
+    }),
+  );
+  for (const client of [http, stdio]) {
+    expect(
+      (await call(client, "get_team", { query: project.key }))
+        .structuredContent,
+    ).toMatchObject({ mergedDefaultOnly: true });
+    expect((await call(client, "list_teams")).structuredContent).toMatchObject({
+      data: [{ mergedDefaultOnly: true }],
+    });
+  }
 });

@@ -1,6 +1,7 @@
 import {
   type ActivityQuery,
   type ActorId,
+  type DiscussionComment,
   type EventSeq,
   getAdminOAuthClientRoute,
   getAgentRoute,
@@ -674,15 +675,35 @@ function valuesBehind(change: UpdateTask, { graph, ...task }: TaskDetail) {
   return JSON.stringify([task.projectId, task.archivedAt, values]);
 }
 
+const changeKeys = new Map<string, string>();
+
 export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
   changeOf: (latest: TaskDetail) => UpdateTask | null = () => change,
+  onAttempt?: (seen: TaskDetail) => void,
 ) {
   const params = { ref: seen.identifier };
-  const send = ({ version }: TaskDetail, body: UpdateTask) => {
+  const send = async (from: TaskDetail, body: UpdateTask) => {
+    const { id, version } = from;
     const headers = { "if-match": `"${version}"` };
-    return api.request(updateTaskRoute, { params, headers, body });
+    if (!("delegateId" in body))
+      return api.request(updateTaskRoute, { params, headers, body });
+    onAttempt?.(from);
+    const slot = `${id}:${version}:${JSON.stringify(body)}`;
+    const key = changeKeys.get(slot) ?? idempotencyKey();
+    changeKeys.set(slot, key);
+    try {
+      const headers = { "idempotency-key": key, "if-match": `"${version}"` };
+      const sent = () =>
+        api.request(updateTaskRoute, { params, headers, body });
+      const answer = await (onAttempt ? sent() : confirmWrite(sent));
+      changeKeys.delete(slot);
+      return answer;
+    } catch (error) {
+      if (!unconfirmed(error)) changeKeys.delete(slot);
+      throw error;
+    }
   };
   try {
     return { ...(await send(seen, change)), before: seen, repeated: false };
@@ -698,10 +719,24 @@ export async function saveChange(
   }
 }
 
-const unconfirmed = (error: unknown) =>
+export const unconfirmed = (error: unknown) =>
   !isProblem(error) ||
   error.status >= 500 ||
   isProblem(error, "idempotency-key-in-use");
+
+async function confirmWrite<Answer>(send: () => Promise<Answer>) {
+  const offline = connectivity.current() === "offline";
+  try {
+    return await send();
+  } catch (error) {
+    if (offline || !unconfirmed(error)) throw error;
+    await api.request(meRoute).catch(() => undefined);
+    return send().catch((again) => {
+      if (!unconfirmed(again)) throw again;
+      throw new Error("The change could not be confirmed.");
+    });
+  }
+}
 
 export async function saveArchived(
   { id, version }: Pick<Task, "id" | "version">,
@@ -714,17 +749,7 @@ export async function saveArchived(
       headers: { "idempotency-key": key, "if-match": `"${version}"` },
       body: { archived },
     });
-  const offline = connectivity.current() === "offline";
-  try {
-    return await send();
-  } catch (error) {
-    if (offline || !unconfirmed(error)) throw error;
-    await api.request(meRoute).catch(() => undefined);
-    return send().catch((again) => {
-      if (!unconfirmed(again)) throw again;
-      throw new Error("The change could not be confirmed.");
-    });
-  }
+  return confirmWrite(send);
 }
 
 export function taskTitleQuery(identifier: string) {
@@ -766,6 +791,32 @@ export function timelineQuery(identifier: string) {
         params: { ref: identifier },
         signal,
       }),
+  });
+}
+
+export function latestCommentQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "latest-comment"],
+    queryFn: async ({ signal, client }) => {
+      const live = ({ deletedAt }: DiscussionComment) => deletedAt === null;
+      const { comments = [], hasOlderComments } = await api.request(
+        getTaskRoute,
+        {
+          params: { ref: identifier },
+          query: { include: "comments" },
+          signal,
+        },
+      );
+      const latest = comments.findLast(live);
+      if (latest || !hasOlderComments) return latest ?? null;
+      const fresh = { ...timelineQuery(identifier), staleTime: 0 };
+      const { data } = await client.fetchQuery(fresh);
+      return (
+        data
+          .flatMap((item) => (item.kind === "comment" ? [item.comment] : []))
+          .findLast(live) ?? null
+      );
+    },
   });
 }
 
@@ -831,6 +882,16 @@ export const inboxQuery = queryOptions({
       query: { includeSnoozed: "true", limit: 200 },
       signal,
     }),
+});
+
+export const holderMentionsQuery = queryOptions({
+  queryKey: ["notifications", "holder-mentions"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
+      query: { unreadOnly: "true", holderMentionOnly: "true", limit: 200 },
+      signal,
+    }),
+  refetchInterval: 30_000,
 });
 
 export const unreadInboxBadgeQuery = queryOptions({

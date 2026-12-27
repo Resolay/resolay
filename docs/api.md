@@ -164,6 +164,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `too-many-pull-requests`     | 422    | A task links at most 20 pull requests                                        |
 | `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
 | `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
+| `comment-not-thread`         | 422    | Only a comment that starts a thread can be resolved                          |
 | `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |
 | `view-filter-unsupported`    | 422    | This server does not know a condition of the view's filter                   |
 | `too-many-attempts`          | 429    | Too many attempts in a short time                                            |
@@ -176,7 +177,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 
 ## Pagination
 
-A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, or `holderSince`, a task whose time changes between two pages can be missing or come twice.
+A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, `holderSince`, or `finishedAt`, a task whose time changes between two pages can be missing or come twice.
 
 Two lists page by sequence number instead:
 
@@ -292,14 +293,17 @@ Through a session or a personal token with the `admin` scope, you can also read 
 
 `filter` is a list of conditions that must all hold. Each has a `field`, an `operator` and 1 to 100 `values`, and each field appears at most once. With `is` a task matches any of the values, and with `isNot` none of them.
 
-| `field`    | `values`                                                                             |
-| ---------- | ------------------------------------------------------------------------------------ |
-| `status`   | IDs of the team's statuses                                                           |
-| `assignee` | IDs of people and agents, `me` for whoever reads the view, `none`                    |
-| `holder`   | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
-| `priority` | `"0"` to `"4"`                                                                       |
-| `label`    | IDs of labels of the team or the workspace, `none`                                   |
-| `due`      | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
+| `field`       | `values`                                                                             |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `status`      | IDs of the team's statuses                                                           |
+| `assignee`    | IDs of people and agents, `me` for whoever reads the view, `none`                    |
+| `holder`      | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
+| `priority`    | `"0"` to `"4"`                                                                       |
+| `label`       | IDs of labels of the team or the workspace, `none`                                   |
+| `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
+| `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
+
+A task whose linked pull requests show no `details` has no value of `pullRequest`, so `isNot` keeps it.
 
 A later version can add fields, operators, values and other keys of a condition. If you do not know every part of a condition, show no tasks instead of leaving the condition or that part out. `timeZone` is the IANA name of the zone whose days `due` uses, and it cannot be changed later.
 
@@ -337,6 +341,8 @@ The limit of 50 holds when you add a favorite, and only those that you can read 
 `GET /api/v1/tasks/{ref}/timeline` returns `lastSeq`, the newest event sequence number read before the entries, so every event up to `lastSeq` is in `data`.
 
 `POST /api/v1/tasks/{ref}/notifications/read` (for people, requiring `tasks:write`) takes `{ "upToEventSeq": <number> }` and marks the caller's unread, unarchived, awake notifications on that task with an event sequence number up to `upToEventSeq` as read, except mentions by the agent currently holding the task. Snoozed notifications stay snoozed. Repeating the call with the same `upToEventSeq` changes nothing.
+
+In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
 
 ## Safe retries
 
