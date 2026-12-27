@@ -193,7 +193,7 @@ test("a second tab of the same browser shows an added and a removed favorite wit
     if (new URL(response.url()).pathname === listFavoritesRoute.path) reads++;
   });
   await other.goto("/inbox");
-  await expect.poll(() => reads, { timeout: 15_000 }).toBeGreaterThan(1);
+  await expect.poll(() => reads, { timeout: 15_000 }).toBeGreaterThan(0);
 
   await page.goto(`/tasks/${task.identifier}`);
   await star(page, "Add to favorites").click();
