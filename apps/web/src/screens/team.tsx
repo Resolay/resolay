@@ -342,7 +342,7 @@ function TeamViewTabs({ project }: { project: Project }) {
         to="/teams/$key/members"
         params={{ key: project.key }}
         activeOptions={{ includeSearch: false }}
-        className={headerLink}
+        className={`${headerLink} max-md:hidden`}
       >
         Members
       </Link>
@@ -383,7 +383,7 @@ export function ProjectTaskHeader({
         links={
           <>
             <TeamViewTabs project={project} />
-            <div className="ml-1 flex flex-wrap gap-1 border-l border-line pl-2">
+            <div className="flex flex-wrap gap-1 md:ml-1 md:border-l md:border-line md:pl-2 max-md:[&>a]:hidden">
               {managesProject(project, me) ? (
                 <Link
                   to="/teams/$key/settings"
@@ -400,7 +400,7 @@ export function ProjectTaskHeader({
               >
                 Projects
               </Link>
-              {project.myRole === null ? null : <LeaveTeam team={project} />}
+              <LeaveTeam team={project} showPages />
             </div>
           </>
         }

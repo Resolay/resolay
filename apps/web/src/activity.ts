@@ -5,7 +5,7 @@ import {
   ActorId,
   type TaskChanges,
 } from "@resolay/schema";
-import { pullRequestSentence } from "./changes.ts";
+import { delegationEnded, pullRequestSentence } from "./changes.ts";
 import { calendarDay, shortDay } from "./due.ts";
 
 export const kindLabels: Record<ActivityKind, string> = {
@@ -87,7 +87,7 @@ export function activitySentence(
   if (changes.delegateId) {
     actions.push([
       changes.delegateId.to === null
-        ? "handed back to the assignee"
+        ? delegationEnded(entry.actor.id === changes.delegateId.from)
         : `delegated to ${delegate?.to?.name ?? nameOf(changes.delegateId.to, "a former member")}`,
     ]);
   }

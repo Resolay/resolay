@@ -63,8 +63,9 @@ export function matchingCommands(
     .map((group) => ({
       ...group,
       commands: group.commands.filter((command) => {
-        const label =
-          `${command.label} ${command.keywords ?? ""}`.toLowerCase();
+        let label = `${command.label} ${command.keywords ?? ""}`.toLowerCase();
+        if (command.id === "change-hand-back") label += " hand back take over";
+        if (command.label === "Change assignee…") label += " no assignee";
         return words.every((word) => label.includes(word));
       }),
     }))

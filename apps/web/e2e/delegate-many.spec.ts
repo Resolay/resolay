@@ -769,7 +769,7 @@ test("selecting tasks across teams reads team members only when Delegate or Assi
   await select();
   await bar(page).getByRole("button", { name: "Assignee" }).click();
   await expect(
-    page.getByRole("menuitem", { name: "No assignee" }),
+    page.getByRole("menuitem", { name: "Unassigned" }),
   ).toBeVisible();
   expect(memberReads).toHaveLength(2);
 });
