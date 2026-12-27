@@ -1016,6 +1016,8 @@ describe("hand-off rules", () => {
       createdAt: change?.createdAt,
       editedAt: null,
       deletedAt: null,
+      resolvedById: null,
+      resolvedAt: null,
     });
     const events = await eventsOf(workspace, created.task.id);
     expect(events.map((event) => event.type)).toEqual([
@@ -1750,6 +1752,51 @@ describe("listing tasks", () => {
       expect([query, await titles(query)]).toEqual([query, expected]);
     }
   });
+
+  test.each(["createdAt", "updatedAt", "myActivityAt"])(
+    "a %s cursor resumes at the exact timestamp",
+    async (sort) => {
+      const { workspace, alice, eng } = await teamWorkspace();
+      const as = alice.credentials;
+      const later = await newTask(workspace, as, {
+        projectId: eng.id,
+        title: "Later",
+      });
+      const earlier = await newTask(workspace, as, {
+        projectId: eng.id,
+        title: "Earlier",
+      });
+      for (const [task, time] of [
+        [earlier, "2020-01-01T00:00:00.190541Z"],
+        [later, "2020-01-01T00:00:00.190542Z"],
+      ] as const) {
+        await workspace.pool.query(
+          "UPDATE task SET created_at = $2, updated_at = $2 WHERE id = $1",
+          [task.id, time],
+        );
+        await workspace.pool.query(
+          "UPDATE task_change SET created_at = $2 WHERE task_id = $1",
+          [task.id, time],
+        );
+      }
+      for (const [order, expected] of [
+        [sort, [earlier, later]],
+        [`-${sort}`, [later, earlier]],
+      ] as const) {
+        const query = `project=ENG&activity=me&sort=${order}&limit=1`;
+        const first = await listTasks(workspace, as, query);
+        expect(identifiers(first.data)).toEqual([expected[0].identifier]);
+        expect(first.nextCursor).not.toBeNull();
+        const second = await listTasks(
+          workspace,
+          as,
+          `${query}&cursor=${first.nextCursor}`,
+        );
+        expect(identifiers(second.data)).toEqual([expected[1].identifier]);
+        expect(second.nextCursor).toBeNull();
+      }
+    },
+  );
 
   test("a cursor visits every task exactly once in each sort, and a cursor of another sort is a 400", async () => {
     const { workspace, alice, eng } = await teamWorkspace();

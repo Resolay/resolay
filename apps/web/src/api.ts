@@ -1,6 +1,7 @@
 import {
   type ActivityQuery,
   type ActorId,
+  type DiscussionComment,
   type EventSeq,
   getAdminOAuthClientRoute,
   getAgentRoute,
@@ -51,6 +52,7 @@ import {
   listTaskSpansRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listTemplatesRoute,
   listTokensRoute,
   listUsersRoute,
   listViewPreferencesRoute,
@@ -100,7 +102,12 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import { savedAnswerReasonOf } from "./offline.ts";
+import {
+  changesSession,
+  readJson,
+  savedAnswerReasonOf,
+  sessionRefused,
+} from "./offline.ts";
 import {
   outcomeDetailKey,
   outcomeListsKey,
@@ -204,16 +211,21 @@ export const apiFetch: typeof fetch = async (input, init) => {
   );
   startingOver.signal.throwIfAborted();
   if (response.status !== 401 && response.status !== 409) return response;
-  const { type }: { type?: string } = await response
-    .clone()
-    .json()
-    .catch(() => ({}));
+  const type = (await readJson(response))?.type;
   if (type === problemType("session-user-changed"))
     await checkTheSession(request.signal);
-  if (person === undefined || type !== problemType("unauthenticated"))
+  if (
+    person === undefined ||
+    response.status !== 401 ||
+    !sessionRefused(request, type) ||
+    new URL(request.url).origin !== location.origin
+  )
     return response;
-  if (session === currentSession() && !session.ended)
+  if (session === currentSession() && !session.ended) {
+    if (!workerSaves && !changesSession(request))
+      workerWhenSent?.postMessage(type);
     void checkTheSession().catch(() => {});
+  }
   endSession(session);
   if (isWrite) return response;
   await firstAborted([
@@ -454,6 +466,18 @@ const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
   refetchInterval: () => (navigator.onLine ? 30_000 : false),
   refetchOnReconnect: "always" as const,
 });
+
+export function templatesQuery(team: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", team, "templates"],
+    staleTime: 0,
+    ...readAgain(
+      async ({ signal }) =>
+        (await api.request(listTemplatesRoute, { query: { team }, signal }))
+          .data,
+    ),
+  });
+}
 
 export function viewsQuery(team?: ProjectKey) {
   return queryOptions({
@@ -698,13 +722,37 @@ export function activityQuery(
 export function timelineQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier, "timeline"],
-    queryFn: async ({ signal }) =>
-      (
-        await api.request(getTaskTimelineRoute, {
+    queryFn: ({ signal }) =>
+      api.request(getTaskTimelineRoute, {
+        params: { ref: identifier },
+        signal,
+      }),
+  });
+}
+
+export function latestCommentQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "latest-comment"],
+    queryFn: async ({ signal, client }) => {
+      const live = ({ deletedAt }: DiscussionComment) => deletedAt === null;
+      const { comments = [], hasOlderComments } = await api.request(
+        getTaskRoute,
+        {
           params: { ref: identifier },
+          query: { include: "comments" },
           signal,
-        })
-      ).data,
+        },
+      );
+      const latest = comments.findLast(live);
+      if (latest || !hasOlderComments) return latest ?? null;
+      const fresh = { ...timelineQuery(identifier), staleTime: 0 };
+      const { data } = await client.fetchQuery(fresh);
+      return (
+        data
+          .flatMap((item) => (item.kind === "comment" ? [item.comment] : []))
+          .findLast(live) ?? null
+      );
+    },
   });
 }
 
@@ -770,6 +818,16 @@ export const inboxQuery = queryOptions({
       query: { includeSnoozed: "true", limit: 200 },
       signal,
     }),
+});
+
+export const holderMentionsQuery = queryOptions({
+  queryKey: ["notifications", "holder-mentions"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
+      query: { unreadOnly: "true", holderMentionOnly: "true", limit: 200 },
+      signal,
+    }),
+  refetchInterval: 30_000,
 });
 
 export const unreadInboxBadgeQuery = queryOptions({

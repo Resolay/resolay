@@ -13,6 +13,9 @@ import type {
 import { isProblem } from "@resolay/sdk";
 import { errorAt, fieldErrors } from "./forms.ts";
 import { problemMessage } from "./problem-message.ts";
+import { createTabDraftStore } from "./tab-draft.ts";
+
+export type ComposeRetry = { body: string; key: string };
 
 export type ComposeDraft = {
   projectId: ProjectId | null;
@@ -26,6 +29,7 @@ export type ComposeDraft = {
   dueOn: string | null;
   start?: ComposeStart | undefined;
   chosen?: readonly string[] | undefined;
+  retry?: ComposeRetry | undefined;
 };
 
 export type ComposeStart = Partial<ComposeDraft>;
@@ -47,19 +51,27 @@ export const emptyDraft: ComposeDraft = {
   dueOn: null,
 };
 
-let keptDraft: { userId: ActorId; draft: ComposeDraft } | undefined;
+const store = createTabDraftStore<ComposeDraft>("resolay-compose-draft", true);
 
 export function keptComposeDraft(userId: ActorId): ComposeDraft {
-  if (keptDraft?.userId !== userId) forgetComposeDraft();
-  return keptDraft?.draft ?? emptyDraft;
+  const draft = store.read(userId);
+  if (!draft || typeof draft !== "object" || Array.isArray(draft))
+    return emptyDraft;
+  return {
+    ...emptyDraft,
+    ...draft,
+    title: typeof draft.title === "string" ? draft.title : "",
+    description: typeof draft.description === "string" ? draft.description : "",
+    labelIds: Array.isArray(draft.labelIds) ? draft.labelIds : [],
+  };
 }
 
 export function keepComposeDraft(userId: ActorId, draft: ComposeDraft): void {
-  keptDraft = { userId, draft };
+  store.write(userId, draft);
 }
 
-export function forgetComposeDraft(): void {
-  keptDraft = undefined;
+export function forgetComposeDraft(keepForUserId?: string): void {
+  store.forget(keepForUserId);
 }
 
 export function inProject(
@@ -72,6 +84,7 @@ export function inProject(
     ...draft,
     start: undefined,
     chosen: draft.chosen?.filter((field) => field === "assigneeId"),
+    retry: undefined,
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,

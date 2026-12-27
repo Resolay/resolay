@@ -1,4 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
@@ -164,3 +165,39 @@ export const deleteCommentRoute = createRoute({
     404: commentNotFound,
   },
 });
+
+export const CommentResolution = z
+  .object({
+    id: CommentId,
+    resolvedById: z.union([ActorId, z.null()]),
+    resolvedAt: z.iso.datetime().nullable(),
+  })
+  .openapi("CommentResolution");
+export type CommentResolution = z.infer<typeof CommentResolution>;
+
+const resolutionRoute = (action: "resolve" | "reopen", description: string) =>
+  createRoute({
+    method: "post",
+    path: `/api/v1/comments/{id}/${action}`,
+    operationId: `${action}Comment`,
+    security: authenticated,
+    request: { params: commentParams },
+    responses: {
+      200: { description, ...json(CommentResolution) },
+      400: validationResponse,
+      401: unauthenticatedResponse,
+      403: missingScopeResponse,
+      404: commentNotFound,
+      409: problemResponse("The comment was deleted."),
+      422: problemResponse("`comment-not-thread`: a reply or a hand-off note."),
+    },
+  });
+
+export const resolveCommentRoute = resolutionRoute(
+  "resolve",
+  "The comment's ID with `resolvedById` and `resolvedAt` set. Idempotent.",
+);
+export const reopenCommentRoute = resolutionRoute(
+  "reopen",
+  "The comment's ID with `resolvedById` and `resolvedAt` cleared. Idempotent.",
+);

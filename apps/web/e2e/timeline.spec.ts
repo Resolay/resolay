@@ -320,8 +320,8 @@ test("at 768 px the controls stay whole in one row with a long team name, and th
       .filter((element) => element.closest("nav") === null)
       .map(shapeOf);
   });
-  expect(placed).toHaveLength(7);
-  expect(placed.map(({ cut }) => cut)).toEqual([true, ...Array(6).fill(false)]);
+  expect(placed).toHaveLength(8);
+  expect(placed.map(({ cut }) => cut)).toEqual([true, ...Array(7).fill(false)]);
   const [title, ...rest] = placed;
   expect((title?.right ?? 0) - (title?.left ?? 0)).toBeGreaterThan(48);
   for (const [index, { left, middle }] of rest.entries()) {

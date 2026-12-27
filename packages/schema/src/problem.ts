@@ -145,6 +145,10 @@ export const problemCatalog = {
     status: 409,
     title: "A project keeps at least one status of each type but triage",
   },
+  "too-many-favorites": {
+    status: 409,
+    title: "A person has at most 50 favorites. Remove one first.",
+  },
   "events-pruned": {
     status: 410,
     title: "Retention already pruned the requested events",
@@ -214,6 +218,10 @@ export const problemCatalog = {
   "comment-parent-not-on-task": {
     status: 422,
     title: "A reply answers a comment of the same task",
+  },
+  "comment-not-thread": {
+    status: 422,
+    title: "Only a comment that starts a thread can be resolved",
   },
   "idempotency-key-reused": {
     status: 422,
