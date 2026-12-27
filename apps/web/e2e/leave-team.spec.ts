@@ -111,7 +111,9 @@ test("leaving and joining a public team under Teams focuses the team's name in t
   await expect(yours.getByText(team.name)).toHaveCount(0);
 
   await others.getByRole("button", { name: `Join ${team.name}` }).click();
-  await expect(yours.getByRole("link", { name: team.name })).toBeFocused();
+  await expect(
+    yours.getByRole("link", { name: team.name, exact: true }),
+  ).toBeFocused();
   await hide(owner, team.key);
 });
 

@@ -112,7 +112,8 @@ function openingDraft(
   const wanted = isKept ? last : (context?.projectId ?? last);
   const project =
     projects.find(({ id }) => id === wanted) ??
-    projects.find((a) => !isKept && a.myRole && a.visibility === "public");
+    projects.find((a) => !isKept && a.myRole && a.visibility === "public") ??
+    projects.find((a) => !isKept && a.myRole);
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
@@ -219,8 +220,10 @@ export function TaskComposeDialog({
   const statusId =
     statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
   const chosenAssigneeId = draft.assigneeId;
+  const assignedToMe = chosenAssigneeId === me.id;
   const carriesAssignee =
-    carriedAssignee !== null && carriedAssignee === chosenAssigneeId;
+    assignedToMe ||
+    (carriedAssignee !== null && carriedAssignee === chosenAssigneeId);
   const actors = useQuery(actorsQuery);
   const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const assigneeOutsideMembers =
@@ -235,6 +238,7 @@ export function TaskComposeDialog({
   const checkingAssignee =
     (chosenAssigneeId !== null || !!draft.delegateId) &&
     (members?.isPending || members?.isFetching || checkingActors);
+  const checkingName = assignedToMe && checkingAssignee ? me.displayName : null;
   const assigneeId =
     members?.isSuccess &&
     [...assigneeGroups.members, ...assigneeGroups.others].some(
@@ -644,6 +648,7 @@ export function TaskComposeDialog({
             <PropertyRow
               statuses={statuses?.data ?? []}
               assigneeGroups={assigneeGroups}
+              checkingName={checkingName}
               draft={{
                 ...resolved,
                 assigneeId:
@@ -918,6 +923,7 @@ function DescriptionEditor({
 function PropertyRow({
   statuses,
   assigneeGroups,
+  checkingName,
   draft,
   problems,
   edit,
@@ -929,6 +935,7 @@ function PropertyRow({
 }: {
   statuses: readonly Status[];
   assigneeGroups: ReturnType<typeof useTeamActors>;
+  checkingName: string | null;
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
@@ -998,6 +1005,7 @@ function PropertyRow({
           </svg>
         }
         value={
+          checkingName ??
           allAssignees.find(({ id }) => id === draft.assigneeId)?.displayName ??
           "Unassigned"
         }
@@ -1006,6 +1014,7 @@ function PropertyRow({
         retry={membersError || actorsError ? retryMembers : undefined}
       >
         <ActorChoices
+          groupAgents
           actors={assigneeGroups.members}
           others={assigneeGroups.others}
           current={draft.assigneeId}
