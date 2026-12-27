@@ -1,7 +1,7 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, renameSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import type { TestProject } from "vitest/node";
@@ -35,11 +35,12 @@ function freePort(): Promise<number> {
 export default async function startPostgres(project: TestProject) {
   const port = await freePort();
   const maxConnections = clusterMaxConnections(project.config.maxWorkers);
-  const disposable = process.env.RUNNER_ENVIRONMENT === "github-hosted";
+  const disposable =
+    process.env.CI === "true" &&
+    process.env.RUNNER_ENVIRONMENT === "github-hosted";
+  const databaseDir = mkdtempSync(join(tmpdir(), "resolay-test-"));
   const cluster = new EmbeddedPostgres({
-    databaseDir: mkdtempSync(
-      join(disposable ? homedir() : tmpdir(), "resolay-test-"),
-    ),
+    databaseDir,
     user: "resolay",
     password: "resolay",
     port,
@@ -77,5 +78,9 @@ export default async function startPostgres(project: TestProject) {
   await migrateUnderLock(template);
   await template.end();
   project.provide("postgresAdminUrl", adminUrl);
-  return () => cluster.stop();
+  return async () => {
+    await cluster.stop();
+    if (disposable)
+      renameSync(databaseDir, join(homedir(), basename(databaseDir)));
+  };
 }

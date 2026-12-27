@@ -246,18 +246,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           UPGRADE_IMAGE_UNDER_TEST: resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
           UPGRADE_IMAGE_UNDER_TEST_ID: ${{ steps.build.outputs.imageid }} ${{ steps.build.outputs.digest }}
-        run: |
-          env -u GITHUB_TOKEN bash scripts/agent-outage.sh > "$RUNNER_TEMP/outage.log" 2>&1 &
-          outage=$!
-          status=0
-          echo "::group::Upgrade test"
-          bash scripts/upgrade-test.sh || { echo "::error::Upgrade test failed"; status=1; }
-          echo "::endgroup::"
-          wait "$outage" || { echo "::error::Outage smoke test failed"; status=1; }
-          echo "::group::Outage smoke test"
-          cat "$RUNNER_TEMP/outage.log"
-          echo "::endgroup::"
-          exit "$status"
+        run: bash scripts/agent-outage-and-upgrade.sh
       - name: Upgrade test, sign out of ghcr.io in this job's directory only
         if: always() && env.UPGRADE_DOCKER_CONFIG != ''
         run: docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true
