@@ -128,6 +128,13 @@ export function focusPageHeading() {
 
 export function focusTeam(key: string, fallback?: HTMLElement | null) {
   setTimeout(() => {
+    const focused = document.activeElement;
+    if (
+      focused !== document.body &&
+      focused !== pageHeading() &&
+      focused !== fallback
+    )
+      return;
     const name = document.querySelector<HTMLElement>(
       `main [data-team="${key}"]`,
     );
