@@ -158,13 +158,15 @@ for (const width of [1280, 390])
       ),
     ).toBe(true);
 
-    const counted = (count: number) =>
-      page.getByRole("link", { name: `Waiting for you (${count})` });
     await page.goto("/agents");
-    await expect(counted(0)).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Waiting for you · 0", exact: true }),
+    ).toBeVisible();
     await handBack("Tar the ropes", "backlog", "Black or brown?");
     await page.reload();
-    await expect(counted(1)).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /^Waiting for you · 1 · oldest/ }),
+    ).toBeVisible();
   });
 
 test("resolving a thread takes its mention from the task page, the start page and the Inbox count", async ({

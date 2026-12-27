@@ -98,7 +98,9 @@ test("the Agents waiting link shows waiting tasks and agent mentions in My tasks
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: "Agents" })
     .click();
-  await page.getByRole("link", { name: "Waiting for you (1)" }).click();
+  await page
+    .getByRole("link", { name: /^Waiting for you · 1 · oldest/ })
+    .click();
   await expect(group(page, "Waiting for you")).toContainText(waiting.title);
   await expect(mentionGroup(page)).toContainText(delegated.title);
   await expect(
