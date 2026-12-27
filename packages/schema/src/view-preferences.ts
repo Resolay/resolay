@@ -70,6 +70,9 @@ const preferenceValues = {
   fieldLabels: z.boolean(),
   showEmptyGroupsList: z.boolean(),
   showEmptyGroupsBoard: z.boolean(),
+  showTimeline: z.boolean().openapi({
+    description: "`true` shows the timeline instead of `layout`.",
+  }),
   ...times,
   ...rowFields,
 };
@@ -85,6 +88,7 @@ const {
   fieldLabels,
   showEmptyGroupsList,
   showEmptyGroupsBoard,
+  showTimeline,
 } = preferenceValues;
 
 const taskViewOrdering = viewOrdering.extract([
@@ -123,6 +127,7 @@ const teamView = z
     fieldLabels,
     showEmptyGroupsList,
     showEmptyGroupsBoard,
+    showTimeline,
     ...times,
     ...rowFields,
   })

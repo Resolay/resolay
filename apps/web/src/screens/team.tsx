@@ -26,7 +26,9 @@ import {
   boardGrouping,
   type Display,
   emptyGroupsKey,
+  layoutChange,
   resolveDisplay,
+  shownLayout,
   sortOf,
   storedDisplay,
   untouched,
@@ -59,6 +61,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { SaveView } from "../ui/save-view.tsx";
+import { TaskAxis } from "../ui/task-axis.tsx";
 import {
   focusFilterButton,
   TaskFilterChips,
@@ -129,7 +132,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const filters = filtersFromSearch(search);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
-    layout === undefined ? {} : { layout },
+    layout === undefined ? {} : { layout, showTimeline: false },
   );
   const setFilters = (next: TaskFilters) =>
     void navigate({
@@ -164,6 +167,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       filters={filters}
       start={startOf(forReader(filters, me.id))}
       display={options.display}
+      onLayout={options.change}
       onClearFilters={hasFilters(filters) ? clearFilters : undefined}
       controls={(statuses) => (
         <>
@@ -198,6 +202,7 @@ type Results = {
   onClearFilters?: (() => void) | undefined;
   noMatch?: ReactNode;
   timeZone?: string;
+  onLayout: (change: Partial<Display>) => void;
 };
 
 export function TeamTasks({
@@ -382,6 +387,7 @@ function ProjectTaskResults({
   onClearFilters,
   noMatch,
   timeZone,
+  onLayout,
 }: TeamView &
   Results & {
     tasks: readonly ListedTask[];
@@ -393,8 +399,9 @@ function ProjectTaskResults({
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
-  const onBoard = display.layout === "board";
-  const showEmptyGroups = display[emptyGroupsKey[display.layout]];
+  const layout = shownLayout(display);
+  const onBoard = layout === "board";
+  const showEmptyGroups = display[emptyGroupsKey[layout]];
   const { label, types } = teamViews[viewType];
   if (noMatch && tasks.length === 0) return noMatch;
   if (onClearFilters && tasks.length === 0)
@@ -447,7 +454,15 @@ function ProjectTaskResults({
   }
   return (
     <div className="mx-auto max-w-248">
-      <TaskList groups={groups} presentation={presentation} empty={empty} />
+      {layout === "timeline" && tasks.length > 0 ? (
+        <TaskAxis
+          groups={groups}
+          presentation={presentation}
+          onList={() => onLayout(layoutChange("list", display))}
+        />
+      ) : (
+        <TaskList groups={groups} presentation={presentation} empty={empty} />
+      )}
     </div>
   );
 }

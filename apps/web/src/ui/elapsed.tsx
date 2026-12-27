@@ -1,7 +1,8 @@
-import type { TimelineItem } from "@resolay/schema";
+import type { ActorId, StatusType, TimelineItem } from "@resolay/schema";
 import { useState, useSyncExternalStore } from "react";
 import type { Names } from "../changes.ts";
 import {
+  duration,
   elapsed,
   millisecondsSince,
   type StatusTotal,
@@ -16,7 +17,7 @@ import { everyTenSeconds } from "./when.tsx";
 type Row = Pick<TaskRowData, "task" | "status">;
 type Place = { id?: string; className?: string; inWords?: boolean };
 
-const startFormat = new Intl.DateTimeFormat(undefined, {
+export const startFormat = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
   month: "short",
   day: "numeric",
@@ -56,9 +57,22 @@ function Since({
   );
 }
 
+export const isClosed = (type: StatusType | null | undefined) =>
+  type === "completed" || type === "canceled";
+
 export function heldSince({ task, status }: Row): string | null {
-  const closed = status?.type === "completed" || status?.type === "canceled";
-  return closed || !task.holderId ? null : (task.holderSince ?? null);
+  return isClosed(status?.type) || !task.holderId
+    ? null
+    : (task.holderSince ?? null);
+}
+
+export function useHolderWords() {
+  const lookup = useActorLookup();
+  return (holderId: ActorId | null, isWaiting = false) => {
+    const { actor, name } = lookup(holderId, "a former member");
+    const waits = isWaiting && actor?.kind === "human" && `Waits for ${name}`;
+    return { kind: actor?.kind, who: `With ${name}`, waits: waits || "" };
+  };
 }
 
 export function HolderTime({
@@ -67,12 +81,9 @@ export function HolderTime({
   ...place
 }: Place & { row: Row; onlyWaiting?: boolean }) {
   const { task } = row;
-  const { actor, name } = useActorLookup()(task.holderId, "a former member");
+  const { who, waits } = useHolderWords()(task.holderId, task.isWaiting);
   const at = heldSince(row);
-  const waiting = task.isWaiting && actor?.kind === "human";
-  const waits = waiting ? `Waits for ${name}` : "";
   if (at === null || (onlyWaiting && !waits)) return null;
-  const who = `With ${name}`;
   const spoken = onlyWaiting ? who : "Held";
   return <Since {...place} {...{ at, who, spoken, waits }} />;
 }
@@ -87,10 +98,9 @@ export function StatusTime({ row, ...place }: Place & { row: Row }) {
 
 export function Total({ past, since }: Omit<StatusTotal, "statusId">) {
   const shown = useSyncExternalStore(everyTenSeconds, () =>
-    elapsed(past + (since ? millisecondsSince(since) : 0)),
+    duration(past + (since ? millisecondsSince(since) : 0)),
   );
-  const words = shown === "now" ? "under 1 min" : shown;
-  return <span className="shrink-0 text-ink-muted">{words}</span>;
+  return <span className="shrink-0 text-ink-muted">{shown}</span>;
 }
 
 export function TimeInStatus(props: {

@@ -43,12 +43,17 @@ export function ListHeader({
   return (
     <header>
       <div className="flex flex-wrap items-center gap-2 px-2">
-        <div className="flex min-h-8 min-w-0 flex-wrap content-center items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere]">
+        <div className="flex min-h-8 min-w-0 flex-wrap content-center items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:max-lg:min-h-0 md:max-lg:min-w-28 md:max-lg:flex-1 md:max-lg:flex-nowrap md:max-lg:whitespace-nowrap">
           {prefix}
-          <h1 className="text-base font-semibold text-ink">{title}</h1>
+          <h1
+            title={title}
+            className="text-base font-semibold text-ink md:max-lg:truncate"
+          >
+            {title}
+          </h1>
           {note}
         </div>
-        <div className="ml-auto flex flex-wrap justify-end gap-2 max-lg:gap-1.5">
+        <div className="ml-auto flex flex-wrap justify-end gap-2 max-lg:gap-1.5 md:max-lg:gap-1">
           {controls}
           <NewTask context={newTask} />
         </div>
