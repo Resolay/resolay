@@ -35763,6 +35763,7 @@
             "sessionCookie": []
           }
         ],
+        "description": "Changes include task changes and new comments, but exclude comment edits and updates to linked pull requests.",
         "parameters": [
           {
             "schema": {

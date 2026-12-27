@@ -284,6 +284,8 @@ export const listActivityTasksRoute = createRoute({
   ...listTasksRoute,
   path: "/api/v1/activity/tasks",
   operationId: "listActivityTasks",
+  description:
+    "Changes include task changes and new comments, but exclude comment edits and updates to linked pull requests.",
   request: { query: ActivityTasksQuery },
   responses: {
     ...listTasksRoute.responses,

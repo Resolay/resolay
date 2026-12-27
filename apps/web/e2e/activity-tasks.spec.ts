@@ -78,7 +78,7 @@ test("By task keeps one question first, restores the row and advances to the new
   await expect(link.locator('[data-status-type="unstarted"]')).toBeVisible();
   await expect(link).not.toContainText("Held");
   await expect(page.locator("main")).not.toContainText("0 unread comments");
-  await expect(status(page)).toContainText(/Yesterday .* to Today /);
+  await expect(status(page)).toContainText(/yesterday .* to today /);
   await expect(status(page)).not.toContainText("Joined teams");
   await expect(page.locator("[data-row]").first()).toHaveText(
     /Choose a cover stock/,
@@ -248,4 +248,42 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
   await context.setOffline(true);
   await expect(page.getByText("Connect to review")).toBeVisible();
   await expect(button(page)).toHaveCount(0);
+});
+
+test("reviewing after a refused mark replaces it once and preserves a newer review from another tab", async ({
+  page,
+  context,
+}) => {
+  const { reader, comment } = await prepare(page);
+  const key = `review:${reader.user.id}:joined`;
+  const refused = {
+    lastSeq: Number.MAX_SAFE_INTEGER,
+    asOf: new Date().toISOString(),
+  };
+  await page.evaluate(
+    ({ key, refused }) => localStorage.setItem(key, JSON.stringify(refused)),
+    { key, refused },
+  );
+  const stored = () =>
+    page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "null"), key);
+  await page.goto(tasks);
+  await expect(status(page)).toContainText("Review is ahead");
+  expect(await stored()).toEqual(refused);
+  await comment("Please check the color.");
+  const other = await context.newPage();
+  const fallback = other.waitForResponse(
+    (r) => r.url().includes("/api/v1/activity/tasks?") && r.ok(),
+  );
+  await other.goto(tasks);
+  await expect(status(other)).toContainText("Review is ahead");
+  const { asOf, lastSeq } = ChangedTasks.parse(await (await fallback).json());
+  await button(other).click();
+  await expect(status(other)).toContainText("Reviewed through");
+  await expect(status(other)).not.toContainText("Review is ahead");
+  expect(await stored()).toEqual({ asOf, lastSeq });
+  await button(page).click();
+  await expect(status(page)).toContainText("Reviewed through");
+  expect(await stored()).toEqual({ asOf, lastSeq });
+  await refresh(page).click();
+  await expect(status(page)).toContainText("No changes");
 });

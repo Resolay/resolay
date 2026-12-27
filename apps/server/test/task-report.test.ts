@@ -654,7 +654,7 @@ test("changes include an earlier write committed after the snapshot and fall bac
   }
 });
 
-test("changes show the live handoff before discussion, then the reader's unread mention, even when blocked", async () => {
+test("changes prefer a waiting hand-off and show discussion while blocked", async () => {
   const { w, create } = await team();
   const reader = await addUser(w, "reader");
   await setMember(w, "ENG", reader.id);
@@ -683,7 +683,8 @@ test("changes show the live handoff before discussion, then the reader's unread 
   await link(w, w.admin, task.id, (await create()).id);
   expect(await read()).toMatchObject({
     isBlocked: true,
-    request: { source: "handoff", excerpt: "Which label?" },
+    isWaiting: false,
+    request: { source: "comment", excerpt: last.body },
   });
   await edit(null);
   await w.pool.query(
@@ -763,6 +764,54 @@ test("changes put the oldest awake request first and keep the latest archive and
       action: "archived",
       archivedAt: expect.any(String),
       closer: { id: await adminId(w) },
+    },
+  ]);
+});
+
+test("a change counts earlier unread comments but only quotes discussion from the interval", async () => {
+  const { w, create, write } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const task = await create();
+  const ask = await commentOn(w, w.admin, task.id, "@reader Which size?");
+  const removed = await commentOn(w, w.admin, task.id, "Old size");
+  await act(w, w.admin, "DELETE", `/api/v1/comments/${removed.id}`);
+  await w.pool.query(
+    `insert into notification (user_id,event_seq,type,task_id,comment_id,created_at)
+     select $1,n,'taskCommentMention',$2,case when n=3 then $4::uuid else $3::uuid end,now() from generate_series(1,3)n`,
+    [reader.id, task.id, ask.id, removed.id],
+  );
+  const mark = await changes(w, reader.credentials);
+  await write(task.id, { title: "Print sizes" });
+  const read = () =>
+    changes(w, reader.credentials, `&after=${mark.lastSeq}`, mark.asOf);
+  expect((await read()).rows).toMatchObject([
+    { unreadComments: 1, request: null },
+  ]);
+  const later = await commentOn(w, w.admin, task.id, "A4");
+  expect((await read()).rows).toMatchObject([
+    { unreadComments: 1, request: { source: "comment", excerpt: later.body } },
+  ]);
+});
+
+test("starting work lets a new question replace the hand-off note", async () => {
+  const { w, create, write } = await team();
+  const reader = await addUser(w, "reader");
+  await setMember(w, "ENG", reader.id);
+  const task = await create({
+    assigneeId: reader.id,
+    handoffNote: "Print the proof",
+  });
+  await write(
+    task.id,
+    { statusId: await statusIdOf(w, "ENG", "started") },
+    reader.credentials,
+  );
+  const ask = await commentOn(w, w.admin, task.id, "Which paper?");
+  expect((await changes(w, reader.credentials)).rows).toMatchObject([
+    {
+      isWaiting: false,
+      request: { source: "comment", excerpt: ask.body },
     },
   ]);
 });

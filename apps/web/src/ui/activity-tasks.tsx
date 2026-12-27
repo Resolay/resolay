@@ -31,10 +31,11 @@ const live = createClient({
 
 type Mark = ReturnType<typeof mark.parse>;
 const memory = new Map<string, Mark>();
-async function review(key: string, next?: Mark) {
+async function review(key: string, next?: Mark, refused?: Mark) {
   const later = (old?: Mark) =>
     !next ||
     (old &&
+      !(old.lastSeq === refused?.lastSeq && old.asOf === refused.asOf) &&
       (old.lastSeq > next.lastSeq ||
         (old.lastSeq === next.lastSeq && old.asOf >= next.asOf)))
       ? old
@@ -69,7 +70,7 @@ async function load(
 ) {
   const storage = keyOf(me, teams);
   const { saved, local } = await review(storage);
-  const read = async (start?: Mark, reset = false) => {
+  const read = async (start?: Mark, refused?: Mark) => {
     const days = period === "7d" ? 7 : 1;
     const since =
       start?.asOf ?? new Date(Date.now() - days * 86400000).toISOString();
@@ -79,7 +80,7 @@ async function load(
     const data = await live.request(listActivityTasksRoute, { query, signal });
     if ("quietOpen" in data) throw new Error("Expected changes.");
     const scope = { local, storage, me, period, since };
-    return { ...data, ...scope, reset, first: !start && !period };
+    return { ...data, ...scope, refused, first: !start && !period };
   };
   try {
     return await read(period ? undefined : saved);
@@ -87,7 +88,7 @@ async function load(
     if (!isProblem(e, "validation")) throw e;
     const issue = ValidationProblem.safeParse(e.problem).data?.errors[0];
     if (issue?.pointer !== "/after") throw e;
-    return read(undefined, true);
+    return read(undefined, saved);
   }
 }
 export function ActivityTasks({ search, change, filter }: Props) {
@@ -160,7 +161,7 @@ function List(data: Awaited<ReturnType<typeof load>>) {
     const date = new Date(at);
     const day = calendarDay(date);
     const nights = (Date.parse(today) - Date.parse(day)) / 86400000;
-    const label = ["Today", "Yesterday"][nights] ?? shortDay(day, today);
+    const label = ["today", "yesterday"][nights] ?? shortDay(day, today);
     return `${label} ${date.toLocaleTimeString(undefined, { timeStyle: "short" })}`;
   };
   const n = data.rows.length;
@@ -171,7 +172,8 @@ function List(data: Awaited<ReturnType<typeof load>>) {
       ref.current?.querySelectorAll<HTMLElement>("[data-row]")[limit]?.focus(),
     );
   };
-  const save = async () => set(await review(storage, mark.parse(data)));
+  const save = async () =>
+    set(await review(storage, mark.parse(data), data.refused));
   return (
     <div ref={ref} className="grid grid-cols-1 gap-3 text-[13px]">
       <p role="status" aria-label="Changes" className="text-ink-muted">
@@ -179,7 +181,8 @@ function List(data: Awaited<ReturnType<typeof load>>) {
         {n ? `${n} changed` : "No changes"} · {stamp(since)} to {stamp(asOf)}
         {done?.local && " · This tab only"}
         {data.pruned && " · Event history expired. Showing changes by date."}
-        {data.reset &&
+        {data.refused &&
+          !done &&
           " · Review is ahead of the server. Showing the last 24 hours."}
         {done?.saved && ` · Reviewed through ${stamp(done.saved.asOf)}`}
       </p>
