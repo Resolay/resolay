@@ -43,6 +43,10 @@ const times = {
     description:
       "`true` orders by time in status, longest first, instead of `viewOrdering`.",
   }),
+  orderByRecentlyFinished: z.boolean().openapi({
+    description:
+      "`true` orders by finish time, newest first, instead of `viewOrdering`.",
+  }),
 };
 
 const rowFields = { fieldParent: z.boolean(), fieldSubTasks: z.boolean() };

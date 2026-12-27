@@ -176,7 +176,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 
 ## Pagination
 
-A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, or `holderSince`, a task whose time changes between two pages can be missing or come twice.
+A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, `holderSince`, or `finishedAt`, a task whose time changes between two pages can be missing or come twice.
 
 Two lists page by sequence number instead:
 

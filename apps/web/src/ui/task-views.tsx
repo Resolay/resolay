@@ -70,9 +70,13 @@ import { useOnline } from "./use-online.ts";
 import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 import { type TaskSelection, useTaskSelection } from "./use-task-selection.ts";
+import { ShortWhen } from "./when.tsx";
 
 export type TaskPresentation = {
-  fields: Pick<Display, Extract<keyof Display, `field${string}`>>;
+  fields: Pick<
+    Display,
+    Extract<keyof Display, `field${string}`> | "orderByRecentlyFinished"
+  >;
   statusInHeading: boolean;
   holder: "name" | "role" | "group";
   timeZone?: string | undefined;
@@ -538,6 +542,8 @@ const heldInRow =
   "max-md:-ml-2 max-md:h-4 max-md:min-w-0 max-md:shrink-[9999] max-md:flex-wrap max-md:overflow-hidden max-md:before:w-1 max-md:before:content-[''] md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-18";
 const sinceInRow =
   "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:@max-[44rem]/rows:-ml-2 md:@max-[44rem]/rows:w-0 md:@max-[44rem]/rows:overflow-hidden @min-[44rem]/rows:min-w-14";
+const finishedInRow =
+  "justify-end max-md:absolute max-md:top-1 max-md:right-2 max-md:h-6 md:order-1 md:w-18";
 
 function rowContext(
   id: string,
@@ -667,6 +673,40 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   );
 }
 
+function RowTime({
+  id,
+  row,
+  presentation: { fields },
+  inRow = false,
+}: {
+  id: string;
+  row: TaskRowData;
+  presentation: TaskPresentation;
+  inRow?: boolean;
+}) {
+  const at = row.task.completedAt ?? row.task.canceledAt;
+  const className = inRow
+    ? fields.orderByRecentlyFinished
+      ? finishedInRow
+      : sinceInRow
+    : "max-md:ml-auto";
+  if (fields.orderByRecentlyFinished && at)
+    return (
+      <span
+        id={id}
+        className={`relative z-10 flex shrink-0 pointer-coarse:pointer-events-none items-center whitespace-nowrap ${className}`}
+      >
+        <span className="sr-only">Finished </span>
+        <ShortWhen at={at} />
+      </span>
+    );
+  return fields.fieldTimeInStatus ? (
+    <StatusTime id={id} row={row} className={className} />
+  ) : inRow && fields.orderByRecentlyFinished ? (
+    <span aria-hidden className={`shrink-0 ${className}`} />
+  ) : null;
+}
+
 const axisRow =
   "col-span-full md:h-14 md:pb-5 md:@max-[60rem]/rows:contain-inline-size @min-[60rem]/rows:grid @min-[60rem]/rows:h-10 @min-[60rem]/rows:grid-cols-subgrid @min-[60rem]/rows:pb-0";
 const rowPadding =
@@ -754,9 +794,7 @@ function TaskRow(item: ItemProps) {
           row={row}
           presentation={presentation}
         />
-        {presentation.fields.fieldTimeInStatus && (
-          <StatusTime id={ids.since} row={row} className={sinceInRow} />
-        )}
+        <RowTime id={ids.since} row={row} presentation={presentation} inRow />
       </div>
       {row.mention && (
         <MentionLine
@@ -856,9 +894,7 @@ function TaskCard(
           presentation={presentation}
         />
         <PeekButton task={task} peek={peek} className="relative ml-auto" />
-        {presentation.fields.fieldTimeInStatus && (
-          <StatusTime id={ids.since} row={row} className="max-md:ml-auto" />
-        )}
+        <RowTime id={ids.since} row={row} presentation={presentation} />
       </div>
     </li>
   );
