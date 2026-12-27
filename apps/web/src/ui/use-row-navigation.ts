@@ -5,7 +5,7 @@ import {
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
 
-const steps: Partial<Record<string, 1 | -1>> = {
+export const rowSteps: Partial<Record<string, 1 | -1>> = {
   j: 1,
   ArrowDown: 1,
   k: -1,
@@ -49,7 +49,7 @@ export function useRowNavigation<List extends HTMLElement>(
     function onKeyDown(event: KeyboardEvent) {
       const sideways =
         scope === "column" && /^Arrow(Left|Right)$/.test(event.key);
-      const step = sideways ? 1 : steps[event.key];
+      const step = sideways ? 1 : rowSteps[event.key];
       const arrow = event.key.startsWith("Arrow");
       if (
         step === undefined ||
@@ -69,8 +69,9 @@ export function useRowNavigation<List extends HTMLElement>(
         listRef.current?.contains(document.activeElement)
           ? document.activeElement
           : null;
-      const focused =
-        active?.role === "checkbox" ? rowLinkAt<HTMLElement>(active) : active;
+      const focused = active?.matches("[role=checkbox], [data-mention]")
+        ? rowLinkAt<HTMLElement>(active)
+        : active;
       const column =
         scope === "column" &&
         (!event.shiftKey || sideways) &&

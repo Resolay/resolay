@@ -2,6 +2,7 @@ import type {
   ActorId,
   ActorSummary,
   ListedTask,
+  Notification,
   Priority,
   ProjectMember,
   Status,
@@ -33,6 +34,10 @@ const createdAt: SortKey = (task) => task.createdAt;
 const myActivityAt: SortKey = (task) => task.myActivityAt ?? "";
 const statusSince: SortKey = (task) => task.statusSince ?? "~";
 const holderSince: SortKey = (task) => task.holderSince ?? "";
+const finishedAt =
+  (none: string): SortKey =>
+  (task) =>
+    task.completedAt ?? task.canceledAt ?? none;
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
 
@@ -50,6 +55,8 @@ const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   "-statusSince": { keyOf: statusSince, direction: -1 },
   holderSince: { keyOf: holderSince, direction: 1 },
   "-holderSince": { keyOf: holderSince, direction: -1 },
+  finishedAt: { keyOf: finishedAt("~"), direction: 1 },
+  "-finishedAt": { keyOf: finishedAt(""), direction: -1 },
 };
 
 function compare(a: number | string, b: number | string): number {
@@ -71,8 +78,16 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 
 export const inDisplayOrder = (
   tasks: readonly ListedTask[],
-  { orderByTimeInStatus }: Pick<Display, "orderByTimeInStatus">,
-) => (orderByTimeInStatus ? mergeInSortOrder([tasks], "statusSince") : tasks);
+  {
+    orderByTimeInStatus,
+    orderByRecentlyFinished,
+  }: Pick<Display, "orderByTimeInStatus" | "orderByRecentlyFinished">,
+) =>
+  orderByRecentlyFinished
+    ? mergeInSortOrder([tasks], "-finishedAt")
+    : orderByTimeInStatus
+      ? mergeInSortOrder([tasks], "statusSince")
+      : tasks;
 
 export type GroupHeading =
   | { kind: "status"; status: Status }
@@ -86,7 +101,7 @@ export type GroupHeading =
       startable: boolean;
       assignable: boolean;
     }
-  | { kind: "text"; label: string; oldest?: string };
+  | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
 
@@ -119,11 +134,17 @@ export type TaskGroup<Row> = {
   count?: number | string;
 };
 
+export type AgentMention = NonNullable<Notification["holderMention"]> & {
+  task: Notification["task"];
+  markRead: () => void;
+};
+
 export type TaskRowData = {
   task: ListedTask;
   status: Status | null;
   statusChoices: Status[];
   delegatedToMe: boolean;
+  mention?: AgentMention | undefined;
 };
 
 export function identifierWidth(
@@ -264,13 +285,14 @@ export function waitingFirst<Row extends GroupedRow>(
   rows: readonly Row[],
   me: ActorId,
   group: (others: Row[]) => TaskGroup<Row>[],
+  showEmpty = false,
 ): TaskGroup<Row>[] {
   const waits = ({ task }: Row) =>
     task.isWaiting === true && task.holderId === me;
   const inOrder = inSortOrder("holderSince");
   const waiting = rows.filter(waits).sort((a, b) => inOrder(a.task, b.task));
   const oldest = waiting[0]?.task.holderSince;
-  if (!oldest) return group([...rows]);
+  if (!oldest && !showEmpty) return group([...rows]);
   const heading = { kind: "text", label: "Waiting for you", oldest } as const;
   return [
     { key: "waiting", heading, rows: waiting },
@@ -351,6 +373,7 @@ function groupByActivityDate<Row extends GroupedRow>(
 
 export function withoutEmptyGroups<Row>(
   groups: readonly TaskGroup<Row>[],
+  keep?: string,
 ): TaskGroup<Row>[] {
-  return groups.filter((group) => group.rows.length > 0);
+  return groups.filter((group) => group.rows.length > 0 || group.key === keep);
 }

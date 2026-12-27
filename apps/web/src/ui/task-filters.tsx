@@ -35,6 +35,13 @@ const dueText: Record<string, string> = {
   soon: "Next 7 days",
   none: "No due date",
 };
+const pullRequestText: Record<string, string> = {
+  open: "Open",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed",
+  none: "No pull request",
+};
 const fields: readonly [FilterKey, string][] = [
   ["status", "Status"],
   ["assignee", "Assignee"],
@@ -42,6 +49,7 @@ const fields: readonly [FilterKey, string][] = [
   ["priority", "Priority"],
   ["label", "Labels"],
   ["due", "Due date"],
+  ["pullRequest", "Pull request"],
 ];
 type Props = {
   projectKey: ProjectKey;
@@ -127,6 +135,7 @@ export function TaskFilterMenu(p: Props & { tasks: readonly ListedTask[] }) {
       ...(labels ?? []).map((l): [string, string] => [l.id, l.name]),
     ],
     due: Object.entries(dueText),
+    pullRequest: Object.entries(pullRequestText),
   };
   return (
     <Menu modal={false} open={open} onOpenChange={setOpen}>
@@ -228,6 +237,7 @@ export function useFilterWords(key: ProjectKey, statuses: readonly Status[]) {
           ? labels.find((l) => l.id === v)?.name
           : "…",
     due: (v) => dueText[v] ?? v,
+    pullRequest: (v) => pullRequestText[v],
   };
   const valuesOf = (f: TaskFilters, k: FilterKey) =>
     f[k].map((v) => nameOf[k](v) ?? `Unknown ${k}`).join(", ");

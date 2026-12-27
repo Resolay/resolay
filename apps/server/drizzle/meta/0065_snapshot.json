@@ -1,5 +1,5 @@
 {
-  "id": "ed345d91-42d0-430d-ba94-29f5d1af80cb",
+  "id": "27e976f8-97d9-42c0-9897-805c0b671d50",
   "prevId": "e93ff3de-982d-4c4c-8c68-aba8083fc57d",
   "version": "7",
   "dialect": "postgresql",
@@ -1256,6 +1256,18 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "resolved_by_id": {
+          "name": "resolved_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -1330,6 +1342,19 @@
           "tableTo": "task",
           "columnsFrom": [
             "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "comment_resolved_by_id_actor_id_fk": {
+          "name": "comment_resolved_by_id_actor_id_fk",
+          "tableFrom": "comment",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "resolved_by_id"
           ],
           "columnsTo": [
             "id"
@@ -1414,6 +1439,10 @@
         "comment_body_not_empty": {
           "name": "comment_body_not_empty",
           "value": "length(\"comment\".\"body\") > 0"
+        },
+        "comment_resolved_root_only": {
+          "name": "comment_resolved_root_only",
+          "value": "(\"comment\".\"resolved_at\" IS NULL) = (\"comment\".\"resolved_by_id\" IS NULL) AND (\"comment\".\"resolved_at\" IS NULL OR (\"comment\".\"type\" <> 'handoff' AND \"comment\".\"parent_id\" IS NULL AND \"comment\".\"deleted_at\" IS NULL))"
         }
       },
       "isRLSEnabled": false
@@ -4090,13 +4119,6 @@
           "notNull": true,
           "default": 1
         },
-        "merged_default_only": {
-          "name": "merged_default_only",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "agent_guidance": {
           "name": "agent_guidance",
           "type": "text",
@@ -4358,12 +4380,6 @@
         "state": {
           "name": "state",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "merged_into_default": {
-          "name": "merged_into_default",
-          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         },

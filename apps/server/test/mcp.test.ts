@@ -78,6 +78,7 @@ const toolFields = {
     "id",
     "ifMatch",
     "taskId",
+    "resolved",
     "idempotencyKey",
     ...fieldsOf(CreateComment),
     ...fieldsOf(UpdateComment),
@@ -108,7 +109,10 @@ const toolFields = {
   whoami: [],
   get_workspace: [],
   get_notifications: fieldsOf(
-    listNotificationsRoute.request.query.omit({ includeSnoozed: true }),
+    listNotificationsRoute.request.query.omit({
+      includeSnoozed: true,
+      holderMentionOnly: true,
+    }),
   ),
   mark_notification: ["id", ...fieldsOf(UpdateNotification)],
 };

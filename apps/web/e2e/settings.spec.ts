@@ -45,6 +45,7 @@ const teamSections = [
   "Access",
   "Statuses",
   "Pull requests",
+  "Templates",
   "Labels",
   "Chat channels",
   "Webhooks",
@@ -234,7 +235,7 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(
     commands.filter({
       hasText:
-        /Workspace|Members|Security|Agents|Webhooks|GitHub|OAuth clients|Audit log|Administration/,
+        /Workspace|Members|Security|(?<!Go to )Agents|Webhooks|GitHub|OAuth clients|Audit log|Administration/,
     }),
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
@@ -437,6 +438,7 @@ test("the Team settings link to their sections in page order, and with the keybo
     "Access",
     "Statuses",
     "Pull requests",
+    "Templates",
     "Labels",
   ]) {
     await page.keyboard.press("Tab");
