@@ -650,10 +650,13 @@ test.describe("without the service worker", () => {
       body: { priority: 1 },
     });
     let refusedReads = 0;
-    await page.route(`**/api/v1/tasks/${task.identifier}?*relay*`, (route) => {
-      refusedReads += 1;
-      return route.fulfill({ status: 400, json: {} });
-    });
+    await page.route(
+      `**/api/v1/tasks/${task.identifier}?*pullRequests*`,
+      (route) => {
+        refusedReads += 1;
+        return route.fulfill({ status: 400, json: {} });
+      },
+    );
     await status.click();
     await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
     await expect(status).toHaveAccessibleName("Status: Todo");

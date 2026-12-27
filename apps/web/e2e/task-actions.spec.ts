@@ -29,14 +29,14 @@ const title = "Inspect the north pier before high tide";
 const instruction = "Check all the western mooring posts.";
 const answer = "The posts have been checked and marked.";
 
-async function fixture(delegate = false, privateTeam = false) {
+async function fixture(delegate = false) {
   const { api } = await workspace();
   const key = `P${randomBytes(3).toString("hex").toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
     body: {
       key,
       name: "Harbor Maintenance and Inspection",
-      visibility: privateTeam ? "private" : "public",
+      visibility: "private",
     },
   });
   const reader = await newReader(api, team, "Observer");
@@ -254,7 +254,7 @@ test("the keyboard and Properties share the hand-back note and Activity keeps bo
 test("the hand-off dialog reports a refusal after access is lost while Task actions is open", async ({
   page,
 }) => {
-  const { api, team, reader, agent, task, stored } = await fixture(false, true);
+  const { api, team, reader, agent, task, stored } = await fixture();
   await signIn(page, reader.credentials);
   await open(page, task.identifier);
   await actions(page).click();
