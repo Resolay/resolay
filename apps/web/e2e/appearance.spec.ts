@@ -158,7 +158,9 @@ test.describe("before the app runs", () => {
         await page.waitForFunction(
           () => performance.getEntriesByName("first-paint").length > 0,
         );
-        await expect(page.locator("#root")).toBeEmpty();
+        await expect(page.locator("#root")).toHaveText("Loading Resolay…", {
+          useInnerText: true,
+        });
         expect(await lookOf(page)).toEqual(looks[choice]);
         release.resolve();
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -306,4 +308,18 @@ test("when storage refuses a choice, another stored key or a system scheme chang
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(appearance(page)).toHaveValue("light");
   await expectLook(page, "light");
+});
+
+test("a failed entry script offers a reload", async ({ page }) => {
+  await page.route("**/assets/index-*.js", (route) => route.abort(), {
+    times: 1,
+  });
+  const path = "/sign-in?redirect=%2Finbox#return";
+  await page.goto(path);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Resolay could not load." }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Reload" }).click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page).toHaveURL(path);
 });
