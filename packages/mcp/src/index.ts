@@ -429,7 +429,7 @@ export function createMcpServer(
     "update_tasks",
     {
       description:
-        "Set the status of up to 50 tasks, post a short comment on them, or both, also across teams. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each step, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. After a lost answer, or an answer with skipped or unknown, send the same items again with the same `idempotencyKey`: nothing is written twice within 24 hours. After a refused status, read the task again first.",
+        "Set the status of up to 50 tasks, post a short comment on them, or both, also across teams. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each step, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. After a lost answer, or an answer with skipped or unknown, send the same items again with the same `idempotencyKey`, each `id` as before: nothing is written twice within 24 hours. Pass `ifMatch` with a status when somebody else may have changed the task. After a refused status, read the task again first.",
       inputSchema: TaskUpdates,
     },
     (updates) => answer(() => updateTasks(client, updates)),

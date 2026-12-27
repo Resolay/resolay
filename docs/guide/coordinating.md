@@ -33,7 +33,7 @@ Create one task for each release and team, such as "Release web 42", assigned to
 - the exact commit and the environment
 - the checks that are still open, and the result of each finished one
 
-After the checks, move the tasks that passed to Done with one [`update_tasks`](../mcp.md#many-tasks-in-one-call) call, with a comment such as "Export checked in web 42." Leave a task that failed open, with its next holder. Close the release task last.
+After the checks, move the tasks that passed to Done with one [`update_tasks`](../mcp.md#many-tasks-in-one-call) call, with a comment such as "Export checked in web 42." Pass `ifMatch` with each status if somebody else may have moved one of the tasks since you read them. Leave a task that failed open, with its next holder. Close the release task last.
 
 Use `blockedBy` only when a task cannot start before another one is done. The order of merges belongs in the release task. Keep private titles and links out of the release task of a team with more readers.
 

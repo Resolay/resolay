@@ -167,8 +167,15 @@ test("update_tasks takes 1 to 50 distinct tasks and makes no request for any oth
         { id: id.toUpperCase(), comment },
       ],
     ],
+    [
+      "repeated identifier",
+      [
+        { id: "ENG-1", comment },
+        { id: "eng-1", comment },
+      ],
+    ],
+    ["no reference", [{ id: "ENG", comment }]],
     ["empty item", [{ id }]],
-    ["no version", [{ id, statusId: id }]],
     ["version alone", [{ id, comment, ifMatch: 1 }]],
     ["blank comment", [{ id, comment: "  " }]],
     ["long comment", [{ id, comment: "x".repeat(501) }]],
@@ -302,6 +309,88 @@ test.each([
     expect(await writesSince(team, start)).toEqual({ updates: 1, comments: 1 });
   },
 );
+
+test("an identifier in upper or lower case names the same task and the same step", async () => {
+  const team = await crew();
+  const mcp = await overStdio(team.workspace.app, team.token.secret);
+  const [first] = await team.tasks(1);
+  if (!first) throw new Error("No task");
+  const { identifier, version } = first.task;
+  const start = await lastSeq(team.workspace);
+  const upper = await update(mcp, "case", [{ ...both(first), id: identifier }]);
+  expect(upper).toEqual([
+    {
+      id: identifier,
+      status: { result: "done", version: version + 1 },
+      comment: { result: "done", commentId: expect.any(String) },
+    },
+  ]);
+  expect(
+    await update(mcp, "case", [
+      { ...both(first), id: identifier.toLowerCase() },
+    ]),
+  ).toEqual(upper);
+  expect(await writesSince(team, start)).toEqual({ updates: 1, comments: 1 });
+});
+
+test("after a lost answer a status without ifMatch is not set again over a later change, and a task that moved to another team is still found by its first identifier", async () => {
+  const team = await crew();
+  const { workspace, mia, teams } = team;
+  let lose = true;
+  const mcp = await overStdio(
+    workspace.app,
+    team.token.secret,
+    async (request, send) => {
+      const answer = await send();
+      if (lose && request.method === "PATCH")
+        throw new TypeError("fetch failed");
+      return answer;
+    },
+  );
+  const [first] = await team.tasks(1);
+  if (!first) throw new Error("No task");
+  const { id, identifier, version } = first.task;
+  const item = { id: identifier, statusId: first.done, comment: "Shipped." };
+  const [lost] = await update(mcp, "moved", [item]);
+  expect(lost).toMatchObject({
+    status: { result: "unknown" },
+    comment: { result: "skipped" },
+  });
+  lose = false;
+
+  const open = await statusIdOf(workspace, "OPS", "started");
+  const sent = await patchTask(workspace, mia.credentials, id, {
+    projectId: teams[1]?.id,
+    statusId: open,
+  });
+  expect(sent.status).toBe(200);
+  const moved = await readTask(workspace, mia.credentials, id);
+  expect(moved.identifier).toBe("OPS-1");
+  const start = await lastSeq(workspace);
+  const again = await update(mcp, "moved", [item]);
+  expect(again).toEqual([
+    {
+      id: identifier,
+      status: { result: "done", version: version + 1 },
+      comment: { result: "done", commentId: expect.any(String) },
+    },
+  ]);
+  expect(await update(mcp, "moved", [item])).toEqual(again);
+
+  expect(
+    await update(mcp, "moved", [{ ...item, id: moved.identifier }]),
+  ).toMatchObject([
+    {
+      status: { result: "refused", code: "status-not-in-project" },
+      comment: { result: "skipped" },
+    },
+  ]);
+  expect(await writesSince(team, start)).toEqual({ updates: 0, comments: 1 });
+  expect(await readTask(workspace, mia.credentials, id)).toMatchObject({
+    statusId: open,
+    version: moved.version,
+  });
+});
 
 test("two calls with the same key at the same time save each step once", async () => {
   const team = await crew();

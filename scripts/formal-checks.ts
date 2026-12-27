@@ -267,6 +267,7 @@ export const inventory = {
   "task-updates": {
     actions: [
       "leaveStatusOut",
+      "leaveVersionOut",
       "callTool",
       "editElsewhere",
       "reachServer",

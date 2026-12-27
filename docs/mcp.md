@@ -64,17 +64,17 @@ To repeat a write after a lost answer without creating a duplicate, pass the sam
   "idempotencyKey": "web-42-shipped",
   "items": [
     {
-      "id": "<task ID>",
+      "id": "ENG-42",
       "ifMatch": 4,
       "statusId": "<status ID>",
       "comment": "Export checked in web 42."
     },
-    { "id": "<other task ID>", "comment": "Import checked in web 42." }
+    { "id": "OPS-7", "comment": "Import checked in web 42." }
   ]
 }
 ```
 
-`id` is the task's UUID, and each task appears once. `list_tasks` without `compact` answers the `id` and `version` of each task. `statusId` is a status of the task's own team, from `list_task_statuses`, and needs the task's `version` as `ifMatch`. A `comment` has up to 500 characters. Input that breaks these rules is refused as a whole, before any write.
+`id` is the task's identifier, in upper or lower case, or its UUID. Name each task once: the tool refuses a repeated `id`, but does not notice a task named by both its identifier and its UUID. `statusId` is a status of the task's own team, from `list_task_statuses`. Pass the task's `version` as `ifMatch` when somebody else may have changed the task: the status is then refused if they did. `ifMatch` needs a `statusId`. A `comment` has up to 500 characters. Input that breaks these rules is refused as a whole, before any write.
 
 The tool works on three tasks at a time. For each task it saves the status first and then posts the comment. Each of these steps is an API call with the caller's own access and counts toward the rate limits. The answer lists the items in the order of the call, each with `status` and `comment` for the steps you asked for:
 
@@ -86,7 +86,7 @@ The tool works on three tasks at a time. For each task it saves the status first
 | `skipped`   | Not sent, because the status of the item was not saved for certain or the rate limit was reached.                            |
 | `unknown`   | No clear answer came back, so the step may have been saved.                                                                  |
 
-To finish `skipped` and `unknown` steps, or after losing the whole answer, send the items again with the same `idempotencyKey`, statuses, versions and comments. You can send only some of them, in any order. A step that was saved answers its first result and is not written again. The key follows the rules of [`save_task`](#safe-task-updates-and-retries): any 1 to 255 characters, remembered for 24 hours. After that, read the tasks and their comments before you repeat anything. After a refused `ifMatch`, read the task again and decide whether the change still fits.
+To finish `skipped` and `unknown` steps, or after losing the whole answer, send the items again with the same `idempotencyKey`, statuses, versions and comments, and each `id` as you first sent it, also when the task has a new identifier since. You can send only some of them, in any order. A step that was saved answers its first result and is not written again. The key follows the rules of [`save_task`](#safe-task-updates-and-retries): any 1 to 255 characters, remembered for 24 hours. After that, read the tasks and their comments before you repeat anything. After a refused `ifMatch`, read the task again and decide whether the change still fits.
 
 At the rate limit, the step that met it is `refused` with `rate-limited`, and the tool starts nothing more. Send the same call again later.
 

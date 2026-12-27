@@ -4,7 +4,7 @@ import {
   IdempotencyKey,
   type Scope,
   StatusId,
-  TaskId,
+  TaskRef,
   updateTaskRoute,
 } from "@resolay/schema";
 import {
@@ -17,7 +17,11 @@ import { z } from "zod";
 
 const TaskUpdate = z
   .strictObject({
-    id: TaskId.describe("The task's `id`, not its identifier."),
+    id: z
+      .string()
+      .toUpperCase()
+      .pipe(TaskRef)
+      .describe("A task ID, or an identifier such as ENG-42."),
     statusId: StatusId.optional().describe(
       "A status ID of the task's team, from list_task_statuses.",
     ),
@@ -25,17 +29,18 @@ const TaskUpdate = z
       .int()
       .positive()
       .optional()
-      .describe("Required with `statusId`: the task `version` you last read."),
+      .describe(
+        "Only with `statusId`: requires the task `version` you last read.",
+      ),
     comment: z.string().trim().min(1).max(500).optional(),
   })
   .refine(({ statusId, comment }) => statusId || comment, {
     error: "Give a statusId, a comment or both.",
   })
-  .refine(
-    ({ statusId, ifMatch }) =>
-      (statusId === undefined) === (ifMatch === undefined),
-    { error: "Give ifMatch with statusId, and only then.", path: ["ifMatch"] },
-  );
+  .refine(({ statusId, ifMatch }) => statusId || ifMatch === undefined, {
+    error: "ifMatch is only valid with statusId.",
+    path: ["ifMatch"],
+  });
 
 export const TaskUpdates = z.strictObject({
   idempotencyKey: IdempotencyKey,
@@ -98,7 +103,7 @@ export async function updateTasks(
   let limited = false;
 
   async function take(
-    id: TaskId,
+    id: TaskRef,
     step: "status" | "comment",
     write: (key: string) => Promise<StepResult>,
   ): Promise<StepResult> {
@@ -135,7 +140,10 @@ export async function updateTasks(
       (await take(id, "status", async (key) => {
         const { task, change } = await client.request(updateTaskRoute, {
           params: { ref: id },
-          headers: { "idempotency-key": key, "if-match": `"${ifMatch}"` },
+          headers: {
+            "idempotency-key": key,
+            "if-match": ifMatch ? `"${ifMatch}"` : undefined,
+          },
           body: { statusId },
         });
         return {

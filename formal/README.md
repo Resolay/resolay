@@ -253,7 +253,7 @@ The search covers two titles and three requests. The model leaves out refusals b
 | `noStepIsSavedTwice`   | Two calls with the same key save the status once and the comment once.              |
 | `commentFollowsStatus` | When a call asks for a status and a comment, the comment is saved after the status. |
 
-`callTool` models `update_tasks` for one task, and `leaveStatusOut` an item with a comment alone. `reachServer` applies a request, which can happen after its answer was given up with `loseAnswer`. `editElsewhere` gives the task a newer version, so a new status is refused and a saved one is still answered. [Tool](../packages/mcp/src/update-tasks.ts), [tests](../apps/server/test/update-tasks.test.ts)
+`callTool` models `update_tasks` for one task, and `leaveStatusOut` an item with a comment alone, and `leaveVersionOut` a status without `ifMatch`. `reachServer` applies a request, which can happen after its answer was given up with `loseAnswer`. `editElsewhere` gives the task a newer version, so a new status with `ifMatch` is refused and a saved one is still answered. [Tool](../packages/mcp/src/update-tasks.ts), [tests](../apps/server/test/update-tasks.test.ts)
 
 The search covers two calls that overlap or follow each other. The model leaves out other tasks, since each task has keys of its own.
 
@@ -499,7 +499,7 @@ The results cover the finite inputs and transitions specified above. The databas
 | [comment-edits.tla.ts](comment-edits.tla.ts)                                                                           | PASS                                                     |             792 |    4.82 |
 | [saved-answers.tla.ts](saved-answers.tla.ts)                                                                           | PASS                                                     |           3,432 |   12.67 |
 | [sub-task-queue.tla.ts](sub-task-queue.tla.ts)                                                                         | PASS                                                     |             511 |    3.63 |
-| [task-updates.tla.ts](task-updates.tla.ts)                                                                             | PASS                                                     |             364 |    4.59 |
+| [task-updates.tla.ts](task-updates.tla.ts)                                                                             | PASS                                                     |             700 |    3.49 |
 | [visibility.tla.ts](visibility.tla.ts)                                                                                 | PASS                                                     |           1,452 |    7.93 |
 | [team-writes.tla.ts](team-writes.tla.ts)                                                                               | PASS                                                     |             158 |    2.71 |
 | [subscribers.tla.ts](subscribers.tla.ts)                                                                               | PASS                                                     |              92 |    1.75 |
@@ -599,8 +599,8 @@ The results cover the finite inputs and transitions specified above. The databas
 | [mutants/sub-task-queue-new-key.tla.ts](mutants/sub-task-queue-new-key.tla.ts)                                         | REJECTED (exit 12, noSubTaskIsMadeTwice)                 |              43 |    1.58 |
 | [mutants/sub-task-queue-drop-unsaved.tla.ts](mutants/sub-task-queue-drop-unsaved.tla.ts)                               | REJECTED (exit 12, everyTypedTitleIsAccountedFor)        |               7 |    1.75 |
 | [mutants/sub-task-queue-no-wait.tla.ts](mutants/sub-task-queue-no-wait.tla.ts)                                         | REJECTED (exit 12, titlesAreSavedInTheOrderTyped)        |              28 |    1.49 |
-| [mutants/task-updates-new-key.tla.ts](mutants/task-updates-new-key.tla.ts)                                             | REJECTED (exit 12, noStepIsSavedTwice)                   |              97 |    3.62 |
-| [mutants/task-updates-comment-after-loss.tla.ts](mutants/task-updates-comment-after-loss.tla.ts)                       | REJECTED (exit 12, commentFollowsStatus)                 |              34 |    2.81 |
+| [mutants/task-updates-new-key.tla.ts](mutants/task-updates-new-key.tla.ts)                                             | REJECTED (exit 12, noStepIsSavedTwice)                   |             153 |    2.02 |
+| [mutants/task-updates-comment-after-loss.tla.ts](mutants/task-updates-comment-after-loss.tla.ts)                       | REJECTED (exit 12, commentFollowsStatus)                 |              50 |    1.96 |
 | [mutants/visibility-read-before-head-lock.tla.ts](mutants/visibility-read-before-head-lock.tla.ts)                     | REJECTED (exit 12, teamPublicMatchesLogOrder)            |             181 |    3.86 |
 | [mutants/visibility-match-current-visibility.tla.ts](mutants/visibility-match-current-visibility.tla.ts)               | REJECTED (exit 12, webhookQueuesPublicTimeAndChanges)    |             129 |    4.02 |
 | [mutants/visibility-hide-closing.tla.ts](mutants/visibility-hide-closing.tla.ts)                                       | REJECTED (exit 12, webhookQueuesPublicTimeAndChanges)    |             261 |    4.07 |

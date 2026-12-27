@@ -18,6 +18,7 @@ const started = [false, false];
 const requests: Request[] = [];
 const saved: { step: Step; key: number }[] = [];
 let statusAsked = true;
+let versionAsked = true;
 let versionRead = true;
 
 const send = (attempt: 0 | 1, step: Step) => {
@@ -33,6 +34,11 @@ const send = (attempt: 0 | 1, step: Step) => {
 export const leaveStatusOut = () => {
   if (started.includes(true)) return;
   statusAsked = false;
+};
+
+export const leaveVersionOut = () => {
+  if (started.includes(true)) return;
+  versionAsked = false;
 };
 
 export const callTool = (attempt: 0 | 1) => {
@@ -53,7 +59,7 @@ export const reachServer = (request: 0 | 1 | 2 | 3) => {
     arriving.answer = "saved";
     return;
   }
-  if (step === "status" && !versionRead) {
+  if (step === "status" && versionAsked && !versionRead) {
     arriving.answer = "refused";
     return;
   }
