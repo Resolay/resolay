@@ -152,6 +152,7 @@ describe("projects", () => {
         id: created.id,
         key: "ENG",
         name: "ENG project",
+        mergedDefaultOnly: false,
         agentGuidance: null,
         createdAt: created.createdAt,
         visibility: "private",

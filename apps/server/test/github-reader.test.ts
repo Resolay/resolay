@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { type Event, type Task, TaskDetail } from "@resolay/schema";
+import {
+  type Event,
+  type PullRequestStatuses,
+  type Task,
+  TaskDetail,
+} from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { deleteGitHubApp } from "../src/db/github.ts";
@@ -37,6 +42,8 @@ import {
   newTask,
   patchTask,
   person,
+  projectStatuses,
+  readTask,
   written,
 } from "./task-fixtures.ts";
 
@@ -54,6 +61,8 @@ type Review = { user: number; state: string; association?: string };
 type Run = { status: string; conclusion: string | null };
 
 type HostedPull = {
+  target?: string | undefined;
+  defaultBranch?: string | undefined;
   title: string;
   state: "open" | "closed";
   merged: boolean;
@@ -95,7 +104,10 @@ function bodyOf(pull: HostedPull, repositoryId: number, part: string) {
       closed_at: pull.closedAt,
       body: "The description stays on GitHub",
       head: { sha: pull.head, ref: "branch-that-stays-on-github" },
-      base: { repo: { id: repositoryId } },
+      base: {
+        ref: pull.target,
+        repo: { id: repositoryId, default_branch: pull.defaultBranch },
+      },
       requested_reviewers: Array.from(
         { length: pull.requestedReviewers },
         () => ({ login: "reviewer-who-stays-on-github" }),
@@ -1454,3 +1466,211 @@ test("the started reader reads the list and the due pull requests by itself unti
   await stop();
   expect(await setup.read()).toBe(true);
 });
+
+const merge = {
+  state: "closed",
+  merged: true,
+  closedAt: new Date(Date.now() + 86_400_000).toISOString(),
+} as const;
+
+async function setDefaultOnly(
+  { workspace, team }: Setup,
+  mergedDefaultOnly: boolean,
+  pullRequestStatuses: Partial<PullRequestStatuses> = {},
+) {
+  const response = await send(
+    workspace.app,
+    "PATCH",
+    `/api/v1/teams/${team.key}`,
+    {
+      as: workspace.admin,
+      body: { mergedDefaultOnly, pullRequestStatuses },
+    },
+  );
+  expect(response.status, response.text).toBe(200);
+}
+
+test.each([
+  { only: false, target: "stack", defaultBranch: "main", moves: true },
+  { only: true, target: "main", defaultBranch: "main", moves: true },
+  { only: true, target: "Main", defaultBranch: "main", moves: false },
+  { only: true, target: undefined, defaultBranch: "main", moves: false },
+  { only: true, target: "main", defaultBranch: undefined, moves: false },
+])(
+  "the merge target after a retarget decides the status with only=$only, target=$target and default=$defaultBranch",
+  async ({ only, target, defaultBranch, moves }) => {
+    const setup = await readerWithGitHub();
+    const { workspace, team, served } = setup;
+    if (only) await setDefaultOnly(setup, true);
+    setup.change({ target: "stack", defaultBranch: "main" });
+    const task = await readOnce(setup);
+    const seq = await lastSeq(workspace);
+    setup.change({ ...merge, target, defaultBranch });
+    await setup.read();
+    const shown = await readTask(workspace, workspace.admin, task.id);
+    expect(shown.statusId).toBe(
+      moves
+        ? team.pullRequestStatuses?.merged
+        : team.pullRequestStatuses?.opened,
+    );
+    expect(served).toHaveLength(8);
+    const response = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.id}?include=pullRequests`,
+      { as: workspace.admin },
+    );
+    expect(response.body).toMatchObject({
+      pullRequests: [{ details: { state: "merged" } }],
+    });
+    const changes = await eventsAfter(workspace, seq, "pull_request.updated");
+    expect(changes).toMatchObject([{ data: { object: { state: "merged" } } }]);
+    expect(
+      JSON.stringify([response.body, changes, await setup.row()]),
+    ).not.toMatch(/"stack"|"main"|mergedIntoDefault/i);
+  },
+);
+
+test("the first merge target survives a 304 and a rename until a reopen or removal", async () => {
+  const setup = await readerWithGitHub();
+  setup.change({ target: "topic", defaultBranch: "main" });
+  await readOnce(setup);
+  setup.change(merge);
+  await setup.read();
+  expect((await setup.row()).merged_into_default).toBe(false);
+  await setup.read();
+  expect(setup.served.at(-4)?.status).toBe(304);
+  expect((await setup.row()).merged_into_default).toBe(false);
+  setup.change({ defaultBranch: "topic" });
+  await setup.read();
+  expect((await setup.row()).merged_into_default).toBe(false);
+  setup.change({ state: "open", merged: false, closedAt: null });
+  await setup.read();
+  expect((await setup.row()).merged_into_default).toBeNull();
+  setup.change(merge);
+  await setup.read();
+  expect((await setup.row()).merged_into_default).toBe(true);
+  setup.pulls.clear();
+  await setup.read();
+  expect((await setup.row()).merged_into_default).toBeNull();
+});
+
+test("a held merge counts on the next read after the rule is turned off", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const task = await readOnce(setup);
+  const status = async () =>
+    (await readTask(workspace, workspace.admin, task.id)).statusId;
+  setup.change({ ...merge, target: "stack", defaultBranch: "main" });
+  const gate = holdFirstPull(setup);
+  const pending = setup.read();
+  await gate.arrived;
+  try {
+    await setDefaultOnly(setup, true);
+  } finally {
+    gate.release();
+  }
+  await pending;
+  expect(await status()).toBe(team.pullRequestStatuses?.opened);
+  await setDefaultOnly(setup, false);
+  expect(await status()).toBe(team.pullRequestStatuses?.opened);
+  await setup.read();
+  expect(await status()).toBe(team.pullRequestStatuses?.merged);
+});
+
+test("a held merge cannot move a manually advanced task backwards on a later read", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const todo = (await projectStatuses(workspace, team.key)).find(
+    ({ name }) => name === "Todo",
+  );
+  if (!todo) throw new Error("Missing Todo status");
+  await setDefaultOnly(setup, true, { merged: todo.id });
+  setup.change({ ...merge, target: "stack", defaultBranch: "main" });
+  const task = await readOnce(setup);
+  const statusId = team.pullRequestStatuses?.opened;
+  written(await patchTask(workspace, workspace.admin, task.id, { statusId }));
+  await setDefaultOnly(setup, false);
+  await setup.read();
+  expect((await readTask(workspace, workspace.admin, task.id)).statusId).toBe(
+    statusId,
+  );
+});
+
+test("a held merge leaves Review free to use the same status", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team } = setup;
+  const statusId = team.pullRequestStatuses?.merged;
+  if (!statusId) throw new Error("Missing Merged status");
+  await setDefaultOnly(setup, true, { review: statusId });
+  setup.change({ ...merge, target: "stack", defaultBranch: "main" });
+  const task = await readOnce(setup);
+  const status = async () =>
+    (await readTask(workspace, workspace.admin, task.id)).statusId;
+  expect(await status()).toBe(task.statusId);
+  setup.change(pullOf({ requestedReviewers: 1 }));
+  await setup.read();
+  expect(await status()).toBe(statusId);
+});
+
+test.each([false, true])(
+  "removing the blocking link automatically rechecks a held merge, linked after its merge = %s",
+  async (old) => {
+    const setup = await readerWithGitHub();
+    const { workspace, team } = setup;
+    await setDefaultOnly(setup, true);
+    const task = await newTask(workspace, workspace.admin, {
+      projectId: team.id,
+      title: "Two changes",
+      pullRequests: [{ url: web }, { url: web.replace("/7", "/8") }],
+    });
+    await setup.reader.listRepositories();
+    await workspace.pool.query(
+      "UPDATE github_repository SET connected_at = now() - interval '1 hour'",
+    );
+    setup.change({
+      ...merge,
+      target: "stack",
+      defaultBranch: "main",
+      closedAt: old
+        ? new Date(Date.now() - 60_000).toISOString()
+        : merge.closedAt,
+    });
+    setup.pulls.set(
+      "42/8",
+      pullOf({
+        ...merge,
+        closedAt: new Date(Date.now() + 172_800_000).toISOString(),
+        target: "main",
+        defaultBranch: "main",
+      }),
+    );
+    onTestFinished(startReader(setup.reader));
+    await vi.waitFor(
+      async () => {
+        const { rowCount } = await workspace.pool.query(
+          "SELECT FROM pull_request WHERE state = 'merged' AND next_read_at IS NULL",
+        );
+        expect(rowCount).toBe(2);
+      },
+      { timeout: 20_000, interval: 250 },
+    );
+    const status = async () =>
+      (await readTask(workspace, workspace.admin, task.id)).statusId;
+    expect(await status()).toBe(task.statusId);
+    written(
+      await patchTask(workspace, workspace.admin, task.id, {
+        removePullRequests: [web],
+      }),
+    );
+    await vi.waitFor(
+      async () => expect(await status()).toBe(team.pullRequestStatuses?.merged),
+      { timeout: 20_000, interval: 500 },
+    );
+    expect(
+      setup.served
+        .filter(({ path }) => path.endsWith("/pulls/8"))
+        .map(({ status }) => status),
+    ).toEqual([200, 304]);
+  },
+);
