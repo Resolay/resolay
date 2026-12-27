@@ -162,7 +162,7 @@ The bound is one task, three rows and three archives, in every order. Exclusions
 | `answeredMentionsAreRead` | Once the fan-out has passed an answer, every earlier mention that it answers is read.                       |
 | `openMentionsStayUnread`  | A mention is read only when a later answer in its thread, or one outside every thread, is in the event log. |
 
-`beginAnswer` finds the mentions that already have a notification, and `commitAnswer` marks them read and appends the answer, as `addComment` does in one transaction. `mention` appends an event at any time, also between the two. `beginFanOut` captures the ordered batch, and `commitFanOut` inserts its mentions and then marks the ones read that an answer in the batch follows. [Notification queries](../apps/server/src/db/notifications.ts), [fan-out](../apps/server/src/events/inbox.ts), [tests](../apps/server/test/notifications.test.ts)
+`beginAnswer` finds the mentions that already have a notification, and `commitAnswer` marks them read and appends the answer, as `addComment` does in one transaction. Resolving a thread is such an answer by the person who resolves it. `mention` appends an event at any time, also between the two. `beginFanOut` captures the ordered batch, and `commitFanOut` inserts its mentions and then marks the ones read that an answer in the batch follows. [Notification queries](../apps/server/src/db/notifications.ts), [fan-out](../apps/server/src/events/inbox.ts), [tests](../apps/server/test/notifications.test.ts)
 
 The bound is one person, one task, two threads and three events, with one answer in progress. Exclusions include other notification types, archiving, marking as unread, and nested replies.
 

@@ -98,7 +98,8 @@ function newHolder(
 }
 
 const notified: { [Type in EventType]?: NotifiedBy<Type> } = {
-  "task.assigned": newHolder,
+  "task.assigned": (event) =>
+    event.data.change.changes.delegateId?.to ? [] : newHolder(event),
   "task.delegated": newHolder,
   "comment.created": (event) =>
     event.data.mentions.map((id) => unlessWriter(event, id)),
