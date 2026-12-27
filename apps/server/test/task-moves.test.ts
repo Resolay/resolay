@@ -685,6 +685,69 @@ describe("moving a task to another project", () => {
     ).toEqual([parent.id]);
   });
 
+  test.each(["unstarted", "completed"] as const)(
+    "move events count children after a parent enters a %s status",
+    async (type) => {
+      const { workspace, alice, eng, ops } = await twoProjects();
+      const bob = await person(workspace, "bob");
+      await setMember(workspace, "ENG", bob.id);
+      const ready = await addStatus(workspace, "ENG", "Ready", "started");
+      await addStatus(workspace, "OPS", "Ready", type);
+      const shipped = await addStatus(workspace, "ENG", "Shipped", "completed");
+      await addStatus(workspace, "OPS", "Shipped", "canceled");
+      const root = await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Root",
+      });
+      const parent = await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        parentId: root.id,
+        title: "Parent",
+        statusId: ready.id,
+        assigneeId: bob.id,
+      });
+      await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        parentId: parent.id,
+        title: "First child",
+        statusId: shipped.id,
+      });
+      await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        parentId: parent.id,
+        title: "Second child",
+        statusId: await statusIdOf(workspace, "ENG", "completed"),
+      });
+      const from = await lastSeq(workspace);
+      const { task: moved } = written(
+        await patchTask(workspace, alice.credentials, root.id, {
+          projectId: ops.id,
+        }),
+      );
+      const rootCounts = { ...noChildren, [type]: 1 };
+      const parentCounts = { ...noChildren, completed: 1, canceled: 1 };
+      expect(moved.childCounts).toEqual(rootCounts);
+      expect(
+        (await readTask(workspace, alice.credentials, parent.id)).childCounts,
+      ).toEqual(parentCounts);
+      const events = await eventsAfter(workspace, from, "task.*");
+      const updates = eventsOfType(events, "task.updated");
+      expect(
+        updates
+          .slice(0, 2)
+          .map(({ data }) => [data.object.id, data.object.childCounts]),
+      ).toEqual([
+        [root.id, rootCounts],
+        [parent.id, parentCounts],
+      ]);
+      expect(
+        eventsOfType(events, "task.assigned").map(
+          ({ data }) => data.object.childCounts,
+        ),
+      ).toEqual([parentCounts]);
+    },
+  );
+
   test("archived sub-tasks neither hold back nor join a parent's move", async () => {
     const { workspace, alice, eng, ops } = await twoProjects();
     const web = await createProject(workspace, alice.credentials, "WEB");
