@@ -12,13 +12,13 @@ import {
   type Project,
   type ProjectId,
   type ProjectRole,
-  type PullRequestStatuses,
   removeProjectMemberRoute,
   type Status,
   StatusType,
   setProjectMemberRoute,
   type TaskTemplate,
   TemplateFields,
+  type UpdateProject,
   updateLabelRoute,
   updateProjectRoute,
   updateStatusRoute,
@@ -652,15 +652,14 @@ const stages = [
 ] as const;
 
 function PullRequestStatusFields({ project }: { project: Project }) {
+  const help = useId();
   const { data: unsorted } = useSuspenseQuery(statusesQuery(project.key));
   const statuses = [...unsorted].sort((a, b) => a.position - b.position);
-  const save = useSettingsWrite(
-    project,
-    (pullRequestStatuses: Partial<PullRequestStatuses>) =>
-      api.request(updateProjectRoute, {
-        params: { key: project.key },
-        body: { pullRequestStatuses },
-      }),
+  const save = useSettingsWrite(project, (body: UpdateProject) =>
+    api.request(updateProjectRoute, {
+      params: { key: project.key },
+      body,
+    }),
   );
   return (
     <Section title="Pull requests">
@@ -676,7 +675,9 @@ function PullRequestStatusFields({ project }: { project: Project }) {
             value={project.pullRequestStatuses?.[stage] ?? ""}
             onChange={({ target }) => {
               const chosen = statuses.find(({ id }) => id === target.value);
-              save.mutate({ [stage]: chosen?.id ?? null });
+              save.mutate({
+                pullRequestStatuses: { [stage]: chosen?.id ?? null },
+              });
             }}
           >
             <option value="">No change</option>
@@ -687,6 +688,26 @@ function PullRequestStatusFields({ project }: { project: Project }) {
             ))}
           </SelectField>
         ))}
+        {project.mergedDefaultOnly !== undefined && (
+          <div className="text-[13px] md:col-start-2">
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1 shrink-0"
+                aria-describedby={help}
+                checked={project.mergedDefaultOnly}
+                onChange={({ target }) =>
+                  save.mutate({ mergedDefaultOnly: target.checked })
+                }
+              />
+              Only merges into the default branch
+            </label>
+            <p id={help} className="mt-1 pl-5 text-ink-muted">
+              Keep the current status if any closing pull request merged into
+              another branch or its target is unknown.
+            </p>
+          </div>
+        )}
       </div>
       <ErrorAlert error={save.error} />
     </Section>
