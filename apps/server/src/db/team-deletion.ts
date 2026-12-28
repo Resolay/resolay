@@ -11,19 +11,9 @@ import type { Reader } from "../auth/scopes.ts";
 import { sameHash, sha256 } from "../auth/secrets.ts";
 import type { ClientInfo } from "../auth/sessions.ts";
 import { projectAccessChanged } from "../events/actor-events.ts";
-import {
-  newEvent,
-  type Refusable,
-  systemActor,
-  transactWithEvents,
-} from "../events/log.ts";
+import { newEvent, type Refusable } from "../events/log.ts";
 import { openedOrNull, type SecretKey, seal } from "../secret-box.ts";
-import {
-  type Database,
-  one,
-  type Queryable,
-  type Transaction,
-} from "./client.ts";
+import { one, type Queryable, type Transaction } from "./client.ts";
 import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import {
   defaultStatuses,
@@ -35,7 +25,6 @@ import {
   statusesOf,
   type TeamReader,
 } from "./projects.ts";
-import { queryFailure } from "./query-failure.ts";
 import {
   actor,
   chatIntegration,
@@ -43,7 +32,6 @@ import {
   comment,
   dependency,
   eventLogHead,
-  favorite,
   label,
   labelGroup,
   outcome,
@@ -443,80 +431,4 @@ export async function changeTeamDeletion(
       ),
     ],
   };
-}
-
-const due = sql`${project.deletionDeadline} <= clock_timestamp() and ${project.removalFinishedAt} is null`;
-
-export async function purgeDueTeams(db: Database) {
-  const teams = await db
-    .select({ id: project.id, generation: project.deletionGeneration })
-    .from(project)
-    .where(due)
-    .orderBy(project.deletionDeadline, project.id);
-  for (const { id, generation } of teams) {
-    try {
-      await purgeTeam(db, id, generation);
-    } catch (error) {
-      process.stderr.write(
-        `Team ${id} removal failed: ${queryFailure(error) ?? error}\n`,
-      );
-    }
-  }
-}
-
-async function purgeTeam(db: Database, id: ProjectId, generation: number) {
-  await transactWithEvents(db, async (tx) => {
-    const none = { result: null, events: [] };
-    const [team] = await tx
-      .select()
-      .from(project)
-      .where(eq(project.id, id))
-      .for("update", { skipLocked: true });
-    if (!team?.deletionDeadline || team.deletionGeneration !== generation)
-      return none;
-    const [claimed] = await tx
-      .update(project)
-      .set({
-        removalStartedAt: sql`coalesce(${project.removalStartedAt},clock_timestamp())`,
-      })
-      .where(and(eq(project.id, id), due))
-      .returning({ id: project.id });
-    if (!claimed) return none;
-    const blockers = await deletionBlockers(tx, team);
-    if (blockers.length) {
-      process.stderr.write(
-        `Team ${id} still has ${blockers.join(", ")}. Removal stopped.\n`,
-      );
-      return none;
-    }
-    await tx.delete(favorite).where(eq(favorite.teamId, id));
-    for (const table of [viewPreferences, savedView, projectMember, status])
-      await tx.delete(table).where(eq(table.projectId, id));
-    await tx
-      .update(project)
-      .set({
-        name: "",
-        agentGuidance: null,
-        visibility: "private",
-        nextNumber: 1,
-        mergedDefaultOnly: false,
-        removalFinishedAt: sql`clock_timestamp()`,
-      })
-      .where(eq(project.id, id));
-    const by = await systemActor(tx);
-    await audit(tx, {
-      action: "teamPurge",
-      outcome: "success",
-      actorId: by.id,
-      detail: {
-        teamId: id,
-        deletionDeadline: team.deletionDeadline.toISOString(),
-      },
-    });
-    const subject = { type: "project", id } as const;
-    return {
-      result: null,
-      events: [newEvent("project.purged", by, subject, { teamId: id }, id)],
-    };
-  });
 }

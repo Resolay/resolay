@@ -555,6 +555,7 @@ test("the view preferences migration adds an empty table to a database written b
   );
   expect(indexes.rows.map((row) => row.indexname)).toEqual([
     "view_preferences_pkey",
+    "view_preferences_project_id",
     "view_preferences_scope",
     "view_preferences_user",
   ]);
@@ -2866,12 +2867,15 @@ test("migration 0065 adds nullable resolution columns without an index, preserve
     "SELECT indexname FROM pg_indexes WHERE tablename = 'comment' ORDER BY indexname",
   );
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0065_resolve_thread"),
+  });
 
   const indexesAfter = await pool.query(
     "SELECT indexname FROM pg_indexes WHERE tablename = 'comment' ORDER BY indexname",
   );
   expect(indexesAfter.rows).toEqual(indexesBefore.rows);
+  await migrate(db, { migrationsFolder });
   const app = appFor({ pool });
   const secret = `rsp_${"resolve65".padEnd(base62Length, "0")}`;
   await pool.query(
