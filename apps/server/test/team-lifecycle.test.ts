@@ -14,17 +14,28 @@ import {
   ChatTarget,
   DeletedTeam,
   page,
+  SavedView,
   TeamDeletionPreview,
   TeamDeletionReceipt,
+  ViewPreferences,
 } from "@resolay/schema";
 import pg from "pg";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
-import { purgeDueTeam } from "../src/db/team-deletion.ts";
+import { purgeDueTeams } from "../src/db/team-deletion.ts";
+import { fanOut, startDispatcher } from "../src/events/dispatcher.ts";
 import { stubAccessDns, validBodies } from "./access-contract.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
-import { appFor, type Credentials, listen, type Sent, send } from "./client.ts";
+import {
+  appFor,
+  type Credentials,
+  dispatcherFor,
+  listen,
+  type Sent,
+  send,
+} from "./client.ts";
 import { createTestPool } from "./database.ts";
+import { holdDispatcherPoll } from "./dispatcher-poll.ts";
 import {
   addAgent,
   addUser,
@@ -45,7 +56,9 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
+import { startReceiver } from "./receiver.ts";
 import {
+  act,
   lastSeq,
   newTask,
   patchTask,
@@ -89,7 +102,7 @@ async function setup() {
     as = admin,
     request: string | null = randomUUID(),
   ) => write(`deleted-teams/${id}/restore`, { generation }, as, request);
-  const purge = () => purgeDueTeam(database(pool));
+  const purge = () => purgeDueTeams(database(pool));
   const due = () =>
     pool.query(
       "update project set deleted_at=now()-interval '720 hours',deletion_deadline=now() where id=$1",
@@ -302,7 +315,88 @@ test.each(["private", "public"] as const)(
   30000,
 );
 
-test("private views, settings, statuses, labels, groups, rules and moved tasks block deletion by kind", async () => {
+test("resetting shared view settings to defaults allows deletion and cleanup", async () => {
+  const { app, admin, key, id, pool, preview, remove, due, purge } =
+    await setup();
+  const saved = await send(app, "POST", "/api/v1/view-preferences", {
+    as: admin,
+    body: {
+      team: key,
+      type: "workspace",
+      viewType: "allTasks",
+      preferences: { layout: "board" },
+    },
+  });
+  expect(saved.status, saved.text).toBe(201);
+  const path = `/api/v1/view-preferences/${ViewPreferences.parse(saved.body).id}`;
+  expect(
+    refused(await remove((await preview()).token), "team-not-empty").blockers,
+  ).toEqual(["settings"]);
+  const reset = await send(app, "PATCH", path, {
+    as: admin,
+    body: { preferences: {} },
+  });
+  expect(reset.status, reset.text).toBe(200);
+  expect(ViewPreferences.parse(reset.body).preferences).toEqual({});
+  refused(await send(app, "DELETE", path, { as: admin }), "forbidden");
+  receipt(await remove((await preview()).token));
+  await due();
+  await purge();
+  expect(
+    (await pool.query("select from view_preferences where project_id=$1", [id]))
+      .rowCount,
+  ).toBe(0);
+});
+
+test("a former member's personal view survives restore and is removed at the deadline", async () => {
+  const {
+    workspace,
+    app,
+    admin,
+    key,
+    id,
+    pool,
+    preview,
+    remove,
+    restore,
+    due,
+    purge,
+  } = await setup();
+  const member = await person(workspace, "reader");
+  const as = member.credentials;
+  await setMember(workspace, key, member.id);
+  const saved = await send(app, "POST", "/api/v1/views", {
+    as,
+    body: { teamId: id, name: "Personal", shared: false },
+  });
+  expect(saved.status, saved.text).toBe(201);
+  const view = SavedView.parse(saved.body);
+  await act(
+    workspace,
+    as,
+    "DELETE",
+    `/api/v1/teams/${key}/members/${member.id}`,
+  );
+  for (const caller of [admin, as])
+    refused(
+      await send(app, "DELETE", `/api/v1/views/${view.id}`, { as: caller }),
+      "not-found",
+    );
+  const count = async () =>
+    (await pool.query("select from saved_view where id=$1", [view.id]))
+      .rowCount;
+  const current = await preview();
+  expect(current.counts.sharedViews).toBe(0);
+  receipt(await remove(current.token));
+  receipt(await restore());
+  expect(await count()).toBe(1);
+  receipt(await remove((await preview()).token));
+  await due();
+  await purge();
+  expect(await count()).toBe(0);
+});
+
+test("shared views, settings, statuses, labels, groups, rules and moved tasks block deletion by kind", async () => {
   const { id, key, workspace, app, admin, pool, preview, remove } =
     await setup();
   const other = await createProject(workspace, admin, "OPS");
@@ -311,7 +405,7 @@ test("private views, settings, statuses, labels, groups, rules and moved tasks b
   const post = (path: string, body: object) =>
     send(app, "POST", `/api/v1/${path}`, { as: admin, body });
   expect(
-    (await post("views", { teamId: id, name: "Hidden name", shared: false }))
+    (await post("views", { teamId: id, name: "Shared view", shared: true }))
       .status,
   ).toBe(201);
   await pool.query("update project set agent_guidance='Custom' where id=$1", [
@@ -364,7 +458,7 @@ test("private views, settings, statuses, labels, groups, rules and moved tasks b
     "settings",
     "statuses",
   ]);
-  expect(answer.text).not.toContain("Hidden name");
+  expect(answer.text).not.toContain("Shared view");
   expect((await preview()).team.key).toBe(key);
 });
 
@@ -415,7 +509,7 @@ test.each(["task", "join", "webhook", "view", "move", "delete"])(
           case "view":
             return send(app, "POST", "/api/v1/views", {
               as: admin,
-              body: { name: "View", teamId: id },
+              body: { name: "View", teamId: id, shared: true },
             });
           case "move":
             return patchTask(workspace, admin, task.id, { teamId: id });
@@ -534,7 +628,7 @@ test("the database checks the deadline after the team lock, including the final 
       [id],
     );
   await before();
-  await purgeDueTeam(database(frozen));
+  await purgeDueTeams(database(frozen));
   expect(await list()).toHaveLength(1);
   const gate = await heldTransaction(workspace);
   await gate.query(
@@ -583,7 +677,7 @@ test("cleanup skips a restoring team and claims an expired team only once", asyn
         throw Error("No team lock");
       }),
     ]);
-    await purgeDueTeam(later);
+    await purgeDueTeams(later);
     if (first) {
       barrier.resume();
       expect(receipt((await winner) as Sent).generation).toBe(2);
@@ -613,6 +707,74 @@ test("cleanup skips a restoring team and claims an expired team only once", asyn
     ).rowCount,
   ).toBe(1);
 });
+
+test.each(["the oldest team", "the due list"])(
+  "the dispatcher sends a waiting webhook when cleanup fails for %s",
+  async (failure) => {
+    const { workspace, admin, id, pool, purge } = await setup();
+    const next = await createProject(workspace, admin, "NEXT");
+    const live = await createProject(workspace, admin, "LIVE");
+    const receiver = await startReceiver();
+    await act(workspace, admin, "POST", "/api/v1/webhooks", {
+      resource: "team",
+      teamId: live.id,
+      url: receiver.url,
+      filter: { types: ["task.created"] },
+    });
+    const task = await newTask(workspace, admin, {
+      teamId: live.id,
+      title: "Waiting",
+    });
+    const deps = dispatcherFor(workspace);
+    expect((await fanOut(deps.db)).queued).toBe(1);
+    await pool.query(
+      `update project set deleted_at=now()-interval '31 days', deletion_generation=1,
+    deletion_deadline=now()-case when id=$1 then interval '2 hours' else interval '1 hour' end
+    where id in ($1,$2)`,
+      [id, next.id],
+    );
+    const oldest = failure === "the oldest team";
+    if (oldest)
+      await pool.query(`
+    create function interrupt_removal() returns trigger language plpgsql as $$
+      begin raise exception 'Removal interrupted'; end $$;
+    create trigger interrupt_removal before update of removal_finished_at on project
+      for each row when (new.key='ENG') execute function interrupt_removal()`);
+    else
+      vi.spyOn(deps.db, "select").mockImplementationOnce(() => {
+        throw Error("Due list unavailable");
+      });
+    using log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    using poll = holdDispatcherPoll();
+    const stop = await startDispatcher(pool, deps);
+    try {
+      await poll.waiting;
+    } finally {
+      await stop();
+    }
+    expect(
+      receiver.received.map((item) => JSON.parse(item.body).taskId),
+    ).toEqual([task.id]);
+    const purged = async () =>
+      (
+        await pool.query(
+          "select project_id from event where type='project.purged' order by seq",
+        )
+      ).rows;
+    expect(await purged()).toEqual(oldest ? [{ project_id: next.id }] : []);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(oldest ? id : "Due list unavailable"),
+    );
+    if (oldest) {
+      await pool.query("drop trigger interrupt_removal on project");
+      await purge();
+      expect(await purged()).toEqual([
+        { project_id: next.id },
+        { project_id: id },
+      ]);
+    }
+  },
+);
 
 test("an unexpected record stops removal and leaves all team data hidden", async () => {
   const { pool, id, preview, remove, restore, purge, due, list } =
@@ -689,6 +851,7 @@ test("interruption after each cleanup statement leaves the whole team or one fin
   expect(await snapshot()).toEqual(before);
   receipt(await remove((await preview()).token));
   await due();
+  using log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const original = pg.Client.prototype.query;
   for (let stop = 1; ; stop++) {
     let index = 0;
@@ -706,12 +869,12 @@ test("interruption after each cleanup statement leaves the whole team or one fin
     );
     try {
       await purge();
-    } catch (error) {
-      if (!interrupted) throw error;
     } finally {
       spy.mockRestore();
     }
     if (!interrupted) break;
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(id));
+    log.mockClear();
     expect(await snapshot()).toEqual(before);
     refused(
       await send(app, "GET", `/api/v1/teams/${key}`, { as: admin }),

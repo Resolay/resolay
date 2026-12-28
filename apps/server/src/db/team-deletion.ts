@@ -35,6 +35,7 @@ import {
   statusesOf,
   type TeamReader,
 } from "./projects.ts";
+import { queryFailure } from "./query-failure.ts";
 import {
   actor,
   chatIntegration,
@@ -297,14 +298,14 @@ async function deletionBlockers(tx: Transaction, team: ProjectRow) {
       exists(select from ${task} where project_id = ${id}) as tasks,
       exists(select from ${taskAlias} where project_id = ${id}) as "taskAliases",
       exists(select from ${outcomeTeam} where team_id = ${id}) as projects,
-      exists(select from ${savedView} where project_id = ${id}) as views,
+      exists(select from ${savedView} where project_id = ${id} and shared) as views,
       exists(select from ${template} where team_id = ${id}) as templates,
       exists(select from ${webhookSubscription} where team_id = ${id}) as webhooks,
       exists(select from ${chatIntegration} where project_id = ${id}) as channels,
       exists(select from ${label} where project_id = ${id}) as labels,
       exists(select from ${labelGroup} where project_id = ${id}) as groups,
       exists(select from ${teamPullRequestStatus} where project_id = ${id}) as "pullRequestRules",
-      exists(select from ${viewPreferences} where project_id = ${id} and type = 'workspace') as settings
+      exists(select from ${viewPreferences} where project_id = ${id} and type = 'workspace' and preferences <> '{}'::jsonb) as settings
   `);
   const checks = one(results);
   const rows = await statusesOf(tx, id);
@@ -444,35 +445,41 @@ export async function changeTeamDeletion(
   };
 }
 
-export async function purgeDueTeam(db: Database) {
+const due = sql`${project.deletionDeadline} <= clock_timestamp() and ${project.removalFinishedAt} is null`;
+
+export async function purgeDueTeams(db: Database) {
+  const teams = await db
+    .select({ id: project.id, generation: project.deletionGeneration })
+    .from(project)
+    .where(due)
+    .orderBy(project.deletionDeadline, project.id);
+  for (const { id, generation } of teams) {
+    try {
+      await purgeTeam(db, id, generation);
+    } catch (error) {
+      process.stderr.write(
+        `Team ${id} removal failed: ${queryFailure(error) ?? error}\n`,
+      );
+    }
+  }
+}
+
+async function purgeTeam(db: Database, id: ProjectId, generation: number) {
   await transactWithEvents(db, async (tx) => {
     const none = { result: null, events: [] };
-    const due = sql`${project.deletionDeadline} <= clock_timestamp() and ${project.removalFinishedAt} is null`;
     const [team] = await tx
       .select()
       .from(project)
-      .where(due)
-      .orderBy(
-        sql`${project.removalStartedAt} nulls first`,
-        project.deletionDeadline,
-        project.id,
-      )
-      .limit(1)
+      .where(eq(project.id, id))
       .for("update", { skipLocked: true });
-    if (!team?.deletionDeadline) return none;
-    const { id, deletionGeneration } = team;
+    if (!team?.deletionDeadline || team.deletionGeneration !== generation)
+      return none;
     const [claimed] = await tx
       .update(project)
       .set({
         removalStartedAt: sql`coalesce(${project.removalStartedAt},clock_timestamp())`,
       })
-      .where(
-        and(
-          eq(project.id, id),
-          eq(project.deletionGeneration, deletionGeneration),
-          due,
-        ),
-      )
+      .where(and(eq(project.id, id), due))
       .returning({ id: project.id });
     if (!claimed) return none;
     const blockers = await deletionBlockers(tx, team);
@@ -506,17 +513,10 @@ export async function purgeDueTeam(db: Database) {
         deletionDeadline: team.deletionDeadline.toISOString(),
       },
     });
+    const subject = { type: "project", id } as const;
     return {
       result: null,
-      events: [
-        newEvent(
-          "project.purged",
-          by,
-          { type: "project", id },
-          { teamId: id },
-          id,
-        ),
-      ],
+      events: [newEvent("project.purged", by, subject, { teamId: id }, id)],
     };
   });
 }

@@ -71,7 +71,7 @@ import {
   webhookSubscription,
   webSession,
 } from "../db/schema.ts";
-import { purgeDueTeam } from "../db/team-deletion.ts";
+import { purgeDueTeams } from "../db/team-deletion.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
   type Digest,
@@ -1614,7 +1614,7 @@ export async function startDispatcher(
         if (!listener) await listen();
         if (Date.now() - lastRemoval >= 60_000) {
           lastRemoval = Date.now();
-          await purgeDueTeam(deps.db);
+          await purgeDueTeams(deps.db).catch(logFailure);
         }
         if (Date.now() - lastPrune > pruneIntervalMs) {
           await pruneExpired(deps.db);
