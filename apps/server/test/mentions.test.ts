@@ -46,18 +46,16 @@ test.each([
 });
 
 test("the work to find mentions grows in proportion to the text", () => {
-  const fastest = (size: number) => {
+  const work = (size: number) => {
     const text = `@ada\n${"> # a\nb\n".repeat(size)}`;
-    return Math.min(
-      ...Array.from({ length: 5 }, () => {
-        const start = performance.now();
-        mentionedHandles(text);
-        return performance.now() - start;
-      }),
-    );
+    const env = { lazyLines: 0 };
+    const tokens = markdownReader(false).parse(text, env);
+    expect(mentionedHandles(text)).toEqual(["ada"]);
+    expect(env.lazyLines).toBeGreaterThan(0);
+    return env.lazyLines + tokens.length;
   };
-  const short = fastest(250);
-  expect(fastest(4000) / short).toBeLessThan(64);
+  const short = work(250);
+  expect(work(4000) / short).toBeLessThan(64);
 });
 
 test("a mention in a table after a long one with short cells is found", () => {

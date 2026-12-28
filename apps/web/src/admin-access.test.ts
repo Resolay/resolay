@@ -150,8 +150,6 @@ async function goTo(router: ReturnType<typeof routerAt>, href: string) {
   await router.load();
 }
 
-const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
-
 async function open(queryClient: QueryClient, path: string) {
   const router = routerAt(queryClient, path);
   await router.load();
@@ -256,7 +254,7 @@ test("a refused role read is not repeated", async () => {
   const queryClient = cachedAsAdmin();
   const close = onAnOpenPage(queryClient);
   await queryClient.refetchQueries({ queryKey: meQuery.queryKey, exact: true });
-  await settled();
+  await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
   expect(requested).toEqual(["/api/v1/me"]);
   close();
 });
@@ -290,7 +288,7 @@ test("an open audit log that shows a denial does not read the role again for eac
     enabled: false,
   }).subscribe(() => {});
   await expect(refusedRequests.read(queryClient)).rejects.toThrow();
-  await settled();
+  await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
   expect(requested).toEqual(["/api/v1/users"]);
   closeAuditLog();
   close();

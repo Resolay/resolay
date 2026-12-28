@@ -2342,7 +2342,7 @@ describe("the command in a repository", () => {
   );
 
   test(
-    "in CI, a clone without the origin's release tags exits 1, and elsewhere it passes with a notice",
+    "in CI, a clone without tags detects a breaking change, and elsewhere it passes with a notice",
     startingOasdiff,
     () => {
       const origin = repositoryAt(released);
@@ -2353,9 +2353,8 @@ describe("the command in a repository", () => {
 
       const inCi = check(clone, { CI: "true" });
       expect(inCi.status).toBe(1);
-      expect(inCi.output).toContain(
-        "HEAD contains the origin's release tags v0.3.0, but this checkout does not have them, so the check would compare with nothing.",
-      );
+      expect(inCi.output).toContain("Breaking API changes since v0.3.0.");
+      expect(inCi.output).toContain("(response-required-property-removed)");
       expect(check(clone)).toEqual({
         status: 0,
         output: "No earlier release tag, so there is no API to compare with.\n",
@@ -2380,11 +2379,33 @@ describe("the command in a repository", () => {
       });
 
       git(clone, "tag", "--delete", "v0.4.0");
+      commit(clone, { [openApiFile]: documentOf(released) });
       const inCi = check(clone, { CI: "true" });
       expect(inCi.status).toBe(1);
-      expect(inCi.output).toContain(
-        "HEAD contains the origin's release tags v0.4.0, but this checkout does not have them, so the check would compare with v0.3.0.",
-      );
+      expect(inCi.output).toContain("Breaking API changes since v0.4.0.");
+      expect(inCi.output).toContain("dueOn");
+      expect(check(clone)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+    },
+  );
+
+  test(
+    "in CI, a release tagged after checkout becomes the baseline without changing local tags",
+    startingOasdiff,
+    () => {
+      const origin = repositoryAt(released);
+      git(origin, "tag", "v0.3.0");
+      commit(origin, { [openApiFile]: documentOf(withDueOn) });
+      commit(origin, {});
+      const clone = join(temporaryDirectory(), "clone");
+      git(origin, "clone", "--quiet", `file://${origin}`, clone);
+      git(origin, "tag", "--annotate", "--message", "0.4.0", "v0.4.0", "HEAD^");
+      expect(check(clone, { CI: "true" })).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.4.0.\n",
+      });
       expect(check(clone)).toEqual({
         status: 0,
         output: "No breaking API change since v0.3.0.\n",
