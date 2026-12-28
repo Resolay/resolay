@@ -15,24 +15,6 @@ import {
 function webBuild(): Plugin {
   return {
     name: "resolay:web",
-    resolveId: {
-      order: "pre",
-      async handler(source, importer) {
-        const settingsLoader = /(?:\/settings-loaders\.ts|\?settings-loader)$/;
-        if (!source.startsWith("./") || !settingsLoader.test(importer ?? ""))
-          return null;
-        const resolved = await this.resolve(source, importer);
-        return resolved ? `${resolved.id}?settings-loader` : null;
-      },
-    },
-    renderChunk(code, chunk) {
-      if (!code.includes("__RESOLAY_SETTINGS_CHUNK__")) return null;
-      const settings = chunk.dynamicImports.find((file) =>
-        /^assets\/settings-.*\.js$/.test(file),
-      );
-      if (!settings) this.error("The settings chunk is missing.");
-      return code.replaceAll("__RESOLAY_SETTINGS_CHUNK__", `/${settings}`);
-    },
     load(id) {
       if (id.endsWith("/zod/v4/locales/index.js"))
         return 'export { default as en } from "./en.js";';

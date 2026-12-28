@@ -97,23 +97,22 @@ test.describe("without the service worker", () => {
     });
   }
 
-  test("focus preloads the settings script and its data from a task", async ({
-    page,
-  }) => {
+  test("focus preloads the settings script from a task", async ({ page }) => {
     const release = Promise.withResolvers<void>();
     const asked = page.waitForRequest(script);
+    let requested = false;
     await page.route(script, async (route) => {
+      requested = true;
       await release.promise;
       await route.fallback();
     });
     const task = await openTask(page);
-    const data = page.waitForResponse("**/api/v1/me/notification-settings");
+    expect(requested).toBe(false);
     const menu = await openWorkspaceMenu(page);
     const link = menu.getByRole("menuitem", { name: "Settings" });
     await link.focus();
     try {
-      const [, response] = await Promise.all([asked, data]);
-      expect(response.ok()).toBe(true);
+      await asked;
       await expect(page).toHaveURL(task.path);
       await page.keyboard.press("Enter");
       await expect(heading(page, "Notifications")).toBeHidden();
@@ -127,26 +126,42 @@ test.describe("without the service worker", () => {
     await expect(heading(page, "Notifications")).toBeVisible();
   });
 
-  test("a failed settings script is requested again without reloading", async ({
-    page,
-  }) => {
-    const { api } = await workspace();
-    await page.route(script, (route) => route.abort("failed"), { times: 1 });
-    let documents = 0;
-    page.on("request", (request) => {
-      if (request.isNavigationRequest()) documents += 1;
+  for (const [path, name] of [
+    [preferences, "Preferences"],
+    ["/settings/admin/members", "Members"],
+  ] as const) {
+    test(`one retry reloads ${name} after a script failure`, async ({
+      page,
+    }) => {
+      const { api } = await workspace();
+      let fail = true;
+      await page.route(script, (route) =>
+        fail ? route.abort("failed") : route.fallback(),
+      );
+      let documents = 0;
+      page.on("request", (request) => {
+        if (request.isNavigationRequest()) documents += 1;
+      });
+      await openSignedIn(page, api, path);
+      const error = heading(page, "Something went wrong");
+      const retry = page.getByRole("button", { name: "Try again" });
+      await expect(error).toBeVisible();
+      expect(documents).toBe(1);
+
+      const reloaded = page.waitForEvent("load");
+      await retry.click();
+      await reloaded;
+      await expect(error).toBeVisible();
+      expect(documents).toBe(2);
+
+      fail = false;
+      const requested = page.waitForResponse(script);
+      await retry.click();
+      expect((await requested).ok()).toBe(true);
+      await expect(heading(page, name)).toBeVisible();
+      expect(documents).toBe(3);
     });
-    await openSignedIn(page, api, preferences);
-    await expect(heading(page, "Something went wrong")).toBeVisible();
-    const requested = page.waitForResponse(
-      (response) =>
-        script.test(response.url()) && response.request().method() === "GET",
-    );
-    await page.getByRole("button", { name: "Try again" }).click();
-    expect((await requested).ok()).toBe(true);
-    await expect(heading(page, "Preferences")).toBeVisible();
-    expect(documents).toBe(1);
-  });
+  }
 
   test("one reload opens settings after a release and keeps an unsent comment", async ({
     page,

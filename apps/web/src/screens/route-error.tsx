@@ -6,7 +6,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { problemMessage } from "../problem-message.ts";
-import { SettingsChunkMissing } from "../settings-chunk.tsx";
+import { SettingsChunkError } from "../settings-chunk.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
@@ -16,7 +16,7 @@ import { NotFound } from "./not-found.tsx";
 export function RouteError({ error }: ErrorComponentProps) {
   const router = useRouter();
   const retry = () =>
-    error instanceof SettingsChunkMissing
+    error instanceof SettingsChunkError
       ? location.reload()
       : void router.invalidate();
   if (!useOnline() && location.pathname.startsWith("/teams/"))

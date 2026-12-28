@@ -248,10 +248,7 @@ async function endPushIf(pushEnds: () => Promise<boolean>): Promise<void> {
 }
 
 async function fromPrecache(request: Request | string): Promise<Response> {
-  const precached = await caches.match(request, {
-    cacheName: precache.name,
-    ignoreSearch: true,
-  });
+  const precached = await caches.match(request, { cacheName: precache.name });
   return precached === undefined
     ? fromTheNetwork(request)
     : withoutSavedAnswerHeader(precached);
