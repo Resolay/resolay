@@ -154,6 +154,10 @@ export const inventory = {
     ],
     invariants: ["holderFollowsChoiceAndEligibility"],
   },
+  "view-display": {
+    actions: ["beginRead", "finishRead", "saveBoard", "confirmSave"],
+    invariants: ["confirmedBoardStays"],
+  },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
@@ -771,6 +775,11 @@ export const checks = {
   "formal/compose-holder.tla.ts": {
     inventory: inventory["compose-holder"],
     minimumStates: 12,
+    singleWorker: true,
+  },
+  "formal/view-display.tla.ts": {
+    inventory: inventory["view-display"],
+    minimumStates: 6,
     singleWorker: true,
   },
   "formal/inbox-pending-read.tla.ts": {
@@ -1394,6 +1403,12 @@ export const checks = {
     "holderFollowsChoiceAndEligibility",
     "findHolder",
     valueIs("shown", "holder"),
+  ),
+  "formal/mutants/view-display-keeps-old-read.tla.ts": mutant(
+    "view-display",
+    "confirmedBoardStays",
+    "beginRead saveBoard confirmSave finishRead",
+    valueIs("shown", "list"),
   ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
     "inbox-pending-read",

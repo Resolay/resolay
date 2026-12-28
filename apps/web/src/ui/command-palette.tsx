@@ -140,6 +140,7 @@ export function CommandPalette({
   title = "Command menu",
   groups,
   views = [],
+  outcomes = [],
   people = [],
   templates = [],
   teamKey,
@@ -149,6 +150,7 @@ export function CommandPalette({
   title?: string;
   groups: (online: boolean) => CommandGroup[];
   views?: Command[];
+  outcomes?: Command[] | undefined;
   people?: Command[];
   templates?: Command[];
   teamKey?: ProjectKey | undefined;
@@ -180,6 +182,7 @@ export function CommandPalette({
     ...commands,
     { label: "Templates", commands: online ? templates : [] },
     { label: "Views", commands: views },
+    { label: "Find a project", commands: outcomes, searchOnly: true },
   ];
   const directory = { label: "People and agents", afterTasks: true };
   if (query.trim()) listed.push({ ...directory, commands: people });
