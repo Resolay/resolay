@@ -16034,19 +16034,8 @@
       "TeamDeletionBlocker": {
         "type": "string",
         "enum": [
-          "members",
-          "tasks",
-          "taskAliases",
-          "projects",
-          "views",
-          "templates",
-          "webhooks",
-          "channels",
-          "labels",
-          "groups",
-          "pullRequestRules",
-          "settings",
-          "statuses"
+          "ledProjects",
+          "taskLinks"
         ]
       },
       "TeamDeletionReceipt": {

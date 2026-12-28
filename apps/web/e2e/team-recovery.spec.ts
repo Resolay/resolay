@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
+  ChatTarget,
+  createDependencyRoute,
   createFavoriteRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  createTeamChatIntegrationRoute,
   deleteTeamRoute,
   getTeamDeletionPreviewRoute,
   listDeletedTeamsRoute,
@@ -338,8 +342,8 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
   context,
   page,
 }) => {
-  const { api, team } = await personalTeam();
-  const spare = await makeTeam(api);
+  const { api: manager, team } = await personalTeam();
+  const { api } = await newReader((await workspace()).api, team);
   await pin(api, team);
   const { task } = await api.request(createTaskRoute, {
     body: {
@@ -361,26 +365,7 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
   await expect(listed).toBeVisible();
   await expect(favorite(list, team)).toBeVisible();
 
-  const moveFixture = (to: Team) =>
-    withDatabase(async (db) => {
-      await db.query("begin");
-      await db.query(
-        "insert into task_alias (project_id, number, task_id) select $2, number, id from task where id = $1",
-        [task.id, to.id],
-      );
-      await db.query(
-        "update task t set project_id = $2, status_id = (select s.id from status s join status old on s.position = old.position where s.project_id = $2 and old.id = t.status_id) where t.id = $1",
-        [task.id, to.id],
-      );
-      await db.query(
-        "delete from task_alias where task_id = $1 and project_id <> $2",
-        [task.id, to.id],
-      );
-      await db.query("commit");
-    });
-  await moveFixture(spare);
-  const deleted = await remove(api, team);
-  await moveFixture(team);
+  const deleted = await remove(manager, team);
   await page.bringToFront();
   await expect(missing(page)).toBeVisible({ timeout: 12_000 });
   await expect(title).toHaveCount(0);
@@ -403,7 +388,7 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
   await expect(command.getByRole("status")).toContainText("No results");
   await list.keyboard.press("Escape");
 
-  await restore(api, team, deleted.generation);
+  await restore(manager, team, deleted.generation);
   await expect(listed).toBeVisible({ timeout: 12_000 });
   await expect(favorite(list, team)).toBeVisible();
   await page.bringToFront();
@@ -626,42 +611,131 @@ test.describe("Delete team", () => {
       await expect(trigger(page)).toBeEnabled();
     });
 
-    test(`the dialog lists reasons without naming records at ${width} pixels`, async ({
+    test(`resolve a project lead and task links before deleting at ${width} pixels`, async ({
       page,
     }) => {
       const { api, team } = await personalTeam();
-      const name = "Garden".repeat(16);
-      await api.request(updateProjectRoute, {
+      const other = await makeTeam(api);
+      await api.request(createTeamChatIntegrationRoute, {
         params: { key: team.key },
-        body: { name },
+        body: {
+          target: ChatTarget.parse(ChatTarget.options[0]),
+          url: "http://127.0.0.1:9/channel",
+        },
       });
-      await api.request(createTaskRoute, {
-        body: { projectId: team.id, title: "Secret planting plan" },
+      const project = await api.request(createOutcomeRoute, {
+        body: { name: "Planting", leadTeamId: team.id, teamIds: [other.id] },
       });
-      await newReader((await workspace()).api, team);
+      const { task: parent } = await api.request(createTaskRoute, {
+        body: { projectId: other.id, title: "Prepare the garden" },
+      });
+      const { task: child } = await api.request(createTaskRoute, {
+        body: { projectId: team.id, title: "Plant bulbs", parentId: parent.id },
+      });
+      await api.request(createDependencyRoute, {
+        params: { ref: child.id },
+        body: { blockerId: parent.id },
+      });
       await page.setViewportSize({ width, height: 844 });
       await openSignedIn(page, api, settings(team));
-      await trigger(page).click();
       const dialog = deletion(page);
-      await expect(dialog).toHaveAccessibleName(
-        `Delete ${name} (${team.key})?`,
-      );
-      await expect(dialog.getByRole("listitem")).toHaveText([
-        "The team must have one owner and no other members.",
-        "The team has tasks.",
-        "Task identifiers still use this team's key.",
-      ]);
-      await expect(dialog).not.toContainText("Secret planting plan");
+      await trigger(page).click();
       await expect(dialog.getByRole("textbox")).toHaveCount(0);
-      await expect(dialog.getByRole("button")).toHaveText(["Close"]);
-      await expect(dialog.getByRole("button")).toBeFocused();
-      expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(
-        true,
+      await expect(dialog).toContainText("Choose another lead team first.");
+      await expect(dialog).toContainText("is a sub-task of");
+      await expect(dialog).toContainText("blocks");
+      await expect(dialog.getByRole("link")).toHaveCount(5);
+      await expectNoHorizontalScroll(page);
+      await dialog.getByRole("link", { name: project.name }).click();
+      if (width === 390)
+        await page.getByRole("button", { name: "Properties" }).click();
+      await page
+        .getByRole("button", { name: `Lead team: ${team.name}` })
+        .click();
+      await page
+        .getByRole("menuitem", { name: `${other.name} (${other.key})` })
+        .click();
+      await expect(
+        page.getByRole("button", { name: `Lead team: ${other.name}` }),
+      ).toBeVisible();
+      await page.goBack();
+      await trigger(page).click();
+      await expect(dialog.getByRole("link")).toHaveCount(4);
+      await dialog
+        .getByRole("listitem")
+        .filter({ hasText: "blocks" })
+        .getByRole("link", { name: new RegExp(child.identifier) })
+        .click();
+      const drop = page.getByRole("button", {
+        name: `Remove ${parent.identifier}`,
+      });
+      await drop.click();
+      await expect(drop).toHaveCount(0);
+      await page.goBack();
+      await trigger(page).click();
+      await expect(dialog.getByRole("link")).toHaveCount(2);
+      await dialog
+        .getByRole("link", { name: new RegExp(child.identifier) })
+        .click();
+      await page.getByRole("button", { name: "Task actions" }).click();
+      await page.getByRole("menuitem", { name: "Remove parent" }).click();
+      await expect(page.getByText("Sub-task of")).toHaveCount(0);
+      await page.goBack();
+      await trigger(page).press("Enter");
+      await expect(dialog.getByRole("term")).toHaveText([
+        "Open tasks",
+        "Shared projects",
+        "People",
+        "Chat channels",
+      ]);
+      await expect(dialog).toContainText(
+        "Webhooks and channels stop now and stay paused after a restore.",
       );
-      await page.keyboard.press("Escape");
-      await expect(trigger(page)).toBeFocused();
+      await page.keyboard.press("Tab");
+      await page.keyboard.type(team.key);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expect(submit(page)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await reopen(page, team).click();
+      await confirm(page, team).click();
+      await expect(notice(page, `${team.name} restored`)).toBeAttached();
     });
   }
+
+  test("the dialog counts only readable links and asks an owner to review hidden ones", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    const { api: owner } = await workspace();
+    const project = await makeTeam(owner);
+    const { task } = await owner.request(createTaskRoute, {
+      body: { projectId: project.id, title: "Hidden plan" },
+    });
+    await owner.request(createTaskRoute, {
+      body: { projectId: team.id, title: "Bulbs", parentId: task.id },
+    });
+    await openSignedIn(page, api, settings(team));
+    await trigger(page).click();
+    await expect(deletion(page).getByRole("listitem")).toHaveText([
+      "A workspace owner must review hidden links.",
+    ]);
+    await expect(deletion(page)).not.toContainText(task.title);
+    await expect(deletion(page).getByRole("textbox")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    const other = await makeTeam(api);
+    const { task: parent } = await api.request(createTaskRoute, {
+      body: { projectId: other.id, title: "Planting" },
+    });
+    for (let i = 0; i < 51; i++)
+      await api.request(createTaskRoute, {
+        body: { projectId: team.id, title: `Bed ${i}`, parentId: parent.id },
+      });
+    await trigger(page).click();
+    await expect(deletion(page).getByRole("link")).toHaveCount(100);
+    await expect(deletion(page)).toContainText("and 1 more");
+    await expect(deletion(page)).not.toContainText(task.title);
+  });
 
   for (const pending of [false, true]) {
     test(`Back keeps the other team's settings when deletion is ${pending ? "pending" : "armed"}`, async ({
