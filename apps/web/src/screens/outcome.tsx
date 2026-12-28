@@ -115,14 +115,15 @@ function LoadedOutcome({ id }: { id: OutcomeId }) {
   );
 }
 
+type FocusAfter = { id: ProjectId; index: number; added: boolean };
 type Edit = {
   body: UpdateOutcome;
-  version: number;
+  version?: number;
+  focus?: FocusAfter | undefined;
   finish?: (error: Error | null) => void;
 };
 
 type PickerMenu = "state" | "lead" | "leadTeam" | "addTeam";
-type RemovedTeam = { id: ProjectId; index: number };
 
 function useOutcomeText(
   outcome: Outcome,
@@ -208,7 +209,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   );
   const [expanded, setExpanded] = useState(false);
   const [openPicker, setOpenPicker] = useState<PickerMenu | null>(null);
-  const [removed, setRemoved] = useState<RemovedTeam | null>(null);
+  const [focusAfter, setFocusAfter] = useState<FocusAfter | null>(null);
+  const properties = useRef<HTMLDivElement>(null);
+  const addTeam = useRef<HTMLButtonElement>(null);
+  const leadTeam = useRef<HTMLButtonElement>(null);
   const visibleIds = outcome.teams.map((team) => team.id);
   const teamChoices =
     teams.isError || teams.isFetching
@@ -254,6 +258,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     void navigate({ to: "/projects", search: {} });
   };
   const edit = useMutation({
+    scope: { id: outcome.id },
     onMutate: () => {
       setRemovalError(null);
       return { session: captureSession(queryClient) };
@@ -261,10 +266,13 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     mutationFn: ({ body, version }: Edit) =>
       api.request(updateOutcomeRoute, {
         params: { id: outcome.id },
-        headers: { "if-match": `"${version}"` },
+        headers: {
+          "if-match": `"${version ?? queryClient.getQueryData<Outcome>(outcomeQuery(me.id, outcome.id).queryKey)?.version ?? outcome.version}"`,
+        },
         body,
       }),
-    onSuccess: async (next, { finish }, { session }) => {
+    onSuccess: async (next, { finish, focus }, { session }) => {
+      if (focus && session?.isCurrent()) setFocusAfter(focus);
       await showSavedOutcome(queryClient, session, outcome.id, next, leave);
       if (session?.isCurrent()) finish?.(null);
     },
@@ -297,10 +305,12 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         });
     },
   });
-  const update = (body: UpdateOutcome) => {
-    if (disabled) return;
-    edit.mutate({ body, version: outcome.version });
-  };
+  const update = (body: UpdateOutcome, focus?: FocusAfter) =>
+    Object.entries(body).some(
+      ([field, value]) => value !== outcome[field as keyof Outcome],
+    )
+      ? edit.mutate({ body, focus })
+      : undefined;
   const archive = useMutation({
     onMutate: () => ({ session: captureSession(queryClient) }),
     mutationFn: () =>
@@ -323,28 +333,19 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const locked = archive.isPending || outcome.archivedAt !== null;
   const disabled = edit.isPending || locked;
   const teamsDisabled = disabled || outcome.teamsUnread;
+  const addDisabled =
+    locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
+  if (locked && openPicker) setOpenPicker(null);
   const menu = (name: PickerMenu) => ({
-    open: openPicker === name,
-    onOpenChange: (open: boolean) => {
-      if (open && edit.isPending) return;
-      setOpenPicker((current) =>
-        open ? name : current === name ? null : current,
-      );
-    },
+    open: !locked && openPicker === name,
+    onOpenChange: (open: boolean) =>
+      (open ? !edit.isPending && !locked : openPicker === name) &&
+      setOpenPicker(open ? name : null),
   });
   const menuTrigger = {
     "aria-busy": edit.isPending,
     "aria-disabled": edit.isPending,
     className: `${pickerTrigger} aria-busy:cursor-progress! aria-busy:transition-opacity aria-busy:delay-300 aria-busy:opacity-50`,
-  };
-  const pick = (body: UpdateOutcome) => {
-    setOpenPicker(null);
-    if (
-      Object.entries(body).some(
-        ([field, value]) => value !== outcome[field as keyof Outcome],
-      )
-    )
-      update(body);
   };
   const favorite = useFavorite("outcome", outcome.id);
   const name = useOutcomeText(outcome, "name", edit.mutate, disabled);
@@ -359,28 +360,21 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     if (!description.dirty) editor.current?.setMarkdown(outcome.description);
   }, [outcome.description, description.dirty]);
   useEffect(() => {
-    if (!removed || teamsDisabled) return;
-    const own = document.querySelector<HTMLButtonElement>(
-      `[data-remove-team="${removed.id}"]`,
-    );
-    const removes = [
-      ...document.querySelectorAll<HTMLButtonElement>("[data-remove-team]"),
-    ];
-    const next =
-      (own && !own.disabled ? own : undefined) ??
-      removes.slice(removed.index).find((button) => !button.disabled) ??
-      removes.findLast((button) => !button.disabled);
-    if (!next && teams.isFetching) return;
-    const add = document.querySelector<HTMLButtonElement>("[data-add-team]");
-    const fallback = [
-      ...(add
-        ?.closest<HTMLElement>('[aria-label="Properties"]')
-        ?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []),
-    ].findLast((button) => button !== add);
-    const target = next ?? (add && !add.disabled ? add : fallback);
-    setRemoved(null);
-    target?.focus();
-  }, [removed, teams.isFetching, teamsDisabled]);
+    if (!focusAfter || teamsDisabled || teams.isFetching) return;
+    const index = outcome.teams.findIndex((t) => t.id === focusAfter.id);
+    if (index >= 0 !== focusAfter.added) return;
+    const anchor = focusAfter.added ? index : focusAfter.index;
+    setFocusAfter(null);
+    if (!document.activeElement?.matches("body, :disabled")) return;
+    const found =
+      properties.current?.querySelectorAll<HTMLButtonElement>("[data-remove]");
+    const removes = found ? [...found] : [];
+    (
+      removes.slice(anchor).find((b) => !b.disabled) ??
+      removes.findLast((b) => !b.disabled) ??
+      [addTeam.current, leadTeam.current].find((b) => b && !b.disabled)
+    )?.focus();
+  }, [focusAfter, outcome.teams, teams.isFetching, teamsDisabled]);
   const taskError = tasks.error ?? (taskTeam ? archivedTasks.error : null);
   const haveTasks = tasks.data && (!taskTeam || archivedTasks.data);
   const visibleTasks = [
@@ -556,7 +550,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           All projects
         </Link>
       </div>
-      <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+      <div ref={properties} className="min-w-0 lg:col-start-2 lg:row-start-1">
         <DetailDisclosure
           label="Properties"
           expanded={expanded}
@@ -579,7 +573,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 {Object.entries(stateLabels).map(([value, label]) => (
                   <MenuItem
                     key={value}
-                    onSelect={() => pick({ state: value as OutcomeState })}
+                    onSelect={() => update({ state: value as OutcomeState })}
                   >
                     {label}
                   </MenuItem>
@@ -607,7 +601,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   menu.querySelector<HTMLElement>("[aria-current]")?.focus();
                 }}
               >
-                <MenuItem onSelect={() => pick({ leadId: null })}>
+                <MenuItem onSelect={() => update({ leadId: null })}>
                   No lead
                 </MenuItem>
                 {actors.map((actor) => (
@@ -617,7 +611,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                       actor.id === outcome.leadId ? focusMenuCurrent : undefined
                     }
                     current={actor.id === outcome.leadId}
-                    onSelect={() => pick({ leadId: actor.id as ActorId })}
+                    onSelect={() => update({ leadId: actor.id as ActorId })}
                   >
                     <span className="truncate">{actor.displayName}</span>
                   </MenuItem>
@@ -630,6 +624,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               <Menu {...menu("leadTeam")}>
                 <MenuTrigger
                   {...menuTrigger}
+                  ref={leadTeam}
                   disabled={locked}
                   aria-label={`Lead team: ${outcome.teams.find((team) => team.id === outcome.leadTeamId)?.name ?? "Unknown"}`}
                 >
@@ -645,7 +640,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   {outcome.teams.map((team) => (
                     <MenuItem
                       key={team.id}
-                      onSelect={() => pick({ leadTeamId: team.id })}
+                      onSelect={() => update({ leadTeamId: team.id })}
                     >
                       {team.name} ({team.key})
                     </MenuItem>
@@ -684,18 +679,19 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   <button
                     type="button"
                     aria-label={`Remove ${team.name}`}
-                    data-remove-team={team.id}
+                    data-remove={team.id}
                     disabled={teamsDisabled || team.id === outcome.leadTeamId}
                     className="hit-area shrink-0 disabled:opacity-40"
-                    onClick={() => {
-                      setRemoved({
-                        id: team.id,
-                        index: visibleIds.indexOf(team.id),
-                      });
-                      update({
-                        teamIds: visibleIds.filter((id) => id !== team.id),
-                      });
-                    }}
+                    onClick={() =>
+                      update(
+                        { teamIds: visibleIds.filter((id) => id !== team.id) },
+                        {
+                          id: team.id,
+                          index: visibleIds.indexOf(team.id),
+                          added: false,
+                        },
+                      )
+                    }
                   >
                     ×
                   </button>
@@ -707,13 +703,9 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             <Menu {...menu("addTeam")}>
               <MenuTrigger
                 {...menuTrigger}
-                disabled={
-                  locked ||
-                  (outcome.teamsUnread && !edit.isPending) ||
-                  teamChoices.length === 0
-                }
+                ref={addTeam}
+                disabled={addDisabled}
                 aria-label="Add team"
-                data-add-team
               >
                 + Add team
               </MenuTrigger>
@@ -722,9 +714,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   <MenuItem
                     key={team.id}
                     onSelect={() =>
-                      pick({
-                        teamIds: [...visibleIds, team.id as ProjectId],
-                      })
+                      update(
+                        { teamIds: [...visibleIds, team.id as ProjectId] },
+                        { id: team.id, index: -1, added: true },
+                      )
                     }
                   >
                     {team.name} ({team.key})

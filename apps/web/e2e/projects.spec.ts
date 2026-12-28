@@ -334,8 +334,8 @@ test("a refused project menu save shows the message and keeps focus", async ({
   await expect(page.getByRole("alert")).toContainText(
     "This change was refused.",
   );
-  await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-busy", "false");
+  await expect(trigger).toBeFocused();
   await expect(trigger).toHaveJSProperty("disabled", false);
 });
 
@@ -372,8 +372,9 @@ test("a second project save waits for the first one to finish", async ({
   await expect(page.getByLabel("Start date")).toBeDisabled();
   held.release();
   expect((await first).status()).toBe(200);
-  const next = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
   const planned = page.getByRole("button", { name: "State: Planned" });
+  await expect(planned).toHaveAttribute("aria-busy", "false");
+  const next = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
   await planned.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "In Progress" }).press("Enter");
@@ -409,9 +410,12 @@ test("choosing the value a project already has sends no PATCH", async ({
       .getByRole("menuitem", { name: itemName, exact: true })
       .press("Enter");
     await expect(page.getByRole("menu")).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: focusedName, exact: true }),
-    ).toBeFocused();
+    const focused = page.getByRole("button", {
+      name: focusedName,
+      exact: true,
+    });
+    await expect(focused).toBeFocused();
+    await expect(focused).toHaveAttribute("aria-busy", "false");
   };
   await choose("State: Backlog", "Backlog");
   await choose(`Lead: ${me.displayName}`, me.displayName);
@@ -479,6 +483,226 @@ test.describe("with the service worker blocked", () => {
       }),
     ).toBeFocused();
   });
+
+  test("typing in the description after a removal is not interrupted and sends nothing", async ({
+    page,
+  }) => {
+    const { api, lead, second, outcome } = await projectMenus();
+    await openSignedIn(page, api, `/project/${outcome.id}`);
+    await expect(
+      page.getByRole("button", { name: "State: Backlog", exact: true }),
+    ).toBeVisible();
+    const patches: unknown[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "PATCH" &&
+        new URL(request.url()).pathname === `/api/v1/outcomes/${outcome.id}`
+      )
+        patches.push(request.postDataJSON());
+    });
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      async (route) => {
+        held.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+    );
+    const save = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    await page.getByRole("button", { name: `Remove ${second.name}` }).click();
+    expect((await save).status()).toBe(200);
+    await held.promise;
+    await expect(
+      page.getByRole("button", { name: "State: Backlog", exact: true }),
+    ).toHaveAttribute("aria-busy", "false");
+    await expect(
+      page.getByRole("button", { name: `Remove ${second.name}` }),
+    ).toHaveCount(0);
+    const description = page.getByRole("textbox", { name: "Description" });
+    await description.click();
+    await page.keyboard.type("Unfinished description");
+    await expect(description).toHaveText("Unfinished description");
+    const teams = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "GET" &&
+        url.pathname === "/api/v1/projects"
+      );
+    });
+    release.resolve();
+    expect((await teams).status()).toBe(200);
+    await expect(page.getByRole("button", { name: "Add team" })).toBeEnabled();
+    await expect(description).toBeFocused();
+    await expect(description).toHaveText("Unfinished description");
+    expect(patches).toEqual([{ teamIds: [lead.id] }]);
+  });
+
+  test("adding the last possible team focuses a working control", async ({
+    page,
+  }) => {
+    const { api, project: lead } = await workspace();
+    const suffix = uniqueSuffix().toUpperCase();
+    const extra = await api.request(createProjectRoute, {
+      body: { key: `L${suffix}`, name: `Last ${suffix}` },
+    });
+    const outcome = await api.request(createOutcomeRoute, {
+      body: { name: `Last choice ${suffix}`, leadTeamId: lead.id },
+    });
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      (route) =>
+        route.fulfill({ json: { data: [lead, extra], nextCursor: null } }),
+    );
+    await openSignedIn(page, api, `/project/${outcome.id}`);
+    await expect(page.getByLabel("Project name")).toHaveValue(outcome.name);
+    const add = page.getByRole("button", { name: "Add team" });
+    await expect(add).toBeEnabled();
+    await add.focus();
+    await page.keyboard.press("Enter");
+    const save = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    await page
+      .getByRole("menuitem", {
+        name: `${extra.name} (${extra.key})`,
+        exact: true,
+      })
+      .press("Enter");
+    expect((await save).status()).toBe(200);
+    await expect(
+      page.getByRole("button", { name: "State: Backlog", exact: true }),
+    ).toHaveAttribute("aria-busy", "false");
+    await expect(add).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: `Remove ${extra.name}` }),
+    ).toBeFocused();
+  });
+});
+
+test("a choice made while the title is held in saving is saved after it", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectMenus();
+  const requests: { body: unknown; ifMatch: string | null }[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === `/api/v1/outcomes/${outcome.id}`
+    )
+      requests.push({
+        body: request.postDataJSON(),
+        ifMatch: request.headers()["if-match"] ?? null,
+      });
+  });
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const name = page.getByLabel("Project name");
+  const renamed = `Held ${uniqueSuffix()}`;
+  await name.fill(renamed);
+  const held = await holdPatch(page);
+  await page.getByRole("button", { name: "State: Backlog" }).click();
+  await held.arrived;
+  await expect(page.getByRole("menu")).toBeVisible();
+  const titleSave = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  const choiceSave = page.waitForResponse((response) => {
+    if (response.request().method() !== "PATCH") return false;
+    return response.request().postDataJSON()?.state === "planned";
+  });
+  await page
+    .getByRole("menuitem", { name: "Planned", exact: true })
+    .press("Enter");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  held.release();
+  expect((await titleSave).status()).toBe(200);
+  expect((await choiceSave).status()).toBe(200);
+  const state = page.getByRole("button", { name: "State: Planned" });
+  await expect(state).toHaveAttribute("aria-busy", "false");
+  await expect(name).toHaveValue(renamed);
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored).toMatchObject({ name: renamed, state: "planned" });
+  expect(requests).toEqual([
+    { body: { name: renamed }, ifMatch: `"${outcome.version}"` },
+    { body: { state: "planned" }, ifMatch: `"${outcome.version + 1}"` },
+  ]);
+});
+
+test("a failed title save still tries the queued choice once and shows its answer", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectMenus();
+  const requests: unknown[] = [];
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => new URL(url).pathname === `/api/v1/outcomes/${outcome.id}`,
+    async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      let detail = "Choice refused.";
+      if (body.name) {
+        detail = "Title refused.";
+        arrived.resolve();
+        await release.promise;
+      }
+      await route.fulfill({
+        status: 403,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:resolay:problem:forbidden",
+          title: "Not allowed here",
+          status: 403,
+          detail,
+        },
+      });
+    },
+  );
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const name = page.getByLabel("Project name");
+  const renamed = `Refused ${uniqueSuffix()}`;
+  await name.fill(renamed);
+  await page.getByRole("button", { name: "State: Backlog" }).click();
+  await arrived.promise;
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page
+    .getByRole("menuitem", { name: "Planned", exact: true })
+    .press("Enter");
+  release.resolve();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Choice refused." }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Title refused." }),
+  ).toBeVisible();
+  expect(requests).toEqual([{ name: renamed }, { state: "planned" }]);
+  await expect(
+    page.getByRole("button", { name: "State: Backlog" }),
+  ).toHaveAttribute("aria-busy", "false");
+});
+
+test("an open menu closes when another client archives the project", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectMenus();
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const trigger = page.getByRole("button", {
+    name: "State: Backlog",
+    exact: true,
+  });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  const refreshed = answered(
+    page,
+    "GET",
+    new RegExp(`/outcomes/${outcome.id}$`),
+  );
+  await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
+  await returnToWindow(page);
+  expect((await refreshed).status()).toBe(200);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(trigger).toBeDisabled();
 });
 
 test("archived and archiving projects keep their real disabled menu buttons", async ({
