@@ -252,7 +252,14 @@ test("every legacy event type keeps the shape it emits", async () => {
     byType[event.type] ??= event;
   }
   const coverage: Record<
-    Exclude<EventType, "pull_request.updated" | "comment.resolution_changed">,
+    Exclude<
+      EventType,
+      | "pull_request.updated"
+      | "comment.resolution_changed"
+      | "project.deleted"
+      | "project.restored"
+      | "project.purged"
+    >,
     true
   > = {
     "actor.created": true,

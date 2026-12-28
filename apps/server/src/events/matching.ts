@@ -2,20 +2,32 @@ import {
   type ContextBundle,
   defaultChatEventTypes,
   type Event,
+  type EventType,
   type HiddenTask,
   type OutcomeId,
   type Task,
   type TaskChange,
   type TaskId,
 } from "@resolay/schema";
-import { and, eq, inArray, isNull, like, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNull,
+  like,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import type { Queryable } from "../db/client.ts";
 import {
   type OutcomeVisibility,
   showChangeOutcome,
   showTaskOutcome,
 } from "../db/outcome-visibility.ts";
-import { event } from "../db/schema.ts";
+import { event, project, task } from "../db/schema.ts";
 
 export type Viewer = {
   id: string;
@@ -26,6 +38,23 @@ export type Viewer = {
   projectIds: ReadonlySet<string>;
   publicProjectIds: ReadonlySet<string>;
 };
+
+export type EventReader = Viewer & {
+  projectIds: Set<string>;
+  publicProjectIds: Set<string>;
+  hiddenProjectIds: string[];
+  deletedMemberships: string[];
+  deletedPublicProjectIds: string[];
+};
+
+const recoverableProjectEvents = [
+  "project.deleted",
+  "project.restored",
+] satisfies EventType[];
+const projectLifecycleEvents: string[] = [
+  ...recoverableProjectEvents,
+  "project.purged" satisfies EventType,
+];
 
 export type VisibleEvent = {
   type: string;
@@ -72,11 +101,43 @@ function removesViewer(viewer: Viewer, event: VisibleEvent): boolean {
   return event.removedActorId === viewer.id;
 }
 
+type LocateNeighbour = (
+  id: TaskId,
+  teamId: string,
+) => "hidden" | "sameTeam" | undefined;
+
+export async function shownWithNeighbours<Result>(
+  db: Queryable,
+  show: (locate: LocateNeighbour) => Result,
+): Promise<Result> {
+  const ids = new Set<TaskId>();
+  const first = show((id) => {
+    ids.add(id);
+    return undefined;
+  });
+  if (ids.size === 0) return first;
+  const rows = await db
+    .select({
+      id: task.id,
+      teamId: task.projectId,
+      deletedAt: project.deletedAt,
+    })
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .where(inArray(task.id, [...ids]));
+  const locations = new Map(rows.map((row) => [row.id, row]));
+  return show((id, teamId) => {
+    const now = locations.get(id);
+    if (!now || now.deletedAt) return "hidden";
+    return now.teamId === teamId ? "sameTeam" : undefined;
+  });
+}
+
 export function shownTo(
   viewer: Pick<Viewer, "isOwner" | "projectIds">,
   event: Event,
   visibleOutcome: OutcomeVisibility,
-  readsNeighbour: (id: TaskId, teamId: string) => boolean = () => false,
+  locate: LocateNeighbour = () => undefined,
 ): Event {
   const showObject = <Carrier extends { data: { object: Task } }>(
     carrier: Carrier,
@@ -115,15 +176,16 @@ export function shownTo(
     },
   >(
     task: Listed | HiddenTask,
-  ): Listed | HiddenTask =>
-    "hidden" in task
-      ? task
-      : viewer.isOwner ||
-          viewer.projectIds.has(task.projectId) ||
-          (task.projectId === event.projectId &&
-            readsNeighbour(task.id, task.projectId))
-        ? showTaskOutcome(task, visibleOutcome)
-        : { id: task.id, hidden: true };
+  ): Listed | HiddenTask => {
+    if ("hidden" in task) return task;
+    const location = locate(task.id, task.projectId);
+    return location !== "hidden" &&
+      (viewer.isOwner ||
+        viewer.projectIds.has(task.projectId) ||
+        (task.projectId === event.projectId && location === "sameTeam"))
+      ? showTaskOutcome(task, visibleOutcome)
+      : { id: task.id, hidden: true };
+  };
   const hideGraph = <
     Carrier extends { data: { context?: ContextBundle | undefined } },
   >(
@@ -192,12 +254,14 @@ const placeFields = new Set(["projectId", "teamId", "identifier", "number"]);
 export function shownToOwnTeam(
   event: Event,
   visibleOutcome: OutcomeVisibility,
+  locate: LocateNeighbour = () => undefined,
 ): Event {
   const teamId = event.projectId;
   const shown = shownTo(
     { isOwner: false, projectIds: new Set(teamId ? [teamId] : []) },
     event,
     visibleOutcome,
+    locate,
   );
   const withoutMove = <Change extends Pick<TaskChange, "changes">>(
     change: Change,
@@ -291,25 +355,60 @@ export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
   );
 }
 
-export function visibleCondition(viewer: Viewer): SQL | undefined {
+function projectAccess(
+  joined: Iterable<string>,
+  publicTeams: Iterable<string>,
+): SQL | undefined {
+  const members = [...joined];
+  const visits = [...publicTeams];
+  return or(
+    members.length ? inArray(event.projectId, members) : undefined,
+    visits.length
+      ? and(eq(event.teamPublic, true), inArray(event.projectId, visits))
+      : undefined,
+  );
+}
+
+export function outsideDeletedTeams(
+  hidden: SQL = sql`array(select ${project.id} from ${project} where ${project.deletedAt} is not null)`,
+): SQL {
+  return sql`case when cardinality(${hidden}) = 0 then true else
+    coalesce(${event.projectId} <> all(${hidden}), true)
+    and (${event.taskId} is null or exists (
+      select 1 from ${task} where ${task.id} = ${event.taskId}
+        and ${task.projectId} <> all(${hidden})))
+    end`;
+}
+
+export function visibleCondition(
+  viewer: EventReader,
+  refresh: SQL | undefined,
+): SQL | undefined {
   if (!viewer.active) return sql`false`;
-  if (viewer.isOwner) return undefined;
+  const outside = viewer.hiddenProjectIds.length
+    ? outsideDeletedTeams(sql`${sql.param(viewer.hiddenProjectIds)}::uuid[]`)
+    : undefined;
+  if (viewer.isOwner) {
+    return outside && or(outside, inArray(event.type, projectLifecycleEvents));
+  }
   const ownSubject = and(
     eq(event.subjectType, "actor"),
     eq(event.subjectId, viewer.id),
   );
-  return or(
+  const ordinary = or(
     viewer.isAdmin ? isNull(event.projectId) : ownSubject,
     eq(removedActorId, viewer.id),
-    viewer.projectIds.size === 0
-      ? undefined
-      : inArray(event.projectId, [...viewer.projectIds]),
-    viewer.publicProjectIds.size === 0
-      ? undefined
-      : and(
-          eq(event.teamPublic, true),
-          inArray(event.projectId, [...viewer.publicProjectIds]),
-        ),
+    projectAccess(viewer.projectIds, viewer.publicProjectIds),
+    refresh,
+  );
+  if (!outside) return ordinary;
+  const lifecycle = projectAccess(
+    viewer.deletedMemberships,
+    viewer.deletedPublicProjectIds,
+  );
+  return or(
+    and(outside, ordinary, ne(event.type, "project.purged")),
+    lifecycle && and(inArray(event.type, recoverableProjectEvents), lifecycle),
   );
 }
 
@@ -357,6 +456,7 @@ export function subscriptionMatches(
   subscription: MatchableSubscription,
   event: MatchableEvent,
 ): boolean {
+  if (projectLifecycleEvents.includes(event.type)) return false;
   if (event.type === "webhook.ping") {
     return (
       event.subject.id === subscription.id &&
@@ -397,6 +497,7 @@ export function chatScopeMatches(
   user: Viewer | null,
   event: ChatMatchableEvent,
 ): boolean {
+  if (projectLifecycleEvents.includes(event.type)) return false;
   if (scope.projectId !== null) {
     return (
       event.projectId === scope.projectId && chatTypeMatches(scope.types, event)

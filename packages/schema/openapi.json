@@ -8819,6 +8819,15 @@
             "$ref": "#/components/schemas/ProjectUpdatedEvent"
           },
           {
+            "$ref": "#/components/schemas/ProjectDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectRestoredEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectPurgedEvent"
+          },
+          {
             "$ref": "#/components/schemas/ProjectMemberAddedEvent"
           },
           {
@@ -8908,6 +8917,9 @@
             "webhook.disabled": "#/components/schemas/WebhookDisabledEvent",
             "project.created": "#/components/schemas/ProjectCreatedEvent",
             "project.updated": "#/components/schemas/ProjectUpdatedEvent",
+            "project.deleted": "#/components/schemas/ProjectDeletedEvent",
+            "project.restored": "#/components/schemas/ProjectRestoredEvent",
+            "project.purged": "#/components/schemas/ProjectPurgedEvent",
             "project.member_added": "#/components/schemas/ProjectMemberAddedEvent",
             "project.member_updated": "#/components/schemas/ProjectMemberUpdatedEvent",
             "project.member_removed": "#/components/schemas/ProjectMemberRemovedEvent",
@@ -10077,6 +10089,313 @@
               "object",
               "previous"
             ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectDeletedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ProjectLifecycleActor"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ProjectLifecycleSubject"
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.deleted"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              "deletionDeadline": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "teamId",
+              "deletionDeadline"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectLifecycleActor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ]
+      },
+      "ProjectLifecycleSubject": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/SubjectType"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      "ProjectRestoredEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ProjectLifecycleActor"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ProjectLifecycleSubject"
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.restored"
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/ProjectLifecycleData"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectLifecycleData": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        "required": [
+          "teamId"
+        ]
+      },
+      "ProjectPurgedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ProjectLifecycleActor"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ProjectLifecycleSubject"
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.purged"
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/ProjectLifecycleData"
           },
           "teamId": {
             "anyOf": [
@@ -15230,7 +15549,17 @@
                 "type": "null"
               }
             ],
-            "description": "Who acted. Null for a server CLI command, a failure, and a refusal."
+            "description": "The person or agent who acted, when present."
+          },
+          "systemActorId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "description": "The system actor for a team removal at its deadline."
+              }
+            ]
           },
           "ip": {
             "type": [
@@ -15310,7 +15639,10 @@
           "teamVisibilityChange",
           "githubConnect",
           "githubDisconnect",
-          "githubSecretChange"
+          "githubSecretChange",
+          "teamDelete",
+          "teamRestore",
+          "teamPurge"
         ]
       },
       "AuditEntryTypeDescription": {

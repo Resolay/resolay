@@ -412,6 +412,16 @@ export const inventory = {
     ],
     invariants: ["changeWrittenByTeamAdmin"],
   },
+  "team-event-read": {
+    actions: [
+      "beginRead",
+      "deleteTeam",
+      "restoreTeam",
+      "removeTeam",
+      "finishRead",
+    ],
+    invariants: ["pageUsesOneSnapshot"],
+  },
   subscribers: {
     actions: [
       "beginSubscribe",
@@ -912,6 +922,11 @@ export const checks = {
   "formal/team-changes.tla.ts": {
     inventory: inventory["team-changes"],
     minimumStates: 40,
+    singleWorker: true,
+  },
+  "formal/team-event-read.tla.ts": {
+    inventory: inventory["team-event-read"],
+    minimumStates: 30,
     singleWorker: true,
   },
   "formal/subscribers.tla.ts": {
@@ -1879,6 +1894,15 @@ export const checks = {
     "holdMembership joinAsAdmin decide lockMembershipForRemoval commitMembership commitChange",
     valueIs("role", "none"),
     valueIs("writtenAs", "none"),
+  ),
+  "formal/mutants/team-event-read-changing-head.tla.ts": mutant(
+    "team-event-read",
+    "pageUsesOneSnapshot",
+    "beginRead deleteTeam finishRead",
+    valueIs("stage", "deleted"),
+    valueIs("result", "active", "stage"),
+    valueIs("result", true, "oldEvent"),
+    valueIs("result", true, "changed"),
   ),
   "formal/mutants/subscribers-read-before-lock.tla.ts": mutant(
     "subscribers",
