@@ -13,10 +13,12 @@ import {
   createRouter,
   defaultParseSearch,
   defaultStringifySearch,
+  lazyRouteComponent,
   Outlet,
   type ParsedLocation,
   redirect,
 } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { activitySearchOf, thisWeek } from "./activity.ts";
 import {
   actorsQuery,
@@ -43,19 +45,9 @@ import {
 } from "./my-tasks.ts";
 import { ActivityScreen } from "./screens/activity.tsx";
 import { AgentWorkScreen } from "./screens/agent-work.tsx";
-import {
-  AgentScreen,
-  AgentsScreen,
-  loadAgent,
-  loadAgents,
-} from "./screens/agents.tsx";
-import { ApiKeysScreen, loadApiKeys } from "./screens/api-keys.tsx";
-import { AuditLogScreen, loadAuditLog } from "./screens/audit-log.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
-import { GitHubScreen } from "./screens/github.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
-import { loadMembers, MembersScreen } from "./screens/members.tsx";
 import {
   loadMyTasks,
   MyTasksError,
@@ -63,57 +55,36 @@ import {
   MyTasksList,
 } from "./screens/my-tasks.tsx";
 import { NotFound } from "./screens/not-found.tsx";
-import { NotificationsScreen } from "./screens/notifications.tsx";
-import {
-  loadOAuthClientApproval,
-  OAuthClientApprovalScreen,
-} from "./screens/oauth-client-approval.tsx";
-import {
-  loadOAuthClient,
-  loadOAuthClients,
-  OAuthClientScreen,
-  OAuthClientSettings,
-  OAuthClientsScreen,
-} from "./screens/oauth-clients.tsx";
-import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
 import { OutcomeScreen } from "./screens/outcome.tsx";
 import { OutcomesScreen, outcomeSearch } from "./screens/outcomes.tsx";
-import { PreferencesScreen } from "./screens/preferences.tsx";
 import { Pending, RouteError, TaskRouteError } from "./screens/route-error.tsx";
-import {
-  type LinkResultSearch,
-  loadSecurityAndAccess,
-  SecurityAndAccessScreen,
-} from "./screens/security-and-access.tsx";
+import type { LinkResultSearch } from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { SignInAgain } from "./screens/sign-in-again.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { loadProject, loadTeam, ProjectScreen } from "./screens/team.tsx";
-import { TeamMembersScreen } from "./screens/team-members.tsx";
-import {
-  loadProjectSettings,
-  ProjectSettingsScreen,
-} from "./screens/team-settings.tsx";
 import { TeamsScreen } from "./screens/teams.tsx";
 import { ViewsScreen } from "./screens/views.tsx";
+import { settingsScreen, settingsScreens } from "./settings-chunk.tsx";
 import {
+  loadAgent,
+  loadAgents,
+  loadApiKeys,
+  loadAuditLog,
+  loadMembers,
+  loadOAuthClient,
+  loadOAuthClientApproval,
+  loadOAuthClients,
+  loadProjectSettings,
+  loadSecurityAndAccess,
   loadTeamWebhook,
   loadWebhook,
   loadWebhooks,
-  TeamWebhookScreen,
-  WebhookScreen,
-  WebhooksScreen,
-} from "./screens/webhooks.tsx";
-import {
   loadWorkspaceSecurity,
-  WorkspaceSecurityScreen,
-} from "./screens/workspace-security.tsx";
-import {
   loadWorkspaceSettings,
-  WorkspaceSettingsScreen,
-} from "./screens/workspace-settings.tsx";
+} from "./settings-loaders.ts";
 import { AppShell } from "./shell/app-shell.tsx";
 import {
   type TeamSearch,
@@ -236,11 +207,12 @@ const oauthConsentRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { request?: string } =>
     typeof search.request === "string" ? { request: search.request } : {},
   beforeLoad: signInFirst,
-  component: function OAuthConsentRoute() {
-    return (
-      <OAuthConsentScreen request={oauthConsentRoute.useSearch().request} />
-    );
-  },
+  component: settingsScreen(
+    ({ OAuthConsentScreen }): (() => ReactNode) =>
+      () => (
+        <OAuthConsentScreen request={oauthConsentRoute.useSearch().request} />
+      ),
+  ),
 });
 
 const appRoute = createRoute({
@@ -457,11 +429,12 @@ const teamMembersRoute = createRoute({
   path: "/members",
   loader: ({ context: { queryClient, project } }) =>
     project && loadTeam(queryClient, project),
-  component: function TeamMembersRoute() {
-    return (
-      <TeamMembersScreen id={projectRoute.useRouteContext().project?.id} />
-    );
-  },
+  component: settingsScreen(
+    ({ TeamMembersScreen }): (() => ReactNode) =>
+      () => (
+        <TeamMembersScreen id={projectRoute.useRouteContext().project?.id} />
+      ),
+  ),
 });
 
 const legacyProjectRoute = createRoute({
@@ -498,11 +471,14 @@ const projectSettingsRoute = createRoute({
     await loadProjectSettings(queryClient, project);
     return project.id;
   },
-  component: function ProjectSettingsRoute() {
-    return (
-      <ProjectSettingsScreen projectId={projectSettingsRoute.useLoaderData()} />
-    );
-  },
+  component: settingsScreen(
+    ({ ProjectSettingsScreen }): (() => ReactNode) =>
+      () => (
+        <ProjectSettingsScreen
+          projectId={projectSettingsRoute.useLoaderData()}
+        />
+      ),
+  ),
 });
 
 const projectWebhookRoute = createRoute({
@@ -523,14 +499,15 @@ const projectWebhookRoute = createRoute({
     await loadTeamWebhook(queryClient, project, params.id);
     return project.id;
   },
-  component: function ProjectWebhookRoute() {
-    return (
-      <TeamWebhookScreen
-        projectId={projectWebhookRoute.useLoaderData()}
-        id={projectWebhookRoute.useParams().id}
-      />
-    );
-  },
+  component: settingsScreen(
+    ({ TeamWebhookScreen }): (() => ReactNode) =>
+      () => (
+        <TeamWebhookScreen
+          projectId={projectWebhookRoute.useLoaderData()}
+          id={projectWebhookRoute.useParams().id}
+        />
+      ),
+  ),
 });
 
 const legacyProjectSettingsRoute = createRoute({
@@ -547,7 +524,7 @@ const legacyProjectSettingsRoute = createRoute({
 const preferencesRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/account/preferences",
-  component: PreferencesScreen,
+  component: lazyRouteComponent(settingsScreens, "PreferencesScreen"),
 });
 
 const notificationsRoute = createRoute({
@@ -559,7 +536,7 @@ const notificationsRoute = createRoute({
       queryClient.ensureQueryData(notificationSettingsQuery),
       queryClient.ensureQueryData(pushSubscriptionsQuery),
     ]),
-  component: NotificationsScreen,
+  component: lazyRouteComponent(settingsScreens, "NotificationsScreen"),
 });
 
 const securityAndAccessRoute = createRoute({
@@ -572,20 +549,21 @@ const securityAndAccessRoute = createRoute({
       : {};
   },
   loader: ({ context: { queryClient } }) => loadSecurityAndAccess(queryClient),
-  component: function SecurityAndAccessRoute() {
-    return (
-      <SecurityAndAccessScreen
-        linkResult={securityAndAccessRoute.useSearch()}
-      />
-    );
-  },
+  component: settingsScreen(
+    ({ SecurityAndAccessScreen }): (() => ReactNode) =>
+      () => (
+        <SecurityAndAccessScreen
+          linkResult={securityAndAccessRoute.useSearch()}
+        />
+      ),
+  ),
 });
 
 const apiKeysRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/account/api-keys",
   loader: ({ context: { queryClient } }) => loadApiKeys(queryClient),
-  component: ApiKeysScreen,
+  component: lazyRouteComponent(settingsScreens, "ApiKeysScreen"),
 });
 
 async function readCurrentRole({
@@ -608,7 +586,7 @@ const workspaceSettingsRoute = createRoute({
   path: "/settings/admin/workspace",
   ...adminScreen,
   loader: ({ context: { queryClient } }) => loadWorkspaceSettings(queryClient),
-  component: WorkspaceSettingsScreen,
+  component: lazyRouteComponent(settingsScreens, "WorkspaceSettingsScreen"),
 });
 
 const membersRoute = createRoute({
@@ -616,7 +594,7 @@ const membersRoute = createRoute({
   path: "/settings/admin/members",
   ...adminScreen,
   loader: ({ context: { queryClient } }) => loadMembers(queryClient),
-  component: MembersScreen,
+  component: lazyRouteComponent(settingsScreens, "MembersScreen"),
 });
 
 const workspaceSecurityRoute = createRoute({
@@ -624,13 +602,13 @@ const workspaceSecurityRoute = createRoute({
   path: "/settings/admin/security",
   ...adminScreen,
   loader: ({ context: { queryClient } }) => loadWorkspaceSecurity(queryClient),
-  component: WorkspaceSecurityScreen,
+  component: lazyRouteComponent(settingsScreens, "WorkspaceSecurityScreen"),
 });
 
 const oauthClientSettingsLayout = createRoute({
   getParentRoute: () => settingsRoute,
   id: "oauth-client-settings",
-  component: OAuthClientSettings,
+  component: lazyRouteComponent(settingsScreens, "OAuthClientSettings"),
 });
 
 const oauthClientsRoute = createRoute({
@@ -638,7 +616,7 @@ const oauthClientsRoute = createRoute({
   path: "/settings/admin/oauth-clients",
   ...adminScreen,
   loader: ({ context: { queryClient } }) => loadOAuthClients(queryClient),
-  component: OAuthClientsScreen,
+  component: lazyRouteComponent(settingsScreens, "OAuthClientsScreen"),
 });
 
 const agentsRoute = createRoute({
@@ -646,7 +624,7 @@ const agentsRoute = createRoute({
   path: "/settings/admin/agents",
   ...adminScreen,
   loader: ({ context: { queryClient } }) => loadAgents(queryClient),
-  component: AgentsScreen,
+  component: lazyRouteComponent(settingsScreens, "AgentsScreen"),
 });
 
 const agentRoute = createRoute({
@@ -655,9 +633,9 @@ const agentRoute = createRoute({
   ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadAgent(queryClient, params.id),
-  component: function AgentRoute() {
-    return <AgentScreen id={agentRoute.useParams().id} />;
-  },
+  component: settingsScreen(({ AgentScreen }): (() => ReactNode) => () => (
+    <AgentScreen id={agentRoute.useParams().id} />
+  )),
 });
 
 const auditLogRoute = createRoute({
@@ -670,9 +648,9 @@ const auditLogRoute = createRoute({
   loaderDeps: ({ search }) => ({ search }),
   loader: ({ context: { queryClient }, deps }) =>
     loadAuditLog(queryClient, deps.search),
-  component: function AuditLogRoute() {
-    return <AuditLogScreen search={auditLogRoute.useSearch()} />;
-  },
+  component: settingsScreen(({ AuditLogScreen }): (() => ReactNode) => () => (
+    <AuditLogScreen search={auditLogRoute.useSearch()} />
+  )),
 });
 
 const oauthClientRoute = createRoute({
@@ -681,9 +659,10 @@ const oauthClientRoute = createRoute({
   ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClient(queryClient, params.id),
-  component: function OAuthClientRoute() {
-    return <OAuthClientScreen id={oauthClientRoute.useParams().id} />;
-  },
+  component: settingsScreen(
+    ({ OAuthClientScreen }): (() => ReactNode) =>
+      () => <OAuthClientScreen id={oauthClientRoute.useParams().id} />,
+  ),
 });
 
 const oauthClientApprovalRoute = createRoute({
@@ -692,11 +671,14 @@ const oauthClientApprovalRoute = createRoute({
   ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadOAuthClientApproval(queryClient, params.id),
-  component: function OAuthClientApprovalRoute() {
-    return (
-      <OAuthClientApprovalScreen id={oauthClientApprovalRoute.useParams().id} />
-    );
-  },
+  component: settingsScreen(
+    ({ OAuthClientApprovalScreen }): (() => ReactNode) =>
+      () => (
+        <OAuthClientApprovalScreen
+          id={oauthClientApprovalRoute.useParams().id}
+        />
+      ),
+  ),
 });
 
 const webhooksRoute = createRoute({
@@ -704,7 +686,7 @@ const webhooksRoute = createRoute({
   path: "/settings/admin/webhooks",
   ...adminScreen,
   loader: ({ context: { queryClient } }) => loadWebhooks(queryClient),
-  component: WebhooksScreen,
+  component: lazyRouteComponent(settingsScreens, "WebhooksScreen"),
 });
 
 const githubRoute = createRoute({
@@ -715,9 +697,9 @@ const githubRoute = createRoute({
     typeof code === "string" && typeof state === "string"
       ? { code, state }
       : {},
-  component: function GitHubRoute() {
-    return <GitHubScreen returned={githubRoute.useSearch()} />;
-  },
+  component: settingsScreen(({ GitHubScreen }): (() => ReactNode) => () => (
+    <GitHubScreen returned={githubRoute.useSearch()} />
+  )),
 });
 
 const webhookRoute = createRoute({
@@ -726,9 +708,9 @@ const webhookRoute = createRoute({
   ...adminScreen,
   loader: ({ context: { queryClient }, params }) =>
     loadWebhook(queryClient, params.id),
-  component: function WebhookRoute() {
-    return <WebhookScreen id={webhookRoute.useParams().id} />;
-  },
+  component: settingsScreen(({ WebhookScreen }): (() => ReactNode) => () => (
+    <WebhookScreen id={webhookRoute.useParams().id} />
+  )),
 });
 
 type AccountRoute = { options: { path?: typeof accountSecurityPath } };
