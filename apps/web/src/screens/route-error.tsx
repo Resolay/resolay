@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { problemMessage } from "../problem-message.ts";
+import { SettingsChunkError } from "../settings-chunk.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
@@ -14,8 +15,12 @@ import { NotFound } from "./not-found.tsx";
 
 export function RouteError({ error }: ErrorComponentProps) {
   const router = useRouter();
+  const retry = () =>
+    error instanceof SettingsChunkError
+      ? location.reload()
+      : void router.invalidate();
   if (!useOnline() && location.pathname.startsWith("/teams/"))
-    return <LoadError error={error} onRetry={() => void router.invalidate()} />;
+    return <LoadError error={error} onRetry={retry} />;
   if (isProblem(error, "not-found")) return <NotFound />;
   return (
     <div
@@ -28,7 +33,7 @@ export function RouteError({ error }: ErrorComponentProps) {
           ? problemMessage(error)
           : "The page could not load."}
       </p>
-      <Button className="mt-4" onClick={() => router.invalidate()}>
+      <Button className="mt-4" onClick={retry}>
         Try again
       </Button>
     </div>
