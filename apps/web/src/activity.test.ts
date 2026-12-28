@@ -47,6 +47,38 @@ test("invalid activity search fields overwrite the original router search with u
   expect(activitySearchOf({ teams: "joined" }).teams).toBeUndefined();
 });
 
+test("Since last review drops report-only search params and keeps sort only in reports", () => {
+  const review = activitySearchOf({
+    group: "task",
+    report: true,
+    outcome: "completed",
+    by: id,
+    sort: "open",
+  });
+  expect(review).toMatchObject({
+    group: "task",
+    period: undefined,
+    report: undefined,
+    outcome: undefined,
+    by: undefined,
+    sort: undefined,
+  });
+  expect(
+    activitySearchOf({ group: "task", period: "week", sort: "open" }).sort,
+  ).toBe("open");
+  expect(
+    activitySearchOf({ group: "task", period: "day", sort: "wait" }).sort,
+  ).toBeUndefined();
+  expect(
+    activitySearchOf({
+      group: "task",
+      period: "day",
+      report: true,
+      sort: "wait",
+    }).sort,
+  ).toBe("wait");
+});
+
 describe("activity sentences", () => {
   test("creation, discussion and agent progress use distinct verbs", () => {
     expect(

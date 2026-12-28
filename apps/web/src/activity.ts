@@ -23,6 +23,7 @@ export type ActivitySearch = {
   outcome?: keyof typeof outcomes | undefined;
   report?: true | undefined;
   by?: ActorId | undefined;
+  sort?: "open" | "wait" | undefined;
   view?: ViewId | undefined;
   actor?: ActorId | undefined;
   kind?: string | undefined;
@@ -56,25 +57,39 @@ export function activitySearchOf(
 ): ActivitySearch {
   const actor = ActorId.safeParse(search.actor);
   const kinds = kindsOf(search.kind);
-  const { group, period } = search;
+  const group = search.group === "task" ? "task" : undefined;
+  const period =
+    search.period === "day" ||
+    search.period === "7d" ||
+    search.period === "week"
+      ? search.period
+      : undefined;
+  const view = group ? ViewId.safeParse(search.view).data : undefined;
+  const canReport = Boolean(group && (period || view));
   const selected = Object.keys(outcomes).find(
     (value) => value === search.outcome,
   );
-  const outcome =
-    group === "task" ? (selected as ActivitySearch["outcome"]) : undefined;
+  const outcome = canReport
+    ? (selected as ActivitySearch["outcome"])
+    : undefined;
+  const report = canReport && search.report === true ? true : undefined;
+  const inReport =
+    Boolean(group) && (period === "week" || Boolean(view || outcome || report));
+  const sort =
+    inReport && (search.sort === "open" || search.sort === "wait")
+      ? search.sort
+      : undefined;
   return {
-    group: group === "task" ? group : undefined,
-    period:
-      period === "day" || period === "7d" || period === "week"
-        ? period
-        : undefined,
+    group,
+    period,
     outcome,
-    report: group === "task" && search.report === true ? true : undefined,
+    report,
     by:
       outcome === "completed" || outcome === "canceled"
         ? ActorId.safeParse(search.by).data
         : undefined,
-    view: group === "task" ? ViewId.safeParse(search.view).data : undefined,
+    sort,
+    view,
     actor: actor.data,
     kind: kinds.length > 0 ? kinds.join(",") : undefined,
     teams: search.teams === "all" ? "all" : undefined,

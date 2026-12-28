@@ -16773,6 +16773,13 @@
                   ],
                   "minimum": 0
                 },
+                "totalOpenMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
                 "agentMs": {
                   "type": [
                     "integer",

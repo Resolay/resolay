@@ -469,16 +469,107 @@ test("the timeline and report agree through an agent return, a closed gap and a 
     finishedAt: at(300),
     closer: { id: helper.id, kind: "agent", name: "helper" },
     openMs: 10800000,
+    totalOpenMs: 14400000,
     agentMs: 9600000,
     waitMs: 1200000,
   };
   expect((await report(w)).rows).toMatchObject([row]);
   expect((await report(w, w.admin, "", at(300))).rows).toMatchObject([
-    { ...row, openMs: 0, agentMs: 0, waitMs: 0 },
+    { ...row, openMs: 0, totalOpenMs: 14400000, agentMs: 0, waitMs: 0 },
   ]);
+  const fullSpans = await send(
+    w.app,
+    "GET",
+    `/api/v1/task-spans?since=${at(-60)}&ids=${id}`,
+    { as: w.admin },
+  );
+  const openFromSpans = (
+    TaskSpansPage.parse(fullSpans.body).data[0]?.spans ?? []
+  )
+    .filter((s) => s.statusType !== "completed" && s.statusType !== "canceled")
+    .reduce(
+      (sum, s) => sum + Date.parse(s.to ?? at(300)) - Date.parse(s.from),
+      0,
+    );
+  expect(openFromSpans).toBe(row.totalOpenMs);
   expect((await report(w, w.admin, "", at(301))).rows).toEqual([]);
   w.app = appFor(w, { now: () => new Date(at(300)) });
   expect((await report(w)).rows).toEqual([]);
+});
+
+test("totalOpenMs reflects multi-week age before the period while agentMs and waitMs stay inside it", async () => {
+  const { w, create, write } = await team();
+  const helper = await addAgent(w, "helper");
+  await setMember(w, "ENG", helper.id);
+  const key = await agentToken(w, helper);
+  const owner = await adminId(w);
+  const twentyDaysAgo = at(-20 * 24 * 60);
+  const { id } = await create({
+    assigneeId: owner,
+    delegateId: helper.id,
+    statusId: await statusIdOf(w, "ENG", "started"),
+  });
+  await write(id, { delegateId: null }, key);
+  await w.pool.query(
+    `with ordered as (select id,row_number() over(order by id) as n from task_change where task_id=$1)
+     update task_change set created_at=($2::timestamptz[])[n] from ordered where task_change.id=ordered.id`,
+    [id, [twentyDaysAgo, at(60)]],
+  );
+  await w.pool.query(
+    "update task set created_at=$2, updated_at=$3, status_since=$2, holder_since=$3 where id=$1",
+    [id, twentyDaysAgo, at(60)],
+  );
+  const now = new Date(at(100));
+  w.app = appFor(w, { now: () => now });
+  const result = await report(w);
+  const row = result.rows.find((r) => r.task.id === id);
+  const periodSpans =
+    TaskSpansPage.parse(
+      (
+        await send(
+          w.app,
+          "GET",
+          `/api/v1/task-spans?since=${since}&ids=${id}`,
+          {
+            as: w.admin,
+          },
+        )
+      ).body,
+    ).data[0]?.spans ?? [];
+  const fullSpans =
+    TaskSpansPage.parse(
+      (
+        await send(
+          w.app,
+          "GET",
+          `/api/v1/task-spans?since=${twentyDaysAgo}&ids=${id}`,
+          { as: w.admin },
+        )
+      ).body,
+    ).data[0]?.spans ?? [];
+  const sum = (
+    spans: typeof periodSpans,
+    keep: (s: (typeof periodSpans)[number]) => boolean,
+  ) =>
+    spans
+      .filter(keep)
+      .reduce(
+        (acc, s) =>
+          acc + Date.parse(s.to ?? now.toISOString()) - Date.parse(s.from),
+        0,
+      );
+  expect(row).toMatchObject({
+    openMs: 100 * 60_000,
+    totalOpenMs: (20 * 24 * 60 + 100) * 60_000,
+    agentMs: 60 * 60_000,
+    waitMs: 40 * 60_000,
+  });
+  expect(row?.totalOpenMs).toBe(sum(fullSpans, () => true));
+  expect(row?.openMs).toBe(sum(periodSpans, () => true));
+  expect(row?.agentMs).toBe(sum(periodSpans, (s) => s.holderId === helper.id));
+  expect(row?.waitMs).toBe(
+    sum(periodSpans, (s) => s.waiting && s.holderId === owner),
+  );
 });
 
 test("one current outcome per task includes creation, cancellation, reopening and restored work", async () => {
