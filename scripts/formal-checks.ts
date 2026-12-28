@@ -401,6 +401,10 @@ export const inventory = {
     actions: ["write", "removeTeam"],
     invariants: ["noLateWrite", "noDeadlock"],
   },
+  "team-deletion-preview": {
+    actions: ["beginPreview", "readCounts", "changeTeam", "readLinks"],
+    invariants: ["previewMatchesSnapshot"],
+  },
   "team-writes": {
     actions: [
       "beginWrite",
@@ -936,6 +940,11 @@ export const checks = {
   "formal/team-deletion.tla.ts": {
     inventory: inventory["team-deletion"],
     minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/team-deletion-preview.tla.ts": {
+    inventory: inventory["team-deletion-preview"],
+    minimumStates: 8,
     singleWorker: true,
   },
   "formal/team-writes.tla.ts": {
@@ -1927,6 +1936,13 @@ export const checks = {
     "noDeadlock",
     "write(*) write(*)",
     valueIs("held", ["move", "edit"]),
+  ),
+  "formal/mutants/team-deletion-preview-read-committed.tla.ts": mutant(
+    "team-deletion-preview",
+    "previewMatchesSnapshot",
+    "beginPreview readCounts changeTeam readLinks",
+    valueIs("count", 0),
+    valueIs("links", 1),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
     "team-writes",

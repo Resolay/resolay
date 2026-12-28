@@ -1,5 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  getTeamDeletionPreviewRoute,
   healthzRoute,
   openApiDocument,
   openApiDocumentRoute,
@@ -143,6 +144,11 @@ export function createApp(dependencies: AppDependencies) {
   registerOAuthRoutes(app, dependencies);
   registerMcpRoutes(app, dependencies);
 
+  app.get(getTeamDeletionPreviewRoute.getRoutingPath(), async (c, next) => {
+    if (c.req.header("authorization") !== undefined)
+      return problem(c, "session-required");
+    return next();
+  });
   app.use(
     "/api/v1/*",
     originCheck(publicUrl),
