@@ -4,11 +4,12 @@ import {
   getTaskRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { clickAfterSessionEnds, signIn, signInElsewhere } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page, type Request, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -465,7 +466,19 @@ for (const refresh of [false, true]) {
     async ({ page }) => {
       const { first, second } = await twoPeopleAndATaskOfTheSecond();
       await page.clock.install();
+      await stopFollowingChanges(page);
+      const pending = new Set<Request>();
+      page.on("request", (request) => {
+        if (request.headers()["resolay-expected-user"] === first.user.id)
+          pending.add(request);
+      });
+      const finished = (request: Request) => pending.delete(request);
+      page.on("requestfinished", finished);
+      page.on("requestfailed", finished);
       await signIn(page, first.credentials);
+      const menu = await openWorkspaceMenu(page);
+      await expect(menu).toContainText(first.credentials.email);
+      await expect.poll(() => pending.size).toBe(0);
       const checking = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       await page.context().route("**/api/v1/me", async (route) => {
@@ -475,10 +488,8 @@ for (const refresh of [false, true]) {
         }
         await route.fallback();
       });
-      await signInElsewhere(page, second.credentials);
       try {
-        const menu = await openWorkspaceMenu(page);
-        await expect(menu).toContainText(first.credentials.email);
+        await signInElsewhere(page, second.credentials);
         await page.clock.fastForward(30_000);
         await checking.promise;
         await expect(menu).toContainText(first.credentials.email);
