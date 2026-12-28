@@ -156,6 +156,26 @@ export function withoutSavedAnswerHeader(response: Response): Response {
     : response;
 }
 
+export function checkedAnswer<Version>(
+  response: Response,
+  savedAt: Promise<Version> | undefined,
+  isCurrent: (version: Version | undefined) => boolean,
+): Response {
+  if (response.body === null) return response;
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const bytes = await response.arrayBuffer();
+      if (!isCurrent(await savedAt))
+        throw new TypeError(
+          "The team list changed before the answer was complete",
+        );
+      controller.enqueue(new Uint8Array(bytes));
+      controller.close();
+    },
+  });
+  return new Response(body, response);
+}
+
 export function savedAnswerReasonOf(
   response: Response,
 ): SavedAnswerReason | null {

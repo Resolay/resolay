@@ -285,6 +285,10 @@ export const inventory = {
       "onlyDeniedTaskIsRemoved",
     ],
   },
+  "team-saved-answers": {
+    actions: ["startRead", "learnAboutDeletion", "restoreTeam", "finishRead"],
+    invariants: ["deletedAnswersStayGone"],
+  },
   "sub-task-queue": {
     actions: [
       "enterTitle",
@@ -891,6 +895,11 @@ export const checks = {
   "formal/saved-answers.tla.ts": {
     inventory: inventory["saved-answers"],
     minimumStates: 3000,
+    singleWorker: true,
+  },
+  "formal/team-saved-answers.tla.ts": {
+    inventory: inventory["team-saved-answers"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/sub-task-queue.tla.ts": {
@@ -1691,6 +1700,13 @@ export const checks = {
     valueIs("saved", 0),
     valueIs("deletedBefore", 1),
     valueIs("answers", 0, 0, "session"),
+  ),
+  "formal/mutants/team-saved-answers-no-deletion-check.tla.ts": mutant(
+    "team-saved-answers",
+    "deletedAnswersStayGone",
+    "startRead learnAboutDeletion finishRead",
+    valueIs("saved", 0),
+    valueIs("showedLateAnswer", true),
   ),
   "formal/mutants/saved-answers-no-latest-check.tla.ts": mutant(
     "saved-answers",

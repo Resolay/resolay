@@ -1426,8 +1426,9 @@ test("an answer that was on its way when a team left the list is not saved", asy
   await device.openProjects();
   await device.failures();
 
+  device.answer.mockResolvedValueOnce(new Response(null, { status: 404 }));
   task.release();
-  await opened;
+  expect((await opened).status).toBe(404);
 
   expect(await device.failures()).toEqual([]);
   expect(device.cache.savedOfThePerson().sort()).toEqual([
@@ -1435,6 +1436,30 @@ test("an answer that was on its way when a team left the list is not saved", asy
     "/api/v1/projects",
   ]);
   expect(await device.projectsShownOffline()).toEqual(now);
+});
+
+test("a body that ends after its team vanished cannot be read or saved", async () => {
+  const device = await adaSignedIn();
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data: [{ id: "orchard" }, { id: "garden" }] }),
+  );
+  await device.openProjects();
+  await device.failures();
+  const task = bodyThatEndsLater(JSON.stringify({ title: "Garden" }));
+  device.answer.mockResolvedValueOnce(new Response(task.body));
+  const answer = await device.open("/api/v1/tasks/GAR-1");
+  device.answer.mockResolvedValueOnce(
+    Response.json({ data: [{ id: "orchard" }] }),
+  );
+  expect(await (await device.openProjects()).json()).toEqual({
+    data: [{ id: "orchard" }],
+  });
+  task.end();
+  await expect(answer.json()).rejects.toThrow("The team list changed");
+  expect(await device.failures()).toEqual([]);
+  expect(await device.cache.savedOfThePerson()).not.toContain(
+    "/api/v1/tasks/GAR-1",
+  );
 });
 
 test("a team list that no longer has a next page deletes the other saved answers", async () => {

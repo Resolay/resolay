@@ -1,20 +1,36 @@
-import { type JoinableTeam, joinTeamRoute } from "@resolay/schema";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import {
+  type DeletedTeam,
+  type JoinableTeam,
+  joinTeamRoute,
+  listDeletedTeamsRoute,
+  restoreTeamRoute,
+} from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
   api,
   joinableTeamsQuery,
   membersQuery,
+  offlineMessage,
   projectsQuery,
 } from "../api.ts";
-import { focusTeam } from "../shell/command-host.tsx";
+import { focusPageHeading, focusTeam } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { PrivateTeamIcon, TeamTile } from "../ui/icons.tsx";
+import { useWriteTrigger } from "../ui/menu.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
+import { When } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 
 type ListedTeam = Pick<JoinableTeam, "key" | "name" | "visibility">;
@@ -115,6 +131,174 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
   );
 }
 
+const deletedTeamsQuery = queryOptions({
+  queryKey: ["deleted-teams"],
+  queryFn: ({ signal }) =>
+    api
+      .requestAll(listDeletedTeamsRoute, { query: { limit: 200 }, signal })
+      .catch((error: unknown) => {
+        if (isProblem(error) && [403, 404].includes(error.status)) return [];
+        throw error;
+      }),
+});
+
+function RecentlyDeleted() {
+  const client = useQueryClient();
+  const { data = [], error, refetch } = useQuery(deletedTeamsQuery);
+  const [attempt, setAttempt] = useState<{
+    team: typeof DeletedTeam._output;
+    key: string;
+  } | null>(null);
+  const [notice, setNotice] = useState("");
+  const restored = useRef<string | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const offline = useWriteTrigger();
+  const restore = useMutation({
+    onError: (error) => {
+      if (error.message === offlineMessage && navigator.onLine) void refetch();
+    },
+    mutationFn: async ({ team, key }: NonNullable<typeof attempt>) => {
+      try {
+        await api.request(restoreTeamRoute, {
+          params: { id: team.id },
+          body: { generation: team.generation },
+          headers: { "idempotency-key": key },
+        });
+      } catch (error) {
+        if (!isProblem(error) || ![404, 409].includes(error.status))
+          throw error;
+        if (error.status === 404)
+          client.setQueryData(deletedTeamsQuery.queryKey, (teams) =>
+            teams?.filter(({ id }) => id !== team.id),
+          );
+        await refetch();
+        setNotice(
+          error.status === 404
+            ? `${team.name} can no longer be restored.`
+            : "The team changed. Review the current list before trying again.",
+        );
+        setAttempt(null);
+        return;
+      }
+      await Promise.all([
+        refetch(),
+        client.invalidateQueries({
+          queryKey: projectsQuery.queryKey,
+          exact: true,
+        }),
+        client.invalidateQueries(joinableTeamsQuery),
+      ]);
+      const member = client
+        .getQueryData(projectsQuery.queryKey)
+        ?.some(({ id, myRole }) => id === team.id && myRole !== null);
+      restored.current = member ? team.key : "";
+      setAttempt(null);
+    },
+  });
+  return (
+    <>
+      <span
+        role="status"
+        className={
+          !notice || notice.endsWith(" restored") ? "sr-only" : undefined
+        }
+      >
+        {notice}
+      </span>
+      {(error || data.length > 0) && (
+        <Section title="Recently deleted">
+          {error ? (
+            <>
+              <ErrorAlert error={error} />
+              <Button
+                className="justify-self-start"
+                onClick={() => void refetch()}
+              >
+                Try again
+              </Button>
+            </>
+          ) : (
+            <ul className={rows}>
+              {data.map((team) => (
+                <li key={team.id} className={`${row} flex-wrap`}>
+                  <TeamName team={team} opens={false} />
+                  <span className="text-xs text-ink-muted">
+                    Restore until <When at={team.deletionDeadline} />
+                  </span>
+                  <Button
+                    className="ml-auto"
+                    aria-label={`Restore team ${team.name}`}
+                    {...offline}
+                    onClick={(event) => {
+                      setNotice("");
+                      restored.current = null;
+                      trigger.current = event.currentTarget;
+                      restore.reset();
+                      setAttempt({ team, key: crypto.randomUUID() });
+                    }}
+                  >
+                    Restore team
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      )}
+      <Dialog
+        open={attempt !== null}
+        onOpenChange={(open) => {
+          if (!open && !restore.isPending) setAttempt(null);
+        }}
+      >
+        {attempt && (
+          <DialogContent
+            title={`Restore ${attempt.team.name}?`}
+            description="Previous members, including agents, will regain access. The team will take part in its projects again. Webhooks and channels will stay paused until someone turns them on."
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (restored.current) focusTeam(restored.current);
+              else if (
+                restored.current === null &&
+                trigger.current?.isConnected
+              )
+                trigger.current.focus();
+              else focusPageHeading();
+              if (restored.current !== null)
+                setNotice(`${attempt.team.name} restored`);
+            }}
+          >
+            <ErrorAlert
+              error={
+                restore.error?.message === offlineMessage
+                  ? new Error(
+                      "The restore could not be confirmed. Try again when you're online.",
+                    )
+                  : restore.error
+              }
+            />
+            <div className="flex justify-end gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost" disabled={restore.isPending}>
+                  Cancel
+                </Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                disabled={restore.isPending}
+                {...offline}
+                onClick={() => restore.mutate(attempt)}
+              >
+                Restore team
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
 export function TeamsScreen() {
   const { data: teams } = useSuspenseQuery(projectsQuery);
   const { data: joinable } = useSuspenseQuery(joinableTeamsQuery);
@@ -154,6 +338,7 @@ export function TeamsScreen() {
           </ul>
         )}
       </Section>
+      <RecentlyDeleted />
       <Section title="Teams you can join">
         <p className="text-ink-muted">{hint}</p>
         {joinable.length === 0 ? (
