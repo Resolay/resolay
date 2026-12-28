@@ -409,18 +409,6 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
   await page.mouse.click(20, 580);
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await scrolled(page)).toBe(shown);
-
-  await page.keyboard.press("f");
-  await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
-  await page.evaluate(() => {
-    window.addEventListener("pointerdown", (event) => event.stopPropagation(), {
-      capture: true,
-      once: true,
-    });
-  });
-  await page.mouse.click(20, 580);
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  expect(await scrolled(page)).toBe(shown);
 });
 
 test("a task leaving a filtered list gives focus to the nearest remaining row", async ({

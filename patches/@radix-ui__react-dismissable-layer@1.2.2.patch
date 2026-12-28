@@ -1,0 +1,96 @@
+diff --git a/dist/index.js b/dist/index.js
+index bb0cdfc13b0c7375b9bd83397d9bd2c346d57371..b9fda6acbc9bef2205ce895e7ec744e0e2891566 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -247,7 +247,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+   const interceptedOutsideInteractionEventsRef = React.useRef(/* @__PURE__ */ new Map());
+   const handleClickRef = React.useRef((_event) => {
+   });
+-  React.useEffect(() => {
++  React.useLayoutEffect(() => {
+     let isListening = true;
+     const timers = /* @__PURE__ */ new Set();
+     function resetOutsideInteraction() {
+@@ -286,7 +286,13 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+       }
+     }
+     __name(handleInteractionBubble, "handleInteractionBubble");
++    let capturedPointerDown;
++    const capturePointerDown = (event) => {
++      capturedPointerDown = event;
++      isPointerInsideReactTreeRef.current = false;
++    };
+     const handlePointerDown = /* @__PURE__ */ __name((event) => {
++      if (event !== capturedPointerDown) return;
+       if (event.target && !isPointerInsideReactTreeRef.current) {
+         let handleAndDispatchPointerDownOutsideEvent2 = function() {
+           ownerDocument.removeEventListener("click", handleClickRef.current);
+@@ -348,17 +354,15 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+       ownerDocument.addEventListener(eventName, handleInteractionCapture, true);
+       ownerDocument.addEventListener(eventName, handleInteractionBubble);
+     }
+-    const timerId = window.setTimeout(() => {
+-      timers.delete(timerId);
+-      ownerDocument.addEventListener("pointerdown", handlePointerDown);
+-    }, 0);
+-    timers.add(timerId);
++    ownerDocument.addEventListener("pointerdown", capturePointerDown, true);
++    ownerDocument.addEventListener("pointerdown", handlePointerDown);
+     return () => {
+       isListening = false;
+       resetOutsideInteraction();
+       for (const timerId2 of timers) {
+         window.clearTimeout(timerId2);
+       }
++      ownerDocument.removeEventListener("pointerdown", capturePointerDown, true);
+       ownerDocument.removeEventListener("pointerdown", handlePointerDown);
+       ownerDocument.removeEventListener("click", handleClickRef.current);
+       for (const eventName of outsideInteractionEvents) {
+diff --git a/dist/index.mjs b/dist/index.mjs
+index ccd6859fe0c2cbc280673714ad1074e1fba6cbbc..c711f67a8db1e9eb501340f4716fed69deaa8c1b 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -209,7 +209,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+   const interceptedOutsideInteractionEventsRef = React.useRef(/* @__PURE__ */ new Map());
+   const handleClickRef = React.useRef((_event) => {
+   });
+-  React.useEffect(() => {
++  React.useLayoutEffect(() => {
+     let isListening = true;
+     const timers = /* @__PURE__ */ new Set();
+     function resetOutsideInteraction() {
+@@ -248,7 +248,13 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+       }
+     }
+     __name(handleInteractionBubble, "handleInteractionBubble");
++    let capturedPointerDown;
++    const capturePointerDown = (event) => {
++      capturedPointerDown = event;
++      isPointerInsideReactTreeRef.current = false;
++    };
+     const handlePointerDown = /* @__PURE__ */ __name((event) => {
++      if (event !== capturedPointerDown) return;
+       if (event.target && !isPointerInsideReactTreeRef.current) {
+         let handleAndDispatchPointerDownOutsideEvent2 = function() {
+           ownerDocument.removeEventListener("click", handleClickRef.current);
+@@ -310,17 +316,15 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+       ownerDocument.addEventListener(eventName, handleInteractionCapture, true);
+       ownerDocument.addEventListener(eventName, handleInteractionBubble);
+     }
+-    const timerId = window.setTimeout(() => {
+-      timers.delete(timerId);
+-      ownerDocument.addEventListener("pointerdown", handlePointerDown);
+-    }, 0);
+-    timers.add(timerId);
++    ownerDocument.addEventListener("pointerdown", capturePointerDown, true);
++    ownerDocument.addEventListener("pointerdown", handlePointerDown);
+     return () => {
+       isListening = false;
+       resetOutsideInteraction();
+       for (const timerId2 of timers) {
+         window.clearTimeout(timerId2);
+       }
++      ownerDocument.removeEventListener("pointerdown", capturePointerDown, true);
+       ownerDocument.removeEventListener("pointerdown", handlePointerDown);
+       ownerDocument.removeEventListener("click", handleClickRef.current);
+       for (const eventName of outsideInteractionEvents) {

@@ -118,22 +118,8 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       focusFilterButton();
       setOpen(true);
     };
-    const outside = ({ target }: MouseEvent) => {
-      if (
-        !place.current ||
-        !(target instanceof Element) ||
-        target.closest('[role="menu"],button[aria-label="Filter"]')
-      )
-        return;
-      place.current = null;
-      setOpen(false);
-    };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("click", outside);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("click", outside);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
   const byId = new Map<ActorId, EligibleActor>([
     [me.id, me],
