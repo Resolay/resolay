@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { holderMentionsQuery } from "../api.ts";
+import { holderMentionsQuery, networkFailures } from "../api.ts";
 import { useInboxChanges } from "../screens/inbox.tsx";
 import type { AgentMention } from "../task-list.ts";
 import { useActorLookup } from "./actor-name.tsx";
@@ -20,7 +20,8 @@ export function useAgentMentions(enabled = true) {
       return holderMention ? [{ ...holderMention, task, markRead }] : [];
     })
     .sort((a, b) => a.at.localeCompare(b.at));
-  const failed = useOnline() && enabled && list.isError;
+  const failed =
+    useOnline() && enabled && list.isError && !networkFailures.has(list.error);
   return {
     byTask: new Map(mentions.map((mention) => [mention.task.id, mention])),
     isPending: enabled && list.isPending && !list.failureCount,
