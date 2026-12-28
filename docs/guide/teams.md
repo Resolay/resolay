@@ -27,10 +27,10 @@ Deleting a team also deletes every project that only that team works on, includi
 
 Open **Delete team** in the team's settings. Follow the links in the dialog to resolve anything that prevents deletion.
 
-- If the team leads a project that other teams work on, choose another **Lead team** first. If all the other teams are in **Recently deleted**, restore them, remove them from the project, then delete them again. To change an archived project, restore it first and archive it again afterward.
+- If the team leads a project that other teams work on, choose another **Lead team** first. If all the other teams appear under **Teams > Recently deleted**, restore them and remove them from the project first. To change an archived project, restore it first and archive it again afterward.
 - For each parent or dependency link between teams, open the sub-task and select **Remove parent** or remove the dependency on the task page. Check both tasks before removing a dependency because the blocked task may become ready to start. Completed and archived tasks count too. Ask a workspace owner to review any hidden links.
 
-Open **Delete team** again, review the counts, type the key exactly as shown, and select **Delete team**. Everyone loses access immediately. Webhooks and chat channels stop.
+Open **Delete team** again, review the counts and the list of projects to delete, type the key exactly as shown, and select **Delete team**. Everyone loses access immediately. Webhooks and chat channels stop.
 
 For 30 days, go to **Teams > Recently deleted** and select **Restore team** to bring back the members, agents, tasks, numbers, comments, statuses, labels, settings, shared projects, views, favorites, and snoozed notifications. Webhooks and channels stay paused until you turn them on. If an agent is suspended while the team is hidden, its delegated work returns to the assignee.
 

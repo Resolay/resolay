@@ -560,7 +560,7 @@ test.describe("Delete team", () => {
     await trigger(page).click();
     const dialog = deletion(page);
     await expect(dialog).toContainText(
-      "Restore the other teams from Recently deleted, remove them from this project, then delete them again.",
+      "Restore the other teams from Recently deleted and remove them from this project first.",
     );
     await expect(dialog).not.toContainText(other.name);
     await expect(submit(page)).toHaveCount(0);
@@ -641,6 +641,11 @@ test.describe("Delete team", () => {
         "People",
       ]);
       await expect(dialog.getByRole("definition")).toHaveText(["2", "2"]);
+      await expect(dialog.getByRole("listitem")).toHaveText([
+        `${archived.name} (archived)`,
+        active.name,
+      ]);
+      await expect(dialog.getByRole("link")).toHaveCount(0);
       await expectNoHorizontalScroll(page);
       await page.keyboard.press("Tab");
       await page.keyboard.type(team.key);
@@ -1047,8 +1052,22 @@ test.describe("Delete team", () => {
     page,
   }) => {
     const { api, team } = await personalTeam();
+    const other = await makeTeam(api);
+    const create = (name: string) =>
+      api.request(createOutcomeRoute, { body: { name, leadTeamId: team.id } });
+    const original = await create("Garden");
+    for (let i = 0; i < 12; i++) await create(`Planting ${i}`);
+    await page.setViewportSize({ width: 390, height: 844 });
     await openSignedIn(page, api, settings(team));
     await enterKey(page, team);
+    const names = deletion(page).getByRole("listitem");
+    await expect(names).toHaveCount(13);
+    await expect(names.first()).toHaveText("Garden");
+    await api.request(updateOutcomeRoute, {
+      params: { id: original.id },
+      body: { leadTeamId: other.id, teamIds: [other.id] },
+    });
+    await create("Harvest");
     const updated = await api.request(updateProjectRoute, {
       params: { key: team.key },
       body: { key: `N${uniqueSuffix().toUpperCase()}`, name: "Nursery" },
@@ -1064,14 +1083,21 @@ test.describe("Delete team", () => {
     await expect(deletion(page)).toHaveAccessibleName(
       `Delete Nursery (${updated.key})?`,
     );
+    await expect(names).toHaveCount(13);
+    await expect(names.first()).toHaveText("Harvest");
+    await expect(names.filter({ hasText: "Garden" })).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
     const field = deletion(page).getByLabel(`Type ${updated.key} to confirm.`);
     await expect(field).toHaveValue("");
     await expect(submit(page)).toBeDisabled();
     await field.fill(updated.key);
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await moveFocusTo(page, "Tab", submit(page));
+    await expect(submit(page)).toBeInViewport({ ratio: 1 });
     const retried = page.waitForRequest((request) =>
       request.url().endsWith("/delete"),
     );
-    await submit(page).click();
+    await page.keyboard.press("Enter");
     expect((await retried).postDataJSON()).toEqual({
       key: updated.key,
       token: preview.token,

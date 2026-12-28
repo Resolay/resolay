@@ -54,7 +54,6 @@ import {
   actorSummaries,
   createProject,
   joinsTeam,
-  managesTeam,
   memberKey,
   membersQuery,
   type ProjectRefusal,
@@ -79,10 +78,9 @@ import {
 } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
 import {
-  beforeDeadline,
   changeTeamDeletion,
+  restorableTeams,
   storedTeamRefusal,
-  storedTeams,
   type TeamChange,
   teamDeletionPreview,
 } from "../../db/team-deletion.ts";
@@ -243,16 +241,11 @@ export function registerProjectRoutes(
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const rows = await storedTeams(db, auth.caller)
-      .where(
-        and(
-          beforeDeadline,
-          managesTeam(auth.caller),
-          start.after
-            ? gt(project.id, ProjectId.parse(start.after))
-            : undefined,
-        ),
-      )
+    const rows = await restorableTeams(
+      db,
+      auth.caller,
+      start.after ? gt(project.id, ProjectId.parse(start.after)) : undefined,
+    )
       .orderBy(project.id)
       .limit(limit + 1);
     return c.json(

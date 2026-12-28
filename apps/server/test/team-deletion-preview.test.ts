@@ -143,7 +143,7 @@ test("counts team records and makes a product-wide statement about personal view
   );
   await commentOn(workspace, admin, archived.id, "Archived comment");
   const projectApi = outcomes(workspace, admin);
-  result(
+  const single = result(
     await projectApi.create({ name: "Solo work", leadTeamId: team.id }),
     201,
   );
@@ -209,6 +209,9 @@ test("counts team records and makes a product-wide statement about personal view
     templates: 1,
     pullRequestLinks: 1,
   });
+  expect(before.projectsToDelete).toEqual([
+    { id: single.id, name: single.name, archived: false },
+  ]);
   expect(before.blockers.ledProjects).toEqual([
     { id: led.id, name: led.name, archived: true, otherTeamsDeleted: false },
   ]);

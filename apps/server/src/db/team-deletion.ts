@@ -6,7 +6,7 @@ import {
   type TeamDeletionPreview,
   type TeamDeletionReceipt,
 } from "@resolay/schema";
-import { and, eq, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, exists, isNull, or, type SQL, sql } from "drizzle-orm";
 import { audit } from "../auth/audit.ts";
 import type { Reader } from "../auth/scopes.ts";
 import { sameHash, sha256 } from "../auth/secrets.ts";
@@ -164,23 +164,30 @@ async function previewState(
   const { id, name, key, visibility, deletionGeneration } = lookup.found.row;
   const team = { id, name, key: ProjectKey.parse(key), visibility };
   const { fingerprint, ...links } = await crossTeamLinks(tx, id, caller);
+  const restorable = exists(
+    restorableTeams(tx, caller, eq(project.id, outcomeTeam.teamId)),
+  );
   const led = await tx
     .select({
       id: outcome.id,
       name: outcome.name,
       archived: sql<boolean>`${outcome.archivedAt} is not null`,
       shared: sql<boolean>`count(*) > 1`,
-      otherTeamsDeleted: sql<boolean>`bool_and(${outcomeTeam.teamId} = ${id} or ${project.deletedAt} is not null)`,
+      otherTeamsDeleted: sql<boolean>`bool_and(${outcomeTeam.teamId} = ${id} or ${restorable})`,
     })
     .from(outcomeTeam)
     .innerJoin(outcome, eq(outcomeTeam.outcomeId, outcome.id))
-    .innerJoin(project, eq(project.id, outcomeTeam.teamId))
     .where(eq(outcome.leadTeamId, id))
     .groupBy(outcome.id)
     .orderBy(outcome.id);
   const ledProjects = led.flatMap(({ shared, ...item }) =>
     shared ? [item] : [],
   );
+  const projectsToDelete = led
+    .flatMap(({ shared, id, name, archived }) =>
+      shared ? [] : [{ id, name, archived }],
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
   const reasons: TeamDeletionBlocker[] = [];
   if (ledProjects.length) reasons.push("ledProjects");
   if (links.readableTaskLinkCount || links.requiresWorkspaceOwnerReview)
@@ -188,6 +195,7 @@ async function previewState(
   const preview: Preview = {
     team,
     removesPersonalViewsAndFavorites: true,
+    projectsToDelete,
     blockers: { ...links, ledProjects },
     reasons,
   };
@@ -245,9 +253,15 @@ function matchesDigest(token: string, secretKey: SecretKey, expected: string) {
   return sameHash(Buffer.from(digest), Buffer.from(expected));
 }
 
-export const beforeDeadline = sql`${project.deletionDeadline} > clock_timestamp() and ${project.removalStartedAt} is null`;
+const beforeDeadline = sql`${project.deletionDeadline} > clock_timestamp() and ${project.removalStartedAt} is null`;
 
-export function storedTeams(db: Queryable, caller: Reader) {
+export function restorableTeams(db: Queryable, caller: Reader, where?: SQL) {
+  return storedTeams(db, caller).where(
+    and(beforeDeadline, managesTeam(caller), where),
+  );
+}
+
+function storedTeams(db: Queryable, caller: Reader) {
   return db
     .select({
       id: project.id,

@@ -522,7 +522,9 @@ test("a deleted participant still blocks the lead team until removed", async () 
   expect(JSON.stringify(active)).not.toContain(other.id);
   receipt(await other.remove((await other.preview()).token));
   const blocked = await preview(as);
-  expect(blocked.blockers.ledProjects).toEqual([
+  expect(blocked.blockers).toEqual(active.blockers);
+  expect(listed(await other.list(as))).toEqual([]);
+  expect((await preview()).blockers.ledProjects).toEqual([
     { id: item.id, name: item.name, archived: false, otherTeamsDeleted: true },
   ]);
   const answer = await remove(blocked.token, as);
@@ -535,6 +537,28 @@ test("a deleted participant still blocks the lead team until removed", async () 
   receipt(await remove((await preview(as)).token, as));
 });
 
+test("an expired participant blocks deletion without suggesting a restore", async () => {
+  const { workspace, admin, id, preview } = await setup();
+  const other = await setup(workspace);
+  result(
+    await outcomes(workspace, admin).create({
+      name: "Garden",
+      leadTeamId: id,
+      teamIds: [other.id],
+    }),
+    201,
+  );
+  receipt(await other.remove((await other.preview()).token));
+  expect((await preview()).blockers.ledProjects[0]?.otherTeamsDeleted).toBe(
+    true,
+  );
+  await other.due();
+  expect(listed(await other.list())).toEqual([]);
+  expect((await preview()).blockers.ledProjects).toMatchObject([
+    { otherTeamsDeleted: false },
+  ]);
+});
+
 test("replacing a project with the same counts requires a fresh preview", async () => {
   const { workspace, admin, id, preview, remove } = await setup();
   const other = await createProject(workspace, admin, "OPS");
@@ -545,9 +569,15 @@ test("replacing a project with the same counts requires a fresh preview", async 
   result(
     await api.edit(item.id, { leadTeamId: other.id, teamIds: [other.id] }),
   );
-  result(await api.create(input), 201);
+  const replacement = result(await api.create(input), 201);
   const conflict = refused(await remove(before.token), "team-changed");
   const fresh = TeamDeletionPreview.parse(conflict.preview);
+  expect(before.projectsToDelete).toEqual([
+    { id: item.id, name: item.name, archived: false },
+  ]);
+  expect(fresh.projectsToDelete).toEqual([
+    { id: replacement.id, name: replacement.name, archived: false },
+  ]);
   expect(fresh.counts).toEqual(before.counts);
   expect(fresh.reasons).toEqual([]);
   receipt(await remove(fresh.token));

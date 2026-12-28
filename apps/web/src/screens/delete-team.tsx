@@ -71,7 +71,7 @@ function Blockers({ blockers }: { blockers: TeamDeletionPreview["blockers"] }) {
           </Link>
           .{" "}
           {otherTeamsDeleted
-            ? "Restore the other teams from Recently deleted, remove them from this project, then delete them again."
+            ? "Restore the other teams from Recently deleted and remove them from this project first."
             : "Choose another lead team first."}
         </li>
       ))}
@@ -251,6 +251,16 @@ export function DeleteTeam({ project }: { project: Project }) {
                     ),
                 )}
               </dl>
+              {preview.projectsToDelete?.length ? (
+                <ul className="max-h-32 overflow-y-auto wrap-anywhere">
+                  {preview.projectsToDelete.map(({ id, name, archived }) => (
+                    <li key={id}>
+                      {name}
+                      {archived && " (archived)"}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <p>Personal views and favorites for this team go too.</p>
               <p>
                 Webhooks and channels stop now and stay paused after a restore.
