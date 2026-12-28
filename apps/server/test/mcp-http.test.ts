@@ -15,6 +15,7 @@ import {
   ListedTask,
   type McpEndpoint,
   Me,
+  OutcomeUpdate,
   page,
   problemType,
   scopesHeldBy,
@@ -65,6 +66,7 @@ const readTools = [
   "get_team",
   "list_outcomes",
   "get_outcome",
+  "list_outcome_updates",
   "list_templates",
   "list_views",
 ];
@@ -644,7 +646,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(27);
+    expect(tools).toHaveLength(29);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
@@ -660,6 +662,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     expect(tools).toEqual(all.filter((tool) => readTools.includes(tool.name)));
     expect(tools.map((tool) => tool.name)).not.toContain("save_outcome");
+    expect(tools.map((tool) => tool.name)).not.toContain("save_outcome_update");
   });
 
   test("Project tools work over HTTP and read-only exposes the caller's Project", async () => {
@@ -720,6 +723,190 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         })
       ).structuredContent,
     ).toMatchObject({ status: 412 });
+  });
+
+  test("an agent can post, retry, and edit a Project update over MCP, with reads available on a read-only connection", async () => {
+    const { workspace, project, mia } = await team();
+    const { app, admin } = workspace;
+    const { id: outcomeId } = result(
+      await outcomes(workspace, admin).create({
+        name: "Delivery",
+        leadTeamId: project.id,
+      }),
+      201,
+    );
+    const agent = await addAgentCreatedBy(workspace, mia, "reporter");
+    const reader = await addAgentCreatedBy(workspace, mia, "reader");
+    for (const actor of [agent, reader])
+      await setMember(workspace, project.key, actor.id);
+    const writer = await agentToken(workspace, agent, ["tasks:write"]);
+    const read = await agentToken(workspace, reader, ["read"]);
+    const url = await listen(app);
+    const mcp = await overHttp(url, writer.secret);
+    const readOnly = await overHttp(url, read.secret, "/mcp/readonly");
+    const readMcp = await overHttp(url, read.secret);
+    const args = {
+      outcomeId,
+      health: "onTrack",
+      body: "The draft is ready.",
+      idempotencyKey: "draft-ready",
+    };
+    const save = "save_outcome_update";
+    const feed = "list_outcome_updates";
+    const denied = await post(
+      app,
+      "/mcp",
+      bearer(read.secret),
+      toolCall(save, args),
+    );
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get("www-authenticate")).toBe(
+      insufficientScopeChallenge,
+    );
+    expect(await call(readOnly, save, args)).toMatchObject({ isError: true });
+    const response = await call(mcp, save, args);
+    expect(response.isError, JSON.stringify(response.content)).toBeFalsy();
+    const original = OutcomeUpdate.parse(response.structuredContent);
+    expect(original).toMatchObject({
+      outcomeId,
+      authorId: agent.id,
+      body: args.body,
+      health: args.health,
+      version: 1,
+    });
+    expect
+      .soft((await call(mcp, save, args)).structuredContent)
+      .toEqual(original);
+    expect
+      .soft((await call(readMcp, feed, { outcomeId })).structuredContent)
+      .toEqual({
+        data: [original],
+        nextCursor: null,
+      });
+    const edit = await call(mcp, save, {
+      outcomeId,
+      updateId: original.id,
+      version: original.version,
+      health: "atRisk",
+    });
+    expect(edit.isError, JSON.stringify(edit.content)).toBeFalsy();
+    const edited = OutcomeUpdate.parse(edit.structuredContent);
+    expect(edited).toMatchObject({
+      id: original.id,
+      body: original.body,
+      health: "atRisk",
+      version: 2,
+    });
+    const newer = OutcomeUpdate.parse(
+      (
+        await call(mcp, save, {
+          outcomeId,
+          health: "onTrack",
+          body: "Review has started.",
+        })
+      ).structuredContent,
+    );
+    const first = page(OutcomeUpdate).parse(
+      (await call(readOnly, feed, { outcomeId, limit: 1 })).structuredContent,
+    );
+    expect(first.data).toEqual([newer]);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    expect(
+      (
+        await call(readOnly, feed, {
+          outcomeId,
+          limit: 1,
+          cursor: first.nextCursor,
+        })
+      ).structuredContent,
+    ).toEqual({ data: [edited], nextCursor: null });
+    const latestUpdate = {
+      id: newer.id,
+      health: newer.health,
+      createdAt: newer.createdAt,
+    };
+    expect(
+      (await call(readOnly, "get_outcome", { id: outcomeId }))
+        .structuredContent,
+    ).toMatchObject({ latestUpdate });
+    expect(
+      (await call(readOnly, "list_outcomes", { team: project.key }))
+        .structuredContent,
+    ).toMatchObject({ data: [{ id: outcomeId, latestUpdate }] });
+  });
+
+  test("Project update tools return the REST answers for hidden, archived, stale, and other authors' updates", async () => {
+    const { workspace, project, mia } = await team();
+    const { app, admin } = workspace;
+    const hidden = await createProject(workspace, admin, "OPS");
+    const projects = outcomes(workspace, admin);
+    const create = async (leadTeamId: string) =>
+      result(await projects.create({ name: "Delivery", leadTeamId }), 201).id;
+    const outcomeId = await create(project.id);
+    const hiddenId = await create(hidden.id);
+    const agent = await addAgentCreatedBy(workspace, mia, "reporter");
+    await setMember(workspace, project.key, agent.id);
+    const as = await agentToken(workspace, agent, ["read", "tasks:write"]);
+    const mcp = await overHttp(await listen(app), as.secret);
+    const body = { health: "onTrack", body: "Review has started." };
+    const path = `/api/v1/outcomes/${outcomeId}/updates`;
+    const own = OutcomeUpdate.parse(
+      (await send(app, "POST", path, { as, body })).body,
+    );
+    const other = OutcomeUpdate.parse(
+      (await send(app, "POST", path, { as: admin, body })).body,
+    );
+    const editBody = { health: "atRisk" };
+    const edit = async (item: typeof own, version: number, status: number) => {
+      const rest = await send(app, "PATCH", `${path}/${item.id}`, {
+        as,
+        mcpEndpoint: "/mcp",
+        body: editBody,
+        headers: { "If-Match": `"${version}"` },
+      });
+      expect(rest.status, rest.text).toBe(status);
+      expect(
+        await call(mcp, "save_outcome_update", {
+          outcomeId,
+          updateId: item.id,
+          version,
+          ...editBody,
+        }),
+      ).toMatchObject({ isError: true, structuredContent: rest.body });
+    };
+    const editOwn = await send(app, "PATCH", `${path}/${own.id}`, {
+      as,
+      body: editBody,
+      headers: { "If-Match": `"${own.version}"` },
+    });
+    expect(editOwn.status).toBe(200);
+    await edit(own, own.version, 412);
+    await edit(other, other.version, 403);
+    result(await projects.archive(outcomeId));
+    await edit(own, own.version + 1, 422);
+    for (const [id, listStatus, saveStatus] of [
+      [hiddenId, 404, 404],
+      [outcomeId, 200, 422],
+    ] as const) {
+      const feedPath = `/api/v1/outcomes/${id}/updates`;
+      const rest = await send(app, "GET", feedPath, {
+        as,
+        mcpEndpoint: "/mcp",
+      });
+      expect(rest.status).toBe(listStatus);
+      const listed = await call(mcp, "list_outcome_updates", { outcomeId: id });
+      expect(listed.structuredContent).toEqual(rest.body);
+      expect(Boolean(listed.isError)).toBe(listStatus !== 200);
+      const denied = await send(app, "POST", feedPath, {
+        as,
+        body,
+        mcpEndpoint: "/mcp",
+      });
+      expect(denied.status).toBe(saveStatus);
+      expect(
+        await call(mcp, "save_outcome_update", { outcomeId: id, ...body }),
+      ).toMatchObject({ isError: true, structuredContent: denied.body });
+    }
   });
 
   test("workspace admins over MCP see only their teams and cannot change a hidden lead team", async () => {
