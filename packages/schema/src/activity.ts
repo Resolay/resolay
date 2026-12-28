@@ -251,7 +251,12 @@ const summary = z.object({
   finishedAt: time.nullable(),
   closer: z.union([ActivityActor, z.null()]),
 });
-const times = { openMs: elapsed, agentMs: elapsed, waitMs: elapsed };
+const times = {
+  openMs: elapsed,
+  totalOpenMs: elapsed.optional(),
+  agentMs: elapsed,
+  waitMs: elapsed,
+};
 export const taskReportLimit = 5000;
 export const TaskReport = z
   .object({

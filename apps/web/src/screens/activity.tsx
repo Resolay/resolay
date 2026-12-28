@@ -334,17 +334,17 @@ function scope(
   change: Change,
   actors?: ReturnType<typeof groupReport>["actors"],
 ) {
-  function menu<K extends "teams" | "period" | "outcome" | "by">(
+  function menu<K extends "teams" | "period" | "outcome" | "by" | "sort">(
     field: K,
     label: string,
-    choices: (readonly [string, ActivitySearch[K]])[],
+    choices: (readonly [string, ActivitySearch[K], string?])[],
     selected = search[field],
   ) {
     if (!search.group && field !== "teams") return null;
     const current = choices.find(([, value]) => value === selected);
     return filterMenu(
       `${label}: ${current?.[0]}`,
-      choices.map(([name, value]) => (
+      choices.map(([name, value, itemLabel]) => (
         <MenuCheckboxItem
           key={value ?? name}
           checked={value === selected}
@@ -352,22 +352,33 @@ function scope(
             change({
               ...search,
               [field]: value,
-              ...(field === "period" && report && !view && { report: true }),
+              ...(field === "period" &&
+                (value === undefined
+                  ? {
+                      report: undefined,
+                      outcome: undefined,
+                      by: undefined,
+                      sort: undefined,
+                    }
+                  : report && !view && { report: true })),
               ...(field === "outcome" && {
                 by: undefined,
-                ...(value === undefined && { report: undefined }),
+                ...(value === undefined && {
+                  report: undefined,
+                  sort: undefined,
+                }),
               }),
             })
           }
         >
-          {name}
+          {itemLabel ?? name}
         </MenuCheckboxItem>
       )),
     );
   }
   const { period, view, outcome } = search;
   const report = isReport(search);
-  const changes = !view && (period === "day" || (search.report && !period));
+  const changes = !view && period === "day";
   return (
     <>
       {view ? (
@@ -405,7 +416,18 @@ function scope(
         )}
       {actors &&
         (outcome === "completed" || outcome === "canceled") &&
-        menu("by", "By", [["Anyone", undefined], ...actors])}
+        menu("by", "By", [
+          ["Anyone", undefined],
+          ...actors.map(
+            ([name, id, count]) => [name, id, `${name} (${count})`] as const,
+          ),
+        ])}
+      {report &&
+        menu("sort", "Order", [
+          ["Recent", undefined],
+          ["Longest open", "open"],
+          ["Longest wait", "wait"],
+        ])}
     </>
   );
 }

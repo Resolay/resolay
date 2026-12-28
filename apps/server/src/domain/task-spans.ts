@@ -21,7 +21,7 @@ export function spansOf(
     types: ReadonlyMap<string, StatusType>;
     blockerFinished: Date | null | undefined;
   },
-  since: Date,
+  since?: Date,
 ) {
   const starts: (Omit<TaskSpan, "from" | "to" | "statusType"> & {
     from: number;
@@ -70,7 +70,9 @@ export function spansOf(
     starts.push({ ...previousSpan, waiting: false });
   const shown = [...starts, { from, statusId, holderId, waiting }].map(
     (span) => {
-      const start = new Date(Math.max(span.from, since.getTime()));
+      const start = new Date(
+        since ? Math.max(span.from, since.getTime()) : span.from,
+      );
       const statusType = types.get(span.statusId) ?? null;
       return { ...span, statusType, from: start.toISOString() };
     },

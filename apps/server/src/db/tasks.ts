@@ -2132,7 +2132,13 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
 
 type ReportItem = Omit<
   TaskReport["rows"][number],
-  "holder" | "closer" | "openMs" | "agentMs" | "waitMs" | "outcome"
+  | "holder"
+  | "closer"
+  | "openMs"
+  | "totalOpenMs"
+  | "agentMs"
+  | "waitMs"
+  | "outcome"
 > &
   Pick<Task, "holderId" | "createdAt" | "statusId"> & {
     waitingSince: string | null;

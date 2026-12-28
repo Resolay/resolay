@@ -107,6 +107,7 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
       closer: outcome !== "open" && i % 7 !== 6 ? people[i % 3] : null,
       outcome,
       openMs: i * 7 * 60000,
+      totalOpenMs: i * 7 * 60000,
       agentMs: i * 3 * 60000,
       waitMs: i % 4 === 0 ? null : i * 60000,
     };
@@ -182,7 +183,7 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   const first = page.locator("[data-row]").first();
   await expect(first).toHaveAccessibleDescription("Done 2 hours ago By Casey");
   await expect(page.locator("[data-row]").nth(1)).toHaveAccessibleDescription(
-    /Done 7 hours ago By Morgan · Open 7 min · Agents 3 min · Waited 1 min/,
+    /Done 7 hours ago By Morgan · Open total 7 min · Agents in period 3 min · Waited in period 1 min/,
   );
   await expect(page.locator("[data-row]").nth(6)).not.toContainText(
     "By unknown",
@@ -249,7 +250,7 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
     ).toContain("Waiting for a person");
   }
   expect(copied).toContain(
-    "Open 7 min · With agents 3 min · Waited for a person 1 min",
+    "Open total 7 min · With agents in period 3 min · Waited for a person in period 1 min",
   );
   await manual.focus();
   expect(
@@ -589,9 +590,14 @@ test("a period change keeps the report and its selected outcome", async ({
   ).toBeVisible();
   await expect(copy).toBeVisible();
   await choosePeriod("Since last review");
-  await expect(outcome("Completed")).toBeVisible();
-  await expect(page.getByText(/Since last review shows changes/)).toBeVisible();
+  await expect(page.getByRole("status", { name: "Changes" })).toBeVisible();
+  await expect(outcome("Completed")).toHaveCount(0);
   await expect(copy).toBeHidden();
+  await choosePeriod("This week");
+  await outcome("All outcomes").click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "Completed", exact: true })
+    .click();
   await page.route(route, (r) => r.fulfill({ status: 503 }));
   await choosePeriod("Last 24 hours");
   await expect(page.getByRole("alert")).toContainText("Could not load report.");
@@ -601,4 +607,160 @@ test("a period change keeps the report and its selected outcome", async ({
   await expect(page.getByRole("status", { name: "Changes" })).toContainText(
     "1 changed",
   );
+});
+
+test("report ordering, By counts, Since last review, and 390 px width work together", async ({
+  page,
+}) => {
+  const { reader, team } = await prepare();
+  await reader.api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Order check" },
+  });
+  const since = new Date(Date.now() - 86400000).toISOString();
+  const sample = TaskReport.parse(
+    await reader.api.request(listActivityTasksRoute, {
+      query: { mode: "report", since },
+    }),
+  ).rows[0];
+  if (!sample) throw new Error("Expected a report row");
+
+  const asOf = "2026-12-28T17:00:00.000Z";
+  const casey = { id: reader.user.id, kind: "human" as const, name: "Casey" };
+  const willow = {
+    id: "0190f6a0-0000-7000-8000-000000000021",
+    kind: "agent" as const,
+    name: "Willow",
+  };
+  const makeRow = (
+    n: number,
+    title: string,
+    closer: typeof casey | typeof willow,
+    times: {
+      openMs: number;
+      totalOpenMs: number;
+      agentMs: number;
+      waitMs: number;
+    },
+  ) => ({
+    ...sample,
+    updatedAt: asOf,
+    finishedAt: asOf,
+    outcome: "completed" as const,
+    closer,
+    status: { ...sample.status, name: "Done", type: "completed" as const },
+    task: {
+      ...sample.task,
+      id: crypto.randomUUID(),
+      identifier: `ORD-${n}`,
+      title,
+    },
+    ...times,
+  });
+  const rows = [
+    makeRow(1, "Recent db-replica-2 fix", casey, {
+      openMs: 60 * 60_000,
+      totalOpenMs: 2 * 86_400_000,
+      agentMs: 30 * 60_000,
+      waitMs: 15 * 60_000,
+    }),
+    makeRow(2, "Stuck signing-key rotation", willow, {
+      openMs: 22 * 3_600_000,
+      totalOpenMs: 20 * 86_400_000,
+      agentMs: 4 * 3_600_000,
+      waitMs: 5 * 60_000,
+    }),
+    makeRow(3, "Long human review", casey, {
+      openMs: 5 * 3_600_000,
+      totalOpenMs: 5 * 86_400_000,
+      agentMs: 10 * 60_000,
+      waitMs: 3 * 3_600_000,
+    }),
+  ];
+  await page.route(route, (r) => {
+    const mode = new URL(r.request().url()).searchParams.get("mode");
+    if (mode !== "report") return r.continue();
+    return r.fulfill({
+      json: { asOf, lastSeq: 1, pruned: false, quietOpen: 0, rows },
+    });
+  });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined }),
+  );
+  await page.clock.setFixedTime(new Date(asOf));
+  await openSignedIn(
+    page,
+    reader.api,
+    "/activity?group=task&period=week&outcome=completed",
+  );
+  const rowKeys = () =>
+    page
+      .locator("main [data-row]")
+      .evaluateAll((els) =>
+        els.map((el) => el.getAttribute("aria-label")?.split(" ")[0] ?? ""),
+      );
+  await expect(page.locator("main [data-row]")).toHaveCount(3);
+  expect(await rowKeys()).toEqual(["ORD-1", "ORD-2", "ORD-3"]);
+  await expect(
+    page.getByRole("link", { name: /^ORD-2 / }),
+  ).toHaveAccessibleDescription(
+    /Open total 20 days · Agents in period 4 h 0 min · Waited in period 5 min/,
+  );
+
+  await page.getByRole("button", { name: "By: Anyone" }).click();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Casey (2)", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Willow (1)", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const chooseOrder = async (name: string) => {
+    await page.getByRole("button", { name: /^Order:/ }).click();
+    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+  };
+  await chooseOrder("Longest open");
+  await expect(page).toHaveURL(/sort=open/);
+  expect(await rowKeys()).toEqual(["ORD-2", "ORD-3", "ORD-1"]);
+
+  await chooseOrder("Longest wait");
+  await expect(page).toHaveURL(/sort=wait/);
+  expect(await rowKeys()).toEqual(["ORD-3", "ORD-1", "ORD-2"]);
+
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Order: Longest wait" }),
+  ).toBeVisible();
+  expect(await rowKeys()).toEqual(["ORD-3", "ORD-1", "ORD-2"]);
+
+  await page.getByRole("button", { name: "Copy 3 tasks as Markdown" }).click();
+  const manual = page.getByRole("textbox", { name: "Report Markdown" });
+  const copied = await manual.inputValue();
+  expect([...copied.matchAll(/^- \[(.*?)\]/gm)].map((m) => m[1])).toEqual([
+    "ORD-3",
+    "ORD-1",
+    "ORD-2",
+  ]);
+  expect(copied).toContain("db-replica-2");
+  expect(copied).toContain("signing-key");
+  expect(copied).toContain("Open total 20 days");
+
+  await resizeApp(page, { width: 390, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+
+  await page.getByRole("button", { name: /^Period:/ }).click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "Since last review", exact: true })
+    .click();
+  await expect(page.getByRole("status", { name: "Changes" })).toBeVisible();
+  await expect(page).not.toHaveURL(/report=|outcome=|sort=/);
+  await expect(page.getByRole("button", { name: /^Order:/ })).toHaveCount(0);
+
+  await page.goto(
+    "/activity?group=task&report=true&outcome=completed&sort=open",
+  );
+  await expect(page.getByRole("status", { name: "Changes" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Order:/ })).toHaveCount(0);
 });
