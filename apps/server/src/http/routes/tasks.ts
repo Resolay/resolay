@@ -94,7 +94,14 @@ function showWriteResult(
 ): Promise<TaskWriteResult | null> {
   return db.transaction(async (tx) => {
     const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
-    const current = reader && (await findTask(tx, reader, stored.task.id));
+    if (!reader) return null;
+    const { id, projectId } = stored.task;
+    const current = await findTask(
+      tx,
+      reader,
+      id,
+      replayed ? projectId : undefined,
+    );
     if (!current) return null;
     const { childCounts, pullRequestState, pullRequestDraft } = current;
     const body = {
