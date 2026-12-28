@@ -55,7 +55,12 @@ import {
   toProjectMember,
   toProjectSnapshot,
 } from "../../db/projects.ts";
-import { actor, project, projectMember } from "../../db/schema.ts";
+import {
+  activeProject,
+  actor,
+  project,
+  projectMember,
+} from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
@@ -530,7 +535,7 @@ export function registerProjectRoutes(
               eq(projectMember.actorId, user.id),
             ),
           )
-          .where(projectKeyIs(key));
+          .where(and(projectKeyIs(key), activeProject()));
         if (!team || !(team.joined || team.mayJoin)) {
           return { result: { problem: "not-found" }, events: [] };
         }
