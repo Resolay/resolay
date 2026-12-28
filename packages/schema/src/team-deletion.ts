@@ -2,7 +2,12 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { sessionOnly, unauthenticatedResponse } from "./auth.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  Problem,
+  problemMediaType,
+  problemResponse,
+  validationResponse,
+} from "./problem.ts";
 import {
   ProjectId,
   ProjectKey,
@@ -19,6 +24,25 @@ const linkedTask = z.object({
   identifier: TaskIdentifier,
   title: z.string(),
 });
+export const TeamDeletionBlocker = z
+  .enum([
+    "members",
+    "tasks",
+    "taskAliases",
+    "projects",
+    "views",
+    "templates",
+    "webhooks",
+    "channels",
+    "labels",
+    "groups",
+    "pullRequestRules",
+    "settings",
+    "statuses",
+  ])
+  .openapi("TeamDeletionBlocker");
+export type TeamDeletionBlocker = z.infer<typeof TeamDeletionBlocker>;
+
 export const TeamDeletionPreview = z
   .object({
     team: z.object({
@@ -45,6 +69,7 @@ export const TeamDeletionPreview = z
     removesPersonalViewsAndFavorites: z.literal(true).openapi({
       description: "Personal views and favorites for the team's work go too.",
     }),
+    reasons: z.array(TeamDeletionBlocker).optional(),
     blockers: z.object({
       taskLinks: z
         .array(
@@ -138,6 +163,14 @@ const writeResponses = {
   422: problemResponse("The idempotency key was used for a different request."),
 };
 
+const deletionConflict = z
+  .looseObject({
+    ...Problem.shape,
+    preview: TeamDeletionPreview.optional(),
+    blockers: z.array(TeamDeletionBlocker).optional(),
+  })
+  .openapi("TeamDeletionConflict");
+
 export const deleteTeamRoute = createRoute({
   method: "post",
   path: "/api/v1/teams/{key}/delete",
@@ -151,7 +184,13 @@ export const deleteTeamRoute = createRoute({
       ...json(z.object({ key: ProjectKey, token: z.string() })),
     },
   },
-  responses: writeResponses,
+  responses: {
+    ...writeResponses,
+    409: {
+      description: writeResponses[409].description,
+      content: { [problemMediaType]: { schema: deletionConflict } },
+    },
+  },
 });
 
 export const listDeletedTeamsRoute = createRoute({

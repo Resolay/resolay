@@ -2,6 +2,7 @@ import {
   type ActorId,
   type ProjectId,
   ProjectKey,
+  TeamDeletionBlocker,
   type TeamDeletionPreview,
   type TeamDeletionReceipt,
 } from "@resolay/schema";
@@ -52,7 +53,9 @@ import { findUserRow, toUser } from "./users.ts";
 
 type Counts = TeamDeletionPreview["counts"];
 type Blockers = TeamDeletionPreview["blockers"];
-type Preview = Omit<TeamDeletionPreview, "token">;
+type Preview = Omit<TeamDeletionPreview, "token"> & {
+  reasons: TeamDeletionBlocker[];
+};
 
 async function countRemoval(tx: Transaction, id: ProjectId) {
   return one(
@@ -185,6 +188,7 @@ async function previewState(
     counts,
     removesPersonalViewsAndFavorites: true,
     blockers: { ...links, ledProjects },
+    reasons: await deletionBlockers(tx, lookup.found.row),
   };
   const digest = sha256(
     JSON.stringify([
@@ -309,7 +313,7 @@ async function deletionBlockers(tx: Transaction, team: ProjectRow) {
       );
     });
   checks.settings ||= team.agentGuidance !== null || team.mergedDefaultOnly;
-  return Object.keys(checks).filter((key) => checks[key]);
+  return TeamDeletionBlocker.options.filter((key) => checks[key]);
 }
 
 type Refusal =
@@ -317,7 +321,7 @@ type Refusal =
   | {
       problem: "team-changed" | "team-not-empty";
       preview?: TeamDeletionPreview;
-      blockers?: string[];
+      blockers?: TeamDeletionBlocker[];
     };
 export type TeamChange =
   | { key: string; token: string }
@@ -368,7 +372,7 @@ export async function changeTeamDeletion(
   } else {
     const state = await previewState(tx, by.id, eq(project.id, id));
     if ("problem" in state) return { refusal: state };
-    const blockers = await deletionBlockers(tx, team);
+    const blockers = state.preview.reasons;
     const stale =
       change.key !== team.key ||
       !matchesDigest(change.token, secretKey, state.digest);

@@ -1,6 +1,8 @@
-import { EventsPage } from "@resolay/schema";
+import { EventsPage, Notification, page } from "@resolay/schema";
 import pg from "pg";
 import { expect, test, vi } from "vitest";
+import { database } from "../src/db/client.ts";
+import { fanOutNotifications } from "../src/events/inbox.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   changeVisibility,
@@ -9,9 +11,18 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { act, newTask, patchTask, person, written } from "./task-fixtures.ts";
+import {
+  act,
+  commentOn,
+  lastSeq,
+  newTask,
+  patchTask,
+  person,
+  written,
+} from "./task-fixtures.ts";
 
 const end = Number.MAX_SAFE_INTEGER;
+const NotificationPage = page(Notification);
 
 async function changesAfter(
   { app }: Workspace,
@@ -38,8 +49,10 @@ async function setUp() {
   const ops = await createProject(workspace, alice.credentials, "OPS");
   await setMember(workspace, "ENG", bob.id);
   const seenBy = async (as: Credentials, change: () => Promise<unknown>) => {
+    await fanOutNotifications(database(workspace.pool));
     const { lastSeq } = await changesAfter(workspace, as, end);
     await change();
+    await fanOutNotifications(database(workspace.pool));
     const answer = await changesAfter(workspace, as, lastSeq);
     expect(answer.lastSeq).toBeGreaterThan(lastSeq);
     const listed = await send(
@@ -55,8 +68,9 @@ async function setUp() {
   return { workspace, alice, bob, eng, ops, seenBy };
 }
 
-test("changesOnly names the end of the log and whether a readable event follows", async () => {
+test("changesOnly reports whether a readable event follows", async () => {
   const { workspace, alice, bob, eng, ops, seenBy } = await setUp();
+  await fanOutNotifications(database(workspace.pool));
   const start = await changesAfter(workspace, bob.credentials, end);
   expect(start).toEqual({
     data: [],
@@ -70,6 +84,108 @@ test("changesOnly names the end of the log and whether a readable event follows"
     newTask(workspace, alice.credentials, { projectId, title: "Work" });
   expect(await seenBy(bob.credentials, create(eng.id))).toBe(true);
   expect(await seenBy(bob.credentials, create(ops.id))).toBe(false);
+});
+
+test("changesOnly refreshes the Inbox again after delayed fan-out", async () => {
+  const { workspace, alice, bob, eng } = await setUp();
+  const db = database(workspace.pool);
+  const task = await newTask(workspace, alice.credentials, {
+    projectId: eng.id,
+    title: "Work",
+  });
+  const inbox = async () => {
+    const response = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/notifications?unreadOnly=true",
+      {
+        as: bob.credentials,
+      },
+    );
+    expect(response.status).toBe(200);
+    return NotificationPage.parse(response.body).data;
+  };
+  await fanOutNotifications(db);
+  const start = await lastSeq(workspace);
+  const comment = await commentOn(
+    workspace,
+    alice.credentials,
+    task.id,
+    "@bob please review",
+  );
+  const head = await lastSeq(workspace);
+  const first = await changesAfter(workspace, bob.credentials, start);
+  expect(first).toEqual({ data: [], lastSeq: start, changed: true });
+  expect(head).toBeGreaterThan(first.lastSeq);
+  expect(await inbox()).toEqual([]);
+  await fanOutNotifications(db);
+  const next = await changesAfter(workspace, bob.credentials, first.lastSeq);
+  expect(next).toEqual({ data: [], lastSeq: head, changed: true });
+  expect(await inbox()).toMatchObject([{ unreadMentionCommentId: comment.id }]);
+  expect(await changesAfter(workspace, bob.credentials, next.lastSeq)).toEqual({
+    data: [],
+    lastSeq: head,
+    changed: false,
+  });
+});
+
+test("changesOnly floors the cursor at a valid after and caps a bootstrap cursor", async () => {
+  const { workspace, alice, bob, eng } = await setUp();
+  await fanOutNotifications(database(workspace.pool));
+  const caughtUp = await lastSeq(workspace);
+  const task = await newTask(workspace, alice.credentials, {
+    projectId: eng.id,
+    title: "Work",
+  });
+  const between = await lastSeq(workspace);
+  await commentOn(workspace, alice.credentials, task.id, "Please review");
+  const head = await lastSeq(workspace);
+  for (const [after, cursor] of [
+    [0, caughtUp],
+    [between, between],
+    [head, head],
+    [end, caughtUp],
+  ] as const) {
+    expect(
+      (await changesAfter(workspace, bob.credentials, after)).lastSeq,
+    ).toBe(cursor);
+  }
+});
+
+test("changesOnly advances past an expired event with fan-out still pending", async () => {
+  const { workspace, alice, bob, eng } = await setUp();
+  await fanOutNotifications(database(workspace.pool));
+  const start = await lastSeq(workspace);
+  const task = await newTask(workspace, alice.credentials, {
+    projectId: eng.id,
+    title: "Work",
+  });
+  const older = await lastSeq(workspace);
+  await workspace.pool.query(
+    "UPDATE event SET occurred_at = now() - interval '61 seconds' WHERE seq > $1",
+    [start],
+  );
+  await commentOn(workspace, alice.credentials, task.id, "Please review");
+  const head = await lastSeq(workspace);
+  expect(await changesAfter(workspace, bob.credentials, start)).toEqual({
+    data: [],
+    lastSeq: older,
+    changed: true,
+  });
+  await workspace.pool.query(
+    "UPDATE event SET occurred_at = now() - interval '61 seconds' WHERE seq > $1",
+    [older],
+  );
+  expect(await changesAfter(workspace, bob.credentials, older)).toEqual({
+    data: [],
+    lastSeq: head,
+    changed: true,
+  });
+  expect(await changesAfter(workspace, bob.credentials, head)).toEqual({
+    data: [],
+    lastSeq: head,
+    changed: false,
+  });
 });
 
 test("changesOnly reports a task moving away to callers who can still read its source team", async () => {
@@ -96,6 +212,7 @@ test("changesOnly reports a task moving away to callers who can still read its s
     `/api/v1/users/${inactive.id}`,
     { deactivated: true },
   );
+  await fanOutNotifications(database(workspace.pool));
   const { lastSeq } = await changesAfter(workspace, bob.credentials, end);
   written(
     await patchTask(workspace, alice.credentials, task.id, {
@@ -149,6 +266,7 @@ test("changesOnly skips a public team closing and reports the caller losing memb
 
 test("changesOnly reports pruned events as a change without a search for one", async () => {
   const { workspace, bob } = await setUp();
+  await fanOutNotifications(database(workspace.pool));
   const { lastSeq } = await changesAfter(workspace, bob.credentials, end);
   await workspace.pool.query("DELETE FROM event");
   const query = vi.spyOn(pg.Client.prototype, "query");
@@ -156,7 +274,9 @@ test("changesOnly reports pruned events as a change without a search for one", a
     query.mockClear();
     const page = await changesAfter(workspace, bob.credentials, after);
     const sent = query.mock.calls.map(([first]) => JSON.stringify(first));
-    const found = sent.filter((sql) => /from \\"event\\".* order by/.test(sql));
+    const found = sent.filter((sql) =>
+      sql.includes('select \\"seq\\" from \\"event\\" where'),
+    );
     return { ...page, searches: found.length };
   };
   const answer = { data: [], lastSeq };

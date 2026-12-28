@@ -12,6 +12,7 @@ import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { projectAccessChanged } from "../src/events/actor-events.ts";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { fanOutNotifications } from "../src/events/inbox.ts";
 import {
   newEvent,
   systemActor,
@@ -162,6 +163,7 @@ test("team lifecycle events follow retained access, public periods and credentia
     }
     const start = await lastSeq(workspace);
     const deletion = await transition(workspace, team, deleted, ownerId);
+    await fanOutNotifications(database(pool));
     for (const [reader, canRead, narrow] of [
       [admin, true],
       [unjoinedOwner.credentials, true],
@@ -224,6 +226,7 @@ test("team lifecycle events follow retained access, public periods and credentia
     ).toBe(401);
 
     const restoration = await transition(workspace, team, restored, ownerId);
+    await fanOutNotifications(database(pool));
     for (const [reader, canRead] of [
       [admin, true],
       [unjoinedOwner.credentials, true],
