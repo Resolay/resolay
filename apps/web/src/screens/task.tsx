@@ -470,12 +470,12 @@ function TaskDetailView({
   const branchCopy = useBranchCopy(task);
   const relations = useRelations(task);
   const returned = useHandedBack(task, project, timeline.data);
-  const notification = useOpenedNotification(task.id, task.identifier);
+  const narrow = useNarrow();
+  const notification = useOpenedNotification(task.id, task.identifier, narrow);
   useComposeProject(project.id);
   const unsent = useUnsent().filter(
     ({ taskId, state }) => taskId === task.id && state,
   );
-  const narrow = useNarrow();
   const [underTitle, setUnderTitle] = useState<HTMLElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const archive = useArchive(task);
@@ -486,14 +486,14 @@ function TaskDetailView({
         project={project}
         archive={archive}
         actionsRef={setActions}
-        notificationActions={narrow ? null : notification.actions}
+        notificationActions={notification.actions}
       />
-      {narrow && notification.actions && (
+      {notification.bar && (
         <div
           data-notification-bar
-          className="sticky top-20 z-20 -mx-6 -mt-4 border-line border-b bg-surface px-6 py-2 sidebar:top-8"
+          className="sticky top-20 z-20 -mx-6 -mt-4 border-line border-b bg-surface px-6 py-1 sidebar:top-8"
         >
-          {notification.actions}
+          {notification.bar}
         </div>
       )}
       {narrow && (
@@ -1702,7 +1702,12 @@ function ShowComment({
     const progress = target.closest("details");
     if (progress) progress.open = true;
     if (focusStayed && !focusStayed()) return;
-    target.scrollIntoView({ block: anchor === id ? "center" : "start" });
+    target.scrollIntoView({
+      block:
+        anchor === id && !document.querySelector("[data-notification-bar]")
+          ? "center"
+          : "start",
+    });
     target.focus({ preventScroll: true });
   }, [anchor, focusStayed]);
   return null;

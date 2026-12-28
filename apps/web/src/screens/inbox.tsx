@@ -894,7 +894,11 @@ export function useInboxUndo(
   };
 }
 
-export function useOpenedNotification(taskId: TaskId, identifier: string) {
+export function useOpenedNotification(
+  taskId: TaskId,
+  identifier: string,
+  narrow = false,
+) {
   const { opened, __TSR_key: entry } = useLocation().state;
   const { id, tab = "priority", showSnoozed } = opened ?? {};
   const { data = [] } = useQuery({ ...inboxQuery, enabled: !!opened });
@@ -946,6 +950,38 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
     event.preventDefault();
   });
   const shortcuts = singleKeyShortcutsOn();
+  const backLink = (
+    <Link
+      to="/inbox"
+      search={tab === "other" ? { tab: "other" } : {}}
+      aria-label="Back to Inbox"
+      className={buttonStyles("ghost")}
+    >
+      <span aria-hidden>‹</span> Inbox
+    </Link>
+  );
+  const pager = ["K", "J"].map((key, index) => (
+    <Button
+      key={key}
+      title={index === 0 ? "Previous notification" : "Next notification"}
+      aria-keyshortcuts={shortcuts ? key : undefined}
+      disabled={!neighbors[index]}
+      onClick={() => void go(neighbors[index])}
+    >
+      <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
+    </Button>
+  ));
+  const bar =
+    narrow && item && id ? (
+      <fieldset
+        aria-label="Inbox navigation"
+        className="flex items-center gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
+        disabled={inbox.pending}
+      >
+        {backLink}
+        <span className="ml-auto flex items-center gap-1">{pager}</span>
+      </fieldset>
+    ) : null;
   const actions = item && id && (
     <>
       <fieldset
@@ -953,14 +989,7 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
         className="flex flex-wrap gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
         disabled={inbox.pending}
       >
-        <Link
-          to="/inbox"
-          search={tab === "other" ? { tab: "other" } : {}}
-          aria-label="Back to Inbox"
-          className={buttonStyles("ghost")}
-        >
-          <span aria-hidden>‹</span> Inbox
-        </Link>
+        {!narrow && backLink}
         <Button
           title={
             shortcuts ? "Archive notification (Backspace or Delete)" : undefined
@@ -980,17 +1009,7 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
         >
           Snooze…
         </Button>
-        {["K", "J"].map((key, index) => (
-          <Button
-            key={key}
-            title={index === 0 ? "Previous notification" : "Next notification"}
-            aria-keyshortcuts={shortcuts ? key : undefined}
-            disabled={!neighbors[index]}
-            onClick={() => void go(neighbors[index])}
-          >
-            <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
-          </Button>
-        ))}
+        {!narrow && pager}
       </fieldset>
       <ErrorAlert error={inbox.error} />
       <Dialog open={snoozing} onOpenChange={setSnoozing}>
@@ -1009,5 +1028,5 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
     if (id && session === currentSession())
       inbox.archive({ id, task: { identifier } }, true);
   };
-  return { actions, onGiveBack };
+  return { actions, bar, onGiveBack };
 }

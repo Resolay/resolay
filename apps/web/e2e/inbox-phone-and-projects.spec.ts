@@ -425,8 +425,16 @@ test("answering from phone Inbox opens the next notification at the top while di
   }
   const mention = await api.request(createCommentRoute, {
     params: { ref: nextTask.identifier },
-    body: { body: `FYI @${reader.user.handle} renewal completed.` },
+    body: {
+      body: `FYI @${reader.user.handle} **renewal completed**.\n\n\`\`\`\ncert-expiry: 2027-03-28\n\`\`\``,
+    },
   });
+  for (let i = 0; i < 6; i++) {
+    await api.request(createCommentRoute, {
+      params: { ref: nextTask.identifier },
+      body: { body: `Follow-up check ${i}\n\nVerified ingress ${i}.` },
+    });
+  }
 
   const { task: questionTask } = await api.request(createTaskRoute, {
     body: {
@@ -458,18 +466,33 @@ test("answering from phone Inbox opens the next notification at the top while di
     const comment = page.locator(`#comment-${mention.id}`);
     const bar = page.locator("[data-notification-bar]");
     const topBar = page.locator("header").first();
-    const back = page.getByRole("link", { name: "Back to Inbox" });
-    const nextButton = page.getByRole("button", { name: "Next notification" });
+    const back = bar.getByRole("link", { name: "Back to Inbox" });
+    const previousButton = bar.getByRole("button", {
+      name: "Previous notification",
+    });
+    const nextButton = bar.getByRole("button", { name: "Next notification" });
+    await expect(comment.locator("strong")).toHaveText("renewal completed");
+    await expect(comment.locator("pre")).toContainText("cert-expiry");
     await expect(comment).toBeFocused();
     await expect(comment).toBeInViewport();
     await expect(bar).toBeInViewport();
     await expect(back).toBeInViewport();
+    await expect(previousButton).toBeInViewport();
     await expect(nextButton).toBeInViewport();
+    await expect(
+      bar.getByRole("button", { name: "Archive notification" }),
+    ).toHaveCount(0);
+    await expect(bar.getByRole("button", { name: "Snooze…" })).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 
-    const [topBox, barBox, commentBox] = await boxesOf(topBar, bar, comment);
+    const [topBox, barBox, backBox, prevBox, nextBox, commentBox] =
+      await boxesOf(topBar, bar, back, previousButton, nextButton, comment);
     expect(barBox.y).toBeGreaterThanOrEqual(topBox.y + topBox.height - 1);
+    expect(Math.abs(backBox.y - prevBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(prevBox.y - nextBox.y)).toBeLessThanOrEqual(2);
+    expect(barBox.height).toBeLessThanOrEqual(60);
     expect(commentBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 1);
+    expect(commentBox.y - (barBox.y + barBox.height)).toBeLessThanOrEqual(24);
 
     await back.tap();
     await expect(page).toHaveURL("/inbox");

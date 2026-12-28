@@ -11,14 +11,6 @@ html:has([data-task-context]) {
   @apply scroll-pt-20 sidebar:scroll-pt-8;
 }
 
-html:has([data-notification-bar]) {
-  @apply scroll-pt-52 sidebar:scroll-pt-40;
-}
-
-html:has([data-notification-bar]) [id^="comment-"] {
-  @apply scroll-mt-52 sidebar:scroll-mt-40;
-}
-
 html:has([data-task-context]:not(.invisible)) [data-task-actions-trigger] {
   @apply fixed top-12 right-6 z-20 sidebar:top-0;
 }
