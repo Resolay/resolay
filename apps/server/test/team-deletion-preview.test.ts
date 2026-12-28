@@ -10,7 +10,6 @@ import pg from "pg";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { matchesTeamDeletionPreview } from "../src/db/team-deletion.ts";
-import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { type Credentials, type Sent, secretKey, send } from "./client.ts";
 import {
   addAgent,
@@ -61,34 +60,33 @@ async function setup() {
   return { workspace, admin, ownerId, team, other, addTask };
 }
 
-test("team management for private and public teams requires a browser session", async () => {
-  const { workspace, admin, team, other } = await setup();
-  expect(
-    (await changeVisibility(workspace, admin, other.key, "public")).status,
-  ).toBe(200);
-  const teamOwner = await person(workspace, "team-owner");
-  const joinedAdmin = await adminWhoIsNotAnOwner(workspace, "joined-admin");
-  const outsideAdmin = await adminWhoIsNotAnOwner(workspace, "outside-admin");
-  const member = await person(workspace, "joined-member");
-  const outsider = await person(workspace, "outside-member");
-  const workspaceOwner = await addUser(workspace, "workspace-owner", "admin");
-  const agent = await addAgent(workspace, "team-agent");
-  const robot = await agentToken(workspace, agent);
-  for (const { key } of [team, other]) {
-    await setMember(workspace, key, teamOwner.id, "admin");
-    await setMember(workspace, key, joinedAdmin.id);
-    await setMember(workspace, key, member.id);
-    await setMember(workspace, key, agent.id, "admin");
-  }
-  const rows = [
-    [workspaceOwner, 200, 200],
-    [teamOwner, 200, 200],
-    [joinedAdmin, 200, 200],
-    [outsideAdmin, 404, 403],
-    [member, 403, 403],
-    [outsider, 404, 403],
-  ] as const;
-  for (const [{ credentials, id }, privateStatus, publicStatus] of rows) {
+test.each([
+  ["workspace-owner", "admin", true, null, 200, 200],
+  ["team-owner", "member", false, "admin", 200, 200],
+  ["joined-admin", "admin", false, "member", 200, 200],
+  ["outside-admin", "admin", false, null, 404, 403],
+  ["joined-member", "member", false, "member", 403, 403],
+  ["outside-member", "member", false, null, 404, 403],
+] as const)(
+  "team management for private and public teams requires a browser session for %s",
+  async (handle, role, owner, membership, privateStatus, publicStatus) => {
+    const { workspace, admin, team, other } = await setup();
+    expect(
+      (await changeVisibility(workspace, admin, other.key, "public")).status,
+    ).toBe(200);
+    const { credentials, id } = await addUser(
+      workspace,
+      handle,
+      role,
+      undefined,
+      owner,
+    );
+    const agent = await addAgent(workspace, "team-agent");
+    const robot = await agentToken(workspace, agent);
+    for (const { key } of [team, other]) {
+      if (membership) await setMember(workspace, key, id, membership);
+      await setMember(workspace, key, agent.id, "admin");
+    }
     const token = await personalToken(workspace, credentials, ["read"]);
     const app = await oauthToken(workspace, id);
     for (const [key, status] of [
@@ -102,24 +100,29 @@ test("team management for private and public teams requires a browser session", 
       for (const as of [token, robot, app])
         refused(await preview(workspace, key, as), "session-required");
     }
-  }
-  const hidden = await preview(workspace, team.key, outsider.credentials);
-  const absent = await preview(workspace, "NONE", outsider.credentials);
-  expect([hidden.status, hidden.text]).toEqual([absent.status, absent.text]);
-  refused(await preview(workspace, team.key), "unauthenticated");
-  refused(
-    await send(
-      workspace.app,
-      "GET",
-      `/api/v1/teams/${team.key}/deletion-preview`,
-      {
-        as: admin,
-        headers: { "Resolay-Client": "mcp" },
-      },
-    ),
-    "session-required",
-  );
-});
+    if (handle === "outside-member") {
+      const hidden = await preview(workspace, team.key, credentials);
+      const absent = await preview(workspace, "NONE", credentials);
+      expect([hidden.status, hidden.text]).toEqual([
+        absent.status,
+        absent.text,
+      ]);
+      refused(await preview(workspace, team.key), "unauthenticated");
+      refused(
+        await send(
+          workspace.app,
+          "GET",
+          `/api/v1/teams/${team.key}/deletion-preview`,
+          {
+            as: admin,
+            headers: { "Resolay-Client": "mcp" },
+          },
+        ),
+        "session-required",
+      );
+    }
+  },
+);
 
 test("counts team records and makes a product-wide statement about personal views and favorites", async () => {
   const { workspace, admin, ownerId, team, other, addTask } = await setup();

@@ -111,26 +111,32 @@ async function transition(
   return result.seqs[0] as number;
 }
 
-test("team lifecycle events follow retained access, public periods and credential authority", async () => {
-  const workspace = await setUpWorkspace();
-  const { admin, pool } = workspace;
-  const ownerId = await adminId(workspace);
-  const member = await person(workspace, "member");
-  const visitor = await person(workspace, "visitor");
-  const former = await person(workspace, "former");
-  const inactive = await person(workspace, "inactive");
-  const adminVisitor = await adminWhoIsNotAnOwner(workspace, "admin-visitor");
-  const unjoinedOwner = await addUser(workspace, "unjoined-owner", "admin");
-  const agent = await addAgent(workspace, "agent");
-  const agentKey = await agentToken(workspace, agent);
-  const token = await personalToken(workspace, member.credentials, ["read"]);
-  const ownerKey = await personalToken(workspace, admin, ["read"]);
-  const unjoinedOwnerKey = await personalToken(
-    workspace,
-    unjoinedOwner.credentials,
-    ["read"],
-  );
-  for (const visibility of ["public", "private"] as const) {
+test.each(["public", "private"] as const)(
+  "team lifecycle events follow retained access, public periods and credential authority for %s teams",
+  async (visibility) => {
+    const workspace = await setUpWorkspace();
+    const { admin, pool } = workspace;
+    const ownerId = await adminId(workspace);
+    const member = await person(workspace, "member");
+    const visitor = await person(workspace, "visitor");
+    const former = await person(workspace, "former");
+    const inactive = await person(workspace, "inactive");
+    const deactivate = () =>
+      act(workspace, admin, "PATCH", `/api/v1/users/${inactive.id}`, {
+        deactivated: true,
+      });
+    if (visibility === "private") await deactivate();
+    const adminVisitor = await adminWhoIsNotAnOwner(workspace, "admin-visitor");
+    const unjoinedOwner = await addUser(workspace, "unjoined-owner", "admin");
+    const agent = await addAgent(workspace, "agent");
+    const agentKey = await agentToken(workspace, agent);
+    const token = await personalToken(workspace, member.credentials, ["read"]);
+    const ownerKey = await personalToken(workspace, admin, ["read"]);
+    const unjoinedOwnerKey = await personalToken(
+      workspace,
+      unjoinedOwner.credentials,
+      ["read"],
+    );
     const team = await createProject(
       workspace,
       admin,
@@ -156,11 +162,7 @@ test("team lifecycle events follow retained access, public periods and credentia
       "DELETE",
       `/api/v1/projects/${team.key}/members/${former.id}`,
     );
-    if (visibility === "public") {
-      await act(workspace, admin, "PATCH", `/api/v1/users/${inactive.id}`, {
-        deactivated: true,
-      });
-    }
+    if (visibility === "public") await deactivate();
     const start = await lastSeq(workspace);
     const deletion = await transition(workspace, team, deleted, ownerId);
     await fanOutNotifications(database(pool));
@@ -297,8 +299,8 @@ test("team lifecycle events follow retained access, public periods and credentia
         )
       ).data,
     ).toEqual(result.data);
-  }
-});
+  },
+);
 
 test("old events follow both the recorded team and the current task team through deletion and restoration", async () => {
   const workspace = await setUpWorkspace();

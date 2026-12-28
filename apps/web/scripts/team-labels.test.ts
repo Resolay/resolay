@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
 import { expect, test } from "vitest";
@@ -127,13 +127,20 @@ test("single-word property values are checked as visible labels", () => {
   ).toEqual([]);
 });
 
-test("visible labels call the existing unit a team", () => {
-  const violations = sourceFiles(
-    fileURLToPath(new URL("../src", import.meta.url)),
-  ).flatMap((file) =>
-    allowedFiles.some((path) => file.endsWith(path))
-      ? []
-      : violationsIn(file, readFileSync(file, "utf8")),
-  );
-  expect(violations).toEqual([]);
+const root = fileURLToPath(new URL("../src", import.meta.url));
+const filesByDirectory = Map.groupBy(sourceFiles(root), (file) => {
+  const [directory = ".", child] = relative(root, file).split(sep);
+  return child ? directory : ".";
 });
+
+test.each([...filesByDirectory])(
+  "visible labels call the existing unit a team in %s",
+  (_, files) => {
+    const violations = files.flatMap((file) =>
+      allowedFiles.some((path) => file.endsWith(path))
+        ? []
+        : violationsIn(file, readFileSync(file, "utf8")),
+    );
+    expect(violations).toEqual([]);
+  },
+);
