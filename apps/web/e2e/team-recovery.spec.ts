@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  archiveOutcomeRoute,
   ChatTarget,
   createCommentRoute,
   createDependencyRoute,
@@ -15,6 +16,7 @@ import {
   meRoute,
   restoreTeamRoute,
   setProjectMemberRoute,
+  updateOutcomeRoute,
   updateProjectRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
@@ -545,7 +547,136 @@ test.describe("Delete team", () => {
     await expectNoHorizontalScroll(page);
   });
 
+  test("a deleted participant must be restored and removed before deleting the lead team", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    const other = await makeTeam(api);
+    const item = await api.request(createOutcomeRoute, {
+      body: { name: "Planting", leadTeamId: team.id, teamIds: [other.id] },
+    });
+    const deleted = await remove(api, other);
+    await openSignedIn(page, api, settings(team));
+    await trigger(page).click();
+    const dialog = deletion(page);
+    await expect(dialog).toContainText(
+      "Restore the other teams from Recently deleted and remove them from this project first.",
+    );
+    await expect(dialog).not.toContainText(other.name);
+    await expect(submit(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await restore(api, other, deleted.generation);
+    await api.request(updateOutcomeRoute, {
+      params: { id: item.id },
+      body: { teamIds: [team.id] },
+    });
+    await remove(api, other);
+    await enterKey(page, team);
+    await expect(dialog).toHaveAccessibleDescription(
+      /This will delete 1 project with the team\./,
+    );
+    await submit(page).click();
+    await expect(recent(page)).toContainText(
+      "1 project will be restored with this team.",
+    );
+  });
+
   for (const width of [1280, 390]) {
+    test(`the keyboard deletes and restores active and archived projects at ${width} pixels`, async ({
+      page,
+      browser,
+    }) => {
+      const { api, team } = await personalTeam();
+      const reader = await newReader((await workspace()).api, team);
+      const create = (name: string) =>
+        api.request(createOutcomeRoute, {
+          body: { name, leadTeamId: team.id },
+        });
+      const active = await create(`Planting ${team.key}`);
+      const archived = await create("Harvest");
+      await api.request(archiveOutcomeRoute, { params: { id: archived.id } });
+      await reader.api.request(createFavoriteRoute, {
+        body: { type: "outcome", id: active.id },
+      });
+      const tab = await browser.newPage();
+      const path = `/project/${active.id}`;
+      const ready = changeCheckAnswered(tab);
+      await openSignedIn(tab, reader.api, path);
+      await ready;
+      const name = tab.getByRole("textbox", { name: "Project name" });
+      const pinned = nav(tab).getByRole("link", { name: active.name });
+      const menu = tab.getByRole("dialog", { name: "Command menu" });
+      const search = async () => {
+        await tab.keyboard.press("Control+k");
+        await menu.getByRole("combobox").fill(active.name);
+      };
+      const jump = menu.getByRole("option", {
+        name: `Go to project: ${active.name}`,
+      });
+      await expect(name).toHaveValue(active.name);
+      await expect(pinned).toBeVisible();
+      await search();
+      await expect(jump).toBeVisible();
+      await tab.keyboard.press("Escape");
+      await page.setViewportSize({ width, height: 844 });
+      await openSignedIn(page, api, settings(team));
+      await moveFocusTo(
+        page,
+        "Tab",
+        page.getByRole("link", { name: "Delete team" }),
+      );
+      await page.keyboard.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "Delete team" }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(trigger(page)).toBeFocused();
+      await page.keyboard.press("Enter");
+      const dialog = deletion(page);
+      await expect(dialog).toHaveAccessibleDescription(
+        `Everyone will lose access now. This will delete 2 projects with the team. You can restore the team and its projects for 30 days in Teams > Recently deleted. After that, its projects, tasks, comments and settings will be permanently removed. Logs, backups and sent messages may keep copies. The key ${team.key} stays reserved.`,
+      );
+      await expect(dialog.getByRole("term")).toHaveText([
+        "Projects to delete with this team",
+        "People",
+      ]);
+      await expect(dialog.getByRole("definition")).toHaveText(["2", "2"]);
+      await expect(dialog.getByRole("listitem")).toHaveText([
+        `${archived.name} (archived)`,
+        active.name,
+      ]);
+      await expect(dialog.getByRole("link")).toHaveCount(0);
+      await expectNoHorizontalScroll(page);
+      await page.keyboard.press("Tab");
+      await page.keyboard.type(team.key);
+      await moveFocusTo(page, "Tab", submit(page));
+      await page.keyboard.press("Enter");
+      const message = "2 projects will be restored with this team.";
+      await expect(recent(page)).toContainText(message);
+      await tab.bringToFront();
+      await expect(missing(tab)).toBeVisible({ timeout: 12000 });
+      await expect(name).toHaveCount(0);
+      await expect(pinned).toHaveCount(0);
+      await search();
+      await expect(menu.getByRole("status")).toContainText("No results");
+      await expect(jump).toHaveCount(0);
+      await tab.keyboard.press("Escape");
+      await page.bringToFront();
+      await moveFocusTo(page, "Tab", reopen(page, team));
+      await page.keyboard.press("Enter");
+      await expect(modal(page, team)).toContainText(message);
+      await moveFocusTo(page, "Tab", confirm(page, team));
+      await page.keyboard.press("Enter");
+      await expect(notice(page, `${team.name} restored`)).toBeAttached();
+      await tab.bringToFront();
+      await expect(name).toHaveValue(active.name, { timeout: 12000 });
+      await expect(tab).toHaveURL(path);
+      await expect(pinned).toBeVisible();
+      await search();
+      await expect(jump).toBeVisible();
+      await tab.close();
+    });
+
     test(`the keyboard deletes a team and returns to Teams at ${width} pixels`, async ({
       page,
       context,
@@ -685,7 +816,7 @@ test.describe("Delete team", () => {
       await trigger(page).click();
       await expect(dialog.getByRole("textbox")).toHaveCount(0);
       await expect(dialog).toContainText(
-        `${project.name}: choose another lead team first.`,
+        `${project.name}. Choose another lead team first.`,
       );
       await expect(dialog).toContainText("is a sub-task of");
       await expect(dialog).toContainText("blocks");
@@ -921,8 +1052,22 @@ test.describe("Delete team", () => {
     page,
   }) => {
     const { api, team } = await personalTeam();
+    const other = await makeTeam(api);
+    const create = (name: string) =>
+      api.request(createOutcomeRoute, { body: { name, leadTeamId: team.id } });
+    const original = await create("Garden");
+    for (let i = 0; i < 12; i++) await create(`Planting ${i}`);
+    await page.setViewportSize({ width: 390, height: 844 });
     await openSignedIn(page, api, settings(team));
     await enterKey(page, team);
+    const names = deletion(page).getByRole("listitem");
+    await expect(names).toHaveCount(13);
+    await expect(names.first()).toHaveText("Garden");
+    await api.request(updateOutcomeRoute, {
+      params: { id: original.id },
+      body: { leadTeamId: other.id, teamIds: [other.id] },
+    });
+    await create("Harvest");
     const updated = await api.request(updateProjectRoute, {
       params: { key: team.key },
       body: { key: `N${uniqueSuffix().toUpperCase()}`, name: "Nursery" },
@@ -938,14 +1083,28 @@ test.describe("Delete team", () => {
     await expect(deletion(page)).toHaveAccessibleName(
       `Delete Nursery (${updated.key})?`,
     );
+    await expect(names).toHaveCount(13);
+    await expect(names.first()).toHaveText("Harvest");
+    await expect(names.filter({ hasText: "Garden" })).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
     const field = deletion(page).getByLabel(`Type ${updated.key} to confirm.`);
     await expect(field).toHaveValue("");
     await expect(submit(page)).toBeDisabled();
+    const list = deletion(page).getByRole("list");
+    await expect
+      .poll(() =>
+        list.evaluate((element) => element.scrollHeight - element.clientHeight),
+      )
+      .toBeGreaterThan(0);
     await field.fill(updated.key);
+    const [input, button] = await boxesOf(field, submit(page));
+    await expect(field).toBeInViewport({ ratio: 1 - 1 / input.height });
+    await moveFocusTo(page, "Tab", submit(page));
+    await expect(submit(page)).toBeInViewport({ ratio: 1 - 1 / button.height });
     const retried = page.waitForRequest((request) =>
       request.url().endsWith("/delete"),
     );
-    await submit(page).click();
+    await page.keyboard.press("Enter");
     expect((await retried).postDataJSON()).toEqual({
       key: updated.key,
       token: preview.token,
