@@ -1833,17 +1833,19 @@ function isAncestorOfHead(commit: string): boolean {
   );
 }
 
-function originReleaseTagsMissingHere(baseTag: string | undefined): string[] {
-  if (!lines(git("remote")).includes("origin")) return [];
+function newerOriginRelease(localTag: string | undefined) {
+  if (!lines(git("remote")).includes("origin")) return;
   const head = git("rev-parse", "HEAD").trim();
-  return releaseTagsIn(git("ls-remote", "--tags", "origin"))
-    .filter(
-      ({ tag, commit }) =>
-        commit !== head &&
-        isLaterRelease(tag, baseTag) &&
-        isAncestorOfHead(commit),
+  let newest: { tag: string; commit: string } | undefined;
+  for (const release of releaseTagsIn(git("ls-remote", "--tags", "origin"))) {
+    if (
+      release.commit !== head &&
+      isLaterRelease(release.tag, newest?.tag ?? localTag) &&
+      isAncestorOfHead(release.commit)
     )
-    .map(({ tag }) => tag);
+      newest = release;
+  }
+  return newest;
 }
 
 export function onOneLine(text: string): string {
@@ -1882,17 +1884,13 @@ function main(): void {
       "The API check needs the full history and its tags to find the previous release. Run `git fetch --unshallow --tags`.",
     );
   }
-  const baseTag = previousReleaseTag(
+  const localTag = previousReleaseTag(
     lines(git("tag", "--merged", "HEAD")),
     lines(git("tag", "--points-at", "HEAD")),
   );
-  const missing =
-    process.env.CI === "true" ? originReleaseTagsMissingHere(baseTag) : [];
-  if (missing.length > 0) {
-    throw new Error(
-      `HEAD contains the origin's release tags ${missing.join(", ")}, but this checkout does not have them, so the check would compare with ${baseTag ?? "nothing"}. Fetch the tags (\`fetch-tags: true\`).`,
-    );
-  }
+  const newer =
+    process.env.CI === "true" ? newerOriginRelease(localTag) : undefined;
+  const baseTag = newer?.tag ?? localTag;
   if (baseTag === undefined) {
     annotation(
       "notice",
@@ -1903,7 +1901,8 @@ function main(): void {
   const findings: Finding[] = [];
   const failures: string[] = [];
 
-  const baseOpenApi = fileAt(baseTag, openApiFile);
+  const revision = newer?.commit ?? baseTag;
+  const baseOpenApi = fileAt(revision, openApiFile);
   if (baseOpenApi === undefined) {
     failures.push(
       `${baseTag} has no ${openApiFile}, so the API cannot be compared.`,
@@ -1923,7 +1922,7 @@ function main(): void {
     }
   }
 
-  const taggedTools = fileAt(baseTag, mcpToolsFile);
+  const taggedTools = fileAt(revision, mcpToolsFile);
   if (taggedTools === undefined) {
     failures.push(
       `${baseTag} has no ${mcpToolsFile}, so the MCP tools cannot be compared.`,

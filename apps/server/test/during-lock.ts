@@ -9,9 +9,11 @@ export async function requestDuringChange<Result>(
     lock,
     request,
     beforeCommit,
+    timeout = 3000,
   }: {
     lock: (tx: Transaction) => Promise<unknown>;
     request: () => Promise<Result>;
+    timeout?: number;
     beforeCommit?: (tx: Transaction, waitingPid: number) => unknown;
   },
 ): Promise<Result> {
@@ -34,7 +36,7 @@ export async function requestDuringChange<Result>(
           expect(blocked.rowCount).toBe(1);
           return one(blocked.rows).pid;
         },
-        { timeout: 3000 },
+        { timeout },
       );
       await beforeCommit?.(tx, waitingPid);
       return { response };
@@ -55,4 +57,15 @@ export async function waitersOnLocks(pool: pg.Pool, count: number) {
     },
     { timeout: 3000 },
   );
+}
+
+export function expireDuringWait(
+  table: "invite" | "sso_flow" | "web_session",
+  waitingPid: number,
+) {
+  return sql`
+    UPDATE ${sql.identifier(table)}
+    SET expires_at = waiting.xact_start + (clock_timestamp() - waiting.xact_start) / 2
+    FROM pg_stat_activity AS waiting
+    WHERE waiting.pid = ${waitingPid}`;
 }

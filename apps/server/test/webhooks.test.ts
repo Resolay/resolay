@@ -36,6 +36,7 @@ import {
   expectStalledWorkerLeavesLaterDeliveryIntact,
   sendDueWhileMembershipsFail,
 } from "./delivery-claims.ts";
+import { holdDispatcherPoll } from "./dispatcher-poll.ts";
 import {
   addUser,
   createProject,
@@ -1033,9 +1034,10 @@ test("the running dispatcher wakes on NOTIFY instead of waiting for its 5-second
   const workspace = await setUpWorkspace();
   const receiver = await startReceiver();
   await subscribe(workspace, receiver.url);
+  using poll = holdDispatcherPoll();
   const stop = await startDispatcher(workspace.pool, dispatcherFor(workspace));
   try {
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await poll.waiting;
     const started = Date.now();
     await addUser(workspace, "mia");
     await receiver.waitFor(1, pollIntervalMs - 1000);

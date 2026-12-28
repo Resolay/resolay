@@ -13,7 +13,9 @@ on:
     - cron: "0 18 * * *"
   pull_request: { paths: [.github/workflows/steadiness.yml] }
 permissions: { contents: read }
-concurrency: { group: steadiness, cancel-in-progress: false }
+concurrency:
+  group: "${{ github.event_name == 'pull_request' && format('steadiness-{0}', github.ref) || 'steadiness' }}"
+  cancel-in-progress: false
 jobs:
   trials:
     name: ${{ matrix.speed }}-${{ matrix.suite }}
@@ -64,11 +66,18 @@ jobs:
           if [[ -n $FILTER ]]; then args+=(--pass-with-no-tests); fi
           loops=$rounds repeat=1 failed=0
           if [[ $SUITE != vitest* && $SUITE != first-run ]]; then loops=1 repeat=$rounds; fi
+          if [[ $SUITE == vitest* && $RUNNER_ENVIRONMENT == github-hosted ]]; then df -h -- "$HOME"; fi
           for ((i=1; i<=loops; i++)); do
             code=0
             if [[ $SUITE == vitest* ]]; then
+              export RESOLAY_TEST_SEED=$((GITHUB_RUN_NUMBER * 100 + offset + i))
+              echo "RESOLAY_TEST_SEED=$RESOLAY_TEST_SEED"
               "${limit[@]}" pnpm test ${FILTER:+"$FILTER"} --maxWorkers=3 --retry=0 --sequence.shuffle.files --sequence.seed="$((offset+i))" \
                 --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/steadiness/$i.json" "${args[@]}" || code=$?
+              if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+                find "$HOME" -maxdepth 1 -type d -name 'resolay-test-??????' -exec rm -r -- {} +
+                df -h -- "$HOME"
+              fi
             else
               pattern=$(node -p 'RegExp.escape(process.argv[1])' -- "$FILTER")
               output="$RUNNER_TEMP/e2e-output-$i"
