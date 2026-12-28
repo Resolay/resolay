@@ -48,6 +48,22 @@ async function projectMenus() {
   return { api, lead, second, third, me, outcome };
 }
 
+async function projectWithDates(
+  startOn: string | null = null,
+  targetOn: string | null = null,
+) {
+  const { api, project } = await workspace();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Dates ${uniqueSuffix()}`,
+      leadTeamId: project.id,
+      startOn,
+      targetOn,
+    },
+  });
+  return { api, outcome };
+}
+
 async function holdPatch(page: Page) {
   const arrived = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -64,6 +80,18 @@ async function holdPatch(page: Page) {
     },
   );
   return { arrived: arrived.promise, release: release.resolve };
+}
+
+function outcomePatches(page: Page, id: string) {
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === `/api/v1/outcomes/${id}`
+    )
+      patches.push(request.postDataJSON());
+  });
+  return patches;
 }
 
 test("create, filter, edit, remove a team with tasks, archive and restore", async ({
@@ -143,8 +171,20 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
     await page.getByRole("button", { name: "Lead: No lead" }).click();
     await page.getByRole("menuitem", { name: me.displayName }).click();
   });
-  await patch(() => page.getByLabel("Start date").fill("2026-02-01"));
-  await patch(() => page.getByLabel("Target date").fill("2026-03-01"));
+  await patch(async () => {
+    await page
+      .getByRole("button", { name: "Start date: No start date" })
+      .click();
+    await page.getByLabel("Start date", { exact: true }).fill("2026-02-01");
+    await page.getByLabel("Start date", { exact: true }).press("Enter");
+  });
+  await patch(async () => {
+    await page
+      .getByRole("button", { name: "Target date: No target date" })
+      .click();
+    await page.getByLabel("Target date", { exact: true }).fill("2026-03-01");
+    await page.getByLabel("Target date", { exact: true }).press("Enter");
+  });
   await patch(async () => {
     await page
       .getByRole("textbox", { name: "Description" })
@@ -369,7 +409,11 @@ test("a second project save waits for the first one to finish", async ({
       .getByRole("menuitem", { name: "No lead", exact: true })
       .press("Enter");
   }
-  await expect(page.getByLabel("Start date")).toBeDisabled();
+  const startDate = page.getByRole("button", {
+    name: "Start date: No start date",
+  });
+  await expect(startDate).toHaveAttribute("aria-disabled", "true");
+  await expect(startDate).toHaveJSProperty("disabled", false);
   held.release();
   expect((await first).status()).toBe(200);
   const planned = page.getByRole("button", { name: "State: Planned" });
@@ -749,6 +793,350 @@ test("archived and archiving projects keep their real disabled menu buttons", as
       page.getByRole("button", { name, exact: true }),
     ).toBeDisabled();
   release.resolve();
+  expect((await archived).status()).toBe(200);
+});
+
+test("project dates save once at the end of typing and clear with the button", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectWithDates();
+  await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+  const patches = outcomePatches(page, outcome.id);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const start = page.getByRole("button", { name: /^Start date: / });
+  const target = page.getByRole("button", { name: /^Target date: / });
+  await expect(start).toHaveText("No start date");
+  await expect(start).toHaveAttribute(
+    "aria-label",
+    "Start date: No start date",
+  );
+  const startInput = page.getByLabel("Start date", { exact: true });
+
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(startInput).toBeFocused();
+  await page.keyboard.type("02012026");
+  await expect(startInput).toHaveValue("2026-02-01");
+  expect(patches).toEqual([]);
+  const held = await holdPatch(page);
+  const saved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.keyboard.press("Enter");
+  await held.arrived;
+  await expect(start).toBeFocused();
+  await expect(start).toHaveAttribute("aria-busy", "true");
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  await expect(start).toHaveJSProperty("disabled", false);
+  await expect(target).toHaveAttribute("aria-busy", "true");
+  await expect(target).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  await expect(startInput).toHaveCount(0);
+  await expect(start).toBeFocused();
+  held.release();
+  expect((await saved).status()).toBe(200);
+  await expect(start).toHaveText("Feb 1");
+  await expect(start).toHaveAttribute("aria-label", "Start date: Feb 1");
+  await expect(start).toHaveAttribute("aria-busy", "false");
+  expect(patches).toEqual([{ startOn: "2026-02-01" }]);
+
+  await start.press("Enter");
+  await expect(startInput).toBeFocused();
+  await page.keyboard.type("12012026");
+  await page.keyboard.press("Escape");
+  await expect(start).toHaveText("Feb 1");
+  await expect(start).toBeFocused();
+  expect(patches).toEqual([{ startOn: "2026-02-01" }]);
+
+  await start.press("Enter");
+  await expect(startInput).toBeFocused();
+  await page.keyboard.press("Backspace");
+  await expect(startInput).toHaveValue("");
+  await page.keyboard.press("Enter");
+  await expect(start).toHaveText("Feb 1");
+  await expect(start).toBeFocused();
+  expect(patches).toEqual([{ startOn: "2026-02-01" }]);
+  const kept = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(kept.startOn).toBe("2026-02-01");
+
+  const cleared = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.getByRole("button", { name: "Clear start date" }).press("Enter");
+  expect((await cleared).status()).toBe(200);
+  await expect(start).toHaveText("No start date");
+  await expect(start).toBeFocused();
+  expect(patches).toEqual([{ startOn: "2026-02-01" }, { startOn: null }]);
+
+  await target.focus();
+  await page.keyboard.press("Enter");
+  const targetInput = page.getByLabel("Target date", { exact: true });
+  await expect(targetInput).toBeFocused();
+  await page.keyboard.type("03012026");
+  const targetSaved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.keyboard.press("Enter");
+  expect((await targetSaved).status()).toBe(200);
+  await expect(target).toHaveText("Mar 1");
+  await expect(target).toHaveAttribute("aria-label", "Target date: Mar 1");
+  await expect(target).toBeFocused();
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored).toMatchObject({ startOn: null, targetOn: "2026-03-01" });
+  expect(patches).toEqual([
+    { startOn: "2026-02-01" },
+    { startOn: null },
+    { targetOn: "2026-03-01" },
+  ]);
+  await expect(
+    page.getByRole("button", { name: "Clear target date" }),
+  ).toBeVisible();
+});
+
+test("a date being typed is saved when a project menu opens", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectWithDates();
+  await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+  const patches = outcomePatches(page, outcome.id);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const start = page.getByRole("button", { name: /^Start date: / });
+  await start.focus();
+  await page.keyboard.press("Enter");
+  const input = page.getByLabel("Start date", { exact: true });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("02012026");
+  const saved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.getByRole("button", { name: "State: Backlog" }).click();
+  expect((await saved).status()).toBe(200);
+  expect(patches).toEqual([{ startOn: "2026-02-01" }]);
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored).toMatchObject({ state: "backlog", startOn: "2026-02-01" });
+  await page.keyboard.press("Escape");
+  await expect(start).toHaveText("Feb 1");
+});
+
+test("clearing a date during another project save keeps both changes", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectWithDates("2026-02-01");
+  await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const held = await holdPatch(page);
+  const stateSaved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.getByRole("button", { name: "State: Backlog" }).click();
+  await page.getByRole("menuitem", { name: "Planned" }).click();
+  await held.arrived;
+  const clearSaved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      response.request().postDataJSON()?.startOn === null,
+  );
+  await page.getByRole("button", { name: "Clear start date" }).click();
+  held.release();
+  expect((await stateSaved).status()).toBe(200);
+  expect((await clearSaved).status()).toBe(200);
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored).toMatchObject({ state: "planned", startOn: null });
+  await expect(
+    page.getByRole("button", { name: /^Start date: No start date$/ }),
+  ).toBeVisible();
+});
+
+test.describe("the project dates at 390 pixels by touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("the dates save on tap and clear with the clear button", async ({
+    page,
+  }) => {
+    const { api, outcome } = await projectWithDates();
+    await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+    const patches = outcomePatches(page, outcome.id);
+    await openSignedIn(page, api, `/project/${outcome.id}`);
+    await page.getByRole("button", { name: "Properties" }).tap();
+    const start = page.getByRole("button", { name: /^Start date: / });
+    await expect(start).toBeVisible();
+
+    await start.tap();
+    const startInput = page.getByLabel("Start date", { exact: true });
+    await expect(startInput).toBeFocused();
+    await startInput.fill("2026-02-01");
+    const saved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    await page.getByRole("heading", { name: "Progress", exact: true }).tap();
+    expect((await saved).status()).toBe(200);
+    await expect(start).toHaveText("Feb 1");
+    expect(patches).toEqual([{ startOn: "2026-02-01" }]);
+    await expectNoHorizontalScroll(page);
+
+    await start.tap();
+    await expect(startInput).toBeFocused();
+    await page.keyboard.press("Backspace");
+    await expect(startInput).toHaveValue("");
+    await page.getByRole("heading", { name: "Progress", exact: true }).tap();
+    await expect(start).toHaveText("Feb 1");
+    expect(patches).toEqual([{ startOn: "2026-02-01" }]);
+    const kept = await api.request(getOutcomeRoute, {
+      params: { id: outcome.id },
+    });
+    expect(kept.startOn).toBe("2026-02-01");
+
+    const cleared = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    await page.getByRole("button", { name: "Clear start date" }).tap();
+    expect((await cleared).status()).toBe(200);
+    await expect(start).toHaveText("No start date");
+    expect(patches).toEqual([{ startOn: "2026-02-01" }, { startOn: null }]);
+
+    const target = page.getByRole("button", { name: /^Target date: / });
+    await target.tap();
+    const targetInput = page.getByLabel("Target date", { exact: true });
+    await targetInput.fill("2026-03-01");
+    const targetSaved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    await page.getByRole("heading", { name: "Progress", exact: true }).tap();
+    expect((await targetSaved).status()).toBe(200);
+    await expect(target).toHaveText("Mar 1");
+    await expectNoHorizontalScroll(page);
+    expect(patches).toEqual([
+      { startOn: "2026-02-01" },
+      { startOn: null },
+      { targetOn: "2026-03-01" },
+    ]);
+  });
+});
+
+test("a project date changed by another person during typing is not overwritten", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectWithDates();
+  await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const start = page.getByRole("button", { name: /^Start date: / });
+  await start.focus();
+  await page.keyboard.press("Enter");
+  const input = page.getByLabel("Start date", { exact: true });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("02012026");
+  const name = `Moved ${uniqueSuffix()}`;
+  await api.request(updateOutcomeRoute, {
+    params: { id: outcome.id },
+    body: { name, startOn: "2026-03-01" },
+  });
+  const read = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/v1/outcomes/${outcome.id}`,
+  );
+  await returnToWindow(page);
+  expect((await read).status()).toBe(200);
+  await expect(page.getByLabel("Project name")).toHaveValue(name);
+  const refused = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.keyboard.press("Enter");
+  expect((await refused).status()).toBe(412);
+  await expect(page.getByRole("alert")).toContainText("The project changed");
+  await expect(start).toHaveText(/Mar 1/);
+  await expect(start).toBeFocused();
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored.startOn).toBe("2026-03-01");
+});
+
+test("a refused pair of project dates keeps the old date and shows why", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectWithDates("2026-02-01", "2026-03-01");
+  await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const target = page.getByRole("button", { name: /^Target date: / });
+  const input = page.getByLabel("Target date", { exact: true });
+  await target.focus();
+  await page.keyboard.press("Enter");
+  await expect(input).toBeFocused();
+  await page.keyboard.type("01012026");
+  const refused = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page.getByRole("heading", { name: "Progress", exact: true }).click();
+  expect((await refused).status()).toBe(400);
+  await expect(page.getByRole("alert")).toContainText(
+    "The target date cannot precede the start date.",
+  );
+  await expect(target).toHaveText("Mar 1");
+  await expect(target).toBeFocused();
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored.targetOn).toBe("2026-03-01");
+
+  await target.press("Enter");
+  await expect(input).toBeFocused();
+  await page.keyboard.type("01012026");
+  const refusedAgain = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  const allProjects = page.getByRole("link", { name: "All projects" });
+  await allProjects.focus();
+  expect((await refusedAgain).status()).toBe(400);
+  await expect(page.getByRole("alert")).toContainText(
+    "The target date cannot precede the start date.",
+  );
+  await expect(target).toHaveText("Mar 1");
+  await expect(allProjects).toBeFocused();
+});
+
+test("archived and archiving projects disable the date buttons and hide their clear buttons", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectWithDates("2026-02-01", "2026-03-01");
+  await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const start = page.getByRole("button", { name: /^Start date: / });
+  const target = page.getByRole("button", { name: /^Target date: / });
+  const checkLocked = async () => {
+    for (const button of [start, target]) {
+      await expect(button).toBeDisabled();
+      await expect(button).toHaveJSProperty("disabled", true);
+    }
+    for (const name of ["Clear start date", "Clear target date"])
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
+  };
+  await checkLocked();
+
+  const restoreArrived = Promise.withResolvers<void>();
+  const restoreRelease = Promise.withResolvers<void>();
+  await page.route(
+    (url) => /\/restore$/.test(url.pathname),
+    async (route) => {
+      restoreArrived.resolve();
+      await restoreRelease.promise;
+      await route.fallback();
+    },
+  );
+  const restored = answered(page, "POST", /\/restore$/);
+  await page.getByRole("button", { name: "Project actions" }).click();
+  await page.getByRole("menuitem", { name: "Restore" }).click();
+  await restoreArrived.promise;
+  await checkLocked();
+  restoreRelease.resolve();
+  expect((await restored).status()).toBe(200);
+  await expect(start).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Clear start date" }),
+  ).toBeVisible();
+
+  const archiveArrived = Promise.withResolvers<void>();
+  const archiveRelease = Promise.withResolvers<void>();
+  await page.route(
+    (url) => /\/archive$/.test(url.pathname),
+    async (route) => {
+      archiveArrived.resolve();
+      await archiveRelease.promise;
+      await route.fallback();
+    },
+  );
+  const archived = answered(page, "POST", /\/archive$/);
+  await page.getByRole("button", { name: "Project actions" }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await archiveArrived.promise;
+  await checkLocked();
+  archiveRelease.resolve();
   expect((await archived).status()).toBe(200);
 });
 

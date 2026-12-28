@@ -84,7 +84,6 @@ import {
   keptTaskDrafts,
   restoreCommentDraft,
 } from "../comment-draft.ts";
-import { calendarDay, shortDay } from "../due.ts";
 import { readVisitKey } from "../follow-changes.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { handedBack, handOffOnce } from "../hand-back.ts";
@@ -105,6 +104,7 @@ import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
+import { DateField } from "../ui/date-field.tsx";
 import {
   DetailDisclosure,
   Property,
@@ -806,8 +806,9 @@ function Properties({
         </Menu>
       </Property>
       <Property label="Due date">
-        <DueDateField
-          dueOn={task.dueOn}
+        <DateField
+          name="Due date"
+          date={task.dueOn}
           {...pickerState("due")}
           onChange={(dueOn, base) =>
             write.record({ dueOn }, (seen) => {
@@ -924,80 +925,6 @@ function Properties({
         />
       </div>
     </DetailDisclosure>
-  );
-}
-
-function DueDateField({
-  dueOn,
-  open,
-  onOpenChange,
-  onChange,
-}: {
-  dueOn: string | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onChange: (dueOn: string | null, base: string | null) => void;
-}) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const focusDate = useCallback((input: HTMLInputElement | null) => {
-    input?.focus();
-  }, []);
-  const [base, setBase] = useState(dueOn);
-  const offline = useWriteTrigger();
-  const shown =
-    dueOn === null ? "No due date" : shortDay(dueOn, calendarDay(new Date()));
-  if (open) {
-    return (
-      <input
-        ref={focusDate}
-        type="date"
-        aria-label="Due date"
-        className={pickerTrigger}
-        defaultValue={dueOn ?? ""}
-        onFocus={() => setBase(dueOn)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== "Escape") return;
-          event.preventDefault();
-          const input = event.currentTarget;
-          if (event.key === "Escape") input.value = base ?? "";
-          flushSync(() => input.blur());
-          trigger.current?.focus();
-        }}
-        onBlur={({ currentTarget: input }) => {
-          onOpenChange(false);
-          if (!input.validity.badInput && input.value !== (base ?? ""))
-            onChange(input.value || null, base);
-        }}
-      />
-    );
-  }
-  return (
-    <div className="flex items-center gap-1">
-      <button
-        {...offline}
-        ref={trigger}
-        type="button"
-        aria-label={`Due date: ${shown}`}
-        className={pickerTrigger}
-        onClick={() => onOpenChange(true)}
-      >
-        {shown}
-      </button>
-      {dueOn === null ? null : (
-        <button
-          {...offline}
-          type="button"
-          aria-label="Clear due date"
-          className="hit-area shrink-0 px-2"
-          onClick={() => {
-            trigger.current?.focus();
-            onChange(null, dueOn);
-          }}
-        >
-          ×
-        </button>
-      )}
-    </div>
   );
 }
 
