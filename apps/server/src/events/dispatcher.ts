@@ -56,6 +56,7 @@ import {
   chatPing,
   connectionEvent,
   event,
+  idempotencyKey,
   knownBrowser,
   notification,
   notificationEmail,
@@ -64,6 +65,7 @@ import {
   pushSubscription,
   pushTest,
   pushTestRequest,
+  replayWindow,
   samlAssertion,
   samlRequest,
   ssoFlow,
@@ -71,7 +73,7 @@ import {
   webhookSubscription,
   webSession,
 } from "../db/schema.ts";
-import { purgeDueTeams } from "../db/team-deletion.ts";
+import { purgeDueTeams } from "../db/team-purge.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
   type Digest,
@@ -1511,6 +1513,9 @@ async function record(
 
 export async function pruneExpired(db: Database): Promise<void> {
   await readWorkspace(db);
+  await db
+    .delete(idempotencyKey)
+    .where(lte(idempotencyKey.createdAt, replayWindow));
   await db.delete(authAudit).where(lt(authAudit.at, auditCutoff));
   await db
     .delete(connectionEvent)
@@ -1614,7 +1619,13 @@ export async function startDispatcher(
         if (!listener) await listen();
         if (Date.now() - lastRemoval >= 60_000) {
           lastRemoval = Date.now();
-          await purgeDueTeams(deps.db).catch(logFailure);
+          await purgeDueTeams(deps.db, async () => {
+            while (
+              running &&
+              (await dispatchOnce(deps, startDueNow).catch(logFailure))
+            ) {}
+            return running;
+          }).catch(logFailure);
         }
         if (Date.now() - lastPrune > pruneIntervalMs) {
           await pruneExpired(deps.db);

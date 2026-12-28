@@ -864,6 +864,9 @@ export const webhookSubscription = pgTable(
       columns: [table.ownerId, table.ownerKind],
       foreignColumns: [actor.id, actor.kind],
     }),
+    index("webhook_subscription_team")
+      .on(table.teamId)
+      .where(sql`${table.teamId} IS NOT NULL`),
     uniqueIndex("webhook_subscription_one_per_agent")
       .on(table.ownerId)
       .where(sql`${table.ownerKind} = 'agent'`),
@@ -1308,6 +1311,7 @@ export const task = pgTable(
     index("task_outcome")
       .on(table.outcomeId, table.projectId)
       .where(sql`${table.outcomeId} IS NOT NULL`),
+    index("task_project_id").on(table.projectId, table.id),
     unique("task_project_number").on(table.projectId, table.number),
     foreignKey({
       name: "task_place_in_alias",
@@ -1474,6 +1478,9 @@ export const taskLabel = pgTable(
   (table) => [
     primaryKey({ columns: [table.taskId, table.labelId] }),
     unique("task_label_one_per_group").on(table.taskId, table.groupId),
+    index("task_label_group")
+      .on(table.groupId)
+      .where(sql`${table.groupId} IS NOT NULL`),
     index("task_label_label").on(table.labelId),
   ],
 );
@@ -1565,11 +1572,16 @@ export const comment = pgTable(
       "comment_resolved_root_only",
       sql`(${table.resolvedAt} IS NULL) = (${table.resolvedById} IS NULL) AND (${table.resolvedAt} IS NULL OR (${table.type} <> 'handoff' AND ${table.parentId} IS NULL AND ${table.deletedAt} IS NULL))`,
     ),
+    index("comment_parent")
+      .on(table.parentId, table.taskId)
+      .where(sql`${table.parentId} IS NOT NULL`),
     index("comment_task").on(table.taskId, table.id),
     index("comment_activity_order").on(table.createdAt, table.id),
     index("comment_author").on(table.authorId, table.createdAt),
   ],
 );
+
+export const replayWindow = sql`now() - interval '24 hours'`;
 
 export const idempotencyKey = pgTable(
   "idempotency_key",
@@ -1638,6 +1650,10 @@ export const notification = pgTable(
       "notification_type",
       sql`${table.type} IN (${literalList(NotificationType.options)})`,
     ),
+    index("notification_task").on(table.taskId),
+    index("notification_comment")
+      .on(table.commentId)
+      .where(sql`${table.commentId} IS NOT NULL`),
     index("notification_group")
       .on(table.userId, table.taskId, table.eventSeq)
       .where(sql`${table.archivedAt} IS NULL`),
@@ -1710,6 +1726,9 @@ export const viewPreferences = pgTable(
     unique("view_preferences_scope")
       .on(table.type, table.viewType, table.projectId, table.userId)
       .nullsNotDistinct(),
+    index("view_preferences_project_id")
+      .on(table.projectId)
+      .where(sql`${table.projectId} IS NOT NULL`),
     index("view_preferences_user").on(table.userId),
   ],
 );
@@ -1816,6 +1835,12 @@ export const favorite = pgTable(
         table.taskId,
       )
       .nullsNotDistinct(),
+    index("favorite_team")
+      .on(table.teamId)
+      .where(sql`${table.teamId} IS NOT NULL`),
+    index("favorite_task")
+      .on(table.taskId)
+      .where(sql`${table.taskId} IS NOT NULL`),
     index("favorite_view").on(table.viewId),
   ],
 );
@@ -1920,6 +1945,7 @@ export const pushDelivery = pgTable(
       "push_delivery_state",
       sql`${table.state} IN (${literalList(DeliveryState.options)})`,
     ),
+    index("push_delivery_notification").on(table.notificationId),
     index("push_delivery_due")
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),

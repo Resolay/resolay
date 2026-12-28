@@ -401,6 +401,10 @@ export const inventory = {
       "webhookQueuesPublicTimeAndChanges",
     ],
   },
+  "team-purge": {
+    actions: ["replaceDeletion", "restart", "addLink", "commitPart"],
+    invariants: ["currentDeletionOnly", "noRemovalAcrossTeams", "finishOnce"],
+  },
   "team-deletion": {
     actions: [
       "write",
@@ -953,6 +957,11 @@ export const checks = {
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
     minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/team-purge.tla.ts": {
+    inventory: inventory["team-purge"],
+    minimumStates: 20,
     singleWorker: true,
   },
   "formal/team-deletion.tla.ts": {
@@ -1950,6 +1959,24 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("log", false, 1, "teamPublic"),
     valueIs("queued", [0]),
+  ),
+  "formal/mutants/team-purge-generation.tla.ts": mutant(
+    "team-purge",
+    "currentDeletionOnly",
+    "replaceDeletion commitPart(*)",
+    valueIs("stale", true),
+  ),
+  "formal/mutants/team-purge-links.tla.ts": mutant(
+    "team-purge",
+    "noRemovalAcrossTeams",
+    "addLink commitPart(*) commitPart(*)",
+    valueIs("crossed", true),
+  ),
+  "formal/mutants/team-purge-finish.tla.ts": mutant(
+    "team-purge",
+    "finishOnce",
+    "commitPart(*) commitPart(*) commitPart(*) commitPart(*) commitPart(*)",
+    valueIs("finishes", 2),
   ),
   "formal/mutants/team-deletion-late-write.tla.ts": mutant(
     "team-deletion",

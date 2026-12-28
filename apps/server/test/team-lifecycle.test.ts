@@ -22,7 +22,7 @@ import {
 import pg from "pg";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
-import { purgeDueTeams } from "../src/db/team-deletion.ts";
+import { purgeDueTeams } from "../src/db/team-purge.ts";
 import { fanOut, startDispatcher } from "../src/events/dispatcher.ts";
 import { stubAccessDns, validBodies } from "./access-contract.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
@@ -776,7 +776,7 @@ test.each(["the oldest team", "the due list"])(
   },
 );
 
-test("an unexpected record stops removal and leaves all team data hidden", async () => {
+test("a lead role stops removal and leaves all team data hidden", async () => {
   const { pool, id, preview, remove, restore, purge, due, list } =
     await setup();
   receipt(await remove((await preview()).token));
@@ -785,10 +785,17 @@ test("an unexpected record stops removal and leaves all team data hidden", async
     "insert into label_group(project_id,name) values ($1,'Unexpected')",
     [id],
   );
+  await pool.query(
+    `with participation as (
+       insert into outcome_team(outcome_id,team_id) values (uuidv7(),$1) returning *
+     )
+     insert into outcome(id,name,lead_team_id) select outcome_id,'Launch',team_id from participation`,
+    [id],
+  );
   const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   try {
     await purge();
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("groups"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("lead"));
   } finally {
     log.mockRestore();
   }
@@ -808,7 +815,7 @@ test("an unexpected record stops removal and leaves all team data hidden", async
   ).toBe(0);
 });
 
-test("interruption after each cleanup statement leaves the whole team or one finished purge", async () => {
+test("interruption after each finish statement leaves the whole team or one finished purge", async () => {
   const {
     workspace,
     app,
@@ -851,6 +858,9 @@ test("interruption after each cleanup statement leaves the whole team or one fin
   expect(await snapshot()).toEqual(before);
   receipt(await remove((await preview()).token));
   await due();
+  await purgeDueTeams(database(pool), async () => false);
+  const started = [{ ...before[0], started: true }];
+  expect(await snapshot()).toEqual(started);
   using log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const original = pg.Client.prototype.query;
   for (let stop = 1; ; stop++) {
@@ -875,7 +885,7 @@ test("interruption after each cleanup statement leaves the whole team or one fin
     if (!interrupted) break;
     expect(log).toHaveBeenCalledWith(expect.stringContaining(id));
     log.mockClear();
-    expect(await snapshot()).toEqual(before);
+    expect(await snapshot()).toEqual(started);
     refused(
       await send(app, "GET", `/api/v1/teams/${key}`, { as: admin }),
       "not-found",

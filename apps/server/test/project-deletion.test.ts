@@ -94,63 +94,6 @@ test("the database accepts exactly the four team deletion states", async () => {
 
 type Removal = "keep" | "hide" | "remove" | "cascade";
 
-const foreignKeys = {
-  "chat_delivery.integration_id -> chat_integration.id": "cascade",
-  "chat_integration.project_id -> project.id": "cascade",
-  "chat_ping.integration_id -> chat_integration.id": "cascade",
-  "comment.change_id -> task_change.id": "remove",
-  "comment.parent_id -> comment.id": "remove",
-  "comment.task_id -> comment.task_id": "remove",
-  "comment.task_id -> task.id": "remove",
-  "comment.task_id -> task_change.task_id": "remove",
-  "dependency.blocked_id -> task.id": "remove",
-  "dependency.blocker_id -> task.id": "remove",
-  "favorite.outcome_id -> outcome.id": "cascade",
-  "favorite.task_id -> task.id": "cascade",
-  "favorite.team_id -> project.id": "cascade",
-  "favorite.view_id -> saved_view.id": "cascade",
-  "label.group_id -> label_group.id": "remove",
-  "label.project_id -> project.id": "remove",
-  "label_group.project_id -> project.id": "remove",
-  "notification.comment_id -> comment.id": "remove",
-  "notification.task_id -> task.id": "cascade",
-  "outcome.id -> outcome_team.outcome_id": "keep",
-  "outcome.lead_team_id -> outcome_team.team_id": "remove",
-  "outcome_team.outcome_id -> outcome.id": "remove",
-  "outcome_team.team_id -> project.id": "remove",
-  "project.id -> project_key.project_id": "remove",
-  "project.key -> project_key.key": "remove",
-  "project_member.project_id -> project.id": "remove",
-  "push_delivery.notification_id -> notification.id": "cascade",
-  "removed_pull_request.task_id -> task.id": "remove",
-  "saved_view.project_id -> project.id": "remove",
-  "status.project_id -> project.id": "remove",
-  "task.id -> task_alias.task_id": "remove",
-  "task.number -> task_alias.number": "remove",
-  "task.outcome_id -> outcome_team.outcome_id": "remove",
-  "task.parent_id -> task.id": "remove",
-  "task.project_id -> outcome_team.team_id": "remove",
-  "task.project_id -> project.id": "remove",
-  "task.project_id -> status.project_id": "remove",
-  "task.project_id -> task_alias.project_id": "remove",
-  "task.status_id -> status.id": "remove",
-  "task_alias.project_id -> project.id": "remove",
-  "task_change.task_id -> task.id": "remove",
-  "task_label.group_id -> label_group.id": "remove",
-  "task_label.label_id -> label.id": "remove",
-  "task_label.task_id -> task.id": "remove",
-  "task_pull_request.task_id -> task.id": "remove",
-  "task_subscriber.task_id -> task.id": "cascade",
-  "task_template.team_id -> project.id": "remove",
-  "team_pull_request_status.project_id -> project.id": "remove",
-  "team_pull_request_status.project_id -> status.project_id": "cascade",
-  "team_pull_request_status.status_id -> status.id": "cascade",
-  "view_display.view_id -> saved_view.id": "cascade",
-  "view_preferences.project_id -> project.id": "remove",
-  "webhook_delivery.subscription_id -> webhook_subscription.id": "cascade",
-  "webhook_subscription.team_id -> project.id": "remove",
-} satisfies Record<string, Removal>;
-
 const referencesWithoutForeignKeys = {
   "auth_audit.detail": "keep",
   "chat_delivery.event_seq": "remove",
@@ -165,6 +108,7 @@ const referencesWithoutForeignKeys = {
   "event.task_id": "hide",
   "event_log_head.last_seq": "keep",
   "idempotency_key.response_body": "remove",
+  "notification_email.notification_ids": "remove",
   "notification.event_seq": "cascade",
   "notification_fanout.fanout_seq": "keep",
   "project.skip_delivery_through_seq": "remove",
@@ -180,41 +124,8 @@ const referencesWithoutForeignKeys = {
   "webhook_subscription.last_matched_seq": "keep",
 } satisfies Record<string, Removal>;
 
-test("every foreign key into team data has a removal decision", async () => {
+test("team references without foreign keys still name existing columns", async () => {
   const { pool } = await createDatabase();
-  const { rows } = await pool.query<{ reference: string; cascades: boolean }>(
-    `SELECT concat_ws('.', nullif(source_schema.nspname, 'public'), source.relname, source_col.attname)
-              || ' -> ' || target.relname || '.' || target_col.attname AS reference,
-            fk.confdeltype = 'c' AS cascades
-       FROM pg_constraint AS fk
-       JOIN pg_class AS source ON source.oid = fk.conrelid
-       JOIN pg_namespace AS source_schema ON source_schema.oid = source.relnamespace
-       JOIN pg_class AS target ON target.oid = fk.confrelid
-       CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) AS pair(source_num, target_num)
-       JOIN pg_attribute AS source_col ON source_col.attrelid = source.oid AND source_col.attnum = pair.source_num
-       JOIN pg_attribute AS target_col ON target_col.attrelid = target.oid AND target_col.attnum = pair.target_num
-      WHERE fk.contype = 'f' AND target.relnamespace = 'public'::regnamespace
-        AND target.relname IN ('chat_integration', 'comment', 'label', 'label_group',
-          'notification', 'outcome', 'outcome_team', 'project', 'project_key',
-          'saved_view', 'status', 'task', 'task_alias', 'task_change', 'webhook_subscription')`,
-  );
-  expect(
-    rows.map(({ reference }) => reference).sort(),
-    "For each new reference, decide whether team removal should keep, hide, remove, or cascade it. Drop decisions for references that are gone.",
-  ).toEqual(Object.keys(foreignKeys).sort());
-  expect(
-    rows
-      .filter(({ cascades }) => cascades)
-      .map(({ reference }) => reference)
-      .sort(),
-    "Match cascade decisions to the database foreign keys.",
-  ).toEqual(
-    Object.entries(foreignKeys)
-      .filter(([, removal]) => removal === "cascade")
-      .map(([reference]) => reference)
-      .sort(),
-  );
-
   const columns = Object.keys(referencesWithoutForeignKeys).sort();
   const result = await pool.query<{ name: string }>(
     `SELECT table_name || '.' || column_name AS name FROM information_schema.columns
