@@ -256,8 +256,9 @@ for (const layout of ["list", "board"] as const)
     await installApiSession(page, me.api);
     await openTeam(page, `/teams/${project.key}?view=${layout}`, 6);
     const held: (() => void)[] = [];
+    let holding = true;
     await page.route("**/api/v1/tasks/*", async (route) => {
-      if (route.request().method() === "PATCH")
+      if (holding && route.request().method() === "PATCH")
         await new Promise<void>((resolve) => held.push(resolve));
       await route.fallback();
     });
@@ -270,7 +271,7 @@ for (const layout of ["list", "board"] as const)
       page.getByRole("button", { name: "Priority: High" }),
     ).toHaveCount(1);
     await expect.poll(() => held.length).toBe(4);
-    await page.unroute("**/api/v1/tasks/*");
+    holding = false;
     for (const release of held) release();
     await expect(
       page.getByRole("button", { name: "Priority: High" }),

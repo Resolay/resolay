@@ -558,7 +558,6 @@ test("handing back and delegating wait for the note editor", async ({
       });
     } finally {
       releaseEditor.resolve();
-      await page.unroute(script);
     }
   }
   expect(patches).toHaveLength(2);

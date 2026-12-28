@@ -27,8 +27,9 @@ export async function readAcmeWebFromGitHub(context: BrowserContext) {
   const tasks = (url: URL) =>
     url.origin === serverUrl.origin &&
     /^\/api\/v1\/tasks(\/[^/]+)?$/.test(url.pathname);
-  const answer = async (route: Route) => {
-    if (route.request().method() !== "GET") return route.fallback();
+  let mocking = true;
+  await context.route(tasks, async (route: Route) => {
+    if (!mocking || route.request().method() !== "GET") return route.fallback();
     const response = await fetchFromItsOwnAddress(route, context);
     const json = await response.json();
     await route.fulfill({
@@ -37,7 +38,8 @@ export async function readAcmeWebFromGitHub(context: BrowserContext) {
         ? { ...json, data: json.data.map(readFromGitHub) }
         : readFromGitHub(json),
     });
+  });
+  return () => {
+    mocking = false;
   };
-  await context.route(tasks, answer);
-  return () => context.unroute(tasks, answer);
 }

@@ -27,7 +27,9 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
   await expect(warning.getByRole("button", { name: "Reload" })).toHaveCount(0);
 
   const tasks = "**/api/v1/tasks?*assignee=me*";
+  let mocking = true;
   await context.route(tasks, async (route) => {
+    if (!mocking) return route.fallback();
     const response = await fetchFromItsOwnAddress(route, context);
     const json = await response.json();
     json.data.find(
@@ -51,7 +53,7 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
     async (route) => {
       const response = await fetchFromItsOwnAddress(route, context);
       const html = await response.text();
-      await context.unroute(tasks);
+      mocking = false;
       await route.fulfill({
         response,
         body: html.replace("<body>", '<body data-build="updated">'),
