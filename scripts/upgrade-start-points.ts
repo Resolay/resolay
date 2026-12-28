@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 type Release = { major: number; minor: number; patch: number };
 
@@ -63,28 +64,18 @@ export function publishedReleasesThisCommitDoesNotDescendFrom(
 
 const releasePageSize = 100;
 
-async function publishedReleaseTagsOf(
-  repository: string,
-  token: string,
-): Promise<string[]> {
+function publishedReleaseTagsOf(repository: string, token: string): string[] {
   const api = process.env.GITHUB_API_URL ?? "https://api.github.com";
+  const download = fileURLToPath(new URL("./ci-download.sh", import.meta.url));
   const tags: string[] = [];
   for (let page = 1; ; page += 1) {
-    const response = await fetch(
-      `${api}/repos/${repository}/releases?per_page=${releasePageSize}&page=${page}`,
-      {
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-        },
-      },
-    );
-    if (!response.ok) {
-      throw new Error(
-        `Listing the releases of ${repository} answered ${response.status}.`,
-      );
-    }
-    const releases = (await response.json()) as {
+    const url = `${api}/repos/${repository}/releases?per_page=${releasePageSize}&page=${page}`;
+    const response = execFileSync(download, ["gh", "api", url], {
+      env: { ...process.env, GH_TOKEN: token, GH_ENTERPRISE_TOKEN: token },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const releases = JSON.parse(response) as {
       tag_name: string;
       draft: boolean;
     }[];
@@ -100,7 +91,7 @@ function fail(message: string): void {
   process.exitCode = 1;
 }
 
-async function main(): Promise<void> {
+function main() {
   if (git(["rev-parse", "--is-shallow-repository"])[0] === "true") {
     return fail(
       "This is a shallow clone, so the earlier release tags are not reachable. Fetch the full history and the tags (git fetch --unshallow --tags, or actions/checkout with fetch-depth: 0) and run again.",
@@ -120,10 +111,7 @@ async function main(): Promise<void> {
     }
     return;
   }
-  const published = await publishedReleaseTagsOf(
-    GITHUB_REPOSITORY,
-    GITHUB_TOKEN,
-  );
+  const published = publishedReleaseTagsOf(GITHUB_REPOSITORY, GITHUB_TOKEN);
   for (const tag of tagsWithoutPublishedRelease(merged, published)) {
     if (onThisCommit.includes(tag)) continue;
     process.stderr.write(
@@ -146,4 +134,4 @@ async function main(): Promise<void> {
   for (const version of versions) process.stdout.write(`${version}\n`);
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) main();

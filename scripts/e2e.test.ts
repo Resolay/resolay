@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
 
@@ -62,15 +63,36 @@ async function runWith({
   const results = join(dir, "test-results");
   if (parent === "existing") mkdirSync(results);
   if (parent === "symlink") symlinkSync("scripts", results);
-  copyFileSync(join(root, "scripts/e2e.sh"), join(dir, "scripts/e2e.sh"));
+  mkdirSync(join(dir, "bin"));
+  mkdirSync(join(dir, "docker"));
+  for (const file of [
+    "scripts/e2e.sh",
+    "scripts/ci-image-base.sh",
+    "scripts/ci-download.sh",
+    "docker/e2e.Dockerfile",
+  ]) {
+    copyFileSync(join(root, file), join(dir, file));
+  }
   writeFileSync(
-    join(dir, "docker"),
+    join(dir, "bin/docker"),
     `#!/usr/bin/env bash
 set -e
 echo "$*" >> calls
 case "$1 $2" in
   "info "*) if [[ $3 = *NCPU* ]]; then echo 2; else echo "${limits}"; fi ;;
-  "build "*) ${build} ;;
+  "version --format") echo linux/arm64 ;;
+  "buildx build")
+    [ "$3 $4 $5 $6" = "--platform linux/arm64 --provenance=false --output" ]
+    layout=\${7#type=oci,tar=false,dest=}
+    layout=\${layout%,name=base:local}
+    cp "$8/Dockerfile" "$layout/Dockerfile"
+    echo "$layout" > layout ;;
+  "build "*)
+    if [ "$2" = --build-context ]; then
+      layout=\${3#*=oci-layout://}
+      cat "\${layout%:local}/Dockerfile" > staged-source
+    fi
+    ${build} ;;
   "network create") touch network ;;
   "run "*) echo "\${5#resolay.e2e.run=}" > container; ${run} ;;
   *" inspect")
@@ -93,11 +115,14 @@ esac
     cwd: dir,
     env: {
       ...process.env,
-      PATH: `${dir}:${process.env.PATH}`,
+      PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+      TMPDIR: dir,
       CI: ci ? "true" : "",
       RESOLAY_RUN_PLACES: "0",
       GITHUB_OUTPUT: output,
+      E2E_REPORT_DIR: "",
       E2E_TIMEOUT: timeout ?? "30m",
+      E2E_VOLUME: "",
       E2E_CPUS: "",
       NODE: process.execPath,
     },
@@ -108,8 +133,12 @@ esac
     errors += chunk;
   });
   if (signal !== undefined) {
-    await once(child.stdout, "data");
-    child.kill(signal);
+    for await (const line of createInterface({ input: child.stdout })) {
+      if (line === "ready") {
+        child.kill(signal);
+        break;
+      }
+    }
   } else child.stdout.resume();
   const [exitCode] = await closed;
   const read = (path: string) =>
@@ -117,11 +146,15 @@ esac
   const calls = read(join(dir, "calls"));
   const id = calls.match(/name=resolay-e2e:([\w-]+)/)?.[1] ?? "";
   const folder = join(results, id);
+  const layout = read(join(dir, "layout")).trim();
   return {
     exitCode,
     errors,
     calls,
     id,
+    layout,
+    layoutRemoved: layout !== "" && !existsSync(layout),
+    stagedSource: read(join(dir, "staged-source")),
     output: read(output),
     left: ["container", "image", "network"].filter((name) =>
       existsSync(join(dir, name)),
@@ -233,6 +266,32 @@ test("the results parent cannot be a symlink and an existing directory survives"
 });
 
 const block = "echo ready; exec sleep 30";
+
+test.for([
+  { ending: "success", build: "touch image", exitCode: 0 },
+  { ending: "build failure", build: "exit 7", exitCode: 7 },
+  { ending: "interrupt", build: block, signal: "SIGINT", exitCode: 130 },
+] as const)(
+  "CI uses and removes the staged base after $ending",
+  async (end) => {
+    const result = await runWith({ ...end, ci: true });
+    const source = readFileSync(
+      join(root, "docker/e2e.Dockerfile"),
+      "utf8",
+    ).split("\n")[0];
+    const base = source?.replace("FROM ", "");
+    expect(result).toMatchObject({
+      exitCode: end.exitCode,
+      layoutRemoved: true,
+      stagedSource: `${source}\n`,
+      ...nothingLeft,
+    });
+    expect(result.calls).toContain(
+      `build --build-context ${base}=oci-layout://${result.layout}:local --output `,
+    );
+  },
+);
+
 test.for(["build", "run"])(
   "the deadline interrupts a blocking %s",
   { timeout: 15000 },

@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - run: npm install --global pnpm@12.26.0
+      - run: npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
         if: matrix.part == 2
@@ -157,15 +157,17 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - name: Buildx reads a tag's digest and the release reads a missing tag as not published
         run: |
-          [[ $(docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ $(scripts/ci-download.sh docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]
           unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)
           [ -z "$unpublished" ]
+      - run: scripts/ci-image-base.sh node:26-slim "$RUNNER_TEMP/node-base" linux/amd64,linux/arm64
       - name: Build the image, also under a tag of this run that the upgrade test starts
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
+          build-contexts: node:26-slim=oci-layout://${{ runner.temp }}/node-base:local
           tags: |
             ghcr.io/resolay/resolay:latest
             resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
@@ -178,6 +180,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
+          build-contexts: node:26-slim=oci-layout://${{ runner.temp }}/node-base:local
           platforms: linux/arm64
           tags: resolay:linux-arm64
           load: true
@@ -202,7 +205,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - run: npm install --global pnpm@12.26.0
+      - run: npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
       - name: An agent runs the relay and fan-out examples against the compose stack
         run: bash scripts/agent-e2e.sh

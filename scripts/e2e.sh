@@ -10,7 +10,7 @@ image=resolay-e2e:$run
 container=resolay-e2e-$run
 network=resolay-e2e-$run
 results=test-results/$run
-builder=
+builder='' base_layout=''
 created_parent=0
 active_pid= active_kind= timer= completed=0
 
@@ -66,6 +66,7 @@ finish() {
     wait "$active_pid" 2>/dev/null
   fi
   [ -z "$timer" ] || wait "$timer" 2>/dev/null
+  [ -z "$base_layout" ] || rm -rf -- "$base_layout"
   if [ "$active_kind" = run ] && owned_container; then
     stop_container
     if ! docker cp "$id:/home/pwuser/results/." "$results"; then
@@ -130,9 +131,11 @@ if [ -z "$cpus" ]; then
   cpus=$(docker info --format '{{.NCPU}}' || nproc)
   [ "$cpus" -le 4 ] || cpus=4
 fi
-runtime=()
+runtime=() build_context=()
+playwright_image=$(awk '/^FROM / {print $2; exit}' docker/e2e.Dockerfile)
 if [ "${E2E_VOLUME:-}" = 1 ]; then
-  image=$(awk '/^FROM / {print $2; exit}' docker/e2e.Dockerfile)
+  image=$playwright_image
+  docker image inspect "$image" >/dev/null 2>&1 || scripts/ci-download.sh docker pull --quiet "$image"
   builder=$container-build
   launch create --name "$builder" --interactive --user pwuser --volume /home/pwuser \
     --workdir /home/pwuser "$image" bash -ec '
@@ -140,7 +143,7 @@ if [ "${E2E_VOLUME:-}" = 1 ]; then
       cd resolay
       tar -xf -
       export PATH="$HOME/.local/bin:$PATH"
-      npm install --global --prefix "$HOME/.local" --no-audit --no-fund "$(node -p "require(\"./package.json\").packageManager")"
+      npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 --prefix "$HOME/.local" --no-audit --no-fund "$(node -p "require(\"./package.json\").packageManager")"
       pnpm install --frozen-lockfile
       pnpm build
     '
@@ -148,7 +151,12 @@ if [ "${E2E_VOLUME:-}" = 1 ]; then
   runtime=(--volumes-from "$builder" --user pwuser --workdir /home/pwuser/resolay/apps/web
     --env RESOLAY_CAPTURES_DIR=/home/pwuser/results/captures)
 else
-  launch build --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile .
+  if [ -n "${CI:-}" ]; then
+    base_layout=$(mktemp -d)
+    scripts/ci-image-base.sh "$playwright_image" "$base_layout" "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+    build_context=(--build-context "$playwright_image=oci-layout://$base_layout:local")
+  fi
+  launch build "${build_context[@]}" --output "type=image,name=$image,compression=uncompressed" --file docker/e2e.Dockerfile .
 fi
 launch network create --internal "$network" >/dev/null
 launch run --name "$container" --label "resolay.e2e.run=$run" --network "$network" --init --shm-size 1g \

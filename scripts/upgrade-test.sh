@@ -175,9 +175,9 @@ upgrade_from() {
 
   echo "Upgrade from $start_point: start $release_repository:$start_point on an empty database and seed it."
   "${compose[@]}" down --volumes
-  docker pull --quiet "$release_repository:$start_point"
+  scripts/ci-download.sh docker pull --quiet "$release_repository:$start_point"
   UPGRADE_IMAGE=$release_repository:$start_point \
-    "${compose[@]}" up --detach --no-build --pull missing --wait --wait-timeout 120
+    "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120
   require_server_version "$start_point"
   run_script "$start_point" upgrade-seed.ts
 
@@ -190,7 +190,7 @@ upgrade_from() {
 
   echo "Upgrade from $start_point: remove the stack, restore into a new database on a new Postgres volume, and switch to it."
   "${compose[@]}" down --volumes
-  "${compose[@]}" up --detach --no-build --wait --wait-timeout 120 db
+  "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120 db
   wait_until_postgres_accepts_tcp
   in_db pg_restore --list < "$work/resolay.dump" > /dev/null
   local databases
@@ -242,6 +242,7 @@ if [ "${#start_points[@]}" -eq 0 ]; then
   exit 0
 fi
 
+scripts/ci-download.sh docker compose "${compose_files[@]}" pull --policy missing db
 remove_stacks_left_by_earlier_attempts_of_this_run
 workers=1
 if [ "${GITHUB_ACTIONS:-}" = true ]; then workers=4; fi

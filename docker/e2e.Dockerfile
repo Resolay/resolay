@@ -1,5 +1,5 @@
 FROM mcr.microsoft.com/playwright:v1.65.2-noble
-RUN npm install --global pnpm@12.26.0
+RUN npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
 USER pwuser
 WORKDIR /home/pwuser/results
 WORKDIR /home/pwuser/resolay

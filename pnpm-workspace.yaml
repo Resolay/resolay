@@ -2,6 +2,9 @@ packages:
   - apps/*
   - packages/*
 
+fetchRetryMintimeout: 1000
+fetchTimeout: 15000
+
 allowBuilds:
   "@embedded-postgres/darwin-arm64": true
   "@embedded-postgres/darwin-x64": true

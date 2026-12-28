@@ -6,7 +6,7 @@ RUN useradd --prefix /target --uid 10001 --user-group --no-create-home --no-log-
   --shell /usr/sbin/nologin resolay
 
 FROM --platform=$BUILDPLATFORM node:26-slim AS build
-RUN npm install --global pnpm@12.26.0
+RUN npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch
