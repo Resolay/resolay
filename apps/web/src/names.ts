@@ -1,12 +1,7 @@
 import type { ActorId, ActorSummary, ListedTask } from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import {
-  actorLookupQuery,
-  everyActorQuery,
-  labelsQuery,
-  projectsQuery,
-} from "./api.ts";
+import { everyActorQuery, labelsQuery, projectsQuery } from "./api.ts";
 import type { TaskGroup, TaskRowData } from "./task-list.ts";
 import { useActorLookup } from "./ui/actor-name.tsx";
 
@@ -42,7 +37,7 @@ export const useLoadedActorNames = () =>
   namesOf(useQuery(everyActorQuery).data ?? []);
 
 export function usePersonNames(): (handle: string) => string | undefined {
-  const { data: actors } = useQuery(actorLookupQuery);
+  const { data: actors } = useQuery(everyActorQuery);
   const names = useMemo(
     () =>
       new Map<string, string>(
