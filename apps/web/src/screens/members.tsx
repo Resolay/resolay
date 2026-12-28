@@ -144,7 +144,10 @@ function Members({ me }: { me: User }) {
   const { data: users } = useSuspenseQuery(usersQuery);
   const { data: invites } = useSuspenseQuery(invitesQuery);
   const [filter, setFilter] = useState(everyMember);
-  const [suspended, onSuspend] = useState<User>();
+  const [suspendedId, setSuspendedId] = useState<User["id"]>();
+  const suspended = users.find(
+    (user) => user.id === suspendedId && user.deactivatedAt !== null,
+  );
   const shown = filterMembers(memberRowsOf(users, invites, me), filter);
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
@@ -185,7 +188,10 @@ function Members({ me }: { me: User }) {
           {shown.length === 0 ? (
             <p className="text-[13px] text-ink-muted">No members match.</p>
           ) : (
-            <MembersTable shown={shown} onSuspend={onSuspend} />
+            <MembersTable
+              shown={shown}
+              onSuspend={(u) => setSuspendedId(u.id)}
+            />
           )}
         </div>
       </Section>
