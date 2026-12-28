@@ -7,11 +7,13 @@ import {
   readUndoneHandoffs,
   updateInIdOrder,
 } from "../db/notifications.ts";
+import { activeTeam } from "../db/projects.ts";
 import {
   event,
   notification,
   notificationFanout,
   pullRequest,
+  task,
 } from "../db/schema.ts";
 import { lockTaskRows } from "../db/tasks.ts";
 import { addressOf } from "../domain/pull-requests.ts";
@@ -224,8 +226,9 @@ async function archivePastCap(
     tx,
     sql`${notification.archivedAt} IS NULL AND ${notification.id} IN (SELECT id FROM (
           SELECT n.id, row_number() OVER (PARTITION BY n.user_id ORDER BY n.event_seq DESC) AS newer
-          FROM ${notification} n
+          FROM ${notification} n JOIN ${task} ON ${task.id} = n.task_id
           WHERE n.user_id IN ${userIds} AND n.archived_at IS NULL
+            AND ${activeTeam(task.projectId)}
         ) ranked WHERE ranked.newer > ${inboxCap})`,
     archivedNow,
   );

@@ -59,8 +59,8 @@ function Blockers({ blockers }: { blockers: TeamDeletionPreview["blockers"] }) {
         <li key={id}>
           <Link className="underline" to="/project/$id" params={{ id }}>
             {name}
-          </Link>{" "}
-          Choose another lead team first.
+          </Link>
+          : choose another lead team first.
         </li>
       ))}
       {taskLinks.map(({ kind, from, to }) => (
@@ -240,12 +240,9 @@ export function DeleteTeam({ project }: { project: Project }) {
                 )}
               </dl>
               <p>Personal views and favorites for this team go too.</p>
-              {(preview.counts.webhooks > 0 || preview.counts.channels > 0) && (
-                <p>
-                  Webhooks and channels stop now and stay paused after a
-                  restore.
-                </p>
-              )}
+              <p>
+                Webhooks and channels stop now and stay paused after a restore.
+              </p>
               <TextField
                 label={`Type ${key} to confirm.`}
                 autoComplete="off"

@@ -544,6 +544,9 @@ test.describe("Delete team", () => {
       await expect(cancel).toBeFocused();
       await expect(dialog.getByRole("term")).toHaveText(["People"]);
       await expect(dialog.getByRole("definition")).toHaveText("1");
+      await expect(dialog).toContainText(
+        "Webhooks and channels stop now and stay paused after a restore.",
+      );
       await expect(
         dialog.getByText("Personal views and favorites for this team go too."),
       ).toBeVisible();
@@ -641,7 +644,9 @@ test.describe("Delete team", () => {
       const dialog = deletion(page);
       await trigger(page).click();
       await expect(dialog.getByRole("textbox")).toHaveCount(0);
-      await expect(dialog).toContainText("Choose another lead team first.");
+      await expect(dialog).toContainText(
+        `${project.name}: choose another lead team first.`,
+      );
       await expect(dialog).toContainText("is a sub-task of");
       await expect(dialog).toContainText("blocks");
       await expect(dialog.getByRole("link")).toHaveCount(5);
