@@ -354,17 +354,11 @@ test("reloading with only an offline title warns before leaving", async ({
 const descriptionField = (page: Page) =>
   page.getByRole("textbox", { name: "Description" });
 
-const mentionReads = /\/api\/v1\/notifications\?.*holderMentionOnly=true/;
-
 test("a title and a description written offline say that they are not saved yet, and are saved when the connection returns", async ({
   page,
   context,
 }) => {
-  const mentionsAnswered = page.waitForResponse(
-    (response) => mentionReads.test(response.url()) && response.ok(),
-  );
   const { reader, task } = await openedTask(page, "Turn the soil");
-  await (await mentionsAnswered).finished();
   await setWorkerOffline(context, true);
   await titleField(page).fill("Turn the wet soil");
   await titleField(page).press("Enter");

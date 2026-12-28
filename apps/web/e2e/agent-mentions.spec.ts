@@ -25,6 +25,7 @@ import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block" });
 
@@ -267,6 +268,76 @@ test("at 390 px a mention that was read in another tab leaves Assigned within 30
   await page.clock.fastForward(30_000);
   await expect(mentionGroup(page)).toHaveCount(0);
   await expect(page.locator("main a[data-row]")).toHaveCount(1);
+});
+
+test("an interrupted mentions refresh resumes on reconnect without showing an alert", async ({
+  page,
+  context,
+}) => {
+  const { reader, shared, say } = await setUp();
+  const task = await shared("Check the prices");
+  await stopFollowingChanges(page);
+  await page.clock.install();
+  const firstMentions = page.waitForResponse(mentionsRequest);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+  await (await firstMentions).finished();
+  await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue(
+    task.title,
+  );
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    mentionsRequest,
+    async (route) => {
+      arrived.resolve();
+      await release.promise;
+      await route.abort("internetdisconnected");
+    },
+    { times: 1 },
+  );
+  const observed = await page.evaluateHandle(() => {
+    const alerts: string[] = [];
+    const observer = new MutationObserver(() => {
+      for (const alert of document.querySelectorAll('[role="alert"]'))
+        if (alert.textContent === "Mentions could not load.")
+          alerts.push(alert.textContent);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return alerts;
+  });
+  try {
+    await page.clock.fastForward(30_000);
+    await arrived.promise;
+    const failed = page.waitForEvent("requestfailed", (request) =>
+      mentionsRequest.test(request.url()),
+    );
+    await setWorkerOffline(context, true);
+    release.resolve();
+    await failed;
+    await say(task, "@me Euro or dollar?");
+    let askedAgain = false;
+    const answer = Promise.withResolvers<void>();
+    await page.route(
+      mentionsRequest,
+      async (route) => {
+        askedAgain = true;
+        await answer.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    try {
+      await setWorkerOffline(context, false);
+      await expect.poll(() => askedAgain).toBe(true);
+      await expect(page.getByText("Mentions could not load.")).toHaveCount(0);
+    } finally {
+      answer.resolve();
+    }
+    await expect(box(page)).toContainText("Euro or dollar?");
+    expect(await observed.jsonValue()).toEqual([]);
+  } finally {
+    release.resolve();
+  }
 });
 
 test("from the words of a mention j and k go to the next rows, and Space opens Peek", async ({
