@@ -164,16 +164,23 @@ async function previewState(
   const { id, name, key, visibility, deletionGeneration } = lookup.found.row;
   const team = { id, name, key: ProjectKey.parse(key), visibility };
   const { fingerprint, ...links } = await crossTeamLinks(tx, id, caller);
-  const ledProjects = await tx
+  const led = await tx
     .select({
       id: outcome.id,
       name: outcome.name,
       archived: sql<boolean>`${outcome.archivedAt} is not null`,
+      shared: sql<boolean>`count(*) > 1`,
+      otherTeamsDeleted: sql<boolean>`bool_and(${outcomeTeam.teamId} = ${id} or ${project.deletedAt} is not null)`,
     })
     .from(outcomeTeam)
     .innerJoin(outcome, eq(outcomeTeam.outcomeId, outcome.id))
-    .where(sql`${outcomeTeam.teamId} = ${id} and ${outcome.leadTeamId} = ${id}`)
+    .innerJoin(project, eq(project.id, outcomeTeam.teamId))
+    .where(eq(outcome.leadTeamId, id))
+    .groupBy(outcome.id)
     .orderBy(outcome.id);
+  const ledProjects = led.flatMap(({ shared, ...item }) =>
+    shared ? [item] : [],
+  );
   const reasons: TeamDeletionBlocker[] = [];
   if (ledProjects.length) reasons.push("ledProjects");
   if (links.readableTaskLinkCount || links.requiresWorkspaceOwnerReview)
@@ -190,6 +197,7 @@ async function previewState(
       callerId,
       deletionGeneration,
       preview,
+      led.map(({ id }) => id),
       fingerprint,
     ]),
   ).toString("base64url");
@@ -244,6 +252,9 @@ export function storedTeams(db: Queryable, caller: Reader) {
     .select({
       id: project.id,
       row: project,
+      ledProjects: sql<number>`(select count(*)::int from ${outcomeTeam}
+        join ${outcome} on outcome_id = outcome.id
+        where team_id = ${project.id} and lead_team_id = ${project.id})`,
       manages: managesTeam(caller),
       joined: projectMember.role,
     })

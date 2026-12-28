@@ -130,6 +130,12 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
   );
 }
 
+function restoredProjects({ ledProjects }: DeletedTeam) {
+  return ledProjects
+    ? `${ledProjects} ${ledProjects === 1 ? "project" : "projects"} will be restored with this team.`
+    : "";
+}
+
 function RecentlyDeleted() {
   const client = useQueryClient();
   const { data = [], error, refetch } = useQuery(deletedTeamsQuery);
@@ -211,7 +217,8 @@ function RecentlyDeleted() {
                 <li key={team.id} className={`${row} flex-wrap`}>
                   <TeamName team={team} opens={false} />
                   <span className="text-xs text-ink-muted">
-                    Restore until <When at={team.deletionDeadline} />
+                    Restore until <When at={team.deletionDeadline} />{" "}
+                    {restoredProjects(team)}
                   </span>
                   <Button
                     className="ml-auto"
@@ -242,7 +249,12 @@ function RecentlyDeleted() {
         {attempt && (
           <DialogContent
             title={`Restore ${attempt.team.name}?`}
-            description="Previous members, including agents, will regain access. The team will take part in its projects again. Webhooks and channels will stay paused until someone turns them on."
+            description={[
+              "Previous members, including agents, will regain access. The team will take part in its projects again. Webhooks and channels will stay paused until someone turns them on.",
+              restoredProjects(attempt.team),
+            ]
+              .filter(Boolean)
+              .join(" ")}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               if (restored.current) focusTeam(restored.current);

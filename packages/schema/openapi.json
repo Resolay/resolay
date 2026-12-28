@@ -16001,6 +16001,9 @@
                     },
                     "archived": {
                       "type": "boolean"
+                    },
+                    "otherTeamsDeleted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -16118,6 +16121,10 @@
             "format": "date-time"
           },
           "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ledProjects": {
             "type": "integer",
             "minimum": 0
           }

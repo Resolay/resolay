@@ -76,7 +76,12 @@ export const TeamDeletionPreview = z
           "A workspace owner must review links hidden from the caller.",
       }),
       ledProjects: z.array(
-        z.object({ id: OutcomeId, name: z.string(), archived: z.boolean() }),
+        z.object({
+          id: OutcomeId,
+          name: z.string(),
+          archived: z.boolean(),
+          otherTeamsDeleted: z.boolean().optional(),
+        }),
       ),
     }),
     token: z.string().openapi({
@@ -112,6 +117,7 @@ export const DeletedTeam = TeamDeletionPreview.shape.team
     deletedAt: z.iso.datetime(),
     deletionDeadline: z.iso.datetime(),
     generation: count,
+    ledProjects: count.optional(),
   })
   .openapi("DeletedTeam");
 export type DeletedTeam = z.infer<typeof DeletedTeam>;

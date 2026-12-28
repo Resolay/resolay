@@ -143,7 +143,7 @@ test("counts team records and makes a product-wide statement about personal view
   );
   await commentOn(workspace, admin, archived.id, "Archived comment");
   const projectApi = outcomes(workspace, admin);
-  const single = result(
+  result(
     await projectApi.create({ name: "Solo work", leadTeamId: team.id }),
     201,
   );
@@ -209,13 +209,9 @@ test("counts team records and makes a product-wide statement about personal view
     templates: 1,
     pullRequestLinks: 1,
   });
-  expect(before.blockers.ledProjects).toEqual(
-    expect.arrayContaining([
-      { id: single.id, name: single.name, archived: false },
-      { id: led.id, name: led.name, archived: true },
-    ]),
-  );
-  expect(before.blockers.ledProjects).toHaveLength(2);
+  expect(before.blockers.ledProjects).toEqual([
+    { id: led.id, name: led.name, archived: true, otherTeamsDeleted: false },
+  ]);
   await pool.query(
     `with personal as (
        insert into saved_view (project_id, owner_id, name, shared, view_type, filter, display, time_zone, updated_by)
@@ -520,10 +516,14 @@ const tokenCases: TokenCase[] = [
   },
   {
     field: "led project blockers",
-    async prepare({ workspace, admin, team }) {
+    async prepare({ workspace, admin, team, other }) {
       const api = outcomes(workspace, admin);
       const item = result(
-        await api.create({ leadTeamId: team.id, name: "Delivery" }),
+        await api.create({
+          leadTeamId: team.id,
+          name: "Delivery",
+          teamIds: [other.id],
+        }),
         201,
       );
       return async () => {

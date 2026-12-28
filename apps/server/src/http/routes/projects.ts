@@ -256,8 +256,9 @@ export function registerProjectRoutes(
       .orderBy(project.id)
       .limit(limit + 1);
     return c.json(
-      pageOf(rows, limit, ({ row }) =>
+      pageOf(rows, limit, ({ row, ledProjects }) =>
         DeletedTeam.parse({
+          ledProjects,
           ...row,
           deletedAt: row.deletedAt?.toISOString(),
           deletionDeadline: row.deletionDeadline?.toISOString(),

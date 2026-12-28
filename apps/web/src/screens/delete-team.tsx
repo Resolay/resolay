@@ -34,6 +34,15 @@ import { TextField } from "../ui/text-field.tsx";
 const summary =
   "Everyone will lose access now, and you can restore this team for 30 days.";
 
+function warning(key: string, projects: number) {
+  const restoreWithProjects =
+    "You can restore the team and its projects for 30 days in Teams > Recently deleted. After that, its projects, tasks, comments and settings will be permanently removed.";
+  const removal = projects
+    ? `This will delete ${projects} ${projects === 1 ? "project" : "projects"} with the team. ${restoreWithProjects}`
+    : "You can restore this team for 30 days in Teams > Recently deleted. Then its tasks, archived tasks, comments and settings will be permanently removed.";
+  return `Everyone will lose access now. ${removal} Logs, backups and sent messages may keep copies. The key ${key} stays reserved.`;
+}
+
 function Blockers({ blockers }: { blockers: TeamDeletionPreview["blockers"] }) {
   const {
     ledProjects,
@@ -55,12 +64,15 @@ function Blockers({ blockers }: { blockers: TeamDeletionPreview["blockers"] }) {
   }
   return (
     <ul className="grid gap-2 wrap-anywhere">
-      {ledProjects.map(({ id, name }) => (
+      {ledProjects.map(({ id, name, otherTeamsDeleted }) => (
         <li key={id}>
           <Link className="underline" to="/project/$id" params={{ id }}>
             {name}
           </Link>
-          : choose another lead team first.
+          .{" "}
+          {otherTeamsDeleted
+            ? "Restore the other teams from Recently deleted, remove them from this project, then delete them again."
+            : "Choose another lead team first."}
         </li>
       ))}
       {taskLinks.map(({ kind, from, to }) => (
@@ -82,7 +94,7 @@ const labels = {
   closedTasks: "Closed tasks",
   archivedTasks: "Archived tasks",
   comments: "Comments",
-  ledProjects: "Projects led",
+  ledProjects: "Projects to delete with this team",
   sharedProjects: "Shared projects",
   people: "People",
   agents: "Agents",
@@ -179,7 +191,7 @@ export function DeleteTeam({ project }: { project: Project }) {
   const forbidden = isProblem(error) && error.status === 403;
   const allowed = preview && !preview.reasons?.length && !forbidden;
   const description = allowed
-    ? `Everyone will lose access now. You can restore this team for 30 days in Teams > Recently deleted. Then its tasks, archived tasks, comments and settings will be permanently removed. Logs, backups and sent messages may keep copies. The key ${key} stays reserved.`
+    ? warning(key, preview.counts.ledProjects)
     : preview
       ? "This team cannot be deleted yet."
       : summary;

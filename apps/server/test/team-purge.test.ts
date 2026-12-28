@@ -44,7 +44,8 @@ const references = {
   "dependency.blocked_id -> task.id": "remove internal edges",
   "dependency.blocker_id -> task.id": "remove internal edges",
   "dependency.created_by_id -> actor.id": "keep target",
-  "favorite.outcome_id -> outcome.id cascade": "keep",
+  "favorite.outcome_id -> outcome.id cascade":
+    "remove favorites of removed projects",
   "favorite.task_id -> task.id cascade": "remove favorites",
   "favorite.team_id -> project.id cascade": "remove favorites",
   "favorite.user_id -> app_user.actor_id cascade": "keep target",
@@ -56,7 +57,8 @@ const references = {
   "notification.comment_id -> comment.id": "remove",
   "notification.task_id -> task.id cascade": "remove",
   "notification.user_id -> app_user.actor_id": "keep target",
-  "outcome.id,lead_team_id -> outcome_team.outcome_id,team_id": "stop for lead",
+  "outcome.id,lead_team_id -> outcome_team.outcome_id,team_id":
+    "stop for shared lead, remove sole project",
   "outcome.lead_id -> actor.id": "keep target",
   "outcome_team.outcome_id -> outcome.id": "remove participation",
   "outcome_team.team_id -> project.id": "remove participation",
