@@ -8,12 +8,20 @@ import {
 } from "@resolay/schema";
 import type { QueryClient, UseQueryResult } from "@tanstack/react-query";
 import {
+  focusManager,
   isCancelledError,
   useQuery,
+  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import {
   actorsQuery,
   everyActorQuery,
@@ -182,10 +190,32 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   };
   const sort = sortOf[options.display.viewOrdering];
   const live = showsHandoffLine(options.display);
+  const client = useQueryClient();
+  const enabled = useOnline() || !filters.q;
+  const list = client.defaultQueryOptions(
+    projectTasksQuery(project.key, sort, live, filters.q),
+  );
   const tasks = useQuery({
-    ...projectTasksQuery(project.key, sort, live, filters.q),
-    enabled: useOnline() || !filters.q,
+    ...list,
+    enabled,
+    refetchOnWindowFocus: false,
   });
+  const readOnReturn = useEffectEvent((focused: boolean) => {
+    if (!focused || !enabled) return;
+    const query = client.getQueryCache().find<ListedTask[]>(list);
+    if (!query) return;
+    const staleTime = list.staleTime;
+    if (
+      query.isStaleByTime(
+        typeof staleTime === "function" ? staleTime(query) : staleTime,
+      )
+    )
+      void tasks.refetch();
+  });
+  useEffect(
+    () => focusManager.subscribe((focused) => readOnReturn(focused)),
+    [],
+  );
   const whole =
     !live && !filters.q && tasks.isSuccess && !tasks.isPlaceholderData;
   useOfflineTeam({ viewType, project: project.key }, sort, whole);

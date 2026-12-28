@@ -29,7 +29,13 @@ import {
   openSignedIn,
   openWithoutChanges,
 } from "./sign-in.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 function suffix() {
@@ -1773,12 +1779,24 @@ for (const layout of ["list", "board"] as const) {
     const statusId = await statusesOf(api, project);
     await newTask(api, project, `Mend the ladder ${suffix()}`);
     const apple = await newTask(api, project, `Pick the apples ${suffix()}`);
+    let now = Date.now();
+    await page.clock.setFixedTime(now);
+    await stopFollowingChanges(page);
     await openSignedIn(
       page,
       reader.api,
       `/teams/${project.key}?view=${layout}`,
     );
-    let now = Date.now();
+    const isListRead = (url: URL) =>
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.get("project") === project.key;
+    const returnToList = async () => {
+      now += 31_000;
+      await page.clock.setFixedTime(now);
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+      );
+    };
     for (const [picker, menu, status] of [
       ["Status: Backlog", "Status", "In Progress"],
       ["Priority: No priority", "Priority", "Todo"],
@@ -1787,21 +1805,40 @@ for (const layout of ["list", "board"] as const) {
         .getByRole("button", { name: picker })
         .press("Enter");
       await expect(page.getByRole("menu", { name: menu })).toBeVisible();
-      await api.request(updateTaskRoute, {
-        params: { ref: apple.identifier },
-        body: { statusId: statusId(status) } as never,
-      });
-      now += 31_000;
-      await page.clock.setFixedTime(now);
-      await page.evaluate(() =>
-        window.dispatchEvent(new Event("visibilitychange")),
-      );
-      await expect(
-        page
-          .getByRole("region", { name: status })
-          .getByRole("link", { name: apple.identifier, includeHidden: true }),
-      ).toBeFocused();
-      await expect(page.getByRole("menu")).toHaveCount(0);
+      const release = Promise.withResolvers<void>();
+      try {
+        if (status === "In Progress") {
+          const earlierRead = Promise.withResolvers<void>();
+          await page.context().route(
+            isListRead,
+            async (route) => {
+              const response = await fetchFromItsOwnAddress(
+                route,
+                page.context(),
+              );
+              earlierRead.resolve();
+              await release.promise;
+              await route.fulfill({ response });
+            },
+            { times: 1 },
+          );
+          await returnToList();
+          await earlierRead.promise;
+        }
+        await api.request(updateTaskRoute, {
+          params: { ref: apple.identifier },
+          body: { statusId: statusId(status) } as never,
+        });
+        await returnToList();
+        await expect(
+          page
+            .getByRole("region", { name: status })
+            .getByRole("link", { name: apple.identifier, includeHidden: true }),
+        ).toBeFocused();
+        await expect(page.getByRole("menu")).toHaveCount(0);
+      } finally {
+        release.resolve();
+      }
     }
   });
 }

@@ -10,7 +10,12 @@ import {
   updateCommentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, stopFollowingChanges } from "./api.ts";
+import {
+  agentApi,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -44,8 +49,6 @@ const opener = (page: Page) =>
 const field = (page: Page) =>
   activity(page).getByRole("textbox", { name: "Search comments" });
 const card = (page: Page, id: CommentId) => page.locator(`#comment-${id}`);
-const refresh = (page: Page) =>
-  page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
 
 test.use({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
 
@@ -196,12 +199,15 @@ test("open results follow additions, edits, and deletions without typing again",
   const { reader, writer, params, say } = await discussion(
     "Review dock lighting",
   );
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
   await openSignedIn(page, reader.api, `/tasks/${params.ref}`);
   const heading = activity(page).getByRole("heading", { name: "Activity" });
   await expect(heading).toBeVisible();
   await expect(opener(page)).toHaveCount(0);
+  await following;
   const comment = await say("Order an amber lens.");
-  await refresh(page);
+  await nextChangeCheck(page);
   await opener(page).click();
   const search = field(page);
   await search.fill("amber");
@@ -209,29 +215,29 @@ test("open results follow additions, edits, and deletions without typing again",
     activity(page).getByRole("button", { name: text });
   await expect(result(/Order an amber lens/)).toBeVisible();
   const added = await say("Confirm amber is visible from the ramp.");
-  await refresh(page);
+  await nextChangeCheck(page);
   await expect(result(/Confirm amber/)).toBeVisible();
   await writer.api.request(updateCommentRoute, {
     params: { id: comment.id },
     body: { body: "Order a blue lens." },
   });
-  await refresh(page);
+  await nextChangeCheck(page);
   await expect(result(/Order an amber lens/)).toHaveCount(0);
   await writer.api.request(updateCommentRoute, {
     params: { id: comment.id },
     body: { body: "Order two amber lenses." },
   });
-  await refresh(page);
+  await nextChangeCheck(page);
   await expect(result(/Order two amber lenses/)).toBeVisible();
   await writer.api.request(deleteCommentRoute, { params: { id: comment.id } });
-  await refresh(page);
+  await nextChangeCheck(page);
   await expect(result(/Order two amber lenses/)).toHaveCount(0);
   await expect(search).toHaveValue("amber");
   await search.fill("");
   await expect(result(/Confirm amber/)).toHaveCount(0);
   await search.fill("amber");
   await writer.api.request(deleteCommentRoute, { params: { id: added.id } });
-  await refresh(page);
+  await nextChangeCheck(page);
   await expect(
     activity(page).getByText("0 found", { exact: true }),
   ).toBeVisible();
