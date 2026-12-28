@@ -18,7 +18,7 @@ A team cannot be removed while any of its tasks are linked to the Project, inclu
 
 ## Work on a Project
 
-Use **Display** to change how the Project's tasks are shown. After opening a task, use your browser's **Back** button to restore those choices.
+Use **Display** to change how the Project's tasks are shown. Those choices survive a reload or a return with your browser's **Back** button. Opening the address in a new tab uses the default display.
 
 With single-key shortcuts on, press **C** on the Project page to start a task in the Project. The form keeps your usual team if it participates or selects another of your participating teams. You can clear **Project**. The form leaves it empty if none of your teams participate. A resumed draft keeps its own choices.
 
