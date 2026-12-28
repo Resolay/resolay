@@ -14,12 +14,12 @@ import {
   newTask,
   patchTask,
   person,
-  statusIdOf,
+  projectStatuses,
   taskAction,
   written,
 } from "./task-fixtures.ts";
 
-test("agent counts match visible open held work as tasks and team access change", async () => {
+async function setUpCounts() {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;
   const lead = await person(workspace, "lead");
@@ -44,7 +44,6 @@ test("agent counts match visible open held work as tasks and team access change"
     await setMember(workspace, publicTeam.key, agent.id);
   }
   await setMember(workspace, privateTeam.key, worker.id);
-  const key = await personalToken(workspace, visitor.credentials, ["read"]);
   const agent = await agentToken(workspace, coordinator, ["read"]);
   const counts = async (as: Credentials) => {
     const response = await send(app, "GET", "/api/v1/agent-task-counts", {
@@ -69,16 +68,6 @@ test("agent counts match visible open held work as tasks and team access change"
   const movable = await give("Map the shoreline");
   await give("Deliver the maps", { assigneeId: former.id, delegateId: null });
   await give("Reserve a truck", { delegateId: lead.id });
-  for (const type of ["completed", "canceled"] as const) {
-    await give("File the survey", {
-      statusId: await statusIdOf(workspace, publicTeam.key, type),
-    });
-  }
-  const archived = await give("Prepare the old map");
-  expect(
-    (await taskAction(workspace, lead.credentials, archived.id, "archive"))
-      .status,
-  ).toBe(200);
   expect(
     (
       await send(app, "PATCH", `/api/v1/agents/${former.id}`, {
@@ -87,12 +76,47 @@ test("agent counts match visible open held work as tasks and team access change"
       })
     ).status,
   ).toBe(200);
+  return {
+    workspace,
+    lead,
+    visitor,
+    publicTeam,
+    agents,
+    agent,
+    counts,
+    give,
+    waiting,
+    movable,
+  };
+}
 
+test("agent counts match visible open held work for each credential", async () => {
+  const { workspace, lead, visitor, publicTeam, agents, agent, counts, give } =
+    await setUpCounts();
+  const { app, admin } = workspace;
+  const key = await personalToken(workspace, visitor.credentials, ["read"]);
+  const statuses = await projectStatuses(workspace, publicTeam.key);
+  for (const type of ["completed", "canceled"] as const) {
+    const status = statuses.find((status) => status.type === type);
+    if (!status) throw new Error(`${publicTeam.key} has no ${type} status`);
+    await give("File the survey", { statusId: status.id });
+  }
+  const archived = await give("Prepare the old map");
+  expect(
+    (await taskAction(workspace, lead.credentials, archived.id, "archive"))
+      .status,
+  ).toBe(200);
   const visible = { open: 3, blocked: 1 };
-  expect(await counts(visitor.credentials)).toEqual(visible);
-  expect(await counts(agent)).toEqual(visible);
-  expect(await counts(key)).toEqual({ open: 0, blocked: 0 });
-  expect(await counts(admin)).toEqual({ open: 4, blocked: 1 });
+  const [fromVisitor, fromAgent, fromKey, fromAdmin] = await Promise.all([
+    counts(visitor.credentials),
+    counts(agent),
+    counts(key),
+    counts(admin),
+  ]);
+  expect(fromVisitor).toEqual(visible);
+  expect(fromAgent).toEqual(visible);
+  expect(fromKey).toEqual({ open: 0, blocked: 0 });
+  expect(fromAdmin).toEqual({ open: 4, blocked: 1 });
   const listed = (
     await Promise.all(
       agents.map(async ({ id }) => {
@@ -113,7 +137,19 @@ test("agent counts match visible open held work as tasks and team access change"
     open: listed.length,
     blocked: listed.filter((task) => task.isBlocked).length,
   }).toEqual(visible);
+});
 
+test("agent counts match visible open held work as tasks and team access change", async () => {
+  const {
+    workspace,
+    lead,
+    visitor,
+    publicTeam,
+    agent,
+    counts,
+    waiting,
+    movable,
+  } = await setUpCounts();
   written(
     await patchTask(workspace, lead.credentials, movable.id, {
       delegateId: lead.id,
