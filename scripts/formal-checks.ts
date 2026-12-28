@@ -173,6 +173,10 @@ export const inventory = {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
   },
+  "notification-poll": {
+    actions: ["publish", "fanOut", "look", "read"],
+    invariants: ["settledPageHasNotifications"],
+  },
   "inbox-archive-read": {
     actions: [
       "archiveElsewhere",
@@ -423,6 +427,10 @@ export const inventory = {
       "restore",
     ],
     invariants: ["noLateWrite", "noDeadlock", "removalIsFinal"],
+  },
+  "team-confirmation": {
+    actions: ["preview", "addRecord", "confirm"],
+    invariants: ["deletedTeamWasEmpty"],
   },
   "team-deletion-preview": {
     actions: ["beginPreview", "readCounts", "changeTeam", "readLinks"],
@@ -846,6 +854,11 @@ export const checks = {
     minimumStates: 4,
     singleWorker: true,
   },
+  "formal/notification-poll.tla.ts": {
+    inventory: inventory["notification-poll"],
+    minimumStates: 12,
+    singleWorker: true,
+  },
   "formal/inbox-archive-read.tla.ts": {
     inventory: inventory["inbox-archive-read"],
     minimumStates: 10,
@@ -985,6 +998,11 @@ export const checks = {
   "formal/team-deletion.tla.ts": {
     inventory: inventory["team-deletion"],
     minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/team-confirmation.tla.ts": {
+    inventory: inventory["team-confirmation"],
+    minimumStates: 6,
     singleWorker: true,
   },
   "formal/team-deletion-preview.tla.ts": {
@@ -1527,6 +1545,12 @@ export const checks = {
     "markRead refresh",
     valueIs("shownRead", false),
   ),
+  "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
+    "notification-poll",
+    "settledPageHasNotifications",
+    "publish look read fanOut",
+    valueIs("seen", 0),
+  ),
   "formal/mutants/inbox-archive-read-cached-row.tla.ts": mutant(
     "inbox-archive-read",
     "undoMatchesBulkArchive",
@@ -2033,6 +2057,13 @@ export const checks = {
     "noDeadlock",
     "write(*) write(*)",
     valueIs("held", ["move", "edit"]),
+  ),
+  "formal/mutants/team-confirmation-trust-preview.tla.ts": mutant(
+    "team-confirmation",
+    "deletedTeamWasEmpty",
+    "preview addRecord confirm",
+    valueIs("occupied", true),
+    valueIs("deleted", true),
   ),
   "formal/mutants/team-deletion-preview-read-committed.tla.ts": mutant(
     "team-deletion-preview",

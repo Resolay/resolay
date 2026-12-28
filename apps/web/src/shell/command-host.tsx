@@ -84,6 +84,7 @@ type Host = {
   addPageCommands: (entry: PageCommands) => () => void;
   addComposeProject: (context: () => ComposeContext) => () => void;
   reportRefusal: (text: string | null) => void;
+  announce: (text: string) => void;
 };
 
 const HostContext = createContext<Host | null>(null);
@@ -187,6 +188,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
   const [refusal, reportRefusal] = useState<string | null>(null);
+  const [announcement, announce] = useState("");
+  useEffect(() => {
+    if (!announcement) return;
+    const timer = setTimeout(announce, 8000, "");
+    return () => clearTimeout(timer);
+  }, [announcement]);
   const dismissRefusal = () => reportRefusal(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
@@ -317,6 +324,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
     reportRefusal,
+    announce,
     openCommandMenu: () => show({ kind: "commandMenu" }),
     openShortcutHelp: (opener) => show({ kind: "shortcutHelp" }, opener),
     openOutcomeCreate: (teamId) =>
@@ -550,6 +558,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
     <HostContext value={value}>
       <UndoNotice value={undo.context}>
         {children}
+        <span role="status" className="sr-only">
+          {announcement}
+        </span>
         <div ref={notice} role="status" className={`${noticeStyle} top-4`}>
           {message &&
             (typeof message === "string"

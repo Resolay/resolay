@@ -335,7 +335,6 @@ test("the app opens with the favorites in place, and opens without them when the
   await expect(links(page)).toHaveText([title as string]);
   await page.clock.resume();
 
-  await page.unroute("**/api/v1/favorites");
   await page.route("**/api/v1/favorites", (route) =>
     route.fulfill({ status: 503 }),
   );

@@ -979,8 +979,10 @@ test.describe("without the service worker", () => {
         recovery === "reconnect" ? [css, script] : [css, script, format];
       const release = Promise.withResolvers<void>();
       const asked = paths.map((asset) => page.waitForRequest(asset));
+      let blocking = true;
       for (const asset of paths) {
         await page.route(asset, async (route) => {
+          if (!blocking) return route.fallback();
           await release.promise;
           if (asset !== css || recovery === "reconnect")
             await route.abort("internetdisconnected");
@@ -1014,7 +1016,7 @@ test.describe("without the service worker", () => {
       await expect(status).toBeVisible();
       await expect(title).toBeFocused();
 
-      for (const asset of paths) await page.unroute(asset);
+      blocking = false;
       if (recovery === "reconnect") {
         const comment = articles(page).first();
         await comment.scrollIntoViewIfNeeded();

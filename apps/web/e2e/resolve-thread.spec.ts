@@ -792,7 +792,9 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
     timelineReady = arrived;
   });
   const timelinePattern = `**/api/v1/tasks/${task.identifier}/timeline*`;
+  let holdingTimeline = true;
   const holdTimeline: Parameters<typeof context.route>[1] = async (route) => {
+    if (!holdingTimeline) return route.fallback();
     const response = await route.fetch();
     const body = (await response.json()) as {
       data: { kind: string; comment?: { resolvedAt: string | null } }[];
@@ -846,7 +848,7 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
 
   releaseTimeline?.();
   await expect(resolvedLine(page)).toHaveCount(6);
-  await context.unroute(timelinePattern, holdTimeline);
+  holdingTimeline = false;
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(menuTrigger).toBeFocused();

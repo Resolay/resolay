@@ -575,7 +575,9 @@ test("the tasks of the day before stay, marked as updating, until the new day is
   await beforeMidnight(page, dayIn());
   await page.route(/changesOnly=true/, (route) => route.abort());
   const viewRead = /\/api\/v1\/tasks\?.*view=/;
+  let showingDayBefore = true;
   const dayBefore = async (route: Route) => {
+    if (!showingDayBefore) return route.fallback();
     const response = await fetchFromItsOwnAddress(route, page.context());
     const body = await response.json();
     const data = body.data
@@ -592,9 +594,11 @@ test("the tasks of the day before stay, marked as updating, until the new day is
     params: { ref: leaving.identifier },
     body: { dueOn: dayIn(-1) },
   });
-  await page.unroute(viewRead, dayBefore);
+  showingDayBefore = false;
   const lost = Promise.withResolvers<void>();
+  let losingAnswer = true;
   const loseIt = async (route: Route) => {
+    if (!losingAnswer) return route.fallback();
     await lost.promise;
     await route.abort("internetdisconnected");
   };
@@ -607,7 +611,7 @@ test("the tasks of the day before stay, marked as updating, until the new day is
   await expect(alert).toContainText("The latest tasks could not load.");
   await expect(main(page)).not.toContainText("Updating");
   await expect(taskLink(page, leaving)).toBeVisible();
-  await page.unroute(viewRead, loseIt);
+  losingAnswer = false;
   await alert.getByRole("button", { name: "Try again" }).click();
   await expect(taskLink(page, entering)).toBeVisible();
   await expect(taskLink(page, leaving)).toHaveCount(0);
@@ -903,7 +907,9 @@ async function answering(
   change: (answer: Json) => Json,
   headers: Record<string, string> = {},
 ) {
+  let mocking = true;
   await page.route(path, async (route: Route) => {
+    if (!mocking) return route.fallback();
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -911,6 +917,9 @@ async function answering(
       headers: { ...response.headers(), ...headers },
     });
   });
+  return () => {
+    mocking = false;
+  };
 }
 
 const oneView = /\/api\/v1\/views\/[^/?]+$/;
@@ -957,12 +966,12 @@ for (const [what, path, change, headers] of [
     await task("Lantern");
     const { id } = await view(ada, "Everything");
     await openSignedIn(page, ada.api);
-    await answering(page, path, change, headers);
+    const stopAnswering = await answering(page, path, change, headers);
     await page.goto(`/teams/${key}/views/${id}`);
     await expect(page.getByText("Reload to use this view.")).toBeVisible();
     await expect(main(page).getByRole("listitem")).toHaveCount(0);
     await expect(main(page)).not.toContainText("Lantern");
-    await page.unroute(path);
+    stopAnswering();
     await button(page, "Reload").focus();
     await page.keyboard.press("Enter");
     await expect(
@@ -1036,7 +1045,9 @@ test("a failed load and a lost connection show an error with Try again", async (
     [/\/api\/v1\/views\?/, `/teams/${key}/views`, "Everything"],
   ] as const) {
     for (const offline of [false, true]) {
+      let failing = true;
       await page.route(path, async (route) => {
+        if (!failing) return route.fallback();
         if (!offline)
           return route.fulfill({ status: 400, body: "Unavailable" });
         await page.evaluate(() => {
@@ -1052,7 +1063,7 @@ test("a failed load and a lost connection show an error with Try again", async (
         ? "Not available offline"
         : "Something went wrong";
       await expect(page.getByText(message, { exact: true })).toBeVisible();
-      await page.unroute(path);
+      failing = false;
       if (offline)
         await page.evaluate(() => Reflect.deleteProperty(navigator, "onLine"));
       await again.focus();

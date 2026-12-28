@@ -225,7 +225,9 @@ test("Assigned stays as it is when the mentions cannot load or the server neithe
   await expect(mentionGroup(page)).toHaveCount(0);
 
   await page.unroute(mentionsRequest);
+  let mocking = true;
   await page.route(mentionsRequest, async (route) => {
+    if (!mocking) return route.fallback();
     const response = await route.fetch();
     const { data } = await response.json();
     for (const each of data) delete each.holderMention;
@@ -237,7 +239,7 @@ test("Assigned stays as it is when the mentions cannot load or the server neithe
   await expect(mentionGroup(page)).toHaveCount(0);
   await expect(page.getByText("more in the Inbox")).toHaveCount(0);
 
-  await page.unroute(mentionsRequest);
+  mocking = false;
   await page.reload();
   await expect(mentionGroup(page)).toBeVisible();
   await expect(row).toHaveCount(1);
