@@ -109,8 +109,8 @@ import {
   type Transaction,
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
-import { holdEachTeam } from "./held-teams.ts";
-import { holdCallerRole, lockTaskGraph } from "./locks.ts";
+import { confirmTaskTeam, holdEachTeam, retryTaskMove } from "./held-teams.ts";
+import { holdCallerRole, lockTaskGraph, lockTeams } from "./locks.ts";
 import { readUndoneHandoffs } from "./notifications.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
@@ -1312,7 +1312,12 @@ export async function createTask(
   const caller = await holdCallerRole(tx, authenticated, people);
   const edits = { blocks, blockedBy };
   const names = Object.values(edits).some((refs) => refs?.length);
-  if (request.outcomeId || movesInGraph(request) || names) {
+  if (
+    request.outcomeId ||
+    movesInGraph(request) ||
+    names ||
+    pullRequests?.length
+  ) {
     await lockTaskGraph(tx);
   }
   const dependencies = await locateDependencyEdits(tx, caller, edits);
@@ -1357,7 +1362,19 @@ export async function createTask(
   return withDependencyEdits(tx, caller, ids.task, located, written);
 }
 
-export async function updateTask(
+export function updateTask(
+  tx: Transaction,
+  authenticated: Caller,
+  ref: TaskRef,
+  request: UpdateTask,
+  expectedVersion: number | null,
+) {
+  return retryTaskMove(tx, (attempt) =>
+    attemptUpdate(attempt, authenticated, ref, request, expectedVersion),
+  );
+}
+
+async function attemptUpdate(
   tx: Transaction,
   authenticated: Caller,
   ref: TaskRef,
@@ -1409,7 +1426,10 @@ export async function updateTask(
     actorIds,
     memberships: membershipsOf(target, moves ? undefined : actorIds),
   });
-  if (!held) return { refusal: { problem: "not-found" } };
+  if (!held) {
+    await confirmTaskTeam(tx, caller, located);
+    return { refusal: { problem: "not-found" } };
+  }
   const members = held.membersOf(target);
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
   const subTasks = moves
@@ -1438,17 +1458,8 @@ export async function updateTask(
   const place = moves ? await allocatePlace(tx, target) : undefined;
   const pullRequestIds = await lockPullRequests(tx, pullRequests);
   await lockTaskRows(tx, [located.id, ...subTasks, ...counterparts], "update");
-  const confirmed = await locateTask(tx, caller, located.id);
-  if (!confirmed) return { refusal: { problem: "not-found" } };
-  if (confirmed.projectId !== located.projectId) {
-    const { version } = one(
-      await tx
-        .select({ version: task.version })
-        .from(task)
-        .where(eq(task.id, located.id)),
-    );
-    return { refusal: { problem: "precondition-failed", version } };
-  }
+  if (!(await confirmTaskTeam(tx, caller, located)))
+    return { refusal: { problem: "not-found" } };
   const before = await loadTask(tx, located.id, moves ? target : undefined);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
@@ -1624,6 +1635,11 @@ export async function followName(
   kind: NamedKind,
 ): Promise<NewEvent[]> {
   await lockTaskGraph(tx);
+  const team = tx
+    .select({ id: task.projectId })
+    .from(task)
+    .where(eq(task.id, taskId));
+  if (!(await lockTeams(tx, inArray(project.id, team))).size) return [];
   const url = await addressToLink(tx, at);
   if (!url) return [];
   const skipped = kind === "skip";
@@ -1690,21 +1706,16 @@ export async function setTaskArchiveState(
   >
 > {
   const by = authenticated.actor;
-  const located = await locateTask(tx, authenticated, ref);
-  if (!located) return { refusal: { problem: "not-found" } };
   const caller = await holdCallerRole(tx, authenticated);
   await lockTaskGraph(tx);
+  const located = await locateTask(tx, caller, ref);
+  if (!located) return { refusal: { problem: "not-found" } };
   const held = await holdEachTeam(tx, caller, [located.projectId]);
   if (!held) return { refusal: { problem: "not-found" } };
   await lockTaskRows(tx, [located.id], "update");
-  const confirmed = await locateTask(tx, caller, located.id);
-  if (!confirmed) return { refusal: { problem: "not-found" } };
   const before = await loadTask(tx, located.id);
   const { version } = before.task;
-  if (
-    confirmed.projectId !== located.projectId ||
-    (expectedVersion !== null && expectedVersion !== version)
-  )
+  if (expectedVersion !== null && expectedVersion !== version)
     return { refusal: { problem: "precondition-failed", version } };
   const { at, change: changeId } = await newRowIds(tx);
   const {

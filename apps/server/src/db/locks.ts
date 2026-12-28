@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { narrowed, type Reader } from "../auth/scopes.ts";
 import type { Connection, Transaction } from "./client.ts";
 import {
@@ -6,6 +6,7 @@ import {
   appUser,
   notificationFanout,
   oauthGrant,
+  project,
   projectMember,
 } from "./schema.ts";
 
@@ -50,6 +51,28 @@ export async function lockLabelNames(
 ): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(${lockSpace.labelNames}::integer, ${namedKinds[kind]}::integer)`,
+  );
+}
+
+export async function lockTeams(
+  tx: Transaction,
+  where: SQL,
+  strength: "key share" | "no key update" | "update" = "key share",
+) {
+  const rows = await tx
+    .select({
+      id: project.id,
+      visibility: project.visibility,
+      deletedAt: project.deletedAt,
+    })
+    .from(project)
+    .where(where)
+    .orderBy(asc(project.id))
+    .for(strength);
+  return new Map(
+    rows.flatMap(({ id, visibility, deletedAt }) =>
+      deletedAt === null ? [[id, visibility] as const] : [],
+    ),
   );
 }
 

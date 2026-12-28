@@ -390,6 +390,10 @@ export const inventory = {
       "webhookQueuesPublicTimeAndChanges",
     ],
   },
+  "team-deletion": {
+    actions: ["write", "removeTeam"],
+    invariants: ["noLateWrite", "noDeadlock"],
+  },
   "team-writes": {
     actions: [
       "beginWrite",
@@ -910,6 +914,11 @@ export const checks = {
   "formal/visibility.tla.ts": {
     inventory: inventory.visibility,
     minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/team-deletion.tla.ts": {
+    inventory: inventory["team-deletion"],
+    minimumStates: 20,
     singleWorker: true,
   },
   "formal/team-writes.tla.ts": {
@@ -1878,6 +1887,18 @@ export const checks = {
     valueIs("visibility", "private"),
     valueIs("log", false, 1, "teamPublic"),
     valueIs("queued", [0]),
+  ),
+  "formal/mutants/team-deletion-late-write.tla.ts": mutant(
+    "team-deletion",
+    "noLateWrite",
+    "removeTeam removeTeam write(*) write(*) write(*)",
+    valueIs("lateWrite", true),
+  ),
+  "formal/mutants/team-deletion-reversed.tla.ts": mutant(
+    "team-deletion",
+    "noDeadlock",
+    "write(*) write(*)",
+    valueIs("held", ["move", "edit"]),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
     "team-writes",

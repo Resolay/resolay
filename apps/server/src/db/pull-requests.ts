@@ -35,10 +35,11 @@ import {
 } from "../events/log.ts";
 import type { GitHubLink } from "../github/client.ts";
 import type { Database, Queryable, Transaction } from "./client.ts";
-import { lockTaskGraph } from "./locks.ts";
+import { lockTaskGraph, lockTeams } from "./locks.ts";
 import {
   githubApp,
   githubRepository,
+  project,
   pullRequest,
   removedPullRequest,
   task,
@@ -243,11 +244,20 @@ export async function oldestLinked(
     .innerJoin(task, eq(id, taskId))
     .where(inArray(pullRequestId, [...pullRequestIds]))
     .as("ranked");
-  return tx
+  const links = await tx
     .select({ id: ranked.id, teamId: ranked.teamId })
     .from(ranked)
     .where(lte(ranked.place, tasksPerTeam))
     .orderBy(asc(ranked.createdAt), asc(ranked.id));
+  if (!links.length) return [];
+  const teams = await lockTeams(
+    tx,
+    inArray(
+      project.id,
+      links.map(({ teamId }) => teamId),
+    ),
+  );
+  return links.filter(({ teamId }) => teams.has(teamId));
 }
 
 export async function storeRead(
@@ -262,6 +272,7 @@ export async function storeRead(
   const held = and(claim, sql`${claimedUntil} > now()`, listed);
   const written = await transactWithEvents(db, async (tx) => {
     await lockTaskGraph(tx);
+    const links = await oldestLinked(tx, [row.id]);
     await tx.select().from(githubApp).for("share");
     const [before] = await tx
       .select()
@@ -282,7 +293,6 @@ export async function storeRead(
       })
       .where(eq(id, row.id))
       .returning();
-    const links = await oldestLinked(tx, [row.id]);
     const moved = read ? await followStages(tx, links) : [];
     const [was, is] = [valuesOf(before), valuesOf(after)];
     const previous = was && is ? previousValues(was, is) : {};

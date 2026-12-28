@@ -16,7 +16,13 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { heldTransaction, holdQuery, runInLockOrder } from "./held-locks.ts";
+import {
+  heldTransaction,
+  holdQuery,
+  runInLockOrder,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { act, newTask, person, refused } from "./task-fixtures.ts";
 
 type Type = Favorite["type"];
@@ -536,3 +542,70 @@ test("the list takes as many queries with 50 favorites as with none", async () =
     1,
   );
 });
+
+test.each(["add", "move", "remove"])(
+  "a favorite can %s while unrelated task moves hold the graph",
+  async (operation) => {
+    const { workspace, mia, task, eng } = await world();
+    const item = await task("Work");
+    const first = one(await mia.add("team", eng.id));
+    const saved =
+      operation === "add" ? null : one(await mia.add("task", item.id));
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT pg_advisory_xact_lock(1, 0)");
+    await gate.query("SELECT FROM task WHERE id = $1 FOR UPDATE", [item.id]);
+    const pending = !saved
+      ? mia.add("task", item.id)
+      : operation === "move"
+        ? mia.move(saved.id, { before: first.id })
+        : mia.remove(saved.id);
+    settledBeforeTeardown(pending);
+    await untilWaitingOnALock(workspace, {
+      waiters: [pending],
+      blockedBy: gate.pid,
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT wait_event FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+      [gate.pid],
+    );
+    expect(rows).toEqual([{ wait_event: "transactionid" }]);
+    await gate.end("COMMIT");
+    expect((await pending).status).toBe(
+      !saved ? 201 : operation === "move" ? 200 : 204,
+    );
+  },
+  30000,
+);
+
+test("removing a task favorite waits for deletion of the team the task moved to", async () => {
+  const { workspace, mia, lead, task, act } = await world();
+  const item = await task("Work");
+  const saved = one(await mia.add("task", item.id));
+  const target = await createProject(workspace, lead.credentials, "DST");
+  await setMember(workspace, target.key, mia.id, "member", lead.credentials);
+  const reading = holdQuery(
+    workspace,
+    (text) => text.startsWith("SELECT FROM task WHERE id IN"),
+    pg.Client.prototype,
+  );
+  const pending = mia.remove(saved.id);
+  settledBeforeTeardown(pending);
+  await reading.queried;
+  await act("PATCH", `tasks/${item.id}`, { teamId: target.id });
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT FROM project WHERE id = $1 FOR UPDATE", [target.id]);
+  await gate.query(
+    "UPDATE project SET deleted_at = now(), deletion_deadline = now() + interval '720 hours' WHERE id = $1",
+    [target.id],
+  );
+  reading.resume();
+  await untilWaitingOnALock(workspace, {
+    waiters: [pending],
+    blockedBy: gate.pid,
+  });
+  await gate.end("COMMIT");
+  refused(await pending, "not-found");
+  expect((await workspace.pool.query("SELECT id FROM favorite")).rows).toEqual([
+    { id: saved.id },
+  ]);
+}, 30000);

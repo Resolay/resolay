@@ -38,8 +38,8 @@ import {
   type Queryable,
   type Transaction,
 } from "../../db/client.ts";
-import { holdMembership } from "../../db/held-teams.ts";
-import { holdCallerRole, lockLabelNames } from "../../db/locks.ts";
+import { holdManagedTeam, holdStoredMembership } from "../../db/held-teams.ts";
+import { holdCallerRole, lockLabelNames, lockTeams } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
   projectFor,
@@ -92,19 +92,53 @@ async function refusalFor(
   tx: Transaction,
   caller: Caller,
   projectId: ProjectId | null,
+  converting?: string,
 ): Promise<ProjectRefusal | null> {
-  if (projectId === null) {
-    return actsAsWorkspaceAdmin(caller) ? null : { problem: "forbidden" };
+  if (projectId) {
+    const lookup = await holdManagedTeam(
+      tx,
+      caller,
+      eq(project.id, projectId),
+      "key share",
+    );
+    return "problem" in lookup ? lookup : null;
   }
-  const held = await holdMembership(tx, [projectId], caller.actor.id);
-  const lookup = await projectFor(
-    tx,
-    caller,
-    eq(project.id, projectId),
-    "manage",
-    held,
-  );
-  return "problem" in lookup ? lookup : null;
+  if (!actsAsWorkspaceAdmin(caller)) return { problem: "forbidden" };
+  if (!converting) return null;
+  const rows = await tx
+    .select({ id: label.projectId })
+    .from(label)
+    .where(namedInOtherScope(label, converting, null));
+  const ids = new Set(rows.flatMap(({ id }) => id ?? []));
+  const teams = await lockTeams(tx, inArray(project.id, [...ids]));
+  if (teams.size !== ids.size) return { problem: "not-found" };
+  const held = await holdStoredMembership(tx, [...ids], caller.actor.id);
+  for (const id of ids) {
+    const lookup = await projectFor(
+      tx,
+      caller,
+      eq(project.id, id),
+      "manage",
+      held,
+    );
+    if ("problem" in lookup) return { problem: "forbidden" };
+  }
+  return null;
+}
+
+async function checkScope(
+  tx: Transaction,
+  caller: Caller,
+  table: typeof label | typeof labelGroup,
+  at: SQL,
+  converting?: string,
+): Promise<ProjectRefusal | { projectId: ProjectId | null }> {
+  const [row] = await tx
+    .select({ projectId: table.projectId })
+    .from(table)
+    .where(at);
+  if (!row) return { problem: "not-found" };
+  return (await refusalFor(tx, caller, row.projectId, converting)) ?? row;
 }
 
 async function groupRefusal(
@@ -175,17 +209,6 @@ async function tasksCrowdingGroup(
     ),
     hiddenTaskCount: crowded.length - readable.length,
   };
-}
-
-async function managesEveryTeamOf(
-  tx: Transaction,
-  caller: Caller,
-  labels: readonly Label[],
-): Promise<boolean> {
-  for (const projectId of new Set(labels.map((each) => each.projectId))) {
-    if (await refusalFor(tx, caller, projectId)) return false;
-  }
-  return true;
 }
 
 type NameTaken = { problem: "name-taken" };
@@ -368,14 +391,19 @@ export function registerLabelRoutes(
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
         await lockLabelNames(tx, "labelGroup");
+        const scope = await checkScope(
+          tx,
+          caller,
+          labelGroup,
+          eq(labelGroup.id, id),
+        );
+        if ("problem" in scope) return { result: scope, events: [] };
         const [row] = await tx
           .select()
           .from(labelGroup)
           .where(eq(labelGroup.id, id))
           .for("no key update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, caller, row.projectId);
-        if (refused) return { result: refused, events: [] };
         const taken = await groupNameTaken(tx, change.name, row.projectId);
         if (taken) return { result: taken, events: [] };
         const before = toLabelGroup(row);
@@ -456,7 +484,12 @@ export function registerLabelRoutes(
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
         await lockLabelNames(tx, "label");
-        const refused = await refusalFor(tx, caller, request.projectId);
+        const refused = await refusalFor(
+          tx,
+          caller,
+          request.projectId,
+          converting ? request.name : undefined,
+        );
         if (refused) return { result: refused, events: [] };
         const namesakes = await namesakesOf(
           tx,
@@ -465,9 +498,6 @@ export function registerLabelRoutes(
         );
         if (namesakes.length > 0 && !converting) {
           return { result: namesakesRefusal(request.projectId), events: [] };
-        }
-        if (!(await managesEveryTeamOf(tx, auth.caller, namesakes))) {
-          return { result: { problem: "forbidden" }, events: [] };
         }
         if (request.groupId !== null) {
           const refusal = await groupRefusal(
@@ -537,14 +567,14 @@ export function registerLabelRoutes(
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
         if (change.name !== undefined) await lockLabelNames(tx, "label");
-        const at = eq(label.id, id);
-        const [scope] = await tx
-          .select({ projectId: label.projectId })
-          .from(label)
-          .where(at);
-        if (!scope) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, caller, scope.projectId);
-        if (refused) return { result: refused, events: [] };
+        const scope = await checkScope(
+          tx,
+          caller,
+          label,
+          eq(label.id, id),
+          replaceProjectLabels ? change.name : undefined,
+        );
+        if ("problem" in scope) return { result: scope, events: [] };
         const matching =
           change.name === undefined
             ? undefined
@@ -552,7 +582,7 @@ export function registerLabelRoutes(
         const rows = await tx
           .select()
           .from(label)
-          .where(or(at, matching))
+          .where(or(eq(label.id, id), matching))
           .orderBy(asc(label.id))
           .for(
             change.groupId === undefined && !replaceProjectLabels
@@ -568,9 +598,6 @@ export function registerLabelRoutes(
           !(replaceProjectLabels && before.projectId === null)
         ) {
           return { result: namesakesRefusal(before.projectId), events: [] };
-        }
-        if (!(await managesEveryTeamOf(tx, auth.caller, namesakes))) {
-          return { result: { problem: "forbidden" }, events: [] };
         }
         const regrouped =
           change.groupId !== undefined && change.groupId !== before.groupId;
@@ -655,14 +682,14 @@ export function registerLabelRoutes(
       db,
       async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
+        const scope = await checkScope(tx, caller, label, eq(label.id, id));
+        if ("problem" in scope) return { result: scope, events: [] };
         const [row] = await tx
           .select()
           .from(label)
           .where(eq(label.id, id))
           .for("update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, caller, row.projectId);
-        if (refused) return { result: refused, events: [] };
         return {
           result: null,
           events: await deleteLabels(tx, actor, [toLabel(row)], null),
