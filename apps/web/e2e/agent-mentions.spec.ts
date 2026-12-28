@@ -276,20 +276,17 @@ test("an interrupted mentions refresh resumes on reconnect without showing an al
 }) => {
   const { reader, shared, say } = await setUp();
   const task = await shared("Check the prices");
+  await say(task, "@me Check the list first.");
   await stopFollowingChanges(page);
   await page.clock.install();
-  const firstMentions = page.waitForResponse(mentionsRequest);
   await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
-  await (await firstMentions).finished();
-  await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue(
-    task.title,
-  );
-  const arrived = Promise.withResolvers<void>();
+  await expect(box(page)).toContainText("Check the list first.");
+  let refreshStarted = false;
   const release = Promise.withResolvers<void>();
   await page.route(
     mentionsRequest,
     async (route) => {
-      arrived.resolve();
+      refreshStarted = true;
       await release.promise;
       await route.abort("internetdisconnected");
     },
@@ -307,13 +304,24 @@ test("an interrupted mentions refresh resumes on reconnect without showing an al
   });
   try {
     await page.clock.fastForward(30_000);
-    await arrived.promise;
+    await expect.poll(() => refreshStarted).toBe(true);
     const failed = page.waitForEvent("requestfailed", (request) =>
       mentionsRequest.test(request.url()),
     );
     await setWorkerOffline(context, true);
     release.resolve();
     await failed;
+    const { data } = await reader.api.request(listNotificationsRoute, {
+      query: { holderMentionOnly: "true" },
+    });
+    const firstMention = data.find(
+      ({ task: mentioned }) => mentioned.id === task.id,
+    );
+    if (!firstMention) throw new Error("Expected the first unread mention.");
+    await reader.api.request(updateNotificationRoute, {
+      params: { id: firstMention.id },
+      body: { read: true },
+    });
     await say(task, "@me Euro or dollar?");
     let askedAgain = false;
     const answer = Promise.withResolvers<void>();
