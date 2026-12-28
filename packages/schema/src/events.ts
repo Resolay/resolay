@@ -158,6 +158,57 @@ export const ProjectUpdatedEvent = z
   })
   .openapi("ProjectUpdatedEvent");
 
+const projectLifecycleFields = {
+  ...envelopeFields,
+  actor: envelopeFields.actor.openapi("ProjectLifecycleActor"),
+  subject: envelopeFields.subject.openapi("ProjectLifecycleSubject"),
+};
+
+const projectLifecycleData = z
+  .object({ teamId: ProjectId })
+  .openapi("ProjectLifecycleData");
+
+const isProjectLifecycle = (event: {
+  subject: { type: SubjectType; id: string };
+  taskId: TaskId | null;
+  projectId: ProjectId | null;
+  data: { teamId: ProjectId };
+}) =>
+  event.taskId === null &&
+  event.subject.type === "project" &&
+  event.subject.id === event.projectId &&
+  event.data.teamId === event.projectId;
+
+export const ProjectDeletedEvent = z
+  .object({
+    ...projectLifecycleFields,
+    type: z.literal("project.deleted"),
+    data: z.object({
+      ...projectLifecycleData.shape,
+      deletionDeadline: z.iso.datetime(),
+    }),
+  })
+  .refine(isProjectLifecycle)
+  .openapi("ProjectDeletedEvent");
+
+export const ProjectRestoredEvent = z
+  .object({
+    ...projectLifecycleFields,
+    type: z.literal("project.restored"),
+    data: projectLifecycleData,
+  })
+  .refine(isProjectLifecycle)
+  .openapi("ProjectRestoredEvent");
+
+export const ProjectPurgedEvent = z
+  .object({
+    ...projectLifecycleFields,
+    type: z.literal("project.purged"),
+    data: projectLifecycleData,
+  })
+  .refine(isProjectLifecycle)
+  .openapi("ProjectPurgedEvent");
+
 export const ProjectMemberAddedEvent = z
   .object({
     ...envelopeFields,
@@ -539,6 +590,9 @@ export const Event = z
     WebhookDisabledEvent,
     ProjectCreatedEvent,
     ProjectUpdatedEvent,
+    ProjectDeletedEvent,
+    ProjectRestoredEvent,
+    ProjectPurgedEvent,
     ProjectMemberAddedEvent,
     ProjectMemberUpdatedEvent,
     ProjectMemberRemovedEvent,

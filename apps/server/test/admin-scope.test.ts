@@ -22,7 +22,6 @@ import {
   shownTo,
   subscriptionMatches,
   type Viewer,
-  visibleCondition,
 } from "../src/events/matching.ts";
 import { viewerOf } from "../src/events/viewer.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
@@ -941,11 +940,11 @@ test("an older webhook whose creator is a workspace admin and not an owner selec
     return rows.filter((row) => subscriptionMatches(webhook, row));
   };
   const selected = await selectedBy(creator);
-  const logged = await db
-    .select({ id: event.id })
-    .from(event)
-    .where(visibleCondition(creator))
-    .orderBy(asc(event.seq));
+  const page = await send(workspace.app, "GET", "/api/v1/events?limit=500", {
+    as: ada.credentials,
+  });
+  expect(page.status, page.text).toBe(200);
+  const logged = EventsPage.parse(page.body).data;
   expect(selected.map(({ id }) => id)).toEqual(logged.map(({ id }) => id));
   expect(
     selected.filter((row) => row.projectId === ops.id).map((row) => row.type),

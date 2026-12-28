@@ -49,7 +49,7 @@ export async function changesOf(
    from event left join comment c on event.type='comment.created' and c.id=event.subject_id
      and c.task_id=event.task_id and c.deleted_at is null and c.type <> 'handoff'
    where seq > ${after} and (event.type in ('task.created','task.updated','task.archived','task.restored') or c.id is not null)
-     and ${visibleCondition(await viewerOfCaller(tx, caller)) ?? sql`true`}`;
+     and ${visibleCondition(await viewerOfCaller(tx, caller), undefined) ?? sql`true`}`;
   const order = after === undefined ? sql`at_time desc,id desc` : sql`id desc`;
   const { rows } = await tx.execute<Change>(sql`
    with entries as (${entries}), visible as (

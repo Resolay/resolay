@@ -626,6 +626,20 @@ describe("GET /connection-events", () => {
       refused(await read(ada.credentials, `cursor=${nextCursor}`), "validation")
         .errors,
     ).toEqual([unknownCursor]);
+    await workspace.pool.query(
+      "UPDATE project SET deleted_at = now(), deletion_deadline = now() + interval '30 days' WHERE id = $1",
+      [project.id],
+    );
+    expect(
+      tasksOf(await list(ada.credentials, `taskId=${readable.id}`)),
+    ).toEqual([]);
+    await workspace.pool.query(
+      "UPDATE project SET deleted_at = NULL, deletion_deadline = NULL WHERE id = $1",
+      [project.id],
+    );
+    expect(
+      tasksOf(await list(ada.credentials, `taskId=${readable.id}`)),
+    ).toEqual([["task.created", readable.id]]);
   });
 
   test.each([

@@ -3,7 +3,6 @@ import {
   ConnectionEvent,
   listConnectionEventsRoute,
   listEventsRoute,
-  type TaskId,
 } from "@resolay/schema";
 import {
   and,
@@ -34,6 +33,7 @@ import { readableBy } from "../../db/tasks.ts";
 import { toEvent } from "../../events/log.ts";
 import {
   shownTo,
+  shownWithNeighbours,
   typePatternCondition,
   visibleCondition,
 } from "../../events/matching.ts";
@@ -63,7 +63,6 @@ export function registerEventRoutes(
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
-        const visible = visibleCondition(viewer);
         const teams = [...viewer.projectIds, ...viewer.publicProjectIds];
         const previous = sql`${event.data}->'previous'`;
         const refresh =
@@ -83,7 +82,7 @@ export function registerEventRoutes(
             : undefined;
         const asked = and(
           gt(event.seq, after),
-          visible && or(visible, refresh),
+          visibleCondition(viewer, refresh),
           typePatternCondition(event.type, types),
         );
         const [head] = await tx
@@ -110,21 +109,9 @@ export function registerEventRoutes(
           visits: viewer.publicProjectIds.size > 0,
         });
         const events = rows.map(toEvent);
-        const shown = (reads: Parameters<typeof shownTo>[3]) =>
-          events.map((entry) => shownTo(viewer, entry, visibleOutcome, reads));
-        const neighbours = new Set<TaskId>();
-        let data = shown((id) => {
-          neighbours.add(id);
-          return false;
-        });
-        if (neighbours.size > 0) {
-          const located = await tx
-            .select({ id: task.id, teamId: task.projectId })
-            .from(task)
-            .where(inArray(task.id, [...neighbours]));
-          const teamNow = new Map(located.map((row) => [row.id, row.teamId]));
-          data = shown((id, teamId) => teamNow.get(id) === teamId);
-        }
+        const data = await shownWithNeighbours(tx, (locate) =>
+          events.map((entry) => shownTo(viewer, entry, visibleOutcome, locate)),
+        );
         return {
           data,
           lastRow: rows.at(-1),

@@ -5,6 +5,7 @@ import type {
   DeliveryState,
   DisabledReason,
   PushSubscriptionId,
+  TaskId,
 } from "@resolay/schema";
 import {
   and,
@@ -107,6 +108,7 @@ import {
   matchableColumns,
   shownTo,
   shownToOwnTeam,
+  shownWithNeighbours,
   subscriptionMatches,
   type Viewer,
   type VisibleEvent,
@@ -1257,18 +1259,17 @@ async function sendWebhook(
     return;
   }
   const occurred = toEvent(row);
-  const body = JSON.stringify(
-    owner
-      ? shownTo(
-          owner,
-          occurred,
-          await outcomeVisibility(db, { account: subscription.ownerId }),
-        )
-      : shownToOwnTeam(
-          occurred,
-          await outcomeVisibilityOfTeam(db, occurred.projectId),
-        ),
-  );
+  const outcomes = owner
+    ? await outcomeVisibility(db, { account: subscription.ownerId })
+    : await outcomeVisibilityOfTeam(db, occurred.projectId);
+  const shown = await shownWithNeighbours(db, (locate) => {
+    const hidden = (id: TaskId, teamId: string) =>
+      locate(id, teamId) === "hidden" ? ("hidden" as const) : undefined;
+    return owner
+      ? shownTo(owner, occurred, outcomes, hidden)
+      : shownToOwnTeam(occurred, outcomes, hidden);
+  });
+  const body = JSON.stringify(shown);
   const sentAt = new Date();
   const previousStillSigns =
     subscription.secretRotatedAt !== null &&

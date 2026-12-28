@@ -678,7 +678,9 @@ function EntryRow({
         </span>
       </td>
       <td className={cell}>
-        {entry.actor === null ? (
+        {entry.systemActorId ? (
+          <span className="font-medium">System</span>
+        ) : entry.actor === null ? (
           <Missing label="No actor" />
         ) : (
           <>

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, or } from "drizzle-orm";
 import { actsAsWorkspaceAdmin, actsAsWorkspaceOwner } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import {
@@ -10,7 +10,7 @@ import {
   type webhookSubscription,
 } from "../db/schema.ts";
 import type { Caller } from "../http/caller.ts";
-import type { MatchableSubscription, Viewer } from "./matching.ts";
+import type { EventReader, MatchableSubscription, Viewer } from "./matching.ts";
 
 const noTeams: ReadonlySet<string> = new Set();
 
@@ -36,11 +36,7 @@ export async function publicTeamIds(
   return rows.length === 0 ? noTeams : new Set(rows.map((row) => row.id));
 }
 
-export async function viewerOf(
-  db: Queryable,
-  actorId: string,
-  publicTeams: ReadonlySet<string> = noTeams,
-): Promise<Viewer> {
+async function viewerFlags(db: Queryable, actorId: string) {
   const [found] = await db
     .select({
       role: appUser.role,
@@ -51,23 +47,34 @@ export async function viewerOf(
     .from(actor)
     .leftJoin(appUser, eq(appUser.actorId, actor.id))
     .where(eq(actor.id, actorId));
+  return {
+    id: actorId,
+    active: found !== undefined && found.deactivatedAt === null,
+    isAdmin: found?.role === "admin",
+    isOwner: found?.owner === true,
+    isAgent: found?.kind === "agent",
+  };
+}
+
+export async function viewerOf(
+  db: Queryable,
+  actorId: string,
+  publicTeams: ReadonlySet<string> = noTeams,
+): Promise<Viewer> {
+  const viewer = await viewerFlags(db, actorId);
   const memberships = await db
     .select({ projectId: projectMember.projectId })
     .from(projectMember)
     .innerJoin(project, eq(project.id, projectMember.projectId))
     .where(and(activeProject(), eq(projectMember.actorId, actorId)));
   const projectIds = new Set(memberships.map((row) => row.projectId));
-  const isOwner = found?.owner === true;
-  const isAgent = found?.kind === "agent";
   return {
-    id: actorId,
-    active: found !== undefined && found.deactivatedAt === null,
-    isAdmin: found?.role === "admin",
-    isOwner,
-    isAgent,
+    ...viewer,
     projectIds,
     publicProjectIds:
-      isOwner || isAgent ? noTeams : unjoined(publicTeams, projectIds),
+      viewer.isOwner || viewer.isAgent
+        ? noTeams
+        : unjoined(publicTeams, projectIds),
   };
 }
 
@@ -92,8 +99,8 @@ export async function matchableOf(
 export async function viewerOfCaller(
   db: Queryable,
   caller: Caller,
-): Promise<Viewer> {
-  const viewer = await viewerOf(db, caller.actor.id);
+): Promise<EventReader> {
+  const viewer = await viewerFlags(db, caller.actor.id);
   const isAdmin = viewer.isAdmin && actsAsWorkspaceAdmin(caller);
   const isOwner = viewer.isOwner && actsAsWorkspaceOwner(caller);
   const visits =
@@ -101,12 +108,49 @@ export async function viewerOfCaller(
     !isOwner &&
     !viewer.isAgent &&
     (caller.credential.kind === "session" || isAdmin);
-  return {
+  const teams = await db
+    .select({
+      id: project.id,
+      visibility: project.visibility,
+      deletedAt: project.deletedAt,
+      removalFinishedAt: project.removalFinishedAt,
+      joined: isNotNull(projectMember.actorId).mapWith(Boolean),
+    })
+    .from(project)
+    .leftJoin(
+      projectMember,
+      and(
+        eq(projectMember.projectId, project.id),
+        eq(projectMember.actorId, viewer.id),
+      ),
+    )
+    .where(
+      or(
+        isNotNull(project.deletedAt),
+        isNotNull(projectMember.actorId),
+        visits ? eq(project.visibility, "public") : undefined,
+      ),
+    );
+  const reader: EventReader = {
     ...viewer,
     isAdmin,
     isOwner,
-    publicProjectIds: visits
-      ? unjoined(await publicTeamIds(db), viewer.projectIds)
-      : noTeams,
+    projectIds: new Set(),
+    publicProjectIds: new Set(),
+    hiddenProjectIds: [],
+    deletedMemberships: [],
+    deletedPublicProjectIds: [],
   };
+  for (const team of teams) {
+    if (team.deletedAt) reader.hiddenProjectIds.push(team.id);
+    if (team.removalFinishedAt) continue;
+    if (team.joined) {
+      if (team.deletedAt) reader.deletedMemberships.push(team.id);
+      else reader.projectIds.add(team.id);
+    } else if (visits && team.visibility === "public") {
+      if (team.deletedAt) reader.deletedPublicProjectIds.push(team.id);
+      else reader.publicProjectIds.add(team.id);
+    }
+  }
+  return reader;
 }
