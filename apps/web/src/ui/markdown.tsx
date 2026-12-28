@@ -4,7 +4,13 @@ import {
   useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { type ReactNode, type Ref, Suspense, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  Suspense,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   everyActorQuery,
   membersQuery,
@@ -131,6 +137,43 @@ const Plain = ({ source }: { source: string }) => (
   <span className="whitespace-pre-wrap">{source}</span>
 );
 
+const viewNotices = new Set<() => void>();
+let viewNoticeObserver: MutationObserver | undefined;
+
+function subscribeToViewNotices(notify: () => void) {
+  viewNotices.add(notify);
+  if (!viewNoticeObserver) {
+    viewNoticeObserver = new MutationObserver(() => {
+      for (const listener of viewNotices) listener();
+    });
+    viewNoticeObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
+  }
+  return () => {
+    viewNotices.delete(notify);
+    if (viewNotices.size > 0) return;
+    viewNoticeObserver?.disconnect();
+    viewNoticeObserver = undefined;
+  };
+}
+
+const firstViewNotice = () =>
+  document.querySelector<HTMLDivElement>("[data-markdown-view-notice]");
+
+function ViewUnavailable({ retry }: { retry: () => void }) {
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
+  const first = useSyncExternalStore(subscribeToViewNotices, firstViewNotice);
+  return (
+    <div className="contents" data-markdown-view-notice ref={setAnchor}>
+      {anchor && anchor === first && (
+        <PartUnavailable part="formatted text" retry={retry} />
+      )}
+    </div>
+  );
+}
+
 export function LoadedView({ source }: { source: string }) {
   const { data, refetch } = useSuspenseQuery(markdownViewQuery);
   return data ? (
@@ -138,7 +181,7 @@ export function LoadedView({ source }: { source: string }) {
   ) : (
     <>
       <Plain source={source} />
-      <PartUnavailable part="formatted text" retry={() => void refetch()} />
+      <ViewUnavailable retry={() => void refetch()} />
     </>
   );
 }

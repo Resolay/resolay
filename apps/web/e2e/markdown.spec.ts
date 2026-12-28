@@ -1,4 +1,5 @@
 import {
+  createCommentRoute,
   createTaskRoute,
   getTaskRoute,
   getTaskTimelineRoute,
@@ -48,6 +49,52 @@ async function sendComment(
     .toBe(sentBefore + 1);
   await expect(comment).toHaveText("");
 }
+
+test.describe("without the service worker", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("one formatted text notice retries all comments", async ({ page }) => {
+    const api = await signedInApi(admin);
+    const task = await newTask(api, "Formatted comments");
+    const words = ["First", "Second", "Third"];
+    for (const word of words) {
+      await api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body: `**${word}** comment` },
+      });
+    }
+    const view = "**/assets/markdown-view-*.js";
+    await page.route(view, (route) => route.abort(), { times: 1 });
+    await openSignedIn(page, api, `/tasks/${task.identifier}`);
+    const retry = page.getByRole("button", {
+      name: "Try again loading formatted text",
+    });
+    for (const word of words)
+      await expect(
+        page.getByText(`**${word}** comment`, { exact: true }),
+      ).toBeVisible();
+    await expect(
+      page.getByRole("status").filter({
+        hasText: "Could not load formatted text.",
+      }),
+    ).toHaveCount(1);
+    await expect(retry).toHaveCount(1);
+    await expect(
+      page
+        .getByRole("article")
+        .filter({ hasText: "**First** comment" })
+        .getByRole("button", {
+          name: "Try again loading formatted text",
+        }),
+    ).toBeVisible();
+    await retry.click();
+    for (const word of words)
+      await expect(
+        page.locator("strong").filter({ hasText: word }),
+      ).toBeVisible();
+    await expect(retry).toHaveCount(0);
+  });
+});
 
 test("each Markdown shortcut typed in a comment saves its documented Markdown", async ({
   page,
