@@ -647,7 +647,7 @@ export const EventsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
   changesOnly: z.enum(["true", "false"]).default("false").openapi({
     description:
-      "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
+      "With `true`, `data` is empty, `lastSeq` is the log head capped before the first event from the past minute awaiting notification fan-out and floored at `after` when `after` is at or below the head, and `changed` says whether to read again.",
   }),
 });
 
