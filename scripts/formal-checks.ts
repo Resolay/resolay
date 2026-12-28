@@ -144,6 +144,10 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
+  "actor-directory": {
+    actions: ["receiveTasks", "failTasks", "requestLaterPage", "failLaterPage"],
+    invariants: ["taskReadDecidesScreen"],
+  },
   "compose-holder": {
     actions: [
       "chooseAssignee",
@@ -772,6 +776,11 @@ export const checks = {
     minimumStates: 4,
     singleWorker: true,
   },
+  "formal/actor-directory.tla.ts": {
+    inventory: inventory["actor-directory"],
+    minimumStates: 9,
+    singleWorker: true,
+  },
   "formal/compose-holder.tla.ts": {
     inventory: inventory["compose-holder"],
     minimumStates: 12,
@@ -1397,6 +1406,12 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
+  ),
+  "formal/mutants/actor-directory-hides-list.tla.ts": mutant(
+    "actor-directory",
+    "taskReadDecidesScreen",
+    "requestLaterPage",
+    valueIs("screen", "error"),
   ),
   "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
     "compose-holder",

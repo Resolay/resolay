@@ -1098,13 +1098,36 @@ export function taskSubscribersQuery(identifier: string) {
   });
 }
 
+const laterActorPageFailures = new WeakSet<Error>();
+
 export const everyActorQuery = queryOptions({
   queryKey: ["actors"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listActorsRoute, {
-      query: { limit: 200, includeDeactivated: "true" },
-      signal,
-    }),
+  queryFn: async ({ signal }) => {
+    const options = { limit: 200, includeDeactivated: "true" } as const;
+    let page = await api.request(listActorsRoute, { query: options, signal });
+    const actors = [...page.data];
+    while (page.nextCursor !== null) {
+      try {
+        page = await api.request(listActorsRoute, {
+          query: { ...options, cursor: page.nextCursor },
+          signal,
+        });
+      } catch (error) {
+        if (error instanceof Error) laterActorPageFailures.add(error);
+        throw error;
+      }
+      actors.push(...page.data);
+    }
+    return actors;
+  },
+});
+
+export const actorLookupQuery = queryOptions({
+  ...everyActorQuery,
+  throwOnError: (error, query) =>
+    query.state.data === undefined &&
+    !networkFailures.has(error) &&
+    !laterActorPageFailures.has(error),
 });
 
 export const actorsQuery = queryOptions({

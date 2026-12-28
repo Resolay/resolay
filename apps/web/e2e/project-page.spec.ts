@@ -13,7 +13,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page, type Request, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -88,18 +88,18 @@ test("a teammate's changes update the project and the list while an open edit st
 
   const name = page.getByRole("textbox", { name: "Project name" });
   await name.fill("Keep the project title draft");
-  const requests: string[] = [];
-  const responses: number[] = [];
+  const reads = new Map<Request, { path: string; status?: number }>();
   let collecting = false;
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (collecting && url.pathname.startsWith("/api/v1/"))
-      requests.push(url.pathname + url.search);
+      reads.set(request, { path: url.pathname + url.search });
   });
   page.on("response", (response) => {
-    if (collecting && new URL(response.url()).pathname.startsWith("/api/v1/"))
-      responses.push(response.status());
+    const read = reads.get(response.request());
+    if (collecting && read) read.status = response.status();
   });
+  const paths = () => Array.from(reads.values(), ({ path }) => path);
   const change = async (statusId: typeof done.id) =>
     api.request(updateTaskRoute, {
       params: { ref: task.identifier },
@@ -108,29 +108,42 @@ test("a teammate's changes update the project and the list while an open edit st
   const progressName = `${project.name} progress`;
   const progress = page.getByRole("progressbar", { name: progressName });
   const measure = async (screen: string, update: () => Promise<unknown>) => {
-    requests.length = 0;
-    responses.length = 0;
+    reads.clear();
     await update();
     const teamsRead = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/v1/projects",
+      (response) =>
+        reads.has(response.request()) &&
+        new URL(response.url()).pathname === "/api/v1/projects",
     );
     collecting = true;
     await poll(page);
     await teamsRead;
-    await expect.poll(() => responses.length).toBe(requests.length);
+    const responseStatuses = () =>
+      Array.from(reads.values(), ({ status }) => status);
+    await expect
+      .poll(
+        () =>
+          responseStatuses().filter((status) => status === undefined).length,
+      )
+      .toBe(0);
     collecting = false;
     await info.attach(screen, {
-      body: JSON.stringify({ requests, responses }),
+      body: JSON.stringify({
+        requests: paths(),
+        responses: responseStatuses(),
+      }),
       contentType: "application/json",
     });
-    expect(responses.every((status) => status >= 200 && status < 300)).toBe(
-      true,
-    );
+    expect(
+      responseStatuses().every(
+        (status) => status !== undefined && status >= 200 && status < 300,
+      ),
+    ).toBe(true);
   };
   await measure("project detail", () => change(started.id));
   await expect(page.getByText("In Progress").first()).toBeVisible();
   expect(
-    requests.filter((url) => url === `/api/v1/outcomes/${project.id}`),
+    paths().filter((url) => url === `/api/v1/outcomes/${project.id}`),
   ).toHaveLength(1);
   await expect(progress).toHaveAttribute("value", "25");
   const explanation = /Only tasks from the teams shown count.*one quarter each/;
@@ -159,10 +172,10 @@ test("a teammate's changes update the project and the list while an open edit st
   await measure("50-project list", () => change(started.id));
   await expect(progress).toHaveAttribute("value", "25");
   expect(
-    requests.filter((url) => /^\/api\/v1\/outcomes\?/.test(url)),
+    paths().filter((url) => /^\/api\/v1\/outcomes\?/.test(url)),
   ).toHaveLength(1);
   expect(
-    requests.filter((url) => url.startsWith("/api/v1/outcomes/")),
+    paths().filter((url) => url.startsWith("/api/v1/outcomes/")),
   ).toHaveLength(0);
   await page.getByRole("link", { name: project.name }).click();
   await expect(page.getByText("0 of 1 tasks done").first()).toBeVisible();

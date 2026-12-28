@@ -27,8 +27,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  actorLookupQuery,
   api,
-  everyActorQuery,
   holderMentionsQuery,
   labelsQuery,
   meQuery,
@@ -304,8 +304,10 @@ function MyTasksResults({
   display: Display;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const queries = display.taskGrouping === "holder" ? [everyActorQuery] : [];
-  const [actors] = useSuspenseQueries({ queries });
+  const { data: actors = [] } = useQuery({
+    ...actorLookupQuery,
+    enabled: display.taskGrouping === "holder",
+  });
   const filters = useTextFilter();
   const q = filters.filters.q;
   const offline = !useOnline() && !!q;
@@ -336,7 +338,7 @@ function MyTasksResults({
       finishedFirst: display.orderByRecentlyFinished,
       statuses,
       activityDate: localActivityDate,
-      assignee: { me: me.id, actors: actors?.data ?? [] },
+      assignee: { me: me.id, actors },
     });
   const mentionsFirst = (others: typeof rows) => [
     {

@@ -2,7 +2,6 @@ import { type Outcome, OutcomeState, ProjectKey } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  actorsQuery,
   meQuery,
   networkFailures,
   outcomesQuery,
@@ -73,7 +72,6 @@ export function Progress({
 export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
-  useSuspenseQuery(actorsQuery);
   const query = useQuery(
     outcomesQuery(me.id, search.team, search.state, search.archived),
   );
