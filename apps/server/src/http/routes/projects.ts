@@ -54,7 +54,12 @@ import {
   toProjectMember,
   toProjectSnapshot,
 } from "../../db/projects.ts";
-import { actor, project, projectMember } from "../../db/schema.ts";
+import {
+  activeProject,
+  actor,
+  project,
+  projectMember,
+} from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
@@ -516,8 +521,9 @@ export function registerProjectRoutes(
       db,
       async (tx) => {
         await holdCallerRole(tx, auth.caller);
-        const [id] = (await lockTeams(tx, projectKeyIs(key))).keys();
-        if (!id) return { result: { problem: "not-found" }, events: [] };
+        const active = await lockTeams(tx, projectKeyIs(key));
+        if (!active.size)
+          return { result: { problem: "not-found" }, events: [] };
         const [team] = await tx
           .select({
             id: project.id,
@@ -532,7 +538,7 @@ export function registerProjectRoutes(
               eq(projectMember.actorId, user.id),
             ),
           )
-          .where(eq(project.id, id));
+          .where(and(projectKeyIs(key), activeProject()));
         if (!team || !(team.joined || team.mayJoin)) {
           return { result: { problem: "not-found" }, events: [] };
         }
