@@ -228,7 +228,7 @@ export function DeleteTeam({ project }: { project: Project }) {
           )}
           {allowed ? (
             <>
-              <dl className="grid gap-2 sm:grid-cols-2">
+              <dl className="grid gap-2 sm:grid-cols-2 sm:gap-x-8">
                 {(Object.keys(labels) as (keyof typeof labels)[]).map(
                   (field) =>
                     preview.counts[field] > 0 && (

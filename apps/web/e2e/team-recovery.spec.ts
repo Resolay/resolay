@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ChatTarget,
+  createCommentRoute,
   createDependencyRoute,
   createFavoriteRoute,
   createOutcomeRoute,
@@ -22,7 +23,7 @@ import { withDatabase } from "./acceptance/world.ts";
 import { changeCheckAnswered, stopFollowingChanges } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page } from "./test.ts";
@@ -504,6 +505,45 @@ async function enterKey(page: Page, team: Team) {
 
 test.describe("Delete team", () => {
   test.use({ serviceWorkers: "block", timezoneId: "UTC" });
+
+  test("the counts have space between columns on wide screens and stack on narrow ones", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: team.id, title: "Check the gate" },
+    });
+    await api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body: "The latch is loose." },
+    });
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await openSignedIn(page, api, settings(team));
+    await trigger(page).click();
+    const dialog = deletion(page);
+    const terms = dialog.getByRole("term");
+    const counts = dialog.getByRole("definition");
+    await expect(terms).toHaveText(["Open tasks", "Comments", "People"]);
+    await expect(counts).toHaveText(["1", "1", "1"]);
+    const [open, one, comments, people] = await boxesOf(
+      terms.nth(0),
+      counts.nth(0),
+      terms.nth(1),
+      terms.nth(2),
+    );
+
+    await resizeApp(page, { width: 390, height: 844 });
+    const [narrowOpen, narrowComments] = await boxesOf(
+      terms.nth(0),
+      terms.nth(1),
+    );
+    expect(comments.y).toBe(open.y);
+    expect(comments.x - (one.x + one.width)).toBeGreaterThanOrEqual(24);
+    expect(people.y - (open.y + open.height)).toBe(8);
+    expect(narrowComments.x).toBe(narrowOpen.x);
+    expect(narrowComments.y - (narrowOpen.y + narrowOpen.height)).toBe(8);
+    await expectNoHorizontalScroll(page);
+  });
 
   for (const width of [1280, 390]) {
     test(`the keyboard deletes a team and returns to Teams at ${width} pixels`, async ({
