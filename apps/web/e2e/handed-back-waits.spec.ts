@@ -13,7 +13,12 @@ import {
   updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, stopFollowingChanges } from "./api.ts";
+import {
+  agentApi,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
@@ -85,7 +90,7 @@ for (const width of [1280, 390])
   test(`tasks that an agent hands back wait in every open status with the note in one line, and a snoozed one comes last and is not counted at ${width} px`, async ({
     page,
   }) => {
-    const { reader, give, handBack } = await setUp();
+    const { reader, agent, give, handBack } = await setUp();
     const question = "Ascending or descending? I stopped.";
     const backlog = await handBack(
       "Sort the export",
@@ -157,12 +162,29 @@ for (const width of [1280, 390])
       ),
     ).toBe(true);
 
+    const agentRead = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) =>
+        url.pathname === "/api/v1/tasks" &&
+        url.searchParams.get("holder") === agent.id,
+      async (route) => {
+        agentRead.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+    );
+    await page.clock.install();
+    const following = changeCheckAnswered(page);
     await page.goto("/agents");
+    await agentRead.promise;
     await expect(
       page.getByRole("link", { name: "Waiting for you · 0", exact: true }),
     ).toBeVisible();
+    release.resolve();
+    await following;
     await handBack("Tar the ropes", "backlog", "Black or brown?");
-    await page.reload();
+    await nextChangeCheck(page);
     await expect(
       page.getByRole("link", { name: /^Waiting for you · 1 · oldest/ }),
     ).toBeVisible();

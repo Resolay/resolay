@@ -144,6 +144,16 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
+  "compose-holder": {
+    actions: [
+      "chooseAssignee",
+      "clearAssignee",
+      "findHolder",
+      "excludeHolder",
+      "requestCreate",
+    ],
+    invariants: ["holderFollowsChoiceAndEligibility"],
+  },
   "view-display": {
     actions: ["beginRead", "finishRead", "saveBoard", "confirmSave"],
     invariants: ["confirmedBoardStays"],
@@ -760,6 +770,11 @@ export const checks = {
   "formal/filter-focus.tla.ts": {
     inventory: inventory["filter-focus"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/compose-holder.tla.ts": {
+    inventory: inventory["compose-holder"],
+    minimumStates: 12,
     singleWorker: true,
   },
   "formal/view-display.tla.ts": {
@@ -1382,6 +1397,12 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
+  ),
+  "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
+    "compose-holder",
+    "holderFollowsChoiceAndEligibility",
+    "findHolder",
+    valueIs("shown", "holder"),
   ),
   "formal/mutants/view-display-keeps-old-read.tla.ts": mutant(
     "view-display",

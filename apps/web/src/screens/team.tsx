@@ -15,7 +15,6 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
-  actorsQuery,
   everyActorQuery,
   labelsQuery,
   managesProject,
@@ -262,14 +261,6 @@ export function TeamTasks({
     statuses.find(({ type }) => type === "unstarted");
   const resolved = forReader(filters, me.id);
   const start = startOf(resolved);
-  const { data: actors = [] } = useQuery(actorsQuery);
-  if (resolved.holder.length === 1 && !resolved.not.includes("holder")) {
-    const holder = actors.find((a) => a.id === resolved.holder[0]);
-    if (holder?.kind === "agent") {
-      start.delegateId = holder.id;
-      start.assigneeId ??= me.id;
-    } else if (holder) start.assigneeId = holder.id;
-  }
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
   if (status && !filterHasStatus) start.statusId = status.id;
   const shown = inTeamView(viewType, tasks.data ?? [], statuses);

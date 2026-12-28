@@ -9,23 +9,28 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { uniqueSuffix } from "./instance.ts";
+import { test } from "./empty-workspace.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
+import { installApiSession } from "./sign-in.ts";
+import { expect, type Page } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block", colorScheme: "light" });
 
-async function setup(page: Page) {
-  const { api } = await workspace();
+async function setup(
+  page: Page,
+  visibility: "public" | "private" = "private",
+  base = serverUrl,
+) {
+  const { api, project: first } = await workspace(base);
   const tag = uniqueSuffix();
   const key = `R${tag.toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
-    body: { key, name: "Print studio" },
+    body: { key, name: "Print studio", visibility },
   });
-  const reader = await newReader(api, team, "Studio editor");
+  const reader = await newReader(api, team, "Studio editor", base);
   const agent = await api.request(createAgentRoute, {
     body: { displayName: `Proofreader ${tag}`, handle: `proof-${tag}` },
   });
@@ -33,16 +38,17 @@ async function setup(page: Page) {
     params: { key, actorId: agent.id },
     body: { role: "member" },
   });
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   const dialog = page.getByRole("dialog", { name: "New task" });
   const compose = async (search = "") => {
-    await page.goto(`/teams/${key}${search}`);
+    await page.goto(new URL(`/teams/${key}${search}`, base).href);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.keyboard.press("c");
     await expect(dialog).toBeVisible();
   };
   return {
     api,
+    first,
     team,
     reader,
     agent,
@@ -51,6 +57,19 @@ async function setup(page: Page) {
     owner: propertyChip(dialog, "Assignee"),
     delegate: dialog.getByRole("combobox", { name: "Delegate" }),
   };
+}
+
+async function holdRead(page: Page, matches: (url: URL) => boolean) {
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(matches, async (route) => {
+    if (route.request().method() === "GET") {
+      requested.resolve();
+      await release.promise;
+    }
+    await route.fallback();
+  });
+  return { requested: requested.promise, release: release.resolve };
 }
 
 test("Create sends the draft label when the team labels cannot load", async ({
@@ -169,8 +188,14 @@ test("a draft loses a former delegate in the fields, list warning and request", 
   const { compose, delegate, agent, dialog, team, api, reader } =
     await setup(page);
   const filter = `?holder=${agent.id}`;
+  const people = await holdRead(
+    page,
+    ({ pathname }) => pathname === "/api/v1/actors",
+  );
   await compose(filter);
+  await people.requested;
   await expect(delegate).toHaveValue(agent.id);
+  people.release();
   await dialog
     .getByRole("textbox", { name: "Title" })
     .fill("Check the print run");
@@ -202,20 +227,158 @@ test("Create more carries the owner to another team and warns about the original
     params: { key: other.key, actorId: reader.user.id },
     body: { role: "member" },
   });
+  const people = await holdRead(
+    page,
+    ({ pathname }) => pathname === "/api/v1/actors",
+  );
   await compose("?holder=me");
+  await people.requested;
+  await expect(owner).toContainText(reader.user.displayName);
+  people.release();
   const title = dialog.getByRole("textbox", { name: "Title" });
   await title.fill("Prepare the proofs");
   await dialog.getByRole("button", { name: "Create more" }).click();
   await expect(title).toHaveValue("");
+  const members = await holdRead(
+    page,
+    ({ pathname }) => pathname === `/api/v1/projects/${other.key}/members`,
+  );
   await dialog.getByRole("combobox", { name: "Team" }).selectOption(other.id);
-  await expect.soft(owner).toContainText(reader.user.displayName);
+  await members.requested;
+  await expect(owner).toContainText(reader.user.displayName);
+  members.release();
+  await expect(owner).toContainText(reader.user.displayName);
   await expect(dialog.getByText(/will not appear/)).toBeVisible();
 });
 
 test("a single person holder starts as assignee", async ({ page }) => {
   const { compose, reader, owner } = await setup(page);
+  const people = await holdRead(
+    page,
+    ({ pathname }) => pathname === "/api/v1/actors",
+  );
   await compose("?holder=me");
+  await people.requested;
   await expect(owner).toContainText(reader.user.displayName);
+  people.release();
+});
+
+for (const read of ["members", "task list"] as const)
+  test(`a holder survives a held ${read} read`, async ({ page }) => {
+    const { team, reader, owner, dialog } = await setup(page);
+    const held = await holdRead(page, (url) =>
+      read === "members"
+        ? url.pathname === `/api/v1/projects/${team.key}/members`
+        : url.pathname === "/api/v1/tasks" &&
+          url.searchParams.get("project") === team.key,
+    );
+    await page.goto(`/teams/${team.key}?holder=me`);
+    await held.requested;
+    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await page.keyboard.press("c");
+    await expect(dialog).toBeVisible();
+    held.release();
+    await expect(owner).toContainText(reader.user.displayName);
+  });
+
+for (const [action, name] of [
+  ["submit", "Enter waits for the requested assignee"],
+  ["choose", "a manual assignee stays when the directory arrives"],
+  ["clear", "a cleared assignee stays unassigned when the directory arrives"],
+] as const)
+  test(name, async ({ page }) => {
+    const { api, first, team, reader, compose, owner, dialog } = await setup(
+      page,
+      "public",
+    );
+    const outside = await newReader(api, first, "Outside editor");
+    const people = await holdRead(
+      page,
+      ({ pathname }) => pathname === "/api/v1/actors",
+    );
+    await compose(`?holder=${outside.user.id}`);
+    await people.requested;
+    const title = dialog.getByRole("textbox", { name: "Title" });
+    await title.fill("Index the proofs");
+    if (action === "submit") {
+      await expect(
+        dialog.getByRole("button", { name: "Create task", exact: true }),
+      ).toBeDisabled();
+      await title.press("Enter");
+      await expect(
+        dialog.getByText(/Your task will be created when/),
+      ).toBeVisible();
+    } else {
+      await chooseFromChip(
+        owner,
+        action === "choose" ? reader.user.displayName : "Unassigned",
+      );
+    }
+    people.release();
+    if (action !== "submit") {
+      const menu = await openChip(owner);
+      await expect(
+        menu.getByText("Not in this team", { exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(owner).toContainText(
+        action === "choose" ? reader.user.displayName : "Unassigned",
+      );
+      await dialog
+        .getByRole("button", { name: "Create task", exact: true })
+        .click();
+    }
+    await expect(dialog).toBeHidden();
+    expect(
+      await reader.api.requestAll(listTasksRoute, {
+        query: { project: team.key },
+      }),
+    ).toMatchObject([
+      {
+        assigneeId:
+          action === "submit"
+            ? outside.user.id
+            : action === "choose"
+              ? reader.user.id
+              : null,
+      },
+    ]);
+  });
+
+test("a queued create asks for review when the requested holder has left", async ({
+  page,
+}) => {
+  const { api, team, agent, reader, dialog, delegate } = await setup(page);
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+  });
+  const members = await holdRead(
+    page,
+    ({ pathname }) => pathname === `/api/v1/projects/${team.key}/members`,
+  );
+  await page.goto(`/teams/${team.key}?holder=${agent.id}`);
+  await members.requested;
+  await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+  await page.keyboard.press("c");
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await title.fill("Check the binding");
+  await title.press("Enter");
+  await expect(
+    dialog.getByText(/Your task will be created when/),
+  ).toBeVisible();
+  members.release();
+  await expect(
+    dialog.getByText(/requested holder is unavailable/i),
+  ).toBeVisible();
+  await expect(delegate).toHaveValue("");
+  const tasks = () =>
+    reader.api.requestAll(listTasksRoute, { query: { project: team.key } });
+  expect(await tasks()).toHaveLength(0);
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  expect(await tasks()).toMatchObject([{ delegateId: null }]);
 });
 
 test("mention suggestions put word prefixes first", async ({ page }) => {
@@ -278,8 +441,12 @@ for (const mine of [false, true])
     await order("Priority");
   });
 
-test("agent links open a persistent view of one agent", async ({ page }) => {
-  const { api, team, agent } = await setup(page);
+test("agent links open a persistent view of one agent", async ({
+  page,
+  emptyInstance,
+}) => {
+  const base = emptyInstance.listenUrl;
+  const { api, team, agent } = await setup(page, "private", base);
   await api.request(createTaskRoute, {
     body: {
       projectId: team.id,
@@ -300,31 +467,44 @@ test("agent links open a persistent view of one agent", async ({ page }) => {
   await api.request(createTaskRoute, {
     body: { projectId: team.id, title: "Read the index", assigneeId: other.id },
   });
-  await page.goto("/agents");
-  await expect(
-    page.locator("main a[data-row]").filter({ hasText: "Read the index" }),
-  ).toBeVisible();
-  const otherLink = page.getByRole("link", {
-    name: other.displayName,
-    exact: true,
-  });
-  await expect(otherLink).toBeVisible();
-  const link = page
-    .getByRole("main")
-    .getByRole("link", { name: agent.displayName });
-  await expect(link).toBeVisible();
-  await link.click();
-  await expect(page).toHaveURL(/agents\?agent=/);
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { level: 1, name: agent.displayName }),
-  ).toBeVisible();
-  await expect(page.locator("main a[data-row]")).toHaveText([
-    "Review type sizes",
-  ]);
-  await expect(otherLink).toHaveCount(0);
-  await page.getByRole("link", { name: "All agents" }).click();
-  await expect(page).toHaveURL(/\/agents$/);
+  const held = await holdRead(
+    page,
+    (url) =>
+      url.pathname === "/api/v1/tasks" &&
+      url.searchParams.get("waiting") === "true",
+  );
+  try {
+    await page.goto(new URL("/agents", base).href);
+    await held.requested;
+    await expect(
+      page.locator("main a[data-row]").filter({ hasText: "Read the index" }),
+    ).toBeVisible();
+    held.release();
+    const otherLink = page.getByRole("link", {
+      name: other.displayName,
+      exact: true,
+    });
+    await expect(otherLink).toBeVisible();
+    const link = page
+      .getByRole("main")
+      .getByRole("link", { name: agent.displayName });
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(/agents\?agent=/);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { level: 1, name: agent.displayName }),
+    ).toBeVisible();
+    await expect(page.locator("main a[data-row]")).toHaveText([
+      "Review type sizes",
+    ]);
+    await expect(otherLink).toHaveCount(0);
+    await page.getByRole("link", { name: "All agents" }).click();
+    await expect(page).toHaveURL(/\/agents$/);
+  } finally {
+    held.release();
+    await page.close();
+  }
 });
 
 test("an unavailable agent has a way back", async ({ page }) => {

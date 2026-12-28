@@ -33,7 +33,7 @@ export type ComposeDraft = {
   retry?: ComposeRetry | undefined;
 };
 
-export type ComposeStart = Partial<ComposeDraft>;
+export type ComposeStart = Partial<ComposeDraft> & { holderId?: ActorId };
 export type ComposeContext = {
   projectId?: ProjectId;
   outcome?: Pick<Outcome, "id" | "name" | "teams">;

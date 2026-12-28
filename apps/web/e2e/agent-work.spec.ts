@@ -7,7 +7,12 @@ import {
   updateAgentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, stopFollowingChanges } from "./api.ts";
+import {
+  agentApi,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
@@ -16,6 +21,126 @@ import { expect } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block" });
+
+async function listedAgents(url: URL) {
+  const { api, project } = await workspace(url);
+  const reader = await newReader(api, project, undefined, url);
+  const add = async (displayName: string) => {
+    const agent = await api.request(createAgentRoute, {
+      body: { displayName, handle: displayName.toLowerCase() },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: agent.id },
+      body: { role: "member" },
+    });
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Check ${displayName} inventory`,
+        assigneeId: reader.user.id,
+        delegateId: agent.id,
+      },
+    });
+    return { agent, task };
+  };
+  const first = await add("Alder");
+  const middle = await add("Birch");
+  const last = await add("Cedar");
+  return { reader, first, middle, last };
+}
+
+test("agent groups appear in order while the middle group loads", async ({
+  page,
+  emptyInstance: { listenUrl },
+}) => {
+  const { reader, first, middle, last } = await listedAgents(listenUrl);
+  const matches = (url: URL, holder: string) =>
+    url.pathname === "/api/v1/tasks" &&
+    url.searchParams.get("holder") === holder;
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const lastRead = page.waitForResponse((response) =>
+    matches(new URL(response.url()), last.agent.id),
+  );
+  await page.route(
+    (url) => matches(url, middle.agent.id),
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  const rows = page.locator("main a[data-row]");
+  const loading = page.getByRole("status").filter({ hasText: "Loading…" });
+  try {
+    await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
+    await held.promise;
+    await (await lastRead).finished();
+    await expect(page.getByText("Nothing is waiting for you")).toBeVisible();
+    await expect(rows).toHaveText([first.task.title]);
+    await expect(loading).toBeVisible();
+    const top = (await rows.first().boundingBox())?.y;
+    expect(top).toBeDefined();
+    release.resolve();
+    await expect(rows).toHaveText([
+      first.task.title,
+      middle.task.title,
+      last.task.title,
+    ]);
+    await expect(loading).toHaveCount(0);
+    expect((await rows.first().boundingBox())?.y).toBe(top);
+  } finally {
+    release.resolve();
+    await page.close();
+  }
+});
+
+test("agent rows appear while mentions load", async ({
+  page,
+  emptyInstance: { listenUrl },
+}) => {
+  const { reader, first, middle, last } = await listedAgents(listenUrl);
+  const question = "Which shelves should we count?";
+  await (await agentApi(first.agent, undefined, listenUrl)).request(
+    createCommentRoute,
+    {
+      params: { ref: first.task.identifier },
+      body: { body: `@${reader.user.handle} ${question}` },
+    },
+  );
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) =>
+      url.pathname === "/api/v1/notifications" &&
+      url.searchParams.get("holderMentionOnly") === "true",
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  const rows = page.locator("main a[data-row]");
+  const mention = page
+    .locator("main li")
+    .filter({ hasText: first.task.title })
+    .getByText(question);
+  try {
+    await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
+    await held.promise;
+    await expect(rows).toHaveText([
+      first.task.title,
+      middle.task.title,
+      last.task.title,
+    ]);
+    await expect(mention).toHaveCount(0);
+    release.resolve();
+    await expect(mention).toBeVisible();
+  } finally {
+    release.resolve();
+    await page.close();
+  }
+});
 
 test("people can inspect an agent's visible work and retry its list", async ({
   page,
@@ -209,10 +334,10 @@ test("changes refresh agents with work and bring in new agents", async ({
 });
 
 test("expanded agent work stays expanded after leaving and returning", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
   test.setTimeout(60_000);
-  const { api, project } = await workspace();
+  const { api, project } = await workspace(url);
   const tag = uniqueSuffix();
   const agent = await api.request(createAgentRoute, {
     body: { displayName: `Aspen ${tag}`, handle: `aspen-${tag}` },
@@ -230,7 +355,9 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   const { task } = await add("Pack the final sample");
 
   await page.clock.install();
-  await openSignedIn(page, (await newReader(api, project)).api);
+  const following = changeCheckAnswered(page);
+  await openSignedIn(page, (await newReader(api, project, undefined, url)).api);
+  await following;
   const navigation = page.getByRole("navigation", { name: "Main" });
   const agents = navigation.getByRole("link", { name: "Agents" });
   await agents.click();
@@ -247,11 +374,18 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   ).toBeVisible();
   await navigation.getByRole("link", { name: "My tasks" }).click();
   await agents.click();
+  await expect(group.getByRole("heading")).toHaveAccessibleName(
+    `${agent.displayName}, 51 visible open tasks`,
+  );
+  await page.keyboard.press("End");
+  await expect(
+    group.getByRole("link", { name: /Pack the final sample/ }),
+  ).toBeVisible();
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { title: "Seal the final sample" },
   });
-  await page.clock.fastForward(5_000);
+  await nextChangeCheck(page);
   await expect(
     group.getByRole("link", { name: /Seal the final sample/ }),
   ).toBeVisible();
