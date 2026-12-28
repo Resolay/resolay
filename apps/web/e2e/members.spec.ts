@@ -1,4 +1,8 @@
-import { createInviteRoute, updateUserRoute } from "@resolay/schema";
+import {
+  createInviteRoute,
+  createTaskRoute,
+  updateUserRoute,
+} from "@resolay/schema";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -217,6 +221,86 @@ test("suspending a person says what it ends and signs them out at once, and unsu
 
   await signIn(readerPage, reader.credentials);
   await elsewhere.close();
+});
+
+test("the open assignments note follows the suspended person and goes away when they are unsuspended", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const first = await newReader(api, project);
+  const second = await newReader(api, project);
+  for (const { user } of [first, second]) {
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Open task for ${user.displayName}`,
+        assigneeId: user.id,
+      },
+    });
+  }
+  await signIn(page, admin);
+  const table = await openMembers(page);
+  const firstRow = rowOf(table, first.user.email);
+  const secondRow = rowOf(table, second.user.email);
+  const note = (name: string) =>
+    page.getByText(`Still assigned to ${name} · 1 open task you can read.`, {
+      exact: true,
+    });
+  const suspend = async (row: Locator, name: string) => {
+    await chooseAction(page, row, name, "Suspend user…");
+    const dialog = page.getByRole("dialog", { name: "Suspend user" });
+    await dialog.getByRole("button", { name: "Suspend", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(statusOf(row)).toHaveText("Suspended");
+  };
+  const unsuspend = async (row: Locator, name: string) => {
+    await chooseAction(page, row, name, "Unsuspend user…");
+    const dialog = page.getByRole("dialog", { name: "Unsuspend user" });
+    await dialog
+      .getByRole("button", { name: "Unsuspend", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(statusOf(row)).toHaveText("Active");
+  };
+
+  const holdsUsers = (url: URL) => url.pathname === "/api/v1/users";
+  let releaseUsers = () => {};
+  const usersHeld = new Promise<void>((resolve) => {
+    releaseUsers = resolve;
+  });
+  await page.route(holdsUsers, async (route) => {
+    await usersHeld;
+    await route.continue();
+  });
+  const firstReread = page.waitForRequest(
+    (request) =>
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/api/v1/users",
+  );
+  await chooseAction(page, firstRow, first.user.displayName, "Suspend user…");
+  const firstDialog = page.getByRole("dialog", { name: "Suspend user" });
+  await firstDialog
+    .getByRole("button", { name: "Suspend", exact: true })
+    .click();
+  await firstReread;
+  await expect(firstDialog).toBeVisible();
+  await expect(
+    page.locator("tbody tr", { hasText: first.user.email }),
+  ).toContainText("Suspended");
+  await expect(note(first.user.displayName)).toBeVisible();
+  releaseUsers();
+  await expect(firstDialog).toHaveCount(0);
+  await page.unroute(holdsUsers);
+
+  await suspend(secondRow, second.user.displayName);
+  await expect(note(second.user.displayName)).toBeVisible();
+  await expect(note(first.user.displayName)).toHaveCount(0);
+
+  await unsuspend(firstRow, first.user.displayName);
+  await expect(note(second.user.displayName)).toBeVisible();
+
+  await unsuspend(secondRow, second.user.displayName);
+  await expect(note(second.user.displayName)).toHaveCount(0);
 });
 
 test("changing a member's role to Admin lists them as an admin", async ({
