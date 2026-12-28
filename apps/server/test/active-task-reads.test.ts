@@ -34,6 +34,7 @@ import {
 
 const decisions = {
   listTasks: "list",
+  listAgentTasks: "list",
   listTaskSpans: "list",
   listActivity: "list",
   listActivityTasks: "list",
@@ -160,7 +161,7 @@ test("task reads match missing tasks during deletion and return the original byt
     outcomeId: project.id,
     pullRequests: [{ url: "https://github.com/example/repo/pull/1" }],
   });
-  await newTask(w, w.admin, {
+  const held = await newTask(w, w.admin, {
     projectId: team.id,
     title: "Review",
     assigneeId: bot.id,
@@ -235,7 +236,11 @@ test("task reads match missing tasks during deletion and return the original byt
               : true;
           if (mine)
             expect(before.text, label).toContain(
-              operationId === "listOutcomes" ? project.id : task.id,
+              operationId === "listOutcomes"
+                ? project.id
+                : operationId === "listAgentTasks"
+                  ? held.id
+                  : task.id,
             );
         }
         checks.push({ as, url, label, before, unknown, kind, denied });
@@ -253,7 +258,7 @@ test("task reads match missing tasks during deletion and return the original byt
         expect(body, label).toEqual({ open: 0, blocked: 0 });
       else expect(body.data ?? body.rows, label).toEqual([]);
       if ("quietOpen" in body) expect(body.quietOpen, label).toBe(0);
-      expect(body.nextCursor ?? null, label).toBeNull();
+      expect(body.nextCursor ?? body.nextAgent ?? null, label).toBeNull();
     }
   }
   for (const name of ["team", "project"]) {

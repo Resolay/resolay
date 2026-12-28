@@ -1,6 +1,8 @@
 import {
   type ActorId,
+  type AgentTasksPage,
   type ListedTask,
+  listAgentTasksRoute,
   listTasksRoute,
   type SavedView,
   type TaskListPage,
@@ -35,6 +37,78 @@ import { useSnoozed } from "./inbox.tsx";
 
 type Scope = TaskListPage["view"] & { day: string | false };
 
+type HeldQuery = NonNullable<
+  Parameters<typeof queries.api.request<typeof listTasksRoute>>[1]
+>["query"];
+
+const pending = new Map<
+  string,
+  { signals: AbortSignal[]; read: ReturnType<typeof readBatch> }
+>();
+
+async function readBatch(
+  key: string,
+  { blocked, view }: NonNullable<HeldQuery>,
+  signals: AbortSignal[],
+) {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  pending.delete(key);
+  const live = signals.filter((signal) => !signal.aborted);
+  if (live.length < 2) return;
+  const controller = new AbortController();
+  const cancel = () => {
+    if (live.every((signal) => signal.aborted)) controller.abort();
+  };
+  for (const signal of live)
+    signal.addEventListener("abort", cancel, { signal: controller.signal });
+  const groups = new Map<ActorId, AgentTasksPage["data"][number]>();
+  let applied: TaskListPage["view"];
+  let after: ActorId | undefined;
+  try {
+    do {
+      const page: AgentTasksPage = await queries.api.request(
+        listAgentTasksRoute,
+        {
+          query: { after, view, blocked },
+          signal: controller.signal,
+        },
+      );
+      if (after && applied?.version !== page.view?.version)
+        throw new queries.ReloadNeeded();
+      applied = page.view;
+      for (const group of page.data) groups.set(group.agentId, group);
+      after = page.nextAgent ?? undefined;
+    } while (after);
+    return { groups, view: applied };
+  } finally {
+    controller.abort();
+  }
+}
+
+async function firstPage(
+  holder: ActorId,
+  query: NonNullable<HeldQuery>,
+  signal: AbortSignal,
+) {
+  const key = `${query.blocked}/${query.view}`;
+  let batch = pending.get(key);
+  if (!batch) {
+    const signals: AbortSignal[] = [];
+    batch = { signals, read: readBatch(key, query, signals) };
+    pending.set(key, batch);
+  }
+  batch.signals.push(signal);
+  const answer = await batch.read;
+  signal.throwIfAborted();
+  if (!answer) return queries.api.request(listTasksRoute, { query, signal });
+  return {
+    data: [],
+    nextCursor: null,
+    ...answer.groups.get(holder),
+    view: answer.view,
+  };
+}
+
 async function heldTasks(
   holder: ActorId,
   pages: number,
@@ -58,10 +132,13 @@ async function heldTasks(
   let nextCursor: string | null = null;
   for (let page = 0; page < pages; page++) {
     const cursor: string | undefined = nextCursor ?? undefined;
-    const answer: TaskListPage = await queries.api.request(listTasksRoute, {
-      query: { ...query, cursor },
-      signal,
-    });
+    const answer: TaskListPage =
+      page === 0
+        ? await firstPage(holder, query, signal)
+        : await queries.api.request(listTasksRoute, {
+            query: { ...query, cursor },
+            signal,
+          });
     if (scope && answer.view?.version !== scope.version)
       throw new queries.ReloadNeeded();
     for (const task of answer.data) tasks.set(task.id, task);
@@ -137,6 +214,7 @@ export function AgentWorkScreen() {
   const teams = useQuery({ ...queries.projectsQuery, enabled: false }).data;
   const team = teams?.find(({ id }) => id === found?.teamId);
   const across = view !== undefined && " · All visible teams";
+  if (online && view && saved.isPending) return null;
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2">
@@ -204,13 +282,9 @@ export function AgentWorkScreen() {
           )}
         </nav>
       </header>
-      <Suspense fallback={<LoadingRows />}>
+      <Suspense fallback={null}>
         {online ? (
-          <AgentGroups
-            key={key}
-            choose={choose}
-            found={saved.isPending ? undefined : found}
-          />
+          <AgentGroups key={key} choose={choose} found={found} />
         ) : (
           <EmptyState title="Not available offline" />
         )}
@@ -224,7 +298,7 @@ function AgentGroups({
   found,
 }: {
   choose: (days?: AxisDays) => void;
-  found: SavedView | null | undefined;
+  found: SavedView | null;
 }) {
   const search = useSearch({ from: "/app/agents" });
   const { agent: only, blocked = false, view, timeline } = search;
@@ -244,7 +318,7 @@ function AgentGroups({
   const agents = actors
     .filter(({ kind, id }) => kind === "agent" && (!only || id === only))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const { byTask, problem } = useAgentMentions();
+  const { byTask, problem, isPending: mentionsPending } = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
@@ -278,19 +352,13 @@ function AgentGroups({
     ({ error }) => error && !queries.networkFailures.has(error),
   );
   const ready = useRef(false);
-  if (view && found === undefined) return <LoadingRows />;
   if (only && !agents.length && (!scoped || scope))
     return <EmptyState title="Agent not found" />;
-  const pendingStatuses = statusQueries.flatMap((q, index) =>
-    q.isPending && !q.failureCount ? [keys[index]] : [],
-  );
-  const waitsFor = (tasks: ListedTask[]) =>
-    projectKeysOf(tasks, projects).some((key) => pendingStatuses.includes(key));
-  const pending = results.findIndex(
-    (q) => !ready.current && (q.isPending || waitsFor(q.data?.tasks ?? [])),
-  );
-  ready.current ||= pending < 0;
-  const prefix = ready.current ? agents : agents.slice(0, pending);
+  ready.current ||=
+    !results.some((q) => q.isPending) &&
+    !statusQueries.some((q) => q.isPending && !q.failureCount) &&
+    (!shown.length || !mentionsPending);
+
   const unavailable =
     scoped &&
     (!scope || results.some(({ error }) => error && unavailableView(error)));
@@ -303,7 +371,7 @@ function AgentGroups({
       ? "No blocked tasks"
       : "No visible open tasks";
   const idle: React.ReactNode[] = [];
-  const groups = prefix.flatMap((agent, index) => {
+  const groups = (ready.current ? agents : []).flatMap((agent, index) => {
     const result = results[index];
     if (!result || result.isPending) return [];
     const { id, displayName, handle, deactivatedAt } = agent;
@@ -363,17 +431,18 @@ function AgentGroups({
     ];
   });
   const Rows = timeline ? TaskAxis : TaskList;
+  const waitingLine = "mx-2 mt-2 min-h-10 text-sm text-ink-muted sm:min-h-5";
   return (
     <>
-      {waiting.isSuccess && waiting.data.length === 0 ? (
-        <p className="mx-2 mt-2 text-sm text-ink-muted">
-          Nothing is waiting for you{across}
-        </p>
+      {waiting.isPending ? (
+        <div className={waitingLine} />
+      ) : waiting.isSuccess && waiting.data.length === 0 ? (
+        <p className={waitingLine}>Nothing is waiting for you{across}</p>
       ) : (
         <Link
           to="/my-tasks/assigned"
           hash="waiting"
-          className="mx-2 mt-2 inline-block text-sm text-ink-muted underline"
+          className={`${waitingLine} block w-fit underline`}
         >
           Waiting for you
           {waiting.isSuccess && ` · ${awake.length}`}
@@ -386,8 +455,8 @@ function AgentGroups({
           {across}
         </Link>
       )}
-      {problem}
-      {failedStatuses.length > 0 && (
+      {ready.current && problem}
+      {ready.current && failedStatuses.length > 0 && (
         <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
           Could not load team statuses
           <Button
@@ -412,7 +481,7 @@ function AgentGroups({
         empty={ready.current && !idle.length && <EmptyState title={none} />}
       />
       {!ready.current && <LoadingRows />}
-      {ready.current && idle.length > 0 && (
+      {idle.length > 0 && (
         <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle}
         </p>

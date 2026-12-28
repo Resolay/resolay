@@ -19,6 +19,7 @@ import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ ...unrecorded, serviceWorkers: "block" });
 
@@ -49,38 +50,26 @@ async function listedAgents(url: URL) {
   return { reader, first, middle, last };
 }
 
-test("agent groups appear in order while the middle group loads", async ({
+test("agent groups appear together in name order", async ({
   page,
   emptyInstance: { listenUrl },
 }) => {
+  await stopFollowingChanges(page);
   const { reader, first, middle, last } = await listedAgents(listenUrl);
-  const matches = (url: URL, holder: string) =>
-    url.pathname === "/api/v1/tasks" &&
-    url.searchParams.get("holder") === holder;
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const lastRead = page.waitForResponse((response) =>
-    matches(new URL(response.url()), last.agent.id),
-  );
-  await page.route(
-    (url) => matches(url, middle.agent.id),
-    async (route) => {
-      held.resolve();
-      await release.promise;
-      await route.fallback();
-    },
-  );
+  await page.route("**/api/v1/agent-tasks", async (route) => {
+    held.resolve();
+    await release.promise;
+    await route.fallback();
+  });
   const rows = page.locator("main a[data-row]");
   const loading = page.getByRole("status").filter({ hasText: "Loading…" });
   try {
     await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
     await held.promise;
-    await (await lastRead).finished();
-    await expect(page.getByText("Nothing is waiting for you")).toBeVisible();
-    await expect(rows).toHaveText([first.task.title]);
     await expect(loading).toBeVisible();
-    const top = (await rows.first().boundingBox())?.y;
-    expect(top).toBeDefined();
+    await expect(rows).toHaveCount(0);
     release.resolve();
     await expect(rows).toHaveText([
       first.task.title,
@@ -88,17 +77,17 @@ test("agent groups appear in order while the middle group loads", async ({
       last.task.title,
     ]);
     await expect(loading).toHaveCount(0);
-    expect((await rows.first().boundingBox())?.y).toBe(top);
   } finally {
     release.resolve();
     await page.close();
   }
 });
 
-test("agent rows appear while mentions load", async ({
+test("agent rows wait until mentions answer or fail", async ({
   page,
   emptyInstance: { listenUrl },
 }) => {
+  await stopFollowingChanges(page);
   const { reader, first, middle, last } = await listedAgents(listenUrl);
   const question = "Which shelves should we count?";
   await (await agentApi(first.agent, undefined, listenUrl)).request(
@@ -110,6 +99,7 @@ test("agent rows appear while mentions load", async ({
   );
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  let fail = false;
   await page.route(
     (url) =>
       url.pathname === "/api/v1/notifications" &&
@@ -117,7 +107,8 @@ test("agent rows appear while mentions load", async ({
     async (route) => {
       held.resolve();
       await release.promise;
-      await route.fallback();
+      if (fail) await route.fulfill({ status: 400 });
+      else await route.fallback();
     },
   );
   const rows = page.locator("main a[data-row]");
@@ -128,14 +119,21 @@ test("agent rows appear while mentions load", async ({
   try {
     await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
     await held.promise;
-    await expect(rows).toHaveText([
-      first.task.title,
-      middle.task.title,
-      last.task.title,
-    ]);
+    await expect(
+      page.getByRole("status").filter({ hasText: "Loading…" }),
+    ).toBeVisible();
+    await expect(rows).toHaveCount(0);
     await expect(mention).toHaveCount(0);
     release.resolve();
+    const titles = [first.task.title, middle.task.title, last.task.title];
+    await expect(rows).toHaveText(titles);
     await expect(mention).toBeVisible();
+    fail = true;
+    await page.reload();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Mentions could not load." }),
+    ).toBeVisible();
+    await expect(rows).toHaveText(titles);
   } finally {
     release.resolve();
     await page.close();
@@ -188,10 +186,7 @@ test("people can inspect an agent's visible work and retry its list", async ({
       ? route.fallback()
       : route.fulfill({ status: 400 }),
   );
-  await page
-    .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name: "Agents" })
-    .click();
+  await page.goto(`/agents?agent=${agent.id}`);
   await expect(page.getByText("Could not load tasks")).toBeVisible();
   await page.getByRole("button", { name: "Retry" }).click();
   const rows = page.locator("main a[data-row]").filter({
@@ -264,23 +259,39 @@ test("changes refresh agents with work and bring in new agents", async ({
       assigneeId: former.id,
     },
   });
-  for (const agent of [former, idle]) {
-    await api.request(updateAgentRoute, {
-      params: { id: agent.id },
-      body: { deactivated: true },
+  await api.request(updateAgentRoute, {
+    params: { id: former.id },
+    body: { deactivated: true },
+  });
+  await setAgentMember(idle.id);
+  async function setAgentMember(actorId: typeof idle.id) {
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId },
+      body: { role: "member" },
+    });
+  }
+  for (let number = 0; number < 9; number++) {
+    await api.request(createAgentRoute, {
+      body: {
+        displayName: `Reserve ${number}`,
+        handle: `reserve-${tag}-${number}`,
+      },
     });
   }
   await page.clock.install();
   const reader = await newReader(api, project, undefined, url);
   await openSignedIn(page, reader.api);
-  let idleReads = 0;
+  let batchReads = 0;
+  let firstPageReads = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());
+    if (url.pathname === "/api/v1/agent-tasks") batchReads++;
     if (
       url.pathname === "/api/v1/tasks" &&
-      url.searchParams.get("holder") === idle.id
+      url.searchParams.has("holderActivity") &&
+      !url.searchParams.has("cursor")
     )
-      idleReads++;
+      firstPageReads++;
   });
   const navigation = page.getByRole("navigation", { name: "Main" });
   const agents = navigation.getByRole("link", { name: "Agents" });
@@ -289,11 +300,37 @@ test("changes refresh agents with work and bring in new agents", async ({
     name: `${former.displayName} (deactivated), 1 visible open task`,
   });
   await expect(heading).toBeVisible();
-  expect(idleReads).toBe(1);
+  const idleList = page.getByText(/^No visible open tasks:/);
+  await expect(
+    idleList.getByRole("link", { name: idle.displayName }),
+  ).toBeVisible();
+  expect(batchReads).toBe(1);
+  expect(firstPageReads).toBe(0);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { title: `Count parts ${tag}` },
   });
+  const { task: assigned } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: `Inspect parts ${tag}`,
+      assigneeId: idle.id,
+    },
+  });
+  await nextChangeCheck(page);
+  await expect(
+    page.getByRole("heading", {
+      name: `${idle.displayName}, 1 visible open task`,
+    }),
+  ).toBeVisible();
+  await expect(
+    idleList.getByRole("link", { name: idle.displayName }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: new RegExp(assigned.title) }),
+  ).toBeVisible();
+  expect(batchReads).toBe(2);
+  expect(firstPageReads).toBe(0);
   const newcomer = await api.request(createAgentRoute, {
     body: { displayName: `Birch ${tag}`, handle: `birch-${tag}` },
   });
@@ -317,11 +354,9 @@ test("changes refresh agents with work and bring in new agents", async ({
       name: `${newcomer.displayName}, 1 visible open task`,
     }),
   ).toBeVisible();
-  expect(idleReads).toBe(1);
   await navigation.getByRole("link", { name: "My tasks" }).click();
   await agents.click();
   await expect(heading).toBeVisible();
-  await expect.poll(() => idleReads).toBe(2);
 
   await page.goto("/agents?blocked=true");
   await expect(page.getByText("No blocked tasks")).toBeVisible();
@@ -392,6 +427,188 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   await expect(group.getByRole("heading")).toHaveAccessibleName(
     `${agent.displayName}, 51 visible open tasks`,
   );
+});
+
+test("a change noticed during the first batch leads to another read", async ({
+  page,
+  emptyInstance: { listenUrl },
+}) => {
+  const { api } = await workspace(listenUrl);
+  const { reader, first } = await listedAgents(listenUrl);
+  const captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let batches = 0;
+  await page.route("**/api/v1/agent-tasks", async (route) => {
+    if (++batches !== 1) return route.fallback();
+    const response = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  try {
+    await openSignedIn(
+      page,
+      reader.api,
+      new URL("/my-tasks/assigned", listenUrl).href,
+    );
+    await following;
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Agents" })
+      .click();
+    await captured.promise;
+    await expect(
+      page.getByRole("status").filter({ hasText: "Loading…" }),
+    ).toBeVisible();
+    await expect(page.getByText("Nothing is waiting for you")).toBeVisible();
+    const readAfterChange = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/v1/tasks" && url.searchParams.has("waiting")
+      );
+    });
+    await api.request(updateTaskRoute, {
+      params: { ref: first.task.identifier },
+      body: { title: "Check the corrected inventory" },
+    });
+    await nextChangeCheck(page);
+    await readAfterChange;
+    release.resolve();
+    await expect(
+      page.getByRole("link", { name: new RegExp(first.task.title) }),
+    ).toBeVisible();
+    await nextChangeCheck(page);
+    await expect(
+      page.getByRole("link", { name: /Check the corrected inventory/ }),
+    ).toBeVisible();
+    expect(batches).toBe(2);
+  } finally {
+    release.resolve();
+    await page.close();
+  }
+});
+
+test("an interrupted first batch is read again on return online", async ({
+  page,
+  context,
+  emptyInstance: { listenUrl },
+}) => {
+  await stopFollowingChanges(page);
+  const { reader, first } = await listedAgents(listenUrl);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/v1/agent-tasks",
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  try {
+    await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
+    await held.promise;
+    await expect(
+      page.getByRole("status").filter({ hasText: "Loading…" }),
+    ).toBeVisible();
+    await setWorkerOffline(context, true);
+    await expect(page.getByText("Not available offline")).toBeVisible();
+    await setWorkerOffline(context, false);
+    await expect(
+      page.getByRole("link", { name: new RegExp(first.task.title) }),
+    ).toBeVisible();
+  } finally {
+    release.resolve();
+    await setWorkerOffline(context, false);
+    await page.close();
+  }
+});
+
+test("Show more and a failed refresh retain the loaded rows", async ({
+  emptyWorkspace: { page, url },
+}) => {
+  test.setTimeout(90_000);
+  const { api, project } = await workspace(url);
+  const { reader, first } = await listedAgents(url);
+  for (let number = 2; number <= 102; number++)
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Pack item ${number}`,
+        assigneeId: first.agent.id,
+      },
+    });
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  await openSignedIn(page, reader.api);
+  await following;
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Agents" })
+    .click();
+  const group = page.getByRole("region", {
+    name: first.agent.displayName,
+    exact: true,
+  });
+  const heading = group.getByRole("heading");
+  const rows = group.locator("a[data-row]");
+  const more = group.getByRole("button", { name: "Show more" });
+  for (const count of [50, 100]) {
+    await expect(heading).toHaveAccessibleName(new RegExp(`at least ${count}`));
+    await expect(rows).toHaveCount(count);
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) =>
+        url.pathname === "/api/v1/tasks" &&
+        url.searchParams.get("holder") === first.agent.id &&
+        url.searchParams.has("cursor"),
+      async (route) => {
+        held.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    try {
+      await more.click();
+      await held.promise;
+      await expect(rows).toHaveCount(count);
+      await expect(more).toBeDisabled();
+    } finally {
+      release.resolve();
+    }
+  }
+  await expect(rows).toHaveCount(102);
+  await group
+    .getByRole("link", { name: first.agent.displayName, exact: true })
+    .click();
+  await expect(page.locator("main a[data-row]")).toHaveCount(102);
+  await page.getByRole("link", { name: "All agents" }).click();
+  await expect(rows).toHaveCount(102);
+
+  await page.route(
+    "**/api/v1/agent-tasks",
+    (route) => route.fulfill({ status: 400 }),
+    { times: 1 },
+  );
+  await api.request(updateTaskRoute, {
+    params: { ref: first.task.identifier },
+    body: { title: "Pack the inventory" },
+  });
+  await nextChangeCheck(page);
+  const retry = group.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await expect(rows).toHaveCount(102);
+  await retry.click();
+  await expect(
+    group.getByRole("link", { name: /Pack the inventory/ }),
+  ).toBeVisible();
+  await expect(rows).toHaveCount(102);
+  await expect(retry).toHaveCount(0);
 });
 
 test("a row says when the agent last wrote on the task", async ({ page }) => {
