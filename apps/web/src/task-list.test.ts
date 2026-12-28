@@ -151,6 +151,8 @@ test("available rows follow the held order across moves, arrivals and departures
 
 test("identifier width uses the longest rendered identifier across groups, or zero for an empty list", () => {
   const row = (identifier: string) => ({ task: { identifier } });
+  const longest = "ABCDEFGHIJ-123456789";
+  const group = (...identifiers: string[]) => ({ rows: identifiers.map(row) });
   expect(identifierWidth([])).toBe(0);
   expect(identifierWidth([{ rows: [row("AB-1"), row("AB-12")] }])).toBe(5);
   expect(
@@ -159,6 +161,8 @@ test("identifier width uses the longest rendered identifier across groups, or ze
       { rows: [row("ABCDEFGHIJ-123456789")] },
     ]),
   ).toBe(20);
+  expect(identifierWidth([group(longest), group("AB-1")])).toBe(20);
+  expect(identifierWidth([group("AB-1", longest, "AB-12")])).toBe(20);
 });
 
 test.each([
