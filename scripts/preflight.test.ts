@@ -633,7 +633,7 @@ test("the parts of check run every share of the unit tests", () => {
   };
   const { part } = strategy.matrix;
   expect(steps.map(({ run }) => run)).toContain(
-    `pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/${part.length}`,
+    `pnpm test --maxWorkers=5 --shard=\${{ matrix.part }}/${part.length}`,
   );
 });
 

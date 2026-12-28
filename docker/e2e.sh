@@ -7,6 +7,7 @@ kept=/home/pwuser/results
 output=${CI:+test-results}
 output=${output:-$kept}
 shards=${E2E_SHARDS-1}
+if [[ $shards == 4 && ${E2E_PART:-} == 1/8 ]]; then shards=0; fi
 if ! [[ $shards =~ ^[1-9][0-9]?$ ]]; then
   echo "E2E_SHARDS must be a number from 1 to 99." >&2
   exit 2
