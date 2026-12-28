@@ -9,7 +9,7 @@ import { breakGlassLink } from "./break-glass.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { setWorkerOffline } from "./worker-network.ts";
@@ -31,8 +31,11 @@ async function openedTask(page: Page, asAdmin = false) {
     body: { projectId: team.id, title },
   });
   const params = { ref: task.identifier };
-  await signIn(page, asAdmin ? admin : reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(
+    page,
+    asAdmin ? api : reader.api,
+    `/tasks/${task.identifier}`,
+  );
   await expect(titleField(page)).toHaveValue(title);
   return {
     api,

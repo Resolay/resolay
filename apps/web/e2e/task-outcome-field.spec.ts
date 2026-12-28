@@ -19,7 +19,7 @@ import { answered } from "./api.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function tabTo(page: Page, target: Locator) {
@@ -489,7 +489,7 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: team.id, title: "Member project picker" },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.setViewportSize({ width: 720, height: 900 });
   await page.goto("/projects");
   const longLink = page.getByRole("link", { name: longName });
@@ -1025,8 +1025,7 @@ test("returning to a task hides the cached project until access is confirmed", a
       outcomeId: shared.id,
     },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const link = page.locator(`a[href="/project/${shared.id}"]`);
   await expect(link).toHaveText(shared.name);
   await page

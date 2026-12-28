@@ -12,7 +12,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 async function setupTeam() {
@@ -171,8 +171,7 @@ test("the list of a team groups by assignee from the keyboard, shows members wit
 }) => {
   const team = await setupTeam();
   const { api, project, reader, zed, tasks } = team;
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
 
   await page.getByRole("button", { name: "Display options" }).press("Enter");
   const menu = page.getByRole("menu", { name: "Display options" });
@@ -231,8 +230,7 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   const team = await setupTeam();
   const { project, reader, bea, gil, tasks, assigneeOf } = team;
   await page.setViewportSize({ width: 2400, height: 900 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
   await groupByAssignee(page);
   await expect(headings(page)).toHaveText(everyHeading(team));
 
@@ -328,8 +326,7 @@ test("Holder groups and filters follow delegated work across team layouts and sa
     },
   );
   const agent = `${coder.displayName} · agent of Ada Admin`;
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
   await grouping(await openDisplay(page), "Holder").click();
   await page.keyboard.press("Escape");
 
@@ -454,8 +451,7 @@ test.describe("at 390 pixels by touch", () => {
   }) => {
     const team = await setupTeam();
     const { project, reader, bea, tasks } = team;
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}?view=board`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
     await page.getByRole("button", { name: "Display options" }).tap();
     await grouping(
       page.getByRole("menu", { name: "Display options" }),
@@ -496,8 +492,7 @@ test("two people with the same display name have headings, columns and + buttons
       body: { projectId: team.id, title: "Water", assigneeId: user.id },
     });
   await page.setViewportSize({ width: 2400, height: 900 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${team.key}?view=board`);
+  await openSignedIn(page, reader.api, `/teams/${team.key}?view=board`);
   await groupByAssignee(page);
   for (const { user } of [reader, other]) {
     const label = `${name} @${user.handle}`;

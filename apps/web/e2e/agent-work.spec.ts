@@ -11,7 +11,7 @@ import { agentApi, stopFollowingChanges } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -49,7 +49,7 @@ test("people can inspect an agent's visible work and retry its list", async ({
     });
   }
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const agentTasks = (url: URL) =>
     url.pathname === "/api/v1/tasks" &&
     url.searchParams.get("holder") === agent.id;
@@ -147,7 +147,7 @@ test("changes refresh agents with work and bring in new agents", async ({
   }
   await page.clock.install();
   const reader = await newReader(api, project, undefined, url);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   let idleReads = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -230,7 +230,7 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   const { task } = await add("Pack the final sample");
 
   await page.clock.install();
-  await signIn(page, (await newReader(api, project)).credentials);
+  await openSignedIn(page, (await newReader(api, project)).api);
   const navigation = page.getByRole("navigation", { name: "Main" });
   const agents = navigation.getByRole("link", { name: "Agents" });
   await agents.click();
@@ -278,7 +278,7 @@ test("a row says when the agent last wrote on the task", async ({ page }) => {
     },
   });
   await page.clock.install();
-  await signIn(page, (await newReader(api, project)).credentials);
+  await openSignedIn(page, (await newReader(api, project)).api);
   await page
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: "Agents" })

@@ -12,7 +12,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -119,7 +119,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
 }) => {
   const { project, reader, colleague } = await seedTeam();
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   await expect(rowsOf(page)).toHaveCount(4);
 
@@ -205,7 +205,7 @@ test("F opens the filter menu, stays quiet while typing, and turns off with sing
   page,
 }) => {
   const { project, reader } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
 
   await page.keyboard.press("f");
@@ -228,7 +228,7 @@ test("Back restores the whole list immediately during a pointer hold", async ({
   page,
 }) => {
   const { project, reader } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}?priority=1,2`);
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("menuitem", { name: "Priority" }).hover();
@@ -248,7 +248,7 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
   page,
 }) => {
   const { project, reader, colleague } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
 
   await page.getByRole("button", { name: "Filter", exact: true }).click();
@@ -276,7 +276,7 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
 
   const other = await browser.newContext();
   const colleaguePage = await other.newPage();
-  await signIn(colleaguePage, colleague.credentials);
+  await installApiSession(colleaguePage, colleague.api);
   await open(colleaguePage, sharedUrl);
   await expect(rowsOf(colleaguePage)).toHaveCount(1);
   await expect(activeFilters(colleaguePage)).toContainText(
@@ -307,7 +307,7 @@ test("no matching tasks shows the filter empty state and offers Clear filters on
   page,
 }) => {
   const { project, reader } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}?priority=4`);
 
   await expect(page.getByText("No tasks match these filters")).toBeVisible();
@@ -329,7 +329,7 @@ test("gone status, assignee, and label values still show as removable chips", as
   page,
 }) => {
   const { project, reader } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const goneStatus = randomUUID();
   const goneActor = randomUUID();
   const goneLabel = randomUUID();
@@ -361,7 +361,7 @@ test("keyboard-only filtering opens the menu with F, toggles a filter, and remov
   page,
 }) => {
   const { project, reader } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
 
   await page.keyboard.press("f");
@@ -411,7 +411,7 @@ test.describe("when labels fail to load", () => {
     page,
   }) => {
     const { project, reader, bug } = await seedTeam();
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     let fail = true;
     let attempts = 0;
     await page.route(/\/api\/v1\/labels/, (route) => {
@@ -500,7 +500,7 @@ test("assignee menu includes non-member assignees on team tasks and disambiguate
     },
   });
 
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("menuitem", { name: "Assignee" }).hover();
@@ -541,7 +541,7 @@ test("selected assignee with no remaining team task stays in the Assignee menu s
     role: "member",
   });
 
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(
     page,
     `/teams/${project.key}?assignee=${reader.user.id},${outsider.id}`,
@@ -577,7 +577,7 @@ test.describe("at 390 pixels by touch", () => {
     page,
   }) => {
     const { project, reader } = await seedTeam();
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await open(page, `/teams/${project.key}`);
     expect(
       await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
@@ -625,7 +625,7 @@ test.describe("at 390 pixels by touch", () => {
       body: { role: "member" },
     });
 
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await open(page, `/teams/${project.key}`);
     expect(
       await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
@@ -654,7 +654,7 @@ test.describe("at 390 pixels with a mouse", () => {
     page,
   }) => {
     const { project, reader } = await seedTeam();
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await open(page, `/teams/${project.key}`);
     expect(
       await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches),
@@ -705,7 +705,7 @@ test.describe("at 768 pixels with a mouse", () => {
       body: { role: "member" },
     });
 
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await open(page, `/teams/${project.key}`);
 
     await page.getByRole("button", { name: "Filter", exact: true }).click();
@@ -724,7 +724,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
   page,
 }) => {
   const { project, reader, colleague } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   await expect(page.locator("main header span[role=status]")).toHaveCount(0);
   await expect(activeFilters(page)).toHaveCount(0);
@@ -785,7 +785,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
 
   const other = await browser.newContext();
   const colleaguePage = await other.newPage();
-  await signIn(colleaguePage, colleague.credentials);
+  await installApiSession(colleaguePage, colleague.api);
   await open(colleaguePage, sharedUrl);
   await expect(activeFilters(colleaguePage)).toContainText(
     "Priority is not Urgent",
@@ -813,7 +813,7 @@ test("Me, chosen by keyboard, shows each reader of the address their own tasks",
   page,
 }) => {
   const { project, reader, colleague } = await seedTeam();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   await expect(rowsOf(page)).toHaveCount(4);
 
@@ -837,7 +837,7 @@ test("Me, chosen by keyboard, shows each reader of the address their own tasks",
 
   const other = await browser.newContext();
   const colleaguePage = await other.newPage();
-  await signIn(colleaguePage, colleague.credentials);
+  await installApiSession(colleaguePage, colleague.api);
   await open(colleaguePage, page.url());
   await expect(activeFilters(colleaguePage)).toContainText("Assignee is Me");
   await expect(rowsOf(colleaguePage)).toHaveCount(1);

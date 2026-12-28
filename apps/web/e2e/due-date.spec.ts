@@ -8,7 +8,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
@@ -71,7 +71,7 @@ test("the due date is set, changed and cleared by keyboard, and nothing is saved
 }) => {
   const { reader, newTask, stored } = await team();
   const task = await newTask("Prune the pear tree", null);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/tasks/${task.identifier}`);
   const patches = patchesOf(page);
   await expect(dueButton(page)).toHaveText("No due date");
@@ -125,7 +125,7 @@ test("a typed date is saved when a status or priority menu is opened", async ({
 }) => {
   const { reader, newTask, stored } = await team();
   const task = await newTask("Turn the compost", null);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/tasks/${task.identifier}`);
 
   for (const [menu, typed, day] of [
@@ -148,7 +148,7 @@ test("a partly typed due date creates no task until it is completed", async ({
 }) => {
   const { project, reader, newTask } = await team();
   await newTask("Sweep the path", null);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   const dialog = page.getByRole("dialog", { name: "New task" });
   const date = dialog.getByLabel("Due date");
@@ -183,7 +183,7 @@ test("a refused due date keeps the saved one and says why", async ({
 }) => {
   const { reader, newTask } = await team();
   const task = await newTask("Mow the meadow", "2027-02-01");
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/tasks/${task.identifier}`);
   await page.route(`**/api/v1/tasks/${task.identifier}`, (route) =>
     route.request().method() === "PATCH"
@@ -212,7 +212,7 @@ test.describe("at 390 pixels by touch", () => {
   test("the due date is set, changed and cleared", async ({ page }) => {
     const { reader, newTask, stored } = await team();
     const task = await newTask("Stack the firewood", null);
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await open(page, `/tasks/${task.identifier}`);
     await page.getByRole("button", { name: "Properties" }).tap();
 
@@ -249,7 +249,7 @@ test.describe("the collapsed properties at 390 pixels", () => {
       [await newTask("Done", "2026-12-01", "Done"), "due Dec 1"],
     ] as const;
     const undated = await newTask("Undated", null, "Todo");
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
 
     for (const [task, words] of expected) {
       await open(page, `/tasks/${task.identifier}`);
@@ -271,7 +271,7 @@ test.describe("the collapsed properties at 390 pixels", () => {
   }) => {
     const { reader, newTask, update } = await team();
     const task = await newTask("Tie the vines", null, "Todo");
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await open(page, `/tasks/${task.identifier}`);
     const shown = toggle(page).locator("time");
     const followed = { timeout: 15_000 };
@@ -313,7 +313,7 @@ test("list, board and My tasks show the date only where there is one, and mark o
     [await newTask("Canceled", "2026-12-01", "Canceled"), "due Dec 1"],
   ] as const;
   const undated = await newTask("Undated", null, "Todo");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const row = (identifier: string) =>
     page
       .getByRole("main")
@@ -347,7 +347,7 @@ test("a new task takes the due date of the dialog, which its draft keeps", async
 }) => {
   const { project, reader, newTask } = await team();
   await newTask("Sharpen the shears", null);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   const dialog = page.getByRole("dialog", { name: "New task" });
 
@@ -368,7 +368,7 @@ test("a due date that fails validation shows the reason at its field", async ({
 }) => {
   const { project, reader, newTask } = await team();
   const task = await newTask("Lime the lawn", "2027-02-01");
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await open(page, `/tasks/${task.identifier}`);
   const reason = "Enter a year from 0001 onward.";
   await page.route("**/api/v1/tasks**", (route) =>

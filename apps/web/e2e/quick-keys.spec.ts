@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -74,8 +74,7 @@ for (const [field, next] of [
     page,
   }) => {
     const { project, reader } = await sharedTeam();
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const dialog = await openComposer(page);
     const chip = dialog.getByRole("button", { name: new RegExp(`^${field}`) });
@@ -110,8 +109,9 @@ for (const [field, name] of [
       params: { key: project.key },
     });
     const status = statuses.find((each) => each.name === "In Progress");
-    await signIn(page, reader.credentials);
-    await page.goto(
+    await openSignedIn(
+      page,
+      reader.api,
       `/teams/${project.key}?assignee=${colleague.user.id}&status=${status?.id}&priority=2&label=${labels[1]?.id}`,
     );
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -139,8 +139,7 @@ test("an arrow that directly follows F moves in the filter menu", async ({
   page,
 }) => {
   const { project, reader } = await sharedTeam();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await slowDown(page);
   for (const round of rounds) {
@@ -158,8 +157,7 @@ test("fifteen tasks in a row by keyboard keep their labels and dates", async ({
   page,
 }) => {
   const { api, project, labels, reader } = await sharedTeam();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await slowDown(page);
   for (let count = 1; count <= 15; count++) {
@@ -198,8 +196,7 @@ test("sub-tasks take labels and a due date by keyboard, and the next one starts 
   const { task: parent } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Prepare pickup" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${parent.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${parent.identifier}`);
   await page.getByRole("button", { name: "Add sub-task" }).click();
   const title = page.getByRole("textbox", { name: "Sub-task title" });
   const date = page.getByLabel("Sub-task due date");
@@ -257,8 +254,7 @@ for (const field of ["Status", "Assignee"] as const) {
     const { task } = await api.request(createTaskRoute, {
       body: { projectId: project.id, title: "Sort mail", statusId: first?.id },
     });
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const chip = page.getByRole("button", { name: new RegExp(`^${field}: `) });
     const menu = page.getByRole("menu");
     await chip.press("Enter");
@@ -297,7 +293,7 @@ for (const [where, first, middle, last] of [
     const { task } = await api.request(createTaskRoute, {
       body: { projectId: project.id, title: "Sort mail" },
     });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const onTask = first === "Alpha";
     await page.goto(
       onTask ? `/tasks/${task.identifier}` : `/teams/${project.key}`,
@@ -363,8 +359,7 @@ test("arrows and enter at once choose a person below the filter field", async ({
       await route.fulfill({ json: { data: [...data, ...more], nextCursor } });
     },
   );
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const chip = page.getByRole("button", { name: /^Assignee: / });
   const menu = page.getByRole("menu");
   const field = menu.getByRole("searchbox", { name: "Filter people" });
@@ -397,8 +392,7 @@ test("Enter opens a saved picker while its timeline is still loading", async ({
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Sort mail" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const chip = page.getByRole("button", { name: /^Priority: / });
   await expect(chip).toBeVisible();
   const release = Promise.withResolvers<void>();
@@ -445,8 +439,7 @@ for (const [field, names] of [
     const { task } = await api.request(createTaskRoute, {
       body: { projectId: project.id, title: "Sort mail" },
     });
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const chip = page.getByRole("button", { name: new RegExp(`^${field}: `) });
     const menu = page.getByRole("menu");
     await chip.focus();
@@ -482,8 +475,7 @@ test("a click outside a menu of New task gives the focus back to its button", as
   page,
 }) => {
   const { project, reader } = await sharedTeam();
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const dialog = await openComposer(page);
   await clickBeside(
@@ -502,8 +494,7 @@ test("a click outside the labels menu of a sub-task gives the focus back to its 
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Sort mail" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await page.getByRole("button", { name: "Add sub-task" }).click();
   await clickBeside(
     page,
@@ -523,8 +514,7 @@ test("enter without a title keeps the label and the date of a sub-task, and clos
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Sort mail" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const add = page.getByRole("button", { name: "Add sub-task" });
   await add.click();
   const title = page.getByRole("textbox", { name: "Sub-task title" });

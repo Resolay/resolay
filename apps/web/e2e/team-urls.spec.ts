@@ -1,7 +1,7 @@
 import { createProjectRoute, updateProjectRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test("old team links keep their search, resolve earlier keys, and leave Back at the referrer", async ({
@@ -18,8 +18,7 @@ test("old team links keep their search, resolve earlier keys, and leave Back at 
     params: { key: team.key },
     body: { key: newKey },
   });
-  await signIn(page, admin);
-  await page.goto("/my-tasks/assigned");
+  await openSignedIn(page, api, "/my-tasks/assigned");
   await page.evaluate((key) => {
     const link = document.createElement("a");
     link.href = `/projects/${key}?view=board&source=old#board`;
@@ -62,7 +61,7 @@ test("a link with an earlier key and Teams in capital letters opens the same vie
     params: { key: team.key },
     body: { key },
   });
-  await signIn(page, admin);
+  await installApiSession(page, api);
   for (const [view, name] of [
     ["", "All"],
     ["/active", "Active"],

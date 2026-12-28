@@ -6,7 +6,7 @@ import {
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test.use({ colorScheme: "light", viewport: { width: 1280, height: 800 } });
@@ -27,7 +27,7 @@ test("the command menu finds appearance choices, team views and waiting tasks by
     params: { key: planning.key, actorId: reader.user.id },
     body: { role: "member" },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   const command = page.getByRole("combobox", { name: "Command menu" });
   const openMenu = () => page.keyboard.press("Control+k");

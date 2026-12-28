@@ -11,9 +11,9 @@ import {
   updateTaskRoute,
   updateWebhookRoute,
 } from "@resolay/schema";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -53,7 +53,7 @@ test("status and priority menus keep the current value on a second Enter", async
       priority: 4,
     },
   });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   const menu = page.getByRole("menu");
   for (const path of [
     `/tasks/${task.identifier}`,
@@ -126,7 +126,7 @@ test("the current status is visible in a menu with 24 statuses", async ({
     },
   });
   await page.setViewportSize({ width: 1280, height: 610 });
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const name = current.name;
   const item = page.getByRole("menuitem", { name, exact: true });
   const check = async (surface: string) => {
@@ -204,8 +204,7 @@ test("an unsent hand-off keeps its recipient and note together", async ({
       assigneeId: reader.user.id,
     },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const trigger = page.getByRole("button", { name: "Delegate to…" });
   const dialog = page.getByRole("dialog", { name: "Delegate to…" });
   const recipient = dialog.getByRole("combobox", { name: "Delegate" });
@@ -268,8 +267,7 @@ test("enter on the project lead keeps the current lead, even when they are absen
   });
   const storedLead = async () =>
     (await api.request(getOutcomeRoute, { params: { id: outcome.id } })).leadId;
-  await signIn(page, admin);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
   const trigger = page.getByRole("button", {
     name: `Lead: ${lead.user.displayName}`,
   });
@@ -311,8 +309,7 @@ test("a pending create holds the title and description in place and a refusal ma
     await release.promise;
     await route.fulfill({ status: 503, body: "Unavailable" });
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   const dialog = await openComposer(page);
   const title = dialog.getByRole("textbox", { name: "Title" });
   const description = dialog.getByRole("textbox", { name: "Description" });
@@ -358,8 +355,7 @@ test("a pending create closes suggestions and keeps checklist edits out of the d
     await release.promise;
     await route.fulfill({ status: 503, body: "Unavailable" });
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   const dialog = await openComposer(page);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Check the beds");
   const description = dialog.getByRole("textbox", { name: "Description" });
@@ -402,7 +398,7 @@ test("due date edits and a clear queue behind a save, even with a priority chang
 }) => {
   const { api, project } = await newTeam();
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   for (const [dueOn, changePriority] of [
     ["2028-03-03", false],
     [null, false],
@@ -478,8 +474,7 @@ test("the due date keeps a newer date received while editing and explains why", 
   });
   const params = { ref: task.identifier };
   await page.clock.install();
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await page.getByRole("button", { name: /^Due date:/ }).press("Enter");
   const date = page.getByLabel("Due date", { exact: true });
   await date.fill("2028-03-02");
@@ -518,7 +513,7 @@ test("handing back and delegating wait for the note editor", async ({
       delegateId: other.user.id,
     },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const path = `/tasks/${task.identifier}`;
   const patches: unknown[] = [];
   page.on("request", (request) => {
@@ -587,7 +582,7 @@ test("the heading receives focus when the last task leaves My tasks or a filtere
       statusId: todo.id,
     },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const paths = [
     ["/my-tasks/assigned", "No open tasks assigned or delegated to you"],
     [
@@ -628,8 +623,7 @@ test("new tasks from team settings and a team webhook start in that team", async
     params: { id: webhook.id },
     body: { disabledReason: "paused" },
   });
-  await signIn(page, admin);
-  await page.goto(`/teams/${first.key}`);
+  await openSignedIn(page, api, `/teams/${first.key}`);
   const draft = await openComposer(page);
   await draft
     .getByRole("textbox", { name: "Title" })
@@ -661,8 +655,7 @@ test("the common menu fits a long name without spaces at 390 pixels", async ({
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
   await page.getByRole("button", { name: "Properties" }).click();
   await page.getByRole("button", { name: /^Lead:/ }).click();
   const menu = page.getByRole("menu", { name: /^Lead:/ });

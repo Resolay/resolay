@@ -4,11 +4,10 @@ import {
   updateUserRoute,
   updateWorkspaceRoute,
 } from "@resolay/schema";
-import type { Client } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { admin, workspaceName } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
@@ -20,7 +19,9 @@ const defaults = {
   teamCreation: "everyone",
 } as const;
 
-async function withDefaultsRestored(run: (api: Client) => Promise<void>) {
+type SessionApi = Parameters<typeof openSignedIn>[1];
+
+async function withDefaultsRestored(run: (api: SessionApi) => Promise<void>) {
   const { api } = await workspace();
   try {
     await run(api);
@@ -29,8 +30,9 @@ async function withDefaultsRestored(run: (api: Client) => Promise<void>) {
   }
 }
 
-async function openWorkspaceSettings(page: Page) {
-  await signIn(page, admin);
+async function openWorkspaceSettings(page: Page, api?: SessionApi) {
+  if (api) await openSignedIn(page, api);
+  else await signIn(page, admin);
   const nav = await openSettings(page);
   await nav.getByRole("link", { name: "Workspace", exact: true }).click();
   await expect(page).toHaveURL("/settings/admin/workspace");
@@ -68,7 +70,7 @@ test("an admin renames the workspace and the sidebar shows the new name", async 
   page,
 }) => {
   await withDefaultsRestored(async (api) => {
-    const nav = await openWorkspaceSettings(page);
+    const nav = await openWorkspaceSettings(page, api);
     const form = page.getByRole("form", { name: "Name" });
     await form.getByLabel("Name").fill("Acme Research");
     expect((await save(page, form)).status()).toBe(200);
@@ -87,7 +89,7 @@ test("an admin saves agent guidance, sees it after a reload, and Clear removes i
   page,
 }) => {
   await withDefaultsRestored(async (api) => {
-    await openWorkspaceSettings(page);
+    await openWorkspaceSettings(page, api);
     const section = page.getByRole("region", { name: "Agent guidance" });
     const editor = section.getByRole("textbox", { name: "Guidance" });
     await expect(section.getByRole("button", { name: "Clear" })).toHaveCount(0);
@@ -119,7 +121,7 @@ test("with Admins only, a member has no way to create a team in the sidebar or t
   await withDefaultsRestored(async (api) => {
     const { project } = await workspace();
     const reader = await newReader(api, project);
-    const nav = await openWorkspaceSettings(page);
+    const nav = await openWorkspaceSettings(page, api);
     const section = page.getByRole("region", { name: "Team creation" });
     const choice = section.getByLabel("Who can create teams");
     await expect(choice).toHaveValue("everyone");
@@ -134,7 +136,7 @@ test("with Admins only, a member has no way to create a team in the sidebar or t
     try {
       const member = await context.newPage();
       const known = answered(member, "GET", /^\/api\/v1\/workspace$/);
-      await signIn(member, reader.credentials);
+      await openSignedIn(member, reader.api);
       expect(await (await known).json()).toMatchObject({
         teamCreation: "admins",
       });
@@ -160,14 +162,14 @@ for (const { lost, role } of [
   }) => {
     await withDefaultsRestored(async (api) => {
       const { project } = await workspace();
-      const { user, credentials } = await newReader(api, project);
-      const params = { id: user.id };
+      const reader = await newReader(api, project);
+      const params = { id: reader.user.id };
       const adminsOnly = { body: { teamCreation: "admins" } } as const;
       if (role === "admin") {
         await api.request(updateUserRoute, { params, body: { role } });
         await api.request(updateWorkspaceRoute, adminsOnly);
       }
-      await signIn(page, credentials);
+      await openSignedIn(page, reader.api);
       await page.getByRole("button", { name: "Create team" }).click();
       const dialog = page.getByRole("dialog", { name: "Create team" });
       await dialog.getByLabel("Name").fill("Late team");
@@ -196,7 +198,7 @@ test("event retention of 0 days is refused with a visible error and nothing chan
   page,
 }) => {
   await withDefaultsRestored(async (api) => {
-    await openWorkspaceSettings(page);
+    await openWorkspaceSettings(page, api);
     const section = page.getByRole("region", { name: "Event retention" });
     const days = section.getByLabel("Days");
     await expect(days).toHaveValue("90");
@@ -227,8 +229,7 @@ test("every valid audit log retention, longer or shorter, asks for confirmation,
     const { project } = await workspace();
     const body = { projectId: project.id, title: "Parse the fixtures" };
     const { task } = await api.request(createTaskRoute, { body });
-    await signIn(page, admin);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, api, `/tasks/${task.identifier}`);
     const loadAppConnections = async () => {
       const loaded = answered(page, "GET", /\/connection-events$/);
       await page.getByText("App connections", { exact: true }).click();

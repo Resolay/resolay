@@ -22,7 +22,7 @@ import { expectFocusOn } from "./focus.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { boxesOf, resizeApp } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -80,8 +80,7 @@ function markedReadOrUnread(page: Page) {
 }
 
 async function openInbox(page: Page, reader: Reader) {
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
   const list = page.getByRole("list", { name: "Notifications" });
   return (title: string) => list.getByRole("link", { name: title });
@@ -1641,8 +1640,7 @@ test("an address such as /inbox?tab=priority marks the shown tab as current", as
   page,
 }) => {
   const { reader } = await setUp();
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox?tab=priority");
+  await openSignedIn(page, reader.api, "/inbox?tab=priority");
   const tabs = page.getByRole("navigation", { name: "Inbox" });
   const priority = tabs.getByRole("link", { name: /^Priority/ });
   const other = tabs.getByRole("link", { name: /^Other/ });
@@ -2205,7 +2203,7 @@ test("the Inbox link shows the unread count and drops it once everything is read
     { title: "Collect the quarterly numbers", type: "taskAssignedToYou" },
   ]);
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const nav = page.getByRole("navigation", { name: "Main" });
   await expect(nav.getByRole("link", { name: "Inbox 2 unread" })).toBeVisible();
 
@@ -2227,7 +2225,7 @@ test.describe("while more unread notifications exist than one page holds", () =>
       (route) => route.fulfill({ json: { data: [], nextCursor: "next" } }),
     );
 
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     await expect(
       page
         .getByRole("navigation", { name: "Main" })
@@ -2244,8 +2242,7 @@ test("a person subscribes to a task and unsubscribes again, and each choice hold
     body: { projectId: project.id, title: "Tune the search ranking" },
   });
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const people = page
     .getByRole("list", { name: "Subscribers" })
     .getByRole("img");
@@ -2282,8 +2279,7 @@ test("a preference cell and a channel switch hold after a reload, and a channel 
 }) => {
   const { reader } = await setUp();
 
-  await signIn(page, reader.credentials);
-  await page.goto("/settings/account/notifications");
+  await openSignedIn(page, reader.api, "/settings/account/notifications");
   const grid = page.getByRole("region", { name: "Desktop and mobile" });
   await expect(grid).toContainText(
     "Your Inbox always gets every notification.",
@@ -2442,8 +2438,7 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
     body: { snoozedUntilAt: snoozeUntil },
   });
 
-  await signIn(page, reader.credentials);
-  await page.goto("/");
+  await openSignedIn(page, reader.api, "/");
   const inboxNav = page.getByRole("navigation", { name: "Main" });
   await expect(
     inboxNav.getByRole("link", { name: "Inbox 2 unread" }),
@@ -2561,7 +2556,7 @@ test.describe(() => {
       { title: "Check webhook retries", type: "taskAssignedToYou" },
     ]);
 
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const arrived = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await page.route(
@@ -2682,7 +2677,7 @@ test("bringing a background task tab to the front after a new comment shows the 
     { title: "Check export schedule", type: "taskAssignedToYou" },
   ]);
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const background = await context.newPage();
   await background.addInitScript(() => {
     let state = "hidden";
@@ -2947,8 +2942,7 @@ test("Inbox flow offers Give back to an active person outside a public team", as
       handoffNote: "Please review the draft.",
     },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await answerHandoff(page, "Outside reviewer", "Ready to publish.");
   expect(
     (await api.request(getTaskRoute, { params, query: {} })).holderId,

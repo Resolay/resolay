@@ -10,7 +10,7 @@ import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -67,8 +67,7 @@ for (const viewport of sizes) {
       route.fulfill({ contentType: "text/html", body: "<h1>On GitHub</h1>" }),
     );
     await page.setViewportSize(viewport);
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const shown = parts(page);
     if (viewport.width < 1024) await shown.toggle.click();
     await expect(shown.section).toContainText("No linked pull requests.");
@@ -112,8 +111,7 @@ for (const viewport of sizes) {
   }) => {
     const { reader, task, linked } = await taskWith();
     await page.setViewportSize(viewport);
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const shown = parts(page);
     await expect(
       page.getByRole("heading", { name: task.title, level: 1 }),
@@ -178,8 +176,7 @@ test("a refused address says what is accepted, keeps what was typed and links on
   page,
 }) => {
   const { reader, task, linked } = await taskWith();
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const shown = parts(page);
   await shown.add.click();
   await shown.title.fill("Print faster");
@@ -213,8 +210,7 @@ test("a link that does not fit is refused in the dialog, and nothing is linked",
       url: `https://github.com/acme/web/pull/${index + 1}`,
     })),
   );
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const shown = parts(page);
   await expect(shown.links).toHaveCount(20);
   await shown.add.click();
@@ -237,8 +233,7 @@ test("at 390 pixels the title of a pull request with the longest name is edited 
     { url: `https://github.com/${repository}/pull/999999999` },
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const shown = parts(page);
   await shown.toggle.click();
   await shown.section.getByRole("button", { name: /^Actions for/ }).click();
@@ -255,8 +250,7 @@ test("a link that somebody else removes while its title is edited stays removed,
   page,
 }) => {
   const { api, reader, task, linked } = await taskWith([{ url: address }]);
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const shown = parts(page);
   await shown.actions.click();
   await page.getByRole("menuitem", { name: "Edit title…" }).click();
@@ -297,8 +291,7 @@ for (const viewport of sizes) {
     ]);
     await readAcmeWebFromGitHub(context);
     await page.setViewportSize(viewport);
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const shown = parts(page);
     if (viewport.width < 1024) await shown.toggle.click();
     await expect(shown.links.nth(0)).toHaveAccessibleName(
@@ -318,8 +311,7 @@ test("offline, when the task cannot be edited, its links stay and every control 
   const { reader, task } = await taskWith([
     { url: address, title: "Print faster" },
   ]);
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const shown = parts(page);
   await expect(shown.actions).toBeVisible();
   await expect(shown.add).toBeVisible();
@@ -353,8 +345,7 @@ for (const view of ["list", "board"]) {
     const other = await api.request(createTaskRoute, {
       body: { projectId: project.id, title: "Fold the paper" },
     });
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}?view=${view}`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}?view=${view}`);
     const row = page.getByRole("link", { name: task.identifier });
     const described = (pulls: string) =>
       new RegExp(
@@ -388,8 +379,7 @@ test.describe("with the clipboard", () => {
   }) => {
     const { reader, task } = await taskWith();
     const branch = task.identifier.toLowerCase();
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const copied = page.getByRole("status").filter({ hasText: branch });
     const expectCopied = async () => {
       await expect(copied).toHaveText(`Copied ${branch}`);
@@ -435,8 +425,7 @@ test("a link that the server added says so, and one that a person added does not
     }));
     await route.fulfill({ response, json: { ...json, pullRequests } });
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const { links } = parts(page);
   await expect(links.filter({ hasText: "acme/web#128" })).toContainText(
     "Added automatically",

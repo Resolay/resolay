@@ -19,7 +19,7 @@ import { agentApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({
@@ -114,7 +114,7 @@ test("a blocked hand-back has its note and blocker beside it in Peek and on the 
   const task = await handBack("Order paper for the covers", question, [
     blocker.id,
   ]);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(row(page, task)).toBeVisible();
   await expect(waiting(page)).toHaveCount(0);
   for (const width of process.env.RESOLAY_TURN_CAPTURES
@@ -193,7 +193,7 @@ test("Waiting for you orders by the current timeline span and shows its oldest a
   await page.clock.setFixedTime(
     Date.parse(started.task.updatedAt) + 7 * 60_000,
   );
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(waiting(page).locator("a[data-row]")).toContainText([
     earlier.title,
     later.title,
@@ -277,7 +277,7 @@ test("Assigned, By task and Agents agree on the oldest active wait", async ({
   });
 
   await page.clock.install({ time: now });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const assigned = waiting(page);
   await expect(assigned.locator("a[data-row]")).toContainText([
     oldest.title,
@@ -322,7 +322,7 @@ test("a newly unblocked task joins the end of Waiting for you when the pointer l
   });
   const ready = await create("Check the binding", "unstarted");
   await page.clock.install();
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const rows = waiting(page).locator("a[data-row]");
   await expect(rows).toHaveText([ready.title]);
   await expect(row(page, blocker)).toBeVisible();
@@ -360,8 +360,7 @@ test("a read hand-back in Inbox shows the current holder in place of its old que
       ).data.some((item) => item.task.id === task.id),
     )
     .toBe(true);
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   const notification = row(page, task);
   await expect(notification).toContainText(question);
   await notification.click();
@@ -407,7 +406,7 @@ test("the delegate dialog can reopen or keep a closed task, while delegation by 
     delegateId: agent.id,
   });
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const dialog = page.getByRole("dialog", { name: "Delegate to…" });
   const choice = dialog.getByLabel("Status");
   for (const task of [done, canceled]) {

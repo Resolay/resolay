@@ -12,7 +12,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -33,7 +33,7 @@ async function setup(page: Page) {
     params: { key, actorId: agent.id },
     body: { role: "member" },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const dialog = page.getByRole("dialog", { name: "New task" });
   const compose = async (search = "") => {
     await page.goto(`/teams/${key}${search}`);

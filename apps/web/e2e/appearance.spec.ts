@@ -2,7 +2,7 @@ import { createTaskRoute } from "@resolay/schema";
 import { authMarkThemes, expectAuthMark } from "./auth-mark.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -271,8 +271,7 @@ test("a task opened from the inbox renders without failing when browser storage 
       },
     });
   });
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   await page.getByRole("link", { name: new RegExp(task.identifier) }).click();
   await expect(
     page.getByRole("button", { name: "Archive notification" }),

@@ -2,7 +2,7 @@ import { createInviteRoute, updateUserRoute } from "@resolay/schema";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -143,7 +143,7 @@ test("revoking an invite removes it from the list and its link stops working", a
   const { api } = await workspace();
   const email = `revoked-${suffix()}@example.test`;
   const invite = await api.request(createInviteRoute, { body: { email } });
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const table = await openMembers(page);
   const row = rowOf(table, email);
   await expect(statusOf(row)).toHaveText("Pending invite");
@@ -224,7 +224,7 @@ test("changing a member's role to Admin lists them as an admin", async ({
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const table = await openMembers(page);
   const row = rowOf(table, reader.user.email);
   await expect(roleOf(row)).toHaveText("Member");
@@ -273,7 +273,7 @@ test("an admin's own row offers no actions, the break-glass admin's row stays lo
     params: { id: promoted.user.id },
     body: { role: "admin" },
   });
-  await signIn(page, promoted.credentials);
+  await openSignedIn(page, promoted.api);
   const table = await openMembers(page);
 
   const own = rowOf(table, promoted.user.email);
@@ -307,7 +307,7 @@ test("search narrows the list to a person by name or email, and the role and sta
   const invited = `filtered-${suffix()}@example.test`;
   await api.request(createInviteRoute, { body: { email: invited } });
 
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const table = await openMembers(page);
   const people = table.locator("tbody tr");
   const search = page.getByRole("searchbox", { name: "Search" });
@@ -407,7 +407,7 @@ test("at 390 pixels wide the Members page does not scroll sideways, shows each p
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const table = await openMembers(page);
   const row = table.getByRole("row").filter({
     has: page.getByRole("button", {

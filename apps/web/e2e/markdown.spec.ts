@@ -11,7 +11,7 @@ import { signedInApi } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 async function newTask(api: Client, title: string, description = "") {
@@ -55,8 +55,7 @@ test("each Markdown shortcut typed in a comment saves its documented Markdown", 
   test.setTimeout(120_000);
   const api = await signedInApi(admin);
   const task = await newTask(api, "Shortcuts");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   for (const [typed] of shortcuts) {
     await sendComment(page, api, task.identifier, typed);
   }
@@ -70,8 +69,7 @@ test("the slash menu lists the blocks and inserts the chosen one", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Slash menu");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await page.getByLabel("Comment", { exact: true }).click();
   await page.keyboard.type("/");
   const commands = page.getByRole("listbox", { name: "Commands" });
@@ -102,8 +100,7 @@ test("a mention stores a person as @handle and a task as a link, and renders the
   const api = await signedInApi(admin);
   const target = await newTask(api, "Mention target");
   const task = await newTask(api, "Mentions");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await page.getByLabel("Comment", { exact: true }).click();
   await page.keyboard.type("@ad");
   const mentions = page.getByRole("listbox", { name: "Mentions" });
@@ -132,8 +129,7 @@ test.describe("with the clipboard", () => {
     const api = await signedInApi(admin);
     const target = await newTask(api, "Paste target");
     const task = await newTask(api, "Paste");
-    await signIn(page, admin);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, api, `/tasks/${task.identifier}`);
     await page.evaluate(
       `navigator.clipboard.writeText(${JSON.stringify(target.identifier)})`,
     );
@@ -153,8 +149,7 @@ test("the description saves after typing stops, and a 412 keeps the text and sho
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Description", "First draft.");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const description = page.getByRole("textbox", { name: "Description" });
   await description.click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -198,8 +193,7 @@ test("a description edit typed just before leaving the task is saved", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Leave quickly", "Start.");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await page.getByRole("textbox", { name: "Description" }).click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" Then leave.");
@@ -235,8 +229,7 @@ test("keyboard shortcuts in a comment save their documented Markdown", async ({
   test.setTimeout(120_000);
   const api = await signedInApi(admin);
   const task = await newTask(api, "Comment shortcuts");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Comment" });
   for (const [key, expected] of keyboardShortcuts) {
     await field.click();
@@ -291,8 +284,7 @@ test("the selection toolbar applies marks and the link editor validates and edit
   await page.setViewportSize({ width: 390, height: 844 });
   const api = await signedInApi(admin);
   const task = await newTask(api, "Selection toolbar");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   const toolbar = page.getByRole("toolbar", { name: "Formatting" });
   for (const [button, expected] of [
@@ -368,8 +360,7 @@ test("description checklist, code block, and quote respond to Enter shortcuts wh
     "Enter shortcuts",
     "- [ ] parent\n  - [ ] child",
   );
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.getByText("parent").click();
   await page.keyboard.press("ControlOrMeta+Shift+Enter");
@@ -414,8 +405,7 @@ test("a mention chosen between backticks is saved as code", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Mention in code");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Comment" });
   await field.click();
   await page.keyboard.type("`ask @ad");
@@ -434,8 +424,7 @@ test("the Enter that confirms a conversion applies no link", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Conversion");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Comment" });
   await field.click();
   await page.keyboard.type("draft");
@@ -459,8 +448,7 @@ test("the suggestions of a comment at the lower edge open above the text and mov
     "Line.\n\n".repeat(30),
   );
   await page.setViewportSize({ width: 390, height: 600 });
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const comment = page.getByRole("textbox", { name: "Comment" });
   await comment.click();
   await comment.evaluate((element) => element.scrollIntoView({ block: "end" }));
@@ -488,8 +476,7 @@ test("link entry in a comment keeps the draft without submitting it", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Comment link draft");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Comment" });
   await field.fill("draft");
   await field.press("ControlOrMeta+A");
@@ -521,8 +508,7 @@ test("toolbar keyboard navigation and placement follow selected text in lists an
     "Toolbar navigation",
     `${Array.from({ length: 25 }, (_, i) => `Paragraph ${i}`).join("\n\n")}\n\n- list text\n\n| heading |\n| --- |\n| cell text |\n\n${Array.from({ length: 25 }, (_, i) => `Ending ${i}`).join("\n\n")}`,
   );
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const editor = page.getByRole("textbox", { name: "Description" });
   const toolbar = page.getByRole("toolbar", { name: "Formatting" });
   for (const text of ["list text", "cell text"]) {
@@ -554,8 +540,7 @@ test("replacing a conflicting description closes the link editor", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Replace description", "Original");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const editor = page.getByRole("textbox", { name: "Description" });
   await expect(editor).toHaveText("Original");
   const current = await api.request(getTaskRoute, {
@@ -592,8 +577,7 @@ test("editing a relative link keeps its destination and title", async ({
     "Relative link",
     '[task](/tasks/ENG-12 "Title")',
   );
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
   await field.press("ControlOrMeta+A");
@@ -625,8 +609,7 @@ test("a document transaction closes an open link editor before it can apply", as
   page.on("pageerror", (error) => errors.push(error.message));
   const api = await signedInApi(admin);
   const task = await newTask(api, "Changed selection", "original text");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
   await field.press("ControlOrMeta+A");
@@ -647,8 +630,7 @@ test("URL text remains linked and another editor owns Escape", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Link focus", "<https://example.test>");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const description = page.getByRole("textbox", { name: "Description" });
   const comment = page.getByRole("textbox", { name: "Comment" });
   const input = page.getByLabel("Link", { exact: true });
@@ -687,8 +669,7 @@ test("Enter on Remove link removes the selected link", async ({ page }) => {
     "Remove link keyboard",
     "[label](https://example.test)",
   );
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
   await field.press("ControlOrMeta+A");
@@ -705,8 +686,7 @@ test("a destination refused after encoding leaves the link editor open", async (
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Refused destination", "label");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
   await field.press("ControlOrMeta+A");
@@ -729,8 +709,7 @@ test("Control or Command K opens links from the focused formatting toolbar", asy
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Toolbar link shortcut", "selected text");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
   await field.press("ControlOrMeta+A");
@@ -751,8 +730,7 @@ test("Enter on Link in the formatting toolbar opens the link field", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Toolbar link button", "selected text");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
   await field.press("ControlOrMeta+A");

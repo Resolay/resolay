@@ -17,7 +17,7 @@ import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
@@ -91,8 +91,7 @@ for (const width of [1280, 768, 390])
         body: { type: "agent_progress", body },
       });
     await page.setViewportSize({ width, height: 844 });
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${parent.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${parent.identifier}`);
 
     const subtasks = page.getByRole("list", { name: "Sub-tasks" });
     await expect(
@@ -161,8 +160,7 @@ test("an agent assigned directly shows its owner, an archived sub-task its statu
     statusId: team.status("In Progress"),
   });
   await api.request(archiveTaskRoute, { params: { ref: old.id } });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${parent.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${parent.identifier}`);
   const subtasks = page.getByRole("list", { name: "Sub-tasks" });
   await expect(
     subtasks.getByRole("link", { name: direct.identifier }),
@@ -189,8 +187,7 @@ test("a sub-task that the reader cannot see alone does not ask for a list", asyn
     if (new URL(request.url()).searchParams.has("parent"))
       asked.push(request.url());
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${parent.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${parent.identifier}`);
   await expect(page.getByText("A task you cannot see")).toBeVisible();
   await page.waitForLoadState("networkidle");
   expect(asked).toEqual([]);
@@ -209,8 +206,7 @@ test("Ctrl+Z after Archive task on the task page restores the task, the step is 
 }) => {
   const { reader, task } = await seed();
   const { identifier } = await task("Coil the rope");
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${identifier}`);
   const archived = page.getByText("This task is archived.");
   const release = Promise.withResolvers<void>();
   const reads = (url: URL) => url.pathname === "/api/v1/tasks";
@@ -244,7 +240,7 @@ test("archiving a task that someone else archived in the meantime leaves no step
 }) => {
   const { api, reader, task } = await seed();
   const { identifier } = await task("Coil the rope");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await stopFollowingChanges(page);
   await page.goto(`/tasks/${identifier}`);
   await expect(
@@ -293,8 +289,7 @@ test("Time in status has one line for statuses of two teams with the same name, 
   const query = { moveTo: review.id };
   for (const { id } of [cut, sand])
     await api.request(deleteStatusRoute, { params: { id }, query });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${moved.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${moved.identifier}`);
   await expect(
     page.getByRole("region", { name: "Time in status" }).getByRole("listitem"),
   ).toHaveText([
@@ -312,8 +307,7 @@ test("the day headings of Activity change after midnight without a reload", asyn
   const noon = new Date(created.createdAt);
   noon.setUTCHours(12, 0, 0, 0);
   await page.clock.install({ time: noon });
-  await signIn(page, reader.credentials);
-  await page.goto("/activity");
+  await openSignedIn(page, reader.api, "/activity");
   const headings = page.getByRole("main").getByRole("heading", { level: 2 });
   await expect(headings.first()).toHaveText("Today");
   await page.clock.fastForward(day);

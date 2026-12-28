@@ -29,7 +29,12 @@ import { resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn, signInWithoutChanges } from "./sign-in.ts";
+import {
+  installApiSession,
+  openSignedIn,
+  openWithoutChanges,
+  signIn,
+} from "./sign-in.ts";
 import {
   type Browser,
   expect,
@@ -156,8 +161,7 @@ async function openAs(
     ...options,
   });
   const page = await context.newPage();
-  await signIn(page, reader.credentials);
-  await page.goto(path);
+  await openSignedIn(page, reader.api, path);
   return page;
 }
 
@@ -209,8 +213,7 @@ for (const width of widths)
     });
     const page = await context.newPage();
     await stopFollowingChanges(page);
-    await signIn(page, ben.credentials);
-    await page.goto(`/teams/${key}`);
+    await openSignedIn(page, ben.api, `/teams/${key}`);
     await tab(page).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(`/teams/${key}/views`);
@@ -296,8 +299,7 @@ for (const layout of ["list", "board"] as const)
       ],
       display: { ...display, layout, taskGrouping: "priority" },
     });
-    await signIn(page, ada.credentials);
-    await page.goto(`/teams/${key}/views/${id}`);
+    await openSignedIn(page, ada.api, `/teams/${key}/views/${id}`);
     await expect(
       page.getByRole("region", { name: "Board", exact: true }),
     ).toHaveCount(layout === "board" ? 1 : 0);
@@ -345,8 +347,7 @@ test("a new task starts with the conditions of the open view, a column wins, and
       { field: "priority", operator: "is", values: ["1", "2"] },
     ],
   });
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${loose.id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${loose.id}`);
   await expect(heading(page)).toHaveText("Loose");
   const dialog = page.getByRole("dialog", { name: "New task" });
   const chip = (name: "Status" | "Priority" | "Assignee") =>
@@ -440,7 +441,7 @@ for (const [viewType, tab, statusName, shownStatus] of [
       viewType,
       filter: [{ field: "priority", operator: "is", values: ["1"] }],
     });
-    await signIn(page, ada.credentials);
+    await openSignedIn(page, ada.api);
     const dialog = page.getByRole("dialog", { name: "New task" });
     const ways = [
       () => page.getByRole("button", { name: "New task", exact: true }).click(),
@@ -475,7 +476,7 @@ test("Create more starts the next task with the values of the page that shows, n
   page,
 }) => {
   const { key, ada } = await seed();
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   const dialog = page.getByRole("dialog", { name: "New task" });
   const chosen = propertyChip(dialog, "Status");
   await page.goto(`/teams/${key}/active`);
@@ -648,8 +649,7 @@ test("a view takes several selected tasks at once, and a card that is dragged to
     ],
     display: { ...display, layout: "board", taskGrouping: "priority" },
   });
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views/${id}`);
   const column = (name: string) => page.getByRole("region", { name });
   await taskLink(page, first).dragTo(column("High"));
   await expect(
@@ -694,8 +694,7 @@ for (const [look, viewport] of [
       ],
     });
     await page.setViewportSize(viewport);
-    await signIn(page, ada.credentials);
-    await page.goto(`/teams/${key}/views`);
+    await openSignedIn(page, ada.api, `/teams/${key}/views`);
     await expect(page.getByRole("link", { name })).toBeVisible();
     await expect(main(page)).toContainText(`Labels is ${long.name}`);
     await expectWholeText(page);
@@ -727,8 +726,7 @@ test("an open view follows changes of other people, and says so when it is delet
   });
   const { id } = await view(ben, "Bugs", { filter: bugs(bug.id) });
   await page.clock.install();
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views/${id}`);
   await expect(taskLink(page, shown)).toBeVisible();
   await expect(taskLink(page, plain)).toHaveCount(0);
   const other = await view(ben, "Not docs", {
@@ -781,8 +779,7 @@ test("the list of views and an open command menu follow changes of other people,
     ben.api.request(updateViewRoute, { params: { id }, body: { shared } });
   await page.route(/changesOnly=true/, (route) => route.abort());
   await page.clock.install();
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views`);
   const link = main(page).getByRole("link", { name });
   await expect(link).toBeVisible();
   await share(false);
@@ -830,7 +827,7 @@ test("an absent view, a personal view of someone else, a view of another team an
     params: { key: elsewhere.key, actorId: ada.user.id },
     body: { role: "member" },
   });
-  await signIn(page, ada.credentials);
+  await installApiSession(page, ada.api);
   for (const id of [randomUUID(), hidden.id, otherTeam.id, "nothing"]) {
     await page.goto(`/teams/${key}/views/${id}`);
     await expect(page.getByText(notFound)).toBeVisible();
@@ -890,8 +887,7 @@ test("a deleted status and label show as unknown, match nothing, and the page sa
     query: { moveTo: status("Todo") },
   });
   await api.request(deleteLabelRoute, { params: { id: bug.id } });
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views/${gone.id}`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views/${gone.id}`);
   await expect(conditions(page)).toContainText(
     "Status is Unknown status×Labels is Unknown label×",
   );
@@ -960,7 +956,7 @@ for (const [what, path, change, headers] of [
     const { key, ada, task, view } = await seed();
     await task("Lantern");
     const { id } = await view(ada, "Everything");
-    await signIn(page, ada.credentials);
+    await openSignedIn(page, ada.api);
     await answering(page, path, change, headers);
     await page.goto(`/teams/${key}/views/${id}`);
     await expect(page.getByText("Reload to use this view.")).toBeVisible();
@@ -979,7 +975,7 @@ test("a view with a filter that the server does not know asks for a reload", asy
 }) => {
   const { key, ada, view } = await seed();
   const { id } = await view(ada, "Everything");
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await page.route(viewTasks, (route) =>
     route.fulfill({
       status: 422,
@@ -1001,7 +997,7 @@ test("a list with a display that the page does not know asks for a reload, and o
   const { key, ada, view } = await seed();
   const saved = await view(ada, "Everything");
   await rereading(page);
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   const list = /\/api\/v1\/views\?/;
   let change: Json = { display: { layout: "timeline" } };
   await page.route(list, (route) =>
@@ -1031,7 +1027,7 @@ test("a failed load and a lost connection show an error with Try again", async (
   const { key, ada, task, view } = await seed();
   await task("Winch");
   const { id } = await view(ada, "Everything");
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await stopFollowingChanges(page);
   const again = page.getByRole("button", { name: "Try again" });
   for (const [path, address, shown] of [
@@ -1078,7 +1074,7 @@ test("more than one page of views and of tasks loads whole, also when the view c
   for (const name of names)
     tasks.push(await task(`Bolt ${name}`, { labelIds: [bug.id] }));
   const id = views[0]?.id ?? "";
-  await signInWithoutChanges(page, ada.credentials);
+  await openWithoutChanges(page, ada.api);
   let pages = 0;
   const paged = (url: URL) =>
     url.searchParams.get("limit") === "200" &&
@@ -1109,7 +1105,7 @@ test("the command menu opens a view of a joined team, with the focus on its head
 }) => {
   const { ada, view } = await seed();
   const { name } = await view(ada, `Night shift ${randomUUID()}`);
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await page.keyboard.press("Control+k");
   const menu = page.getByRole("dialog", { name: "Command menu" });
   await menu.getByRole("combobox").fill(name);
@@ -1343,7 +1339,7 @@ test("a change of a view that someone else changed or deleted is refused, and th
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "First");
   await page.clock.install();
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await page.route(/changesOnly=true/, (route) => route.abort());
   await page.goto(`/teams/${key}/views`);
   const rename = (name: string) =>
@@ -1385,7 +1381,7 @@ test("a failed save keeps the name and says why, and sending again makes one vie
   page,
 }) => {
   const { key, ada } = await seed();
-  await signInWithoutChanges(page, ada.credentials);
+  await openWithoutChanges(page, ada.api);
   const names = async () => {
     const { data } = await ada.api.request(listViewsRoute, {
       query: { team: key },
@@ -1467,8 +1463,7 @@ test("a pending view dialog prevents resubmission and closing, and a rename keep
   page,
 }) => {
   const { key, ada } = await seed();
-  await signInWithoutChanges(page, ada.credentials);
-  await page.goto(`/teams/${key}?priority=1`);
+  await openWithoutChanges(page, ada.api, `/teams/${key}?priority=1`);
   const dialog = page.getByRole("dialog");
   const waits = async (held: Awaited<ReturnType<typeof holding>>) => {
     await held.arrived;
@@ -1521,7 +1516,7 @@ test("a view that someone else changed after the question is not deleted, and th
 }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "First");
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await page.route(/changesOnly=true/, (route) => route.abort());
   await page.goto(`/teams/${key}/views`);
   await choose(page, "First", "Delete…");
@@ -1547,8 +1542,7 @@ test("the answer to a save opens nothing once the person has left the list", asy
   page,
 }) => {
   const { key, ada } = await seed();
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}?priority=1`);
+  await openSignedIn(page, ada.api, `/teams/${key}?priority=1`);
   await main(page)
     .getByRole("button", { name: "Clear filters" })
     .first()
@@ -1583,7 +1577,7 @@ test("a late refusal of one view leaves the open question about another as it is
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Alpha");
   await view(ada, "Bravo");
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await page.route(/changesOnly=true/, (route) => route.abort());
   await page.goto(`/teams/${key}/views`);
   const shares = await holding(page, "PATCH");
@@ -1606,8 +1600,7 @@ test("a label that is deleted while the dialog is open is named after the refuse
   page,
 }) => {
   const { api, key, ada, bug } = await seed();
-  await signInWithoutChanges(page, ada.credentials);
-  await page.goto(`/teams/${key}?label=${bug.id}`);
+  await openWithoutChanges(page, ada.api, `/teams/${key}?label=${bug.id}`);
   await expect(main(page)).toContainText("Bug");
   await main(page).getByRole("button", { name: "Save view" }).focus();
   await page.keyboard.press("Enter");
@@ -1628,8 +1621,7 @@ test("the focus goes to the heading when the row of an open menu leaves, and bac
   const { id } = await view(ben, "Bugs");
   const urgent = await task("Pump", { priority: 1 });
   await page.clock.install();
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views`);
   await actions(page, "Bugs").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitem").first()).toBeFocused();
@@ -1656,8 +1648,11 @@ test("a filter with a deleted label is not saved until the label is out of it, a
 }) => {
   const { api, key, ada, bug } = await seed();
   await api.request(deleteLabelRoute, { params: { id: bug.id } });
-  await signInWithoutChanges(page, ada.credentials);
-  await page.goto(`/teams/${key}?priority=1&label=none,${bug.id}`);
+  await openWithoutChanges(
+    page,
+    ada.api,
+    `/teams/${key}?priority=1&label=none,${bug.id}`,
+  );
   await expect(main(page)).toContainText("No label, Unknown label");
   const dialog = page.getByRole("dialog", { name: "Save view" });
   const save = dialog.getByRole("button", { name: "Save view" });
@@ -1686,8 +1681,7 @@ test("the command menu saves a view and copies the link of an open one, and Alt+
 }) => {
   const { key, ada, task } = await seed();
   const urgent = await task("Pump", { priority: 1 });
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}`);
+  await openSignedIn(page, ada.api, `/teams/${key}`);
   await expect(taskLink(page, urgent)).toBeVisible();
   const menu = page.getByRole("dialog", { name: "Command menu" });
   const dialog = page.getByRole("dialog", { name: "Save view" });
@@ -2003,8 +1997,7 @@ test("a changed view is saved as a new one, and the first one stays", async ({
     viewType: "activeTasks",
     filter: bugs(bug.id),
   });
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views/${made.id}`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views/${made.id}`);
   await expect(taskLink(page, todo)).toBeVisible();
   const dialog = page.getByRole("dialog", { name: "Save as new view" });
   await page.keyboard.press("Alt+KeyV");
@@ -2056,8 +2049,7 @@ for (const width of widths)
       onlyPriority(reader, id, value);
     const stored = () => storedView(ada, id);
     await page.setViewportSize({ width, height: 800 });
-    await signIn(page, ben.credentials);
-    await page.goto(path);
+    await openSignedIn(page, ben.api, path);
     await filterBy(page, "Priority", "Low");
     await expect(taskLink(page, urgent)).toHaveCount(0);
     await expect(taskLink(page, low)).toBeVisible();
@@ -2141,7 +2133,7 @@ test("a change with a part that the page does not know shows no task and asks fo
   const path = `/teams/${key}/views/${id}`;
   const known = { version, filter: [], display };
   const urgent = { field: "priority", operator: "is", values: ["1"] };
-  await signIn(page, ada.credentials);
+  await installApiSession(page, ada.api);
   for (const draft of [
     "nothing",
     { ...known, version: undefined },
@@ -2208,8 +2200,7 @@ test("a changed filter with a deleted label is not saved until the label is out 
   const words =
     "Part of this filter no longer exists. Remove it first: Unknown label.";
   await page.route(/changesOnly=true/, (route) => route.abort());
-  await signIn(page, ada.credentials);
-  await page.goto(path);
+  await openSignedIn(page, ada.api, path);
   await filterBy(page, "Labels", "Docs");
   await expect(bar(page)).toBeVisible();
   await api.request(deleteLabelRoute, { params: { id: docs.id } });
@@ -2248,8 +2239,7 @@ test("the saved result stays, marked as updating, until the whole list for a cha
   const plain = await task("Buoy");
   const { id } = await view(ada, "Bugs", { filter: bugs(bug.id) });
   await stopFollowingChanges(page);
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views/${id}`);
   await expect(taskLink(page, shown)).toBeVisible();
   const release = Promise.withResolvers<void>();
   const asked: URL[] = [];
@@ -2288,8 +2278,7 @@ test("a failed save keeps the change and says why, and a change made during a sa
   const { key, ada, view } = await seed();
   const { id } = await view(ada, "Everything");
   const path = `/teams/${key}/views/${id}`;
-  await signIn(page, ada.credentials);
-  await page.goto(path);
+  await openSignedIn(page, ada.api, path);
   await filterBy(page, "Priority", "Urgent");
   const lost = async (route: Route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
@@ -2339,8 +2328,7 @@ test("a change back to the state before, made while a save is under way, stays a
   await task("Pump", { priority: 1 });
   const low = await task("Hose", { priority: 4 });
   const { id } = await view(ada, "Everything");
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Urgent");
   await expect(taskLink(page, low)).toHaveCount(0);
   const held = await holding(page, "PATCH");
@@ -2372,8 +2360,7 @@ test("with an older server a finished save leaves the change that Back opened, a
   const { id } = await view(ada, "Everything");
   await rereading(page);
   await answering(page, oneView, ({ personalDisplay: _, ...view }) => view);
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Low");
   await expect(bar(page)).toBeVisible();
   const first = page.url();
@@ -2414,8 +2401,7 @@ test("a saved change leaves the address when its answer is lost, and when someon
   const { id } = await view(ada, "Everything");
   const path = `/teams/${key}/views/${id}`;
   await rereading(page);
-  await signIn(page, ben.credentials);
-  await page.goto(path);
+  await openSignedIn(page, ben.api, path);
   const saveWith = async (answer: (route: Route) => Promise<void>) => {
     await page.route(oneView, async (route) => {
       if (route.request().method() !== "PATCH") return route.fallback();
@@ -2467,8 +2453,7 @@ test("the question names the conditions it would replace, and is asked anew when
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Everything", { viewType: "activeTasks" });
   await rereading(page);
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Low");
   await onlyPriority(ada, id, "1");
   const versions: (string | undefined)[] = [];
@@ -2517,8 +2502,7 @@ test("Save goes away for someone who has left the team, and a link that cannot b
     navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
   });
   await page.setViewportSize({ width: 390, height: 800 });
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Low");
   await api.request(removeProjectMemberRoute, {
     params: { key, actorId: ben.user.id },
@@ -2545,8 +2529,7 @@ test("a view that moves to the other section before the next frame keeps the foc
 }) => {
   const { key, ada, view } = await seed();
   await view(ada, "Bugs", { shared: false });
-  await signIn(page, ada.credentials);
-  await page.goto(`/teams/${key}/views`);
+  await openSignedIn(page, ada.api, `/teams/${key}/views`);
   await expect(listed(page, "Personal")).toHaveText(["Bugs"]);
   await page.evaluate(() => {
     const frame = window.requestAnimationFrame.bind(window);
@@ -2580,7 +2563,7 @@ test("Pull request filters a list and its saved view by what the rows show, stay
     [draft.id]: { pullRequestState: "open", pullRequestDraft: true },
     [merged.id]: { pullRequestState: "merged" },
   };
-  await signIn(page, ada.credentials);
+  await openSignedIn(page, ada.api);
   await answering(page, /\/api\/v1\/tasks\?/, (answer) => ({
     ...answer,
     data: (answer.data as Task[]).map((at) => ({ ...at, ...states[at.id] })),
@@ -2742,8 +2725,7 @@ test("personal choices return to Timeline and Time in status without a reset", a
   const { id } = await view(ada, "By time", {
     display: { ...display, showTimeline: true, orderByTimeInStatus: true },
   });
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   const mine = async () => (await storedView(ben, id)).personalDisplay;
   await button(page, "Board").click();
   await expect.poll(mine).toMatchObject({ layout: "board" });
@@ -2770,8 +2752,7 @@ test("personal choices stay out of filter drafts, links, resets and saves", asyn
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "By priority");
   const path = `/teams/${key}/views/${id}`;
-  await signIn(page, ben.credentials);
-  await page.goto(path);
+  await openSignedIn(page, ben.api, path);
   const mine = async () => (await storedView(ben, id)).personalDisplay;
   const board = button(page, "Board");
   await board.click();
@@ -2822,8 +2803,7 @@ test("personal choices stay out of filter drafts, links, resets and saves", asyn
 test("personal choices retry after a failed write", async ({ page }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Docks");
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await expect(heading(page)).toHaveText("Docks");
   const fail = (route: Route) =>
     route.request().method() === "PATCH" ? route.abort() : route.fallback();
@@ -2846,8 +2826,7 @@ test("personal choices survive a visit to a link with its own display", async ({
   const { key, ada, ben, view } = await seed();
   const { id, version } = await view(ada, "By day");
   const path = `/teams/${key}/views/${id}`;
-  await signIn(page, ben.credentials);
-  await page.goto(path);
+  await openSignedIn(page, ben.api, path);
   await button(page, "Board").click();
   const mine = async () => (await storedView(ben, id)).personalDisplay;
   await expect.poll(mine).toMatchObject({ layout: "board" });
@@ -2877,8 +2856,7 @@ test("a personal layout alone can be copied from Display or with the shortcut", 
 }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Original");
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await button(page, "Board").click();
   await expect
     .poll(async () => (await storedView(ben, id)).personalDisplay)
@@ -2903,8 +2881,7 @@ test("a refused publish keeps a failed personal choice and the stored display", 
 }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Docks");
-  await signIn(page, ben.credentials);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await button(page, "Timeline").click();
   const mine = async () => (await storedView(ben, id)).personalDisplay;
   await expect.poll(mine).toMatchObject({ showTimeline: true });
@@ -2933,8 +2910,7 @@ test("a display link keeps its layout when the shared view matches it", async ({
   const { key, ada, ben, view } = await seed();
   const { id, version } = await view(ada, "Docks");
   const path = `/teams/${key}/views/${id}`;
-  await signIn(page, ben.credentials);
-  await page.goto(path);
+  await openSignedIn(page, ben.api, path);
   await button(page, "Timeline").click();
   const mine = async () => (await storedView(ben, id)).personalDisplay;
   await expect.poll(mine).toMatchObject({ showTimeline: true });

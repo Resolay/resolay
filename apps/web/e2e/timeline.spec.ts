@@ -22,7 +22,7 @@ import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -149,7 +149,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   const { key, mira, task } = seeded;
   const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
   await answerSpans(page, [{ task: row, holdings: longRow(seeded) }]);
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   await expect(link(page, row)).toHaveAccessibleDescription(
     /Unassigned for more than 2 days, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
@@ -253,7 +253,7 @@ test("all 20 timeline stays unfold in place with keyboard focus and are always s
   }
   await answerSpans(page, [{ task: row, holdings }]);
   await page.emulateMedia({ colorScheme: "light" });
-  await signIn(page, mira.credentials);
+  await openSignedIn(page, mira.api);
   const words = [
     "Unassigned for more than 6 days",
     ...Array.from({ length: 18 }, (_, stay) =>
@@ -350,7 +350,7 @@ for (const target of ["checkbox", "title"] as const) {
     );
     await answerSpans(page, [{ task: first, holdings }]);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await signIn(page, mira.credentials);
+    await installApiSession(page, mira.api);
     await showTimeline(page, key);
     await expect(bars(page, first)).toHaveCount(20);
     await expect(bars(page, third)).toHaveCount(1);
@@ -403,7 +403,7 @@ test("a row with one span says its holder and time once at 390 px and to screen 
     { task: closed, holdings: [[45 * 24, mira.user.id, done]] },
   ]);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const lasting = "for more than 7 days";
   for (const [row, words, others] of [
@@ -431,7 +431,7 @@ test("at 768 px the controls stay whole in one row with a long team name, and th
   await task("Paint the shed");
   const name = "Orchard and greenhouse care across every northern garden";
   await api.request(updateProjectRoute, { params: { key }, body: { name } });
-  await signIn(page, mira.credentials);
+  await openSignedIn(page, mira.api);
   await resizeApp(page, { width: 768, height: 900 });
   await showTimeline(page, key);
   await expectNoHorizontalScroll(page);
@@ -480,7 +480,7 @@ test("from 768 px on, the columns at the right are at least as wide as in the li
     params: { id: long.user.id },
     body: { deactivated: true },
   });
-  await signIn(page, mira.credentials);
+  await openSignedIn(page, mira.api);
   const columns = (row: Task) =>
     item(page, row).evaluate((li) => {
       const { right } = li.getBoundingClientRect();
@@ -536,7 +536,7 @@ test("from 768 px on, the rows and the days of the timeline end inside the list"
     delegateId: agent.id,
     dueOn: "2020-12-31",
   });
-  await signIn(page, mira.credentials);
+  await openSignedIn(page, mira.api);
   await resizeApp(page, { width: 768, height: 800 });
   await showTimeline(page, key);
   await expect(bars(page, row)).toHaveCount(1);
@@ -581,7 +581,7 @@ test("the bars and the days of all groups stand below each other at 1280 px, als
     rows.map((task) => ({ task, holdings: [[45 * 24, null]] })),
   );
   await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const marks = main(page).locator("li[aria-hidden]");
   await expect(marks).toHaveCount(3);
@@ -650,7 +650,7 @@ test("Delegated to stands before the name as a whole or not at all, on the list 
     delegateId: helper.id,
     dueOn: "2020-12-31",
   });
-  await signIn(page, mira.credentials);
+  await openSignedIn(page, mira.api);
   for (const name of ["List", "Timeline"]) {
     await page.goto(`/teams/${key}?view=list`);
     await layout(page, name).click();
@@ -689,7 +689,7 @@ test("the last span grows without a request, and a task handed over while the ti
   await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
   const requests = spanRequests(page);
   const followAgain = await stopFollowingChanges(page);
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const described = (words: RegExp) =>
     expect(link(page, row)).toHaveAccessibleDescription(words);
@@ -714,8 +714,7 @@ test("the keyboard alone opens the timeline, moves through its rows, changes a s
   const { key, mira, task } = await seed();
   const first = await task("Prune the pear trees", { priority: 1 });
   const second = await task("Order grafting knives", { priority: 2 });
-  await signIn(page, mira.credentials);
-  await page.goto(`/teams/${key}`);
+  await openSignedIn(page, mira.api, `/teams/${key}`);
   await layout(page, "List").focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
@@ -763,8 +762,7 @@ test("the timeline is saved beside the layout before it, comes back after a relo
 }) => {
   const { key, mira, task } = await seed();
   await task("Prune the pear trees");
-  await signIn(page, mira.credentials);
-  await page.goto(`/teams/${key}`);
+  await openSignedIn(page, mira.api, `/teams/${key}`);
   await layout(page, "Board").click();
   await layout(page, "Timeline").click();
   await expect
@@ -806,8 +804,7 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
     },
   });
   const path = `/teams/${key}/views/${made.id}`;
-  await signIn(page, mira.credentials);
-  await page.goto(path);
+  await openSignedIn(page, mira.api, path);
   await layout(page, "Timeline").click();
   await page.getByRole("button", { name: "Display options" }).click();
   await page.getByRole("menuitem", { name: "Save for everyone" }).click();
@@ -822,7 +819,7 @@ test("a saved view keeps the timeline for another person, asks for its own tasks
   if (!other) throw new Error("No browser");
   const theirs = await other.newPage();
   await stopFollowingChanges(theirs);
-  await signIn(theirs, reader.credentials);
+  await openSignedIn(theirs, reader.api);
   const requests = spanRequests(theirs);
   await theirs.goto(path);
   await expect(bars(theirs, kept)).toHaveCount(1);
@@ -862,7 +859,7 @@ test("a saved view whose filter another person changes shows the tasks of the ne
     },
   });
   await page.clock.install({ time: Date.now() });
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   await expect(bars(page, high)).toHaveCount(1);
   await page.getByRole("link", { name: `Views of ${team.name}` }).click();
@@ -900,7 +897,7 @@ test("50 of 120 rows ask once for their spans, also with a filter on due dates, 
       main(page).getByRole("region", { name }).getByRole("heading"),
     ).toHaveText(`${name}${count}`);
   await stopFollowingChanges(page);
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   await group("Todo", "50 of 119");
   await group("In Progress", "0 of 1");
@@ -954,7 +951,7 @@ test("30 days asks for 30 days on the clock of the bars, so that a span cut at t
   });
   const requests = spanRequests(page);
   await stopFollowingChanges(page);
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const titles = (expected: (string | RegExp)[]) =>
     Promise.all(
@@ -989,7 +986,7 @@ test("two selected tasks that move behind the first 50 with a new priority stay 
     await task("Prune the pear trees", { priority: 1 }),
     await task("Order grafting knives", { priority: 1 }),
   ];
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const rows = main(page).locator("[data-row]");
   const picked = main(page).locator("li[data-selected]");
@@ -1037,7 +1034,7 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
       },
     });
   });
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const rows = main(page).locator("[data-row]");
   const barsShown = main(page).locator("[data-span]");
@@ -1078,7 +1075,7 @@ test("without a connection the timeline says that it needs one and offers the li
 }) => {
   const { key, mira, task } = await seed();
   const row = await task("Prune the pear trees");
-  await signIn(page, mira.credentials);
+  await installApiSession(page, mira.api);
   await showTimeline(page, key);
   await expect(bars(page, row)).toHaveCount(1);
   await setWorkerOffline(context, true);

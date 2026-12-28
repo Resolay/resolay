@@ -1,5 +1,5 @@
 import { loginRoute } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { type signedInApi, stopFollowingChanges } from "./api.ts";
 import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 import { fromTheApp } from "./people.ts";
 import { expect, fromItsOwnAddress, type Locator, type Page } from "./test.ts";
@@ -46,6 +46,37 @@ export async function signIn(
   await page.getByLabel("Password").fill(credentials.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+}
+
+export async function installApiSession(
+  page: Page,
+  api: Awaited<ReturnType<typeof signedInApi>>,
+) {
+  const context = page.context();
+  await fromItsOwnAddress(context);
+  await context.addCookies([api.sessionCookie()]);
+}
+
+export async function openSignedIn(
+  page: Page,
+  api: Awaited<ReturnType<typeof signedInApi>>,
+  path = "/my-tasks/assigned",
+) {
+  await installApiSession(page, api);
+  await page.goto(path);
+  if (path === "/my-tasks/assigned") {
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  }
+}
+
+export async function openWithoutChanges(
+  page: Page,
+  api: Parameters<typeof openSignedIn>[1],
+  path?: string,
+) {
+  await stopFollowingChanges(page);
+  await page.clock.setFixedTime(Date.now());
+  await openSignedIn(page, api, path);
 }
 
 export async function signInWithoutChanges(

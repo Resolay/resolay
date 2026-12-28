@@ -18,7 +18,7 @@ import type { Client } from "@resolay/sdk";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 function suffix() {
@@ -91,7 +91,7 @@ test("Assigned shows every open task whose assignee or delegate the person is an
     assigneeId: reader.user.id,
     statusId: done.id,
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expectTab(page, "Assigned", "/my-tasks/assigned");
 
   const onlyHeld = page.getByRole("switch", { name: "Only what I hold" });
@@ -165,7 +165,7 @@ test("at 390 pixels a task that the person delegates to an agent on its page sta
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const row = page.getByRole("link", { name: task.identifier });
   await row.click();
   await page.getByRole("button", { name: "Properties" }).click();
@@ -221,7 +221,7 @@ test("Created lists the tasks the person created, newest first and without group
   const { task: notMine } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: `Clean the oven ${suffix()}` },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   await tabs(page).getByRole("link", { name: "Created" }).click();
   await expectTab(page, "Created", "/my-tasks/created");
@@ -250,7 +250,7 @@ test("Subscribed lists an open task once the person subscribes on its page, grou
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title, statusId: started.id },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   await tabs(page).getByRole("link", { name: "Subscribed" }).click();
   await expectTab(page, "Subscribed", "/my-tasks/subscribed");
@@ -316,7 +316,7 @@ test("Activity groups the tasks the person created, commented on or holds a chan
     params: { ref: held.identifier },
     body: { statusId: done.id },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   await tabs(page).getByRole("link", { name: "Activity" }).click();
   await expectTab(page, "Activity", "/my-tasks/activity");
@@ -350,7 +350,7 @@ test("the tabs are links in tab order: Tab and Shift+Tab move between them, Ente
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expectTab(page, "Assigned", "/my-tasks/assigned");
   await expect(
     page.getByText("No open tasks assigned or delegated to you"),
@@ -441,7 +441,7 @@ for (const width of [1280, 390])
       });
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const group = waitingGroup(page);
     const heading = group.getByRole("heading", { level: 2 });
     const row = ({ identifier }: Task) =>
@@ -531,7 +531,7 @@ test("a task that somebody hands over shows in Waiting for you within one readin
     route.fulfill({ json: { data: [], lastSeq, changed: false } }),
   );
   await page.clock.install();
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(
     page.getByText("No open tasks assigned or delegated to you"),
   ).toBeVisible();
@@ -556,8 +556,7 @@ test("setting a task to a finished status by key focuses the next row, or the on
   const second = await give("Second active", "started", { priority: 2 });
   const third = await give("Third todo", "unstarted", { priority: 3 });
   const fourth = await give("Fourth todo", "unstarted", { priority: 4 });
-  await signIn(page, reader.credentials);
-  await page.goto("/my-tasks/assigned");
+  await openSignedIn(page, reader.api, "/my-tasks/assigned");
   const linkOf = (id: string) =>
     page.getByRole("main").getByRole("link", { name: id });
   await expect(linkOf(first.identifier)).toBeVisible();
@@ -596,8 +595,7 @@ test("an open Display menu stays open with its focus when a tab finishes loading
 }) => {
   const { reader, give } = await ownTeam();
   await give("Assigned task", "started");
-  await signIn(page, reader.credentials);
-  await page.goto("/my-tasks/assigned");
+  await openSignedIn(page, reader.api, "/my-tasks/assigned");
   await expect(rows(page)).toHaveCount(1);
 
   const release = Promise.withResolvers<void>();
@@ -639,8 +637,7 @@ test("a trailing slash on a My tasks tab still selects that tab and uses its Dis
       preferences: { taskGrouping: "priority" },
     },
   });
-  await signIn(page, reader.credentials);
-  await page.goto("/my-tasks/created/");
+  await openSignedIn(page, reader.api, "/my-tasks/created/");
   await expect(
     tabs(page).getByRole("link", { name: "Created" }),
   ).toHaveAttribute("aria-current", "page");

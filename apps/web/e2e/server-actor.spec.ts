@@ -11,7 +11,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Route, test } from "./test.ts";
 
 const url = "https://github.com/acme/web/pull/128";
@@ -94,8 +94,7 @@ for (const viewport of [
     }));
 
     await page.setViewportSize(viewport);
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const history = page.getByRole("region", { name: "Activity" });
     const move = history.getByRole("listitem").filter({ hasText: "because" });
     await expect(move).toContainText(

@@ -5,7 +5,7 @@ import {
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -52,7 +52,7 @@ test("text applies to every My tasks tab, both Assigned reads, and later pages",
     });
   }
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const main = page.getByRole("main");
   const byTitle = (title: string) => main.getByText(title, { exact: true });
   await expect(byTitle("Check the roof")).toBeVisible();

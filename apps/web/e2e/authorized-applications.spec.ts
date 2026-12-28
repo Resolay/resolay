@@ -6,11 +6,11 @@ import {
   updateUserRoute,
 } from "@resolay/schema";
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { serverUrl } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -33,7 +33,7 @@ function revokeTextOf(grant: OAuthGrant): string {
 async function signedInReader(page: Page): Promise<Reader> {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   return reader;
 }
 
@@ -493,7 +493,7 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   });
 
   const asAdmin = await (await browser.newContext()).newPage();
-  await signIn(asAdmin, admin);
+  await openSignedIn(asAdmin, api);
   let loads = 0;
   asAdmin.on("request", (request) => {
     if (request.url().includes("/connection-events")) loads += 1;

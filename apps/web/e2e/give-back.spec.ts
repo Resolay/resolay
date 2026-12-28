@@ -14,11 +14,12 @@ import {
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
 import { agentApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -56,7 +57,7 @@ async function seed() {
     const params = { ref: task.identifier };
     return {
       ...task,
-      change: (by: typeof api, body: UpdateTask) =>
+      change: (by: Client, body: UpdateTask) =>
         by.request(updateTaskRoute, { params, body }),
       stored: () => api.request(getTaskRoute, { params, query: {} }),
       timeline: async () =>
@@ -75,8 +76,7 @@ async function seed() {
 type Seeded = Awaited<ReturnType<typeof seed>>;
 
 async function open(page: Page, { reader }: Seeded, identifier: string) {
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${identifier}`);
   await expect(page.getByRole("region", { name: "Activity" })).toBeVisible();
   await expect(
     page.getByRole("textbox", { name: "Description" }),
@@ -472,7 +472,7 @@ test("the box is whole the first time the page shows, also when the note loads l
     delegateId: null,
     handoffNote: "Oak or pine?",
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.addInitScript(() => {
     const seen: (number | null)[] = [];
     Object.assign(window, { boxHeights: seen });
@@ -532,7 +532,7 @@ test("a deleted note does not wait for the Markdown file, and a file that cannot
   const last = (await deleted.timeline()).at(-1);
   const id = (last?.kind === "change" && last.handoff?.id) as CommentId;
   await agent.api.request(deleteCommentRoute, { params: { id } });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const held = Promise.withResolvers<void>();
   await page.route(/\/assets\/markdown-view-/, async (route) => {
     await held.promise;

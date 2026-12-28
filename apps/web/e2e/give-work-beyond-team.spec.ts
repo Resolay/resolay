@@ -13,7 +13,7 @@ import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { teamCleanup } from "./team-cleanup.ts";
 import { expect, type Page, test } from "./test.ts";
 
@@ -48,7 +48,7 @@ test("an unjoined person takes a public task by keyboard and creates one assigne
   page,
 }) => {
   const { team, owner, outsider, task, stored } = await setupTeam("public");
-  await signIn(page, outsider.credentials);
+  await installApiSession(page, outsider.api);
   await openTask(page, task.identifier);
 
   const assignee = page.getByRole("button", { name: /^Assignee: / });
@@ -108,7 +108,7 @@ test("delegating in a public team offers people outside the team under Not in th
   page,
 }) => {
   const { owner, outsider, task, stored } = await setupTeam("public");
-  await signIn(page, owner.credentials);
+  await installApiSession(page, owner.api);
   await openTask(page, task.identifier);
 
   await page.getByRole("button", { name: "Delegate to…" }).click();
@@ -131,7 +131,7 @@ test("a private team lists members only and explains when nobody else can take a
   page,
 }) => {
   const { owner, outsider, task } = await setupTeam("private");
-  await signIn(page, owner.credentials);
+  await installApiSession(page, owner.api);
   await openTask(page, task.identifier);
 
   const assignee = page.getByRole("button", { name: /^Assignee: / });
@@ -163,7 +163,7 @@ test("mentioning an unjoined person in a public team comment suggests and notifi
   page,
 }) => {
   const { owner, outsider, task } = await setupTeam("public");
-  await signIn(page, owner.credentials);
+  await installApiSession(page, owner.api);
   await openTask(page, task.identifier);
 
   const comment = page.getByLabel("Comment");
@@ -217,7 +217,7 @@ test("a mention of a former member still shows their name in the editor and view
     params: { key: team.key, actorId: former.user.id },
   });
 
-  await signIn(page, owner.credentials);
+  await installApiSession(page, owner.api);
   await openTask(page, task.identifier);
   const activity = page.getByRole("region", { name: "Activity" });
   await expect(activity).toContainText(former.user.displayName);
@@ -236,7 +236,7 @@ test.describe("at 390 pixels", () => {
     page,
   }) => {
     const { outsider, colleague, task, stored } = await setupTeam("public");
-    await signIn(page, outsider.credentials);
+    await installApiSession(page, outsider.api);
     await openTask(page, task.identifier);
     await page.getByRole("button", { name: "Properties" }).tap();
     const assignee = page.getByRole("button", { name: /^Assignee: / });
@@ -274,7 +274,7 @@ test("a kept draft keeps an unjoined assignee while workspace people are still l
   page,
 }) => {
   const { team, outsider } = await setupTeam("public");
-  await signIn(page, outsider.credentials);
+  await openSignedIn(page, outsider.api);
   await page.clock.install();
   await page.goto("/my-tasks/assigned");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -344,7 +344,7 @@ test("assignee picker supports keyboard typeahead for small lists and filter nav
   page,
 }) => {
   const { owner, outsider, task, stored } = await setupTeam("public");
-  await signIn(page, owner.credentials);
+  await openSignedIn(page, owner.api);
 
   const twoActors = [owner.user, outsider.user].map((u) => ({
     id: u.id,
@@ -438,7 +438,7 @@ test("Delegate resets to the placeholder when the chosen person disappears from 
     params: { key: team.key, actorId: twin.id },
     body: { role: "member" },
   });
-  await signIn(page, owner.credentials);
+  await installApiSession(page, owner.api);
   await openTask(page, task.identifier);
 
   await page.getByRole("button", { name: "Delegate to…" }).click();

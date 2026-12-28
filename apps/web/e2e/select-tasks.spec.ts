@@ -12,11 +12,20 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import {
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { clickAfterSessionEnds, signIn } from "./sign-in.ts";
+import {
+  clickAfterSessionEnds,
+  installApiSession,
+  openSignedIn,
+  signIn,
+} from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -92,7 +101,7 @@ for (const layout of ["list", "board"] as const)
   }) => {
     const { project, me, newTasks } = await team();
     const tasks = await newTasks(4);
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     const url = `/teams/${project.key}?view=${layout}`;
     await openTeam(page, url, 4);
     const shown: (Task | undefined)[] = [];
@@ -160,8 +169,11 @@ for (const layout of ["list", "board"] as const)
       ...(await newTasks(2, { statusId: statusId("Todo") })),
       ...(await newTasks(3, { statusId: statusId("Done") })),
     ];
-    await signIn(page, me.credentials);
+    await page.clock.install();
+    const following = changeCheckAnswered(page);
+    await installApiSession(page, me.api);
     await openTeam(page, `/teams/${project.key}?view=${layout}`, tasks.length);
+    await following;
     if (layout === "list") {
       await page.getByRole("button", { name: "Display options" }).click();
       await page
@@ -215,6 +227,7 @@ for (const layout of ["list", "board"] as const)
     await api.request(archiveTaskRoute, {
       params: { ref: shown[1]?.id ?? "" },
     });
+    await nextChangeCheck(page);
     await expect(links(page)).toHaveCount(1, { timeout: 20_000 });
     await expectSelected(page, [first]);
     await clearStatus();
@@ -240,7 +253,7 @@ for (const layout of ["list", "board"] as const)
   }) => {
     const { project, me, newTasks, stored } = await team();
     const tasks = await newTasks(6);
-    await signIn(page, me.credentials);
+    await installApiSession(page, me.api);
     await openTeam(page, `/teams/${project.key}?view=${layout}`, 6);
     const held: (() => void)[] = [];
     await page.route("**/api/v1/tasks/*", async (route) => {
@@ -298,7 +311,7 @@ test("after a partial failure only the refused tasks stay selected, one message 
 }) => {
   const { api, project, me, newTasks, stored } = await team();
   const tasks = await newTasks(6);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 6);
   const shown = await Promise.all(
     (await links(page).all()).map(async (link) => {
@@ -375,15 +388,20 @@ test("a selected task that leaves the view leaves the selection and is not selec
 }) => {
   const { api, project, me, newTasks } = await team();
   const tasks = await newTasks(3);
-  await signIn(page, me.credentials);
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 3);
+  await following;
   await selectAll(page);
   await expectSelected(page, tasks);
   const params = { ref: tasks[1]?.identifier ?? "" };
   await api.request(archiveTaskRoute, { params });
+  await nextChangeCheck(page);
   await expect(links(page)).toHaveCount(2, { timeout: 20_000 });
   await expectSelected(page, [tasks[0], tasks[2]]);
   await api.request(restoreTaskRoute, { params });
+  await nextChangeCheck(page);
   await expect(links(page)).toHaveCount(3, { timeout: 20_000 });
   await expectSelected(page, [tasks[0], tasks[2]]);
 });
@@ -404,7 +422,7 @@ test("with tasks of two teams the bar offers Priority, and says why Status is no
   const { task: far } = await one.me.api.request(createTaskRoute, {
     body: { projectId: other.id, title: "Reef light", assigneeId },
   });
-  await signIn(page, one.me.credentials);
+  await installApiSession(page, one.me.api);
   await openTeam(page, "/my-tasks/assigned", 2);
   await selectAll(page);
   await expectSelected(page, [near, far]);
@@ -430,7 +448,7 @@ test("offline the bar says so and nothing is sent", async ({
 }) => {
   const { project, me, newTasks } = await team();
   const tasks = await newTasks(2);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   await selectAll(page);
   const sent = patchesOf(page);
@@ -466,7 +484,7 @@ for (const width of [1280, 390])
     const { project, me, newTasks } = await team();
     await newTasks(20);
     await page.setViewportSize({ width, height: 500 });
-    await signIn(page, me.credentials);
+    await installApiSession(page, me.api);
     await openTeam(page, `/teams/${project.key}`, 20);
     await links(page).first().focus();
     await page.keyboard.press("x");
@@ -520,7 +538,7 @@ test("L marks a label that only some selected tasks have as mixed, adds a label 
   const [one] = await newTasks(1, { labelIds: [rust.id, salt.id] });
   const [two] = await newTasks(1);
   if (!one || !two) throw new Error("The tasks are missing");
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   await selectAll(page);
   await page.keyboard.press("l");
@@ -570,7 +588,7 @@ test("A assigns every selected task, and with two teams offers only people who c
   const { task: far } = await me.api.request(createTaskRoute, {
     body: { projectId: other.id, title: "Reef light", assigneeId },
   });
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, "/my-tasks/assigned", 3);
   await selectAll(page);
   await page.keyboard.press("a");
@@ -601,7 +619,7 @@ test("the command menu and the bar set and clear the due date of the selected ta
 }) => {
   const { project, me, newTasks, stored } = await team();
   const tasks = await newTasks(2);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   await page.keyboard.press("Control+k");
   const commands = page.getByRole("dialog", { name: "Command menu" });
@@ -655,7 +673,7 @@ test("when the command menu opens again before it gave the focus back, a due dat
 }) => {
   const { project, me, newTasks } = await team();
   await newTasks(2);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   await selectAll(page);
   await page.keyboard.press("ArrowDown");
@@ -689,7 +707,7 @@ test("Tab and Shift+Tab move between the due date field and both actions and sta
 }) => {
   const { project, me, newTasks, stored } = await team();
   const tasks = await newTasks(2, { dueOn: "2027-03-01" });
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   await selectAll(page);
   await bar(page).getByRole("button", { name: "Due date" }).click();
@@ -761,7 +779,7 @@ test("a choice that waits for an earlier one on the same task does not replace w
 }) => {
   const { api, project, me, newTasks, stored } = await team();
   const [near, far] = await newTasks(2);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   const { held, release } = await holdPatches(page);
   await linkOf(page, near).focus();
@@ -795,7 +813,7 @@ test("a later choice for one task is kept when an earlier change of many has not
 }) => {
   const { project, me, newTasks, stored } = await team();
   const tasks = await newTasks(6);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 6);
   const { held, release } = await holdPatches(page);
   await selectAll(page);
@@ -844,7 +862,7 @@ test("at 390 pixels the bar does not cover the last row when the selection start
   const { project, me, newTasks } = await team();
   await newTasks(20);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 20);
   await links(page).last().focus();
   await page.evaluate("scrollTo(0, document.documentElement.scrollHeight)");
@@ -887,7 +905,7 @@ test("Shift+Arrow and Ctrl+A select across an archived row without selecting it"
   ]);
   const params = { ref: archived?.identifier ?? "" };
   await api.request(archiveTaskRoute, { params });
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/project/${outcome.id}?tasksTeam=${project.key}`, 3);
   for (const [index, task] of [first, archived, last].entries())
     await expect(links(page).nth(index)).toHaveAttribute(
@@ -933,7 +951,7 @@ test("a task that a project lists twice is selected once", async ({ page }) => {
       await route.fulfill({ json: { data, nextCursor: "second" } });
     },
   );
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/project/${outcome.id}?tasksTeam=${project.key}`, 3);
   const selected = page.locator("main li[data-selected]");
   const count = bar(page).locator("[aria-live=polite]");
@@ -964,7 +982,7 @@ test("a quick correction in a label group wins over the choice that still waits,
   const tar = await label("Tar");
   const rust = await label("Rust");
   const tasks = await newTasks(6, { labelIds: [red.id] });
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 6);
   const { held, release, hold } = await holdPatches(page);
   await selectAll(page);
@@ -1057,7 +1075,7 @@ test("a change that ends after a task was opened leaves the focus alone on that 
 }) => {
   const { project, me, newTasks } = await team();
   const [near] = await newTasks(2);
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
   const { held, release } = await holdPatches(page);
   await selectAll(page);
@@ -1093,7 +1111,7 @@ test("a second assignee chosen while the first choice gives the task to its dele
     assigneeId: me.user.id,
     delegateId: mate.user.id,
   });
-  await signIn(page, me.credentials);
+  await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 1);
   const { held, release } = await holdPatches(page);
   await links(page).first().focus();
@@ -1125,7 +1143,7 @@ for (const layout of ["list", "board"] as const)
       const { data: statuses } = await api.request(listStatusesRoute, {
         params: { key: project.key },
       });
-      await signIn(page, me.credentials);
+      await installApiSession(page, me.api);
       await openTeam(
         page,
         `/teams/${project.key}?view=${layout}&status=${first?.statusId}`,

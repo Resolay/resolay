@@ -14,7 +14,7 @@ import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { setWorkerOffline } from "./worker-network.ts";
@@ -102,7 +102,7 @@ test("a saved view filters before paging and follows changes to the view", async
   const all = await view("Everything");
   await page.clock.install();
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const path = `/teams/${key}/views/${building.id}`;
   const main = page.getByRole("main");
   const rows = main.locator("a[data-row]");
@@ -199,7 +199,7 @@ test("Agents requires a matching view on every task page", async ({ page }) => {
   await create("Review samples");
   const { id } = await view("Samples");
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.route(
     (url) => url.pathname === "/api/v1/tasks" && url.searchParams.has("view"),
     async (route) => {
@@ -230,7 +230,7 @@ test("the agent timeline keeps each count and pager and shares its dates", async
   });
   const { id } = await view("Packages");
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const path = `/agents?view=${id}`;
   await page.goto(path);
   const main = page.getByRole("main");
@@ -304,7 +304,7 @@ test("the timeline refreshes a stale holding once and can retry missing spans", 
   const { task } = await create("Inspect the frame");
   const { id } = await view("Frames");
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   let reads = 0;
   await page.route("**/api/v1/task-spans?*", async (route) => {
     const response = await route.fetch();

@@ -18,7 +18,7 @@ import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -244,7 +244,7 @@ test("500 tasks mount 25 rows first, flush on a key, keep all rows once shown, a
   await stopFollowingChanges(page);
   await trackRowCommits(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   const myTaskItem = page
     .getByRole("main")
@@ -521,7 +521,7 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
   });
   const authPage = await authContext.newPage();
   await stopFollowingChanges(authPage);
-  await signIn(authPage, reader.credentials);
+  await openSignedIn(authPage, reader.api);
   await expect(
     authPage
       .getByRole("navigation", { name: "Main" })

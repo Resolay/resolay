@@ -8,7 +8,7 @@ import { test } from "./empty-workspace.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress } from "./test.ts";
 
 const key = () => `T${uniqueSuffix(8).toUpperCase()}`;
@@ -36,7 +36,7 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
     body: { key: current },
   });
   const reader = await newReader(api, existingTeam);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const submittedKeys: string[] = [];
   page.on("request", (request) => {
     if (

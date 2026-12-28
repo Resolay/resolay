@@ -10,7 +10,7 @@ import { nextChangeCheck } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import {
   expect,
   fromItsOwnAddress,
@@ -56,8 +56,7 @@ async function ownComment(page: Page, inThread = false) {
     )[0];
   };
   await page.clock.install();
-  await signIn(page, reader.credentials);
-  await page.goto(path);
+  await openSignedIn(page, reader.api, path);
   return { api, team, reader, id, path, save, stored };
 }
 

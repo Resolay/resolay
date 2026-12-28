@@ -28,7 +28,7 @@ import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn, signIn } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -115,7 +115,7 @@ test("enter on project opens the matching team before the Projects commands", as
     body: { key: `P${suffix().toUpperCase()}`, name: "Project Operations" },
   });
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.keyboard.press("Control+k");
   await commandMenu(page).getByRole("combobox").pressSequentially("project");
   await expect(activeOption(page)).toHaveAccessibleName(
@@ -132,7 +132,7 @@ test("enter on project opens a matching task before the Projects commands", asyn
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   const task = await newTask(api, garden, `Project kickoff ${suffix()}`);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.keyboard.press("Control+k");
   const searched = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -153,7 +153,7 @@ test("the command menu opens from its button by pointer and by keyboard and with
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   const trigger = page.getByRole("button", { name: "Command menu" });
   await trigger.click();
@@ -207,7 +207,7 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   const task = await newTask(api, garden, `Rake the leaves ${suffix()}`);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/tasks/${task.identifier}`);
 
   const comment = page.getByRole("textbox", { name: "Comment" });
@@ -339,7 +339,7 @@ test("a kept draft keeps its team when reopened from another team, and clears it
   const dialog = composer(page);
   const team = dialog.getByRole("combobox", { name: "Team" });
   try {
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await visit(page, "/my-tasks/assigned");
     await page.keyboard.press("c");
     await team.selectOption(closed.id);
@@ -387,7 +387,7 @@ test("without a usable browser storage New task opens away from a team, and a cr
   const { api } = await workspace();
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.addInitScript(`
     for (const name of ["getItem", "setItem"]) {
       const real = Storage.prototype[name];
@@ -416,7 +416,7 @@ test("Ctrl+Enter and Meta+Enter create the task from every field of New task, on
   const { api } = await workspace();
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   const dialog = composer(page);
   const fields: [string, string, Locator][] = [
@@ -490,7 +490,7 @@ test("the Enter that confirms a conversion in the title of New task creates noth
   const { api } = await workspace();
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   await page.keyboard.press("c");
   const title = composer(page).getByRole("textbox", { name: "Title" });
@@ -515,7 +515,7 @@ test("the mentions of New task stay whole inside a low window and follow the arr
     await newTask(api, garden, `Rake bed ${count}`);
   }
   await page.setViewportSize({ width: 1280, height: 480 });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   await page.keyboard.press("c");
   const dialog = composer(page);
@@ -543,7 +543,7 @@ test("the suggestions of New task stay in the visible area when the window or th
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   await page.setViewportSize({ width: 1280, height: 720 });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   await page.keyboard.press("c");
   const dialog = composer(page);
@@ -624,7 +624,7 @@ test.describe("while no service worker serves the editor's code from its cache",
     const { api } = await workspace();
     const project = await newProject(api, "Description");
     const reader = await newReader(api, project);
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await visit(page, `/teams/${project.key}`);
     const editorRequested = Promise.withResolvers<void>();
     const editorReleased = Promise.withResolvers<void>();
@@ -672,7 +672,7 @@ test("New task stays on the list or board, restores focus and offers a link to t
     "Todo",
   );
   await page.clock.install();
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
 
   await visit(page, `/teams/${garden.key}`);
   const previousRow = page.getByRole("link", { name: previous.identifier });
@@ -822,7 +822,7 @@ test.describe("choosing labels on a touch-capable device", () => {
         }),
       ),
     );
-    await signIn(page, reader.credentials);
+    await installApiSession(page, reader.api);
     await visit(page, `/teams/${garden.key}`);
     const dialog = composer(page);
     const chip = dialog.getByRole("button", { name: /^Labels(?::|$)/ });
@@ -882,7 +882,7 @@ test("a deleted label is left out when a draft is created", async ({
   const label = await api.request(createLabelRoute, {
     body: { projectId: garden.id, name: "Water", color: "#82868e" },
   });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   const dialog = composer(page);
   const chip = dialog.getByRole("button", { name: /^Labels(?::|$)/ });
@@ -1025,7 +1025,7 @@ test("Create more accepts three keyboard submissions, waits for the pending writ
   const { api } = await workspace();
   const team = await newProject(api, "Garden");
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
 
   const arrived = Promise.withResolvers<void>();
@@ -1114,7 +1114,7 @@ test("Create more uses the same key when the server saved the task before its an
   const { api } = await workspace();
   const team = await newProject(api, "Garden");
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
 
   const keys: (string | undefined)[] = [];
@@ -1163,7 +1163,7 @@ test.describe(() => {
       params: { key: team.key, actorId: agent.id },
       body: { role: "member" },
     });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     await stopFollowingChanges(page);
     await visit(page, "/my-tasks/assigned");
 
@@ -1274,7 +1274,7 @@ test("Create more fits a narrow board dialog, resets its fields, and only keeps 
   const team = await newProject(api, "Garden");
   const reader = await newReader(api, team);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}?view=board`);
 
   const column = page.getByRole("button", { name: "New task in Todo" });
@@ -1329,7 +1329,7 @@ test("changing the project clears a status and an assignee the new project does 
   const reader = await newReader(api, garden);
   await join(api, orchard, reader);
   const gardener = await newReader(api, garden);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
 
   await visit(page, `/teams/${garden.key}?view=board`);
   await page.getByRole("button", { name: "New task in Todo" }).click();
@@ -1382,7 +1382,7 @@ test("the property chips of New task open their menus by keyboard, Escape gives 
   const { data: statuses } = await api.request(listStatusesRoute, {
     params: { key: garden.key },
   });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   await page.keyboard.press("c");
   const dialog = composer(page);
@@ -1464,7 +1464,7 @@ test("at 390 pixels the properties of New task wrap and stay inside the dialog w
     body: { role: "member" },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
   await page.getByRole("button", { name: "New task", exact: true }).click();
   const dialog = composer(page);
@@ -1527,7 +1527,7 @@ test("pasting the address of a pull request into the command menu finds the task
     params: { ref: task.id },
     body: { pullRequests: [{ url }] },
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.keyboard.press("Control+k");
   await commandMenu(page).getByRole("combobox").fill(`${url}/files`);
   await expect(activeOption(page)).toContainText(task.title);
@@ -1554,7 +1554,7 @@ test("the command menu puts a numbered task from the current or only joined team
   const nameOf = (task: Task) => `${task.identifier} ${task.title}`;
   const match = (task: Task) =>
     commandMenu(page).getByRole("option", { name: nameOf(task), exact: true });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await search(number);
   await expect(activeOption(page)).toHaveAccessibleName(nameOf(rake));
   await expect(match(text)).toBeVisible();
@@ -1599,7 +1599,7 @@ test.describe("search answers arriving at different times", () => {
       const numbered = await newTask(api, garden, "Sort the seeds");
       const query = numbered.identifier.toLowerCase();
       const text = await newTask(api, garden, `Check shelf ${query}`);
-      await signIn(page, reader.credentials);
+      await openSignedIn(page, reader.api);
 
       const exactFirst = early === "exact";
       const held = Promise.withResolvers<void>();
@@ -1669,7 +1669,7 @@ test("the command menu opens an archived task by identifier and only shows tasks
   const secret = await newTask(api, hidden, `Repair the fence ${suffix()}`);
   for (const { id } of [task, secret])
     await api.request(archiveTaskRoute, { params: { ref: id } });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.keyboard.press("Control+k");
   const menu = commandMenu(page);
   const field = menu.getByRole("combobox");
@@ -1726,7 +1726,7 @@ for (const command of ["Hand back", "Take back"]) {
         delegateId: ownTask ? delegate.id : reader.user.id,
       },
     });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const menu = commandMenu(page);
     if (ownTask) {
       const other = await newReader(api, garden);
@@ -1795,7 +1795,7 @@ test("the hand-off dialog stays closed when another delegate takes over after a 
       delegateId: original.user.id,
     },
   });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/tasks/${task.identifier}`);
   await page.keyboard.press("Control+k");
   await pressInTheMenu(page, "hand back", "Take back");
@@ -1907,7 +1907,7 @@ test("each result starts with an icon outside its name, a command with a key des
   const word = `aster${suffix()}`;
   const todo = await newTask(api, garden, `Water (${word}) today`, "Todo");
   const done = await newTask(api, garden, `Cut ${word}`, "Done");
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/tasks/${todo.identifier}`);
 
   await page.keyboard.press("Control+k");
@@ -1966,7 +1966,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   const task = await newTask(api, garden, `Trim the hedge ${suffix()}`);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/tasks/${task.identifier}`);
 
   await page.keyboard.press("Control+k");
@@ -2067,7 +2067,7 @@ test("on the board, arrows and J and K move within the focused column, Enter ope
   const sow = await newTask(api, garden, `Sow ${suffix()}`, "Todo");
   const weed = await newTask(api, garden, `Weed ${suffix()}`, "Todo");
   const water = await newTask(api, garden, `Water ${suffix()}`, "In Progress");
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}?view=board`);
 
   const board = page.getByRole("region", { name: "Board" });
@@ -2123,7 +2123,7 @@ test("on the board, the left and right arrows move to the nearest card of the ne
       await newTask(api, garden, name, status);
   await newTask(api, garden, "Trowel", "Done");
   await page.setViewportSize({ width: 900, height: 700 });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}?view=board`);
 
   const cards = (name: string) =>
@@ -2201,7 +2201,7 @@ test("single-key shortcuts turn off and on from the command menu and stay so aft
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   await newTask(api, garden, `Sweep ${suffix()}`, "Todo");
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
 
   await page.keyboard.press("Control+k");
@@ -2232,7 +2232,7 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   const header = page.getByRole("banner");
   await header.getByRole("button", { name: "Create new task" }).click();
@@ -2266,8 +2266,7 @@ test("going back in the browser closes the open command menu so it does not keep
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   const task = await newTask(api, garden, `Prune the hedge ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${garden.key}`);
+  await openSignedIn(page, reader.api, `/teams/${garden.key}`);
   await page.getByRole("link", { name: task.title }).click();
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
 
@@ -2309,7 +2308,7 @@ test("command menu shows a plain marked excerpt once for a description match, wi
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
 
   const taskRequests: string[] = [];
   page.on("request", (request) => {

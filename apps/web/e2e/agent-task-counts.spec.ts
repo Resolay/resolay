@@ -9,7 +9,7 @@ import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -115,7 +115,7 @@ test("Assigned reads agent counts independently, only while visible and online",
       document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
     }, state);
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const narrow = { width: 390, height: 844 };
   const wide = { width: 1280, height: 844 };
   const rowPosition = async () => {

@@ -6,7 +6,7 @@ import {
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -34,7 +34,7 @@ test("changing name on Preferences updates the menu, comments, and lists, disabl
     body: { body: "A note from before" },
   });
 
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const secondTab = await context.newPage();
   await secondTab.goto(preferences);
   await expect(secondTab.getByRole("button", { name: "Save" })).toBeDisabled();
@@ -84,8 +84,7 @@ test("field is read-only while saving, keyboard save keeps focus in the form, an
   const { api, project } = await workspace();
   const reader = await newReader(api, project, "Key Start");
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(preferences);
+  await openSignedIn(page, reader.api, preferences);
   await expectNoHorizontalScroll(page);
 
   const release = Promise.withResolvers<void>();

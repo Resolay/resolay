@@ -10,9 +10,10 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -47,17 +48,16 @@ test("Peek shows a comment added while it stays open", async ({ page }) => {
       body: { body },
     });
   await comment("The paper is ready.");
-  await signIn(page, reader.credentials);
-  await page.goto(path);
-  const followed = page.waitForResponse(
-    (reply) => new URL(reply.url()).pathname === "/api/v1/events",
-  );
+  await page.clock.install();
+  const followed = changeCheckAnswered(page);
+  await openSignedIn(page, reader.api, path);
   await linkOf(page, box).focus();
   await followed;
   await page.keyboard.press("Space");
   const latest = page.getByRole("region", { name: "Latest comment" });
   await expect(latest).toContainText("The paper is ready.");
   await comment("The boxes are ready too.");
+  await nextChangeCheck(page);
   await expect(latest).toContainText("The boxes are ready too.", {
     timeout: 18_000,
   });
@@ -72,15 +72,13 @@ test("Peek keeps the opening order after a teammate reorders the list", async ({
   const first = await task("Pack the glass", { priority: 2 });
   const next = await task("Pack the paper", { priority: 3 });
   const last = await task("Pack the cloth", { priority: 4 });
-  await signIn(page, reader.credentials);
-  await page.goto(path);
+  await page.clock.install();
+  const followed = changeCheckAnswered(page);
+  await openSignedIn(page, reader.api, path);
   const rows = page.locator("main a[data-row]");
   await expect(rows.first()).toHaveAttribute(
     "href",
     `/tasks/${first.identifier}`,
-  );
-  const followed = page.waitForResponse(
-    (reply) => new URL(reply.url()).pathname === "/api/v1/events",
   );
   await linkOf(page, first).focus();
   await followed;
@@ -91,6 +89,7 @@ test("Peek keeps the opening order after a teammate reorders the list", async ({
     params: { ref: next.id },
     body: { priority: 1 },
   });
+  await nextChangeCheck(page);
   await expect(rows.first()).toHaveAttribute(
     "href",
     `/tasks/${next.identifier}`,
@@ -103,6 +102,7 @@ test("Peek keeps the opening order after a teammate reorders the list", async ({
   await page.keyboard.press("k");
   await expect(peek).toContainText(next.title);
   await teammate.api.request(archiveTaskRoute, { params: { ref: last.id } });
+  await nextChangeCheck(page);
   await expect(linkOf(page, last)).toHaveCount(0, { timeout: 18_000 });
   await page.keyboard.press("j");
   await expect(peek).toContainText(next.title);
@@ -116,8 +116,7 @@ test("a late bulk refusal stays beside another write's Undo", async ({
   const second = await task("Pack the paper");
   const third = await task("Pack the cloth");
   const fourth = await task("Pack the books");
-  await signIn(page, reader.credentials);
-  await page.goto(path);
+  await openSignedIn(page, reader.api, path);
   const release = Promise.withResolvers<void>();
   let received = 0;
   await page.route("**/api/v1/tasks/*", async (route) => {
@@ -175,7 +174,7 @@ test("a pull request state filter keeps matching rows through a connection loss"
   const { reader, task, path } = await team();
   const open = await task("Pack the glass");
   const closed = await task("Pack the paper");
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.route(
     (url) =>
       url.pathname === "/api/v1/tasks" && url.searchParams.has("project"),
@@ -217,8 +216,7 @@ for (const width of [1280, 390]) {
       const { reader, task, path } = await team();
       const first = await task("Pack the glass");
       await task("Pack the paper");
-      await signIn(page, reader.credentials);
-      await page.goto(path);
+      await openSignedIn(page, reader.api, path);
       await page.clock.install();
       const release = Promise.withResolvers<void>();
       let received = 0;
@@ -277,8 +275,7 @@ for (const width of [1280, 390]) {
         body: { role: "member" },
       });
       const box = await task("Pack the glass", { delegateId: agent.id });
-      await signIn(page, reader.credentials);
-      await page.goto(`/tasks/${box.identifier}`);
+      await openSignedIn(page, reader.api, `/tasks/${box.identifier}`);
       if (width === 390)
         await page.getByRole("button", { name: "Properties" }).click();
       const section = page.getByRole("region", { name: "Properties" });
@@ -310,8 +307,7 @@ test("paging in a scrolling filter menu moves focus by a visible page", async ({
       body: { projectId: project.id, name: `Shelf ${index}`, color: "#334455" },
     });
   await page.setViewportSize({ width: 900, height: 400 });
-  await signIn(page, reader.credentials);
-  await page.goto(path);
+  await openSignedIn(page, reader.api, path);
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page
     .getByRole("menuitem", { name: "Labels", exact: true })
@@ -367,8 +363,7 @@ test("paging moves the command list and Home and End edit its search field", asy
 }) => {
   const { reader, path } = await team();
   await page.setViewportSize({ width: 900, height: 320 });
-  await signIn(page, reader.credentials);
-  await page.goto(path);
+  await openSignedIn(page, reader.api, path);
   await page.getByRole("button", { name: "Command menu" }).click();
   const field = page.getByRole("combobox", { name: "Command menu" });
   const list = page.getByRole("listbox");

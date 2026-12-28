@@ -13,10 +13,10 @@ import {
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { test } from "./empty-workspace.ts";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page } from "./test.ts";
 
 function suffix() {
@@ -77,8 +77,7 @@ test("an admin who is not an owner manages members and agents, sees no owner-onl
   const mia = await personWithRole(api, "member");
   const team = await privateTeamOf(mia);
 
-  await signIn(page, noa.credentials);
-  await page.goto("/settings/admin/workspace");
+  await openSignedIn(page, noa.api, "/settings/admin/workspace");
   const nav = page.getByRole("navigation", { name: "Settings" });
   for (const shown of ["Workspace", "Members", "Agents", "Webhooks"]) {
     await expect(nav.getByRole("link", { name: shown })).toBeVisible();
@@ -176,7 +175,7 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
     body: { target: "discord", url: `http://127.0.0.1:9/${suffix()}` },
   });
 
-  await signIn(page, admin);
+  await openSignedIn(page, api);
   const table = await openMembers(page);
   const promotion = await changeRoleOf(page, table, mia);
   const role = promotion.getByLabel("Role", { exact: true });
@@ -251,7 +250,7 @@ test("the member list of a private team names the workspace owners and admins in
     });
   }
 
-  await signIn(page, lead.credentials);
+  await installApiSession(page, lead.api);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/teams/${team.key}/settings`);

@@ -2,7 +2,7 @@ import type { Locator } from "@playwright/test";
 import { createCommentRoute, createTaskRoute } from "@resolay/schema";
 import { resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 async function paintedWords(box: Locator, words: string[]) {
@@ -40,8 +40,7 @@ test("task titles and comment blocks follow the direction of their own text", as
   });
 
   await page.emulateMedia({ colorScheme: "light" });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const title = page.getByRole("textbox", { name: "Task title" });
   const comment = page
     .locator(".markdown")

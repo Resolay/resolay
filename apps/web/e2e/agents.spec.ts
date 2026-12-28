@@ -33,7 +33,7 @@ import {
 import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { callMcp, chooseFullAccess, testClient } from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
@@ -160,9 +160,8 @@ const revokeButtons = { name: /^Revoke rso_/ };
 test("rotating the secret revokes every listed token and the old secret stops working", async ({
   page,
 }) => {
-  const { agent, asAgent } = await agentWithToken("Rotor");
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  const { api, agent, asAgent } = await agentWithToken("Rotor");
+  await openSignedIn(page, api, `/settings/admin/agents/${agent.id}`);
   const clientIdRegion = page.getByRole("region", { name: "Client ID" });
   const tokens = page.getByRole("region", { name: "Access tokens" });
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
@@ -208,8 +207,7 @@ test("revoking a token removes it from the list and the token stops authenticati
   });
   if (!issued) throw new Error("The agent got a token");
   const second = await agentApi(agent);
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, api, `/settings/admin/agents/${agent.id}`);
   const tokens = page.getByRole("region", { name: "Access tokens" });
   const rows = keyRows(tokens.getByRole("table"));
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(2);
@@ -252,8 +250,7 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
     true,
   ]);
 
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, api, `/settings/admin/agents/${agent.id}`);
   const table = page
     .getByRole("region", { name: "Access tokens" })
     .getByRole("table");
@@ -319,8 +316,7 @@ test("at 390 pixels wide an agent's access token table exposes its rows and cell
   });
   expect(listed).toHaveLength(2);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, api, `/settings/admin/agents/${agent.id}`);
   const table = page
     .getByRole("region", { name: "Access tokens" })
     .getByRole("table");
@@ -409,8 +405,7 @@ test("an admin who is not an owner opens an agent that is in a private team they
     params: { id: agent.id },
     body: { url: "http://127.0.0.1:9/closed" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, reader.api, `/settings/admin/agents/${agent.id}`);
 
   const webhook = page.getByRole("region", { name: "Webhook" });
   await expect(webhook).toContainText(
@@ -469,9 +464,8 @@ test("an admin who is not an owner opens an agent that is in a private team they
 test("setting an agent's webhook URL shows its signing secret once", async ({
   page,
 }) => {
-  const { agent } = await newAgent("Hooked");
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  const { api, agent } = await newAgent("Hooked");
+  await openSignedIn(page, api, `/settings/admin/agents/${agent.id}`);
 
   const webhook = page.getByRole("region", { name: "Webhook" });
   await webhook.getByLabel("Webhook URL").fill("http://127.0.0.1:9/hooked");
@@ -499,8 +493,7 @@ test("an agent's custom headers are kept, replaced and removed on its page, whic
       customHeaders: [{ name: "Authorization", value: oldValue }],
     },
   });
-  await signIn(page, admin);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, api, `/settings/admin/agents/${agent.id}`);
   const webhook = page.getByRole("region", { name: "Webhook" });
   const headers = webhook.getByRole("group", { name: "Custom headers" });
   const stored = headers.getByRole("list", { name: "Stored headers" });
@@ -567,7 +560,7 @@ test("a member sees no Agents item, /settings/admin/agents and its details show 
     const { pathname } = new URL(request.url());
     if (pathname.startsWith("/api/v1/agents")) agentRequests.push(pathname);
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const nav = await openSettings(page);
   await expect(
     nav.getByRole("heading", { name: "Administration" }),
@@ -625,8 +618,7 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   });
   await progress("Waiting for review.");
 
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await expect(
     page
       .getByRole("region", { name: "Properties" })
@@ -682,8 +674,7 @@ test("an agent's page lists the app connections that act as the agent with their
     params: { key: project.key, actorId: agent.id },
     body: { role: "member" },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, reader.api, `/settings/admin/agents/${agent.id}`);
   const connections = page.getByRole("region", { name: "App connections" });
   await expect(connections.getByText("No app connections.")).toBeVisible();
 

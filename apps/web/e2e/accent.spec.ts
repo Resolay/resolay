@@ -1,6 +1,5 @@
-import { admin } from "./instance.ts";
 import { workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -50,10 +49,9 @@ for (const { colorScheme, buttonFill, tileFill, arcs, star } of themes) {
   test(`in the ${colorScheme} theme the workspace menu shows the favicon's mark at 18 px before Resolay, with ${tileFill ? "the navy tile" : "no tile"}, hidden from assistive technology, and the primary button takes the accent fill`, async ({
     page,
   }) => {
-    const { project } = await workspace();
+    const { api, project } = await workspace();
     await page.emulateMedia({ colorScheme });
-    await signIn(page, admin);
-    await page.goto(`/projects/${project.key}`);
+    await openSignedIn(page, api, `/projects/${project.key}`);
 
     await expect(
       page.getByRole("button", { name: "New task", exact: true }),

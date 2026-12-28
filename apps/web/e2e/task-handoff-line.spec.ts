@@ -8,10 +8,10 @@ import {
   meRoute,
   updateCommentRoute,
 } from "@resolay/schema";
-import { admin, uniqueSuffix } from "./instance.ts";
+import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -33,8 +33,7 @@ test("the project task list does not offer the hand-off setting", async ({
       handoffNote: "Review the checklist.",
     },
   });
-  await signIn(page, admin);
-  await page.goto(`/project/${outcome.id}`);
+  await openSignedIn(page, api, `/project/${outcome.id}`);
   const tasks = page.locator("#project-tasks");
   await expect(
     tasks.getByRole("link", { name: task.identifier }),
@@ -89,8 +88,7 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   const annotation = link.locator("[id$=handoff]");
   const preview = annotation.locator(":scope > [aria-hidden=true]");
   await page.clock.install({ time: Date.now() + 2 * 60 * 60_000 });
-  await signIn(page, holder.credentials);
-  await page.goto(teamPath);
+  await openSignedIn(page, holder.api, teamPath);
   await expect(link).toBeVisible();
   await expect(link).not.toHaveAccessibleDescription(/Last hand-off/);
   const selected = page.getByRole("checkbox", {

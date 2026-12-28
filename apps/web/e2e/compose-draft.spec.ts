@@ -15,7 +15,7 @@ import type { Client } from "@resolay/sdk";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, signIn } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -70,7 +70,7 @@ test("reloading the tab keeps the started new task draft without reopening the d
     body: { name: `Launch ${suffix()}`, leadTeamId: team.id },
   });
 
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
   await page.keyboard.press("c");
 
@@ -131,7 +131,7 @@ test("a draft begun in a board column keeps its status after reload in another t
     body: { role: "member" },
   });
 
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}?view=board`);
   await page.getByRole("button", { name: "New task in In Progress" }).click();
   const dialog = composer(page);
@@ -180,7 +180,7 @@ test("discard and create clear the draft, and retrying after a lost answer and r
   const { api } = await workspace();
   const team = await newProject(api, "RetryTeam");
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
 
   await page.keyboard.press("c");
@@ -346,7 +346,7 @@ test("chosen values that no longer exist disappear without error and without sho
     body: { projectId: team.id, name: "GoneLabel", color: "#e5484d" },
   });
 
-  await signIn(page, ada.credentials);
+  await installApiSession(page, ada.api);
   await visit(page, `/teams/${team.key}`);
   await page.keyboard.press("c");
   const dialog = composer(page);
@@ -425,7 +425,7 @@ test("when sessionStorage cannot store, the draft still works in memory", async 
     };
   });
 
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
   await page.keyboard.press("c");
   const dialog = composer(page);

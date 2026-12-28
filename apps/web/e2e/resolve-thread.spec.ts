@@ -20,7 +20,7 @@ import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -136,8 +136,7 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
     },
   });
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(resolvedLine(page)).toHaveCount(0);
 
   const firstThread = timelineRows(page).filter({
@@ -232,8 +231,7 @@ test("resolving collapses a thread to one line with focus kept on the line, igno
   await say(reader, "Run it inside a sleeve.", root.id);
   await say(writer, "Half-inch conduit works.", root.id);
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   const row = threadRows(page).first();
   const details = threadDetails(row);
@@ -378,8 +376,11 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
     params: { id: secondRoot.id },
   });
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}#comment-${directReply.id}`);
+  await openSignedIn(
+    page,
+    reader.api,
+    `/tasks/${task.identifier}#comment-${directReply.id}`,
+  );
 
   const firstRow = threadRows(page).nth(0);
   const secondRow = threadRows(page).nth(1);
@@ -464,8 +465,7 @@ test("resolved threads extract plain text from Markdown previews, stay accessibl
 
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   const firstSummary = resolvedLine(threadRows(page).nth(0));
   const secondRow = threadRows(page).nth(1);
@@ -543,8 +543,7 @@ test.describe("at 390 px by touch", () => {
       params: { id: expandedRoot.id },
     });
 
-    await signIn(page, reader.credentials);
-    await page.goto(`/tasks/${task.identifier}`);
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
     const firstRow = threadRows(page).nth(0);
     const secondRow = threadRows(page).nth(1);
@@ -623,7 +622,7 @@ test("server and offline refusals show beside the control that was used, send no
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const followAgain = await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
 
@@ -753,8 +752,7 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
   const idleRoot = await say(writer, "Idle thread to fold.");
   await say(writer, "Hidden zebrafinch calibration note.", idleRoot.id);
 
-  await signIn(page, reader.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(threadRows(page)).toHaveCount(6);
 
   const rowReply = threadRows(page).nth(0);

@@ -9,7 +9,7 @@ import {
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -37,7 +37,7 @@ async function teamWith(page: Page, count: number) {
       ({ archivedAt }) => archivedAt !== null,
     );
   };
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await expect(links(page)).toHaveCount(count);

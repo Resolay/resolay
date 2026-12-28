@@ -24,7 +24,11 @@ import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { signIn, signInWithoutChanges } from "./sign-in.ts";
+import {
+  installApiSession,
+  openSignedIn,
+  openWithoutChanges,
+} from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -187,7 +191,7 @@ test("crowded rows fit their details and ordinary rows keep room for the title",
     },
   });
   await page.clock.setFixedTime(new Date("2026-12-26T12:00:00Z"));
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const results = [];
   const ordinaryWidths = [768, 1024, 1280];
   const holderName = "Delegated to you";
@@ -313,7 +317,7 @@ test.describe("labels arriving after tasks", () => {
       },
     });
     const next = await newTask(api, project, "Inspect the stage steps");
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const held = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await page.route(
@@ -375,8 +379,7 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   const item = taskItem(page, task);
   const first = item.getByTitle(long, { exact: true });
   await expect(first).toBeVisible();
@@ -449,7 +452,7 @@ test("My tasks saves the label choice and the project page resets it on reload",
       },
     });
   }
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   for (const path of ["/my-tasks/assigned", `/project/${outcome.id}`]) {
     await page.goto(path);
     for (const name of ["Sound", "Wood"])
@@ -541,7 +544,7 @@ test("at 390 and 720 pixels holder names and roles start directly below their ta
     delegateId: reader.user.id,
     blockedBy: [third.identifier],
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const blocked = taskItem(page, fourth).getByText("Blocked", { exact: true });
   for (const width of [390, 720]) {
     await test.step(`at ${width} pixels`, async () => {
@@ -603,7 +606,7 @@ test("a tall board shows an overflow cue in the viewport at each edge with hidde
       statusId: status("Todo"),
     });
   }
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/projects/${project.key}?view=board`);
   const region = board(page);
@@ -660,8 +663,7 @@ test("board card borders reach 3:1 against their lane in light and dark themes",
   const project = await newProject(api, "Glasshouse");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, "Open the roof vent");
-  await signIn(page, reader.credentials);
-  await page.goto(`/projects/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/projects/${project.key}?view=board`);
   const card = taskItem(page, task);
   await expect(card).toBeVisible();
 
@@ -725,8 +727,7 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
   const seeds = await newTask(api, project, `Order the seeds ${suffix()}`, {
     statusId: status("In Progress"),
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/projects/${project.key}`);
+  await openSignedIn(page, reader.api, `/projects/${project.key}`);
 
   await expect(
     page.getByRole("heading", { name: project.name, level: 1 }),
@@ -815,8 +816,7 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   const other = await elsewhere.newPage();
-  await signIn(other, reader.credentials);
-  await other.goto(`/projects/${project.key}`);
+  await openSignedIn(other, reader.api, `/projects/${project.key}`);
   await expect
     .poll(() => identifiersOf(main(other)))
     .toEqual([seeds.identifier, prune.identifier, weed.identifier]);
@@ -851,7 +851,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
     /^Done\s*1$/,
     /^Canceled\s*0$/,
   ];
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto(`/projects/${project.key}`);
   const headings = main(page).locator("h2");
@@ -931,8 +931,7 @@ test("Show empty groups is off for the list and on for the board, each layout ke
   await expect(headings).toHaveText(everyStatus);
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   const other = await elsewhere.newPage();
-  await signIn(other, reader.credentials);
-  await other.goto(`/projects/${project.key}`);
+  await openSignedIn(other, reader.api, `/projects/${project.key}`);
   await expect(main(other).locator("h2")).toHaveText(everyStatus);
   await other.goto(`/projects/${project.key}?view=board`);
   await expect(board(other).locator("h2")).toHaveText(filled);
@@ -954,8 +953,7 @@ test("a board without empty groups drops a column when its last task leaves, kee
       preferences: { layout: "board", showEmptyGroupsBoard: false },
     },
   });
-  await signIn(page, reader.credentials);
-  await page.goto(`/projects/${project.key}`);
+  await openSignedIn(page, reader.api, `/projects/${project.key}`);
   await expect(page.getByText("No tasks yet")).toBeVisible();
   await expect(board(page)).toHaveCount(0);
 
@@ -1002,8 +1000,7 @@ test("Set as default gives another member without options of their own the same 
   const task = await newTask(api, project, `Descale the kettle ${suffix()}`, {
     priority: 2,
   });
-  await signIn(page, first.credentials);
-  await page.goto(`/projects/${project.key}`);
+  await openSignedIn(page, first.api, `/projects/${project.key}`);
   const menu = await openDisplay(page);
   await option(menu, "Layout", "Board").click();
   await option(menu, "Grouping", "Priority").click();
@@ -1031,8 +1028,7 @@ test("Set as default gives another member without options of their own the same 
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   const other = await elsewhere.newPage();
-  await signIn(other, second.credentials);
-  await other.goto(`/projects/${project.key}`);
+  await openSignedIn(other, second.api, `/projects/${project.key}`);
   await expect(board(other)).toBeVisible();
   await expect(board(other).getByRole("heading", { level: 2 })).toHaveText([
     /^Urgent\s*0$/,
@@ -1098,8 +1094,7 @@ for (const width of [1280, 390]) {
       statusId: status("Done"),
     });
     await page.setViewportSize({ width, height: 844 });
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}`);
+    await openSignedIn(page, reader.api, `/teams/${project.key}`);
     const header = page
       .getByRole("heading", { name: project.name, level: 1 })
       .locator("..");
@@ -1166,8 +1161,7 @@ for (const width of [1280, 390]) {
         baseURL: serverUrl.origin,
       });
       const other = await elsewhere.newPage();
-      await signIn(other, person.credentials);
-      await other.goto(`/teams/${project.key}/active`);
+      await openSignedIn(other, person.api, `/teams/${project.key}/active`);
       await expect(board(other).locator("h2")).toHaveCount(
         width === 1280 ? 2 : 0,
       );
@@ -1194,7 +1188,7 @@ test("a tab opened from the keyboard keeps the focus and loads no tasks again, J
   const press = await newTask(api, project, `Press the cheese ${suffix()}`, {
     statusId: status("Todo"),
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await expect(rows(main(page))).toHaveCount(2);
@@ -1245,8 +1239,7 @@ test("an empty Active or Backlog view says so, New task in Active starts with th
   const { api } = await workspace();
   const project = await newProject(api, "Smithy");
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}/backlog`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}/backlog`);
   await expect(page.getByText("No backlog tasks")).toBeVisible();
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
   const chosen = propertyChip(dialog, "Status");
@@ -1307,7 +1300,7 @@ for (const [shape, preferences, message] of [
     const stone = await newTask(api, project, `Cut the stone ${suffix()}`, {
       statusId: status("Todo"),
     });
-    await signIn(page, reader.credentials);
+    await openSignedIn(page, reader.api);
     const followAgain = await stopFollowingChanges(page);
     await page.goto(`/teams/${project.key}/active`);
     const priority = taskItem(page, stone).getByRole("button", {
@@ -1354,7 +1347,7 @@ test("a closed draft comes back elsewhere with the status that Active, a board c
   const { api } = await workspace();
   const project = await newProject(api, "Nursery");
   const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
   const title = dialog.getByRole("textbox", { name: "Title" });
   const chosen = propertyChip(dialog, "Status");
@@ -1415,7 +1408,7 @@ test("at 390 pixels the longest team name without a break wraps in an empty view
   });
   const reader = await newReader(api, project);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
+  await installApiSession(page, reader.api);
   for (const view of ["", "/active", "/backlog"]) {
     await page.goto(`/teams/${project.key}${view}`);
     await expect(
@@ -1441,9 +1434,7 @@ test("view=board and view=list in the address override the layout for that visit
       saves.push(request.url());
     }
   });
-  await signIn(page, reader.credentials);
-
-  await page.goto(`/projects/${project.key}?view=board`);
+  await openSignedIn(page, reader.api, `/projects/${project.key}?view=board`);
   await expect(
     board(page).getByRole("link", { name: task.identifier }),
   ).toBeVisible();
@@ -1486,7 +1477,7 @@ test("List and Board next to Display show and change the layout of the Display m
   const project = await newProject(api, "Attic");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Sort the boxes ${suffix()}`);
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   const layout = page.getByRole("group", { name: "Layout" });
   const list = layout.getByRole("button", { name: "List", exact: true });
   const onBoard = layout.getByRole("button", { name: "Board", exact: true });
@@ -1565,7 +1556,7 @@ test("a project whose tasks span two pages lists each task once in priority orde
         b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1),
     )
     .map((task) => task.identifier);
-  await signInWithoutChanges(page, reader.credentials);
+  await openWithoutChanges(page, reader.api);
   await page.goto(`/projects/${project.key}`);
 
   await expect(
@@ -1641,8 +1632,7 @@ test("a status changes from the keyboard through its labeled picker; a change is
   const project = await newProject(api, "Bakery");
   const reader = await newReader(api, project);
   const loaf = await newTask(api, project, `Knead the dough ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/projects/${project.key}`);
+  await openSignedIn(page, reader.api, `/projects/${project.key}`);
   const backlog = page.getByRole("region", { name: "Backlog" });
   await expect(
     backlog.getByRole("link", { name: loaf.identifier }),
@@ -1739,8 +1729,7 @@ test("a changed status moves its task and the focus before the list is read agai
   const project = await newProject(api, "Smithy");
   const reader = await newReader(api, project);
   const nail = await newTask(api, project, `Forge the nail ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
   const statusPicker = taskItem(page, nail).getByRole("button", {
     name: "Status: Backlog",
   });
@@ -1784,8 +1773,11 @@ for (const layout of ["list", "board"] as const) {
     const statusId = await statusesOf(api, project);
     await newTask(api, project, `Mend the ladder ${suffix()}`);
     const apple = await newTask(api, project, `Pick the apples ${suffix()}`);
-    await signIn(page, reader.credentials);
-    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await openSignedIn(
+      page,
+      reader.api,
+      `/teams/${project.key}?view=${layout}`,
+    );
     let now = Date.now();
     for (const [picker, menu, status] of [
       ["Status: Backlog", "Status", "In Progress"],
@@ -1822,8 +1814,7 @@ test("a Display change made offline applies to the open page only, and the menu 
   const project = await newProject(api, "Boathouse");
   const reader = await newReader(api, project);
   await newTask(api, project, `Patch the hull ${suffix()}`);
-  await signIn(page, reader.credentials);
-  await page.goto(`/projects/${project.key}`);
+  await openSignedIn(page, reader.api, `/projects/${project.key}`);
   await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
 
   await setWorkerOffline(context, true);
@@ -1850,8 +1841,7 @@ test("at 390 pixels a layout chosen offline stays in the tab without a save mess
   const reader = await newReader(api, project);
   await newTask(api, project, `Clean the lens ${suffix()}`);
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page, reader.credentials);
-  await page.goto(`/teams/${project.key}/backlog`);
+  await openSignedIn(page, reader.api, `/teams/${project.key}/backlog`);
   await expect(rows(main(page))).toHaveCount(1);
   const notSaved = main(page).getByRole("status").getByText("Not saved");
   await expect(notSaved).toHaveCount(0);
@@ -1902,8 +1892,7 @@ test("an empty project opens New task with the project selected, an empty board 
   const empty = await newProject(api, "Shed");
   const reader = await newReader(api, empty);
   await stopFollowingChanges(page);
-  await signIn(page, reader.credentials);
-  await page.goto(`/projects/${empty.key}`);
+  await openSignedIn(page, reader.api, `/projects/${empty.key}`);
   await expect(page.getByText("No tasks yet")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "New task", exact: true }),
@@ -1974,7 +1963,7 @@ test("each My tasks tab has its own Display options without a layout, saved for 
     assigneeId: reader.user.id,
     statusId: status("Done"),
   });
-  await signIn(page, reader.credentials);
+  await openSignedIn(page, reader.api);
   await expect(
     page.getByRole("link", { name: urgent.identifier }),
   ).toBeVisible();

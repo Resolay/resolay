@@ -13,7 +13,7 @@ import { uniqueSuffix, workspaceName } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
-import { signIn, signInWithoutChanges } from "./sign-in.ts";
+import { openSignedIn, openWithoutChanges, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -110,8 +110,7 @@ test("ten teams keep the sidebar short and in order, open a team's saved views i
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   const nav = page.getByRole("navigation", { name: "Main" });
   const viewsLinks = nav.getByRole("link", { name: /^Views of / });
   await expect(viewsLinks).toHaveCount(10);
@@ -181,8 +180,7 @@ test("a long team name truncates with an ellipsis while keeping its Views link w
     body: { key: `L${suffix()}`, name },
   });
   const reader = await newReader(api, team);
-  await signIn(page, reader.credentials);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
 
   const nav = page.getByRole("navigation", { name: "Main" });
   await expectEllipsis(nav.getByText(team.name, { exact: true }));
@@ -255,7 +253,7 @@ test("a private team that the person has left disappears with its Views link, an
   await guestApi.request(createFavoriteRoute, {
     body: { type: "team", id: first.id },
   });
-  await signInWithoutChanges(page, credentials);
+  await openWithoutChanges(page, guestApi);
   const nav = page.getByRole("navigation", { name: "Main" });
   const favorites = nav.getByRole("list", { name: "Favorites" });
   await expect(favorites).toContainText(first.name);
@@ -321,8 +319,7 @@ test("Skip to main content does not block single-key or chord shortcuts, keeps m
       assigneeId: reader.user.id,
     },
   });
-  await signIn(page, reader.credentials);
-  await page.goto("/my-tasks/assigned");
+  await openSignedIn(page, reader.api, "/my-tasks/assigned");
   const row = page
     .getByRole("main")
     .getByRole("link", { name: task.identifier });

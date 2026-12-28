@@ -14,7 +14,7 @@ import {
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { signIn, signInElsewhere } from "./sign-in.ts";
+import { openSignedIn, signIn, signInElsewhere } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -80,8 +80,7 @@ test("in a list a status set by key shows a message, and Ctrl+Z puts the row bac
   const { project, me, newTask, stored } = await team();
   const task = await newTask("Coil the rope");
   await newTask("Dry the sails");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).focus();
   await choose(page, "s", "Done");
   await expect(message(page)).toContainText(
@@ -103,8 +102,7 @@ test("a choice with the mouse in a row shows no message, and Ctrl+Z takes back t
 }) => {
   const { project, me, newTask, stored } = await team();
   const task = await newTask("Coil the rope", { priority: 3 });
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   for (const name of ["High", "Low"]) {
     await property(page, "Priority").click();
     await page.getByRole("menuitem", { name }).click();
@@ -132,8 +130,11 @@ test("a row that left a filtered list comes back with the focus", async ({
   const { project, me, newTask, statusId } = await team();
   const task = await newTask("Coil the rope");
   const other = await newTask("Dry the sails");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?status=${statusId("Todo")}`);
+  await openSignedIn(
+    page,
+    me.api,
+    `/teams/${project.key}?status=${statusId("Todo")}`,
+  );
   await linkOf(page, task).focus();
   await choose(page, "s", "Done");
   await expect(linkOf(page, task)).toHaveCount(0);
@@ -147,8 +148,7 @@ test("on a board a drop shows a message, and a click on Undo returns the card an
 }) => {
   const { project, me, newTask, stored } = await team();
   const task = await newTask("Coil the rope");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}?view=board`);
+  await openSignedIn(page, me.api, `/teams/${project.key}?view=board`);
   await group(page, "Todo")
     .getByRole("listitem")
     .dragTo(group(page, "In Progress"));
@@ -167,8 +167,7 @@ test("on a task page keys, the command menu and Undo work, the text of a field k
 }) => {
   const { me, newTask, stored } = await team();
   const task = await newTask("Coil the rope");
-  await signIn(page, me.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, me.api, `/tasks/${task.identifier}`);
   await expect(property(page, "Assignee")).toBeVisible();
   await page.keyboard.press("i");
   await expect(message(page)).toContainText(
@@ -218,8 +217,7 @@ test("three tasks changed together get their own old values back in one step", a
     await newTask("Dry the sails", { priority: 3 }),
     await newTask("Oil the winch"),
   ];
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await page.locator("main a[data-row]").first().focus();
   await page.keyboard.press("Control+a");
   await page.getByRole("button", { name: "Priority", exact: true }).click();
@@ -242,8 +240,7 @@ for (const layout of ["list", "board"] as const) {
     const tasks = await Promise.all(
       dates.map((dueOn, index) => newTask(`Dock ${index + 1}`, { dueOn })),
     );
-    await signIn(page, me.credentials);
-    await page.goto(`/teams/${project.key}?view=${layout}`);
+    await openSignedIn(page, me.api, `/teams/${project.key}?view=${layout}`);
     await page.locator("main a[data-row]").first().focus();
     await page.keyboard.press("Control+a");
     await page.getByRole("button", { name: "Due date", exact: true }).click();
@@ -281,7 +278,7 @@ for (const layout of ["list", "board"] as const) {
       await newTask("Deck", { labelIds: [pine.id] }),
       await newTask("Rail", { labelIds: [ash.id] }),
     ] as const;
-    await signIn(page, me.credentials);
+    await openSignedIn(page, me.api);
     await stopFollowingChanges(page);
     await page.goto(`/teams/${project.key}?view=${layout}`);
     await linkOf(page, tasks[0]).focus();
@@ -319,7 +316,7 @@ test("Ctrl+Z restores the labels present before a retried change", async ({
   const steel = await label("Steel", { groupId });
   const varnished = await label("Varnished");
   const task = await newTask("Deck", { labelIds: [oak.id] });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, task).press("l");
@@ -360,8 +357,7 @@ test("the selection date field shows Mixed or starts with the shared date", asyn
   const first = await newTask("First dock", { dueOn });
   const second = await newTask("Second dock", { dueOn });
   const third = await newTask("Third dock");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const button = page.getByRole("button", { name: "Due date", exact: true });
   const openDate = () => button.click();
   const field = page.getByLabel("Due date", { exact: true });
@@ -382,8 +378,7 @@ test("a due date changed on the task page has an Undo button", async ({
 }) => {
   const { me, newTask, stored } = await team();
   const task = await newTask("Check the anchor", { dueOn: "2027-01-01" });
-  await signIn(page, me.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, me.api, `/tasks/${task.identifier}`);
   await page.getByRole("button", { name: "Clear due date" }).click();
   await expect(message(page)).toContainText(
     `Changed due date of ${task.identifier}`,
@@ -399,8 +394,7 @@ test("Ctrl+Z restores the label removed on the task page", async ({ page }) => {
     body: { name: "Repair", color: "#aa5500", projectId: project.id },
   });
   const task = await newTask("Check the anchor", { labelIds: [label.id] });
-  await signIn(page, me.credentials);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, me.api, `/tasks/${task.identifier}`);
   await property(page, "Labels").click();
   await page.getByRole("menuitemcheckbox", { name: "Repair" }).click();
   await page.keyboard.press("Escape");
@@ -419,8 +413,7 @@ test("task shortcuts leave a focused sub-task link alone", async ({ page }) => {
   });
   const parent = await newTask("Repair the dock");
   const child = await newTask("Check the anchor", { parentId: parent.id });
-  await signIn(page, me.credentials);
-  await page.goto(`/tasks/${parent.identifier}`);
+  await openSignedIn(page, me.api, `/tasks/${parent.identifier}`);
   const link = page.getByRole("link", { name: new RegExp(child.identifier) });
   await link.focus();
   for (const key of ["l", "s", "p", "a", "i"]) {
@@ -441,7 +434,7 @@ test("a task that someone changed in the meantime stays, the message counts it, 
     await newTask("Oil the winch"),
   ];
   const [first, second] = tasks as [Task, Task];
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, first).focus();
@@ -477,8 +470,7 @@ for (const second of ["on that page", "back in the Inbox"] as const)
     const inbox = async () =>
       (await me.api.requestAll(listNotificationsRoute, { query: {} })).length;
     await expect.poll(inbox).toBe(2);
-    await signIn(page, me.credentials);
-    await page.goto("/inbox");
+    await openSignedIn(page, me.api, "/inbox");
     await linkOf(page, archived).focus();
     await page.keyboard.press("Backspace");
     await expect(message(page)).toContainText(
@@ -511,8 +503,7 @@ test("a change that is answered late does not replace the message of a newer one
   const { project, me, newTask, stored } = await team();
   const slow = await newTask("Coil the rope");
   const quick = await newTask("Dry the sails");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const held: (() => void)[] = [];
   await page.route(`**/api/v1/tasks/${slow.identifier}`, async (route) => {
     if (route.request().method() === "PATCH")
@@ -540,8 +531,7 @@ test("Ctrl+Z while the change is on its way waits for it and then takes it back"
 }) => {
   const { project, me, newTask, stored } = await team();
   const task = await newTask("Coil the rope");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const sent = writesOf(page);
   const held: (() => void)[] = [];
   await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
@@ -570,8 +560,7 @@ test("when the network fails the message says that the change was not taken back
 }) => {
   const { project, me, newTask, stored } = await team();
   const task = await newTask("Coil the rope");
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).focus();
   await choose(page, "p", "High");
   await expect(undoButton(page)).toBeVisible();
@@ -612,8 +601,7 @@ test("taking back an assignee restores the delegate that the change cleared, wit
   const { api, project, me, mate, newTask, stored } = await team();
   const people = { assigneeId: me.user.id, delegateId: mate.user.id };
   const task = await newTask("Coil the rope", people);
-  await signIn(page, me.credentials);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).focus();
   await choose(page, "a", mate.user.displayName);
   await expect(message(page)).toContainText(
@@ -659,7 +647,7 @@ test("the labels menu starts at the first checked label", async ({ page }) => {
     ids.push((await api.request(createLabelRoute, { body } as never)).id);
   }
   const task = await newTask("Coil the rope", { labelIds: ids.slice(1) });
-  await signIn(page, me.credentials);
+  await openSignedIn(page, me.api);
   const focused = page.locator('[role="menuitemcheckbox"]:focus');
   await page.goto(`/teams/${project.key}`);
   await linkOf(page, task).focus();
