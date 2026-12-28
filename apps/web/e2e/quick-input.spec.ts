@@ -342,14 +342,29 @@ test("the current lead gets focus when the people arrive while the menu is open"
   await expect(
     menu.getByRole("menuitem", { name: lead.user.displayName }),
   ).toBeFocused();
-  const saved = answered(page, "PATCH", new RegExp(`/outcomes/${outcome.id}$`));
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      request.url().endsWith(`/outcomes/${outcome.id}`)
+    )
+      patches.push(request.postDataJSON());
+  });
   await page.keyboard.press("Enter");
-  expect((await saved).status()).toBe(200);
   await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(patches).toEqual([]);
   const stored = await api.request(getOutcomeRoute, {
     params: { id: outcome.id },
   });
   expect(stored.leadId).toBe(lead.user.id);
+  const saved = answered(page, "PATCH", new RegExp(`/outcomes/${outcome.id}$`));
+  await trigger.press("Enter");
+  await menu
+    .getByRole("menuitem", { name: "No lead", exact: true })
+    .press("Enter");
+  expect((await saved).status()).toBe(200);
+  expect(patches).toEqual([{ leadId: null }]);
 });
 
 test("an arrow key in the project lead menu keeps focus when the people arrive", async ({
