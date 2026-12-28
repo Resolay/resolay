@@ -40,7 +40,11 @@ test("every project operation has a Team twin with an independent operation ID",
       .sort();
 
   expect(operations("/api/v1/teams")).toEqual(
-    [...operations("/api/v1/projects"), "get /{key}/deletion-preview"].sort(),
+    [
+      ...operations("/api/v1/projects"),
+      "get /{key}/deletion-preview",
+      "post /{key}/delete",
+    ].sort(),
   );
   const document = openApiDocument();
   const paths = Object.values(document.paths ?? {});
@@ -52,12 +56,15 @@ test("every project operation has a Team twin with an independent operation ID",
   expect(new Set(ids).size).toBe(ids.length);
   expect(
     ids
-      .filter((id) => /^(list|create|get|update|set|remove)Team/.test(id))
+      .filter((id) =>
+        /^(list|create|get|update|set|remove|delete|restore)Team/.test(id),
+      )
       .sort(),
   ).toEqual([
     "createTeam",
     "createTeamChatIntegration",
     "createTeamStatus",
+    "deleteTeam",
     "getTeam",
     "getTeamDeletionPreview",
     "listTeamChatIntegrations",
@@ -65,6 +72,7 @@ test("every project operation has a Team twin with an independent operation ID",
     "listTeamStatuses",
     "listTeams",
     "removeTeamMember",
+    "restoreTeam",
     "setTeamMember",
     "updateTeam",
   ]);

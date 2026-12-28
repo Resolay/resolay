@@ -71,6 +71,7 @@ import {
   webhookSubscription,
   webSession,
 } from "../db/schema.ts";
+import { purgeDueTeam } from "../db/team-deletion.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
   type Digest,
@@ -1597,6 +1598,7 @@ export async function startDispatcher(
   await listen();
   let running = true;
   let lastPrune = 0;
+  let lastRemoval = 0;
   const inFlight: InFlight = new Map();
   const startDueNow = () =>
     startDue(
@@ -1610,6 +1612,10 @@ export async function startDispatcher(
       notified = false;
       try {
         if (!listener) await listen();
+        if (Date.now() - lastRemoval >= 60_000) {
+          lastRemoval = Date.now();
+          await purgeDueTeam(deps.db);
+        }
         if (Date.now() - lastPrune > pruneIntervalMs) {
           await pruneExpired(deps.db);
           lastPrune = Date.now();

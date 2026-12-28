@@ -31,6 +31,7 @@ import {
   SavedView,
   Scope,
   TaskTemplate,
+  TeamDeletionPreview,
   User,
   ViewPreferences,
   WebhookWithSecret,
@@ -357,6 +358,12 @@ export const accessContract = defineAccessContract({
   listTeams: operation("get /api/v1/teams", read),
   createTeam: operation("post /api/v1/teams", peopleWriteTasks),
   getTeam: operation("get /api/v1/teams/{key}", read),
+  deleteTeam: operation("post /api/v1/teams/{key}/delete", sessionWriteTasks),
+  listDeletedTeams: operation("get /api/v1/deleted-teams", sessionRead),
+  restoreTeam: operation(
+    "post /api/v1/deleted-teams/{id}/restore",
+    sessionWriteTasks,
+  ),
   getTeamDeletionPreview: operation(
     "get /api/v1/teams/{key}/deletion-preview",
     sessionRead,
@@ -891,6 +898,19 @@ async function seedAccessResources(
     agentId: managedAgent.id,
   });
 
+  const empty = await createProject(workspace, admin, "EMPTY");
+  const preview = TeamDeletionPreview.parse(
+    (
+      await send(app, "GET", "/api/v1/teams/EMPTY/deletion-preview", {
+        as: admin,
+      })
+    ).body,
+  );
+  const deleted = await createProject(workspace, admin, "DELETED");
+  await pool.query(
+    "update project set deleted_at = now(), deletion_deadline = now() + interval '720 hours', deletion_generation = 1 where id = $1",
+    [deleted.id],
+  );
   const project = await createProject(workspace, admin, "ACCESS");
   await setMember(workspace, project.key, member.id);
   await setMember(workspace, project.key, memberToRemove.id);
@@ -1263,6 +1283,9 @@ async function seedAccessResources(
     agentCredential,
     managedToken,
     project,
+    empty,
+    preview,
+    deleted,
     template,
     templateToDelete,
     savedView,
@@ -1678,6 +1701,17 @@ function requestFixtures(
     createTeam: { body: { name: "New team", key: "NEWT" } },
     getTeam: { params: { key } },
     getTeamDeletionPreview: { params: { key } },
+    deleteTeam: {
+      params: { key: r.empty.key },
+      headers: { "idempotency-key": "delete" },
+      body: { key: r.empty.key, token: r.preview.token },
+    },
+    listDeletedTeams: { query: {} },
+    restoreTeam: {
+      params: { id: r.deleted.id },
+      headers: { "idempotency-key": "restore" },
+      body: { generation: 1 },
+    },
     updateTeam: { params: { key }, body: { name: "Renamed access team" } },
     listTeamMembers: { params: { key }, query: {} },
     setTeamMember: {

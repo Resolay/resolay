@@ -113,6 +113,11 @@ export const problemCatalog = {
     status: 422,
     title: "The lead team must take part in the project",
   },
+  "team-changed": {
+    status: 409,
+    title: "Check the current team before continuing",
+  },
+  "team-not-empty": { status: 409, title: "Only an empty team can be deleted" },
   "project-key-taken": { status: 409, title: "Project key already in use" },
   "name-taken": { status: 409, title: "Name already in use here" },
   "idempotency-key-in-use": {
