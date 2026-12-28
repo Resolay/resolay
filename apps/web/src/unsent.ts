@@ -58,6 +58,9 @@ export type Unsent = Confirmed & {
 export const lostTask =
   "This task cannot be found, or you no longer have access to it. Your text was not sent.";
 
+const lostTaskAfterAnAttempt =
+  "This task cannot be found, or you no longer have access to it. It’s unclear whether this text was sent.";
+
 export const changedSince = ({ identifier }: { identifier: string }) =>
   new Error(
     `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
@@ -233,7 +236,9 @@ async function attempt(client: QueryClient, id: string) {
     const problem = isProblem(error, "precondition-failed")
       ? changedSince(unsent)
       : isProblem(error, "not-found")
-        ? new Error(lostTask)
+        ? new Error(
+            unsent.tried === undefined ? lostTask : lostTaskAfterAnAttempt,
+          )
         : (error as Error);
     change(id, (now) => {
       const next = { ...now, running: false, ...(over && { over }) };

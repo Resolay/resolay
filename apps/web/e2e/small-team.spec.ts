@@ -5,7 +5,7 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { signedInApi } from "./api.ts";
+import { returnToWindow, signedInApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
@@ -146,6 +146,7 @@ test.describe("touch board", () => {
       headers: { "if-match": `"${task.version + 1}"` },
       body: { statusId: todo.id },
     });
+    await returnToWindow(page);
     await expect(cardIn("Todo")).toBeAttached({ timeout: 25000 });
     expect(await board.evaluate((element) => element.scrollLeft)).toBe(offset);
   });

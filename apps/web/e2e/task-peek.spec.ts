@@ -255,12 +255,16 @@ test("the button of a row shows on hover, a long description is cut between char
   await expect(peekAt(page, empty).getByText("Unassigned")).toHaveCount(2);
 });
 
-async function holdRefresh(page: Page, path: string) {
+async function holdRefresh(page: Page, path: string, allowFirst = false) {
   const release = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   await page.route(
     (url) => url.pathname === path,
     async (route) => {
+      if (allowFirst) {
+        allowFirst = false;
+        return route.fallback();
+      }
       started.resolve();
       await release.promise;
       await route.fallback();
@@ -273,41 +277,51 @@ async function holdRefresh(page: Page, path: string) {
   };
 }
 
-test("a click opens the same row after a teammate archives the row above it", async ({
-  page,
-}) => {
-  const { project, me, other, newTask } = await team();
-  const first = await newTask("Sort the tiles", { priority: 1 });
-  const second = await newTask("Polish the tiles", { priority: 2 });
-  const third = await newTask("Pack the tiles", { priority: 3 });
-  await page.clock.install();
-  await openSignedIn(page, me.api, `/teams/${project.key}?view=list`);
-  await expect(page.locator("main a[data-row]")).toHaveText([
-    first.title,
-    second.title,
-    third.title,
-  ]);
-  const refresh = await holdRefresh(page, "/api/v1/tasks");
-  await other.api.request(archiveTaskRoute, {
-    params: { ref: first.identifier },
+for (const refreshed of [false, true]) {
+  test(`a click opens the same row when the archive refresh comes ${refreshed ? "before" : "after"} keyboard navigation`, async ({
+    page,
+  }) => {
+    const { project, me, other, newTask } = await team();
+    const first = await newTask("Sort the tiles", { priority: 1 });
+    const second = await newTask("Polish the tiles", { priority: 2 });
+    const third = await newTask("Pack the tiles", { priority: 3 });
+    await page.clock.install();
+    const refresh = await holdRefresh(page, "/api/v1/tasks", true);
+    await openSignedIn(page, me.api, `/teams/${project.key}?view=list`);
+    const rows = page.locator("main a[data-row]");
+    await expect(rows).toHaveText([first.title, second.title, third.title]);
+    await other.api.request(archiveTaskRoute, {
+      params: { ref: first.identifier },
+    });
+    const release = await refresh();
+    const target = linkOf(page, second);
+    try {
+      if (refreshed) {
+        release();
+        await expect(rows).toHaveText([second.title, third.title]);
+      }
+      await target.hover();
+      await page.keyboard.press("j");
+      await expect(linkOf(page, refreshed ? second : first)).toBeFocused();
+      await page.keyboard.press("j");
+      await expect(linkOf(page, refreshed ? third : second)).toBeFocused();
+      const box = await target.boundingBox();
+      if (!box) throw new Error("The second task is off screen");
+      release();
+      await expect(taskCount(page)).toContainText(/2$/);
+      await expect.soft(linkOf(page, first)).toHaveCount(0);
+      if (!refreshed) {
+        await expect.soft(page.getByText("No longer in view")).toBeVisible();
+        await page.clock.fastForward(10_000);
+        await expect(page.getByText("No longer in view")).toBeVisible();
+      }
+      await page.mouse.click(box.x + box.width / 2 + 1, box.y + box.height / 2);
+      await expect(page).toHaveURL(new RegExp(`/tasks/${second.identifier}$`));
+    } finally {
+      release();
+    }
   });
-  const release = await refresh();
-  const target = linkOf(page, second);
-  await target.hover();
-  await page.keyboard.press("j");
-  await page.keyboard.press("j");
-  await expect(target).toBeFocused();
-  const box = await target.boundingBox();
-  if (!box) throw new Error("The second task is off screen");
-  release();
-  await expect(taskCount(page)).toContainText(/2$/);
-  await expect.soft(linkOf(page, first)).toHaveCount(0);
-  await expect.soft(page.getByText("No longer in view")).toBeVisible();
-  await page.clock.fastForward(10_000);
-  await expect(page.getByText("No longer in view")).toBeVisible();
-  await page.mouse.click(box.x + box.width / 2 + 1, box.y + box.height / 2);
-  await expect(page).toHaveURL(new RegExp(`/tasks/${second.identifier}$`));
-});
+}
 
 test("a held board counts the cards in each column until the pointer leaves", async ({
   page,

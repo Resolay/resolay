@@ -11,6 +11,7 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { returnToWindow } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -298,6 +299,7 @@ test("the same readable relationships appear across task lists and follow anothe
     params: { ref: open.identifier },
     body: { statusId: status("completed") },
   });
+  await returnToWindow(page);
   await expect(link(page, shown)).toHaveAccessibleDescription(
     /3 of 4 sub-tasks done, 1 canceled/,
     { timeout: 15_000 },

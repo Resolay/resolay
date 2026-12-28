@@ -9,6 +9,7 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { returnToWindow } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -79,6 +80,7 @@ test("a task shows the name of someone who joined while it was open", async ({
     params: { ref: task.id },
     body: { assigneeId: newcomer.user.id },
   });
+  await returnToWindow(page);
   await page.getByRole("textbox", { name: "Comment" }).fill("Check assignment");
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(assignee).toHaveAccessibleName("Assignee: New teammate");
@@ -318,6 +320,7 @@ test("a card removed by someone else gives focus to its previous neighbour in th
     params: { ref: path?.split("/").pop() ?? "" },
     body: { labelIds: [] },
   });
+  await returnToWindow(page);
   await expect(rows).toHaveCount(19, { timeout: 20_000 });
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();

@@ -10,12 +10,9 @@ import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn, signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
-import { unrecorded } from "./unrecorded.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
-
-test.use(unrecorded);
 
 async function openedTask(page: Page, asAdmin = false) {
   const { api } = await workspace();
@@ -157,36 +154,68 @@ test("a title that someone else changed while the person is on another page need
   await expect(decide).toHaveCount(0);
 });
 
-test("a comment on a task that moved out of reach needs a decision, and its text is there to copy at 390 px", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const { api, task, params, newTeam, comments } = await openedTask(page);
-  const connect = await loseWrites(page);
-  await comment(page, "Written before the move.");
-  await expect(
-    line(page, "1 change is waiting for the connection."),
-  ).toBeVisible();
-  await page.goto("/my-tasks/assigned");
-  const { id: projectId } = await newTeam();
-  await api.request(updateTaskRoute, { params, body: { projectId } });
-  await connect();
-  const decide = line(page, "1 change needs your decision.");
-  await decide.locator("summary").click();
-  await expectNoHorizontalScroll(page);
-  await decide.getByRole("link", { name: task.identifier }).click();
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  const unsent = page.getByRole("region", { name: "Unsent comment" });
-  await expect(unsent).toContainText("Written before the move.");
-  await expect(unsent.getByRole("alert")).toContainText(
-    "Your text was not sent.",
-  );
-  await expectNoHorizontalScroll(page);
-  await unsent.getByRole("button", { name: "Discard" }).click();
-  await expect(unsent).toHaveCount(0);
-  await expect(decide).toHaveCount(0);
-  expect(await comments()).toEqual([]);
-});
+for (const lostAnswer of [false, true]) {
+  test(`a comment on a task that moved out of reach ${lostAnswer ? "after its answer was lost" : "while offline"} keeps the text for a decision at 390 px`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { task, api, params, newTeam, comments } = await openedTask(page);
+    const connect = await loseWrites(page);
+    const text = "Written before the move.";
+    if (lostAnswer) {
+      await page.route(
+        `**/api/v1/tasks/${task.identifier}/comments`,
+        async (route) => {
+          const answer = await fetchFromItsOwnAddress(route, context);
+          expect(answer.status()).toBe(201);
+          await route.abort("internetdisconnected");
+        },
+        { times: 1 },
+      );
+    } else {
+      await setWorkerOffline(context, true);
+    }
+    await comment(page, text);
+    await expect(
+      line(page, "1 change is waiting for the connection."),
+    ).toBeVisible();
+    const posted = lostAnswer ? [text] : [];
+    expect(await comments()).toEqual(posted);
+    if (lostAnswer) await page.goto("/my-tasks/assigned");
+    const { id: projectId } = await newTeam();
+    await api.request(updateTaskRoute, { params, body: { projectId } });
+    const rejected = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/tasks/${task.identifier}/comments`),
+    );
+    await connect();
+    if (!lostAnswer) await setWorkerOffline(context, false);
+    expect((await rejected).status()).toBe(404);
+    const decide = line(page, "1 change needs your decision.");
+    await expect(decide).toBeVisible();
+    if (!lostAnswer) await page.goto("/my-tasks/assigned");
+    await decide.locator("summary").click();
+    await expectNoHorizontalScroll(page);
+    await decide.getByRole("link", { name: task.identifier }).click();
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+    const unsent = page.getByRole("region", { name: "Unsent comment" });
+    await expect(unsent).toContainText(text);
+    await expect(unsent.getByRole("alert")).toContainText(
+      lostAnswer
+        ? "It’s unclear whether this text was sent."
+        : "Your text was not sent.",
+    );
+    await expectNoHorizontalScroll(page);
+    await unsent.getByRole("button", { name: "Discard" }).click();
+    await expect(unsent).toHaveCount(0);
+    await expect(decide).toHaveCount(0);
+    expect(await comments()).toEqual(posted);
+  });
+}
 
 test("a comment that waits is neither shown to nor sent for a person who signs in from another tab", async ({
   page,
