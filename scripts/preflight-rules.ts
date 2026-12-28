@@ -63,6 +63,8 @@ const agentRuns = [
   "docker/compose.agent-e2e.yaml",
 ];
 
+const imageChecks = "bash scripts/ci-image-checks.sh";
+
 export const checks: Record<CheckId, Check> = {
   lint: {
     cost: "fast",
@@ -72,7 +74,9 @@ export const checks: Record<CheckId, Check> = {
   },
   typecheck: {
     cost: "fast",
-    ciCommands: ["pnpm typecheck"],
+    ciCommands: [
+      `pnpm typecheck \${{ matrix.part != 2 && 'packages/schema' || '' }}`,
+    ],
     local: [["pnpm", "typecheck"]],
     inputs: [],
   },
@@ -180,16 +184,7 @@ export const checks: Record<CheckId, Check> = {
       "unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)",
       '[ -z "$unpublished" ]',
       'scripts/ci-image-base.sh node:26-slim "$RUNNER_TEMP/node-base" linux/amd64,linux/arm64',
-      "scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64",
-      "arm64=(docker run --rm --platform linux/arm64)",
-      `version=$("\${arm64[@]}" resolay:linux-arm64 version)`,
-      'echo "version: $version"',
-      'test "$version" = "$(jq --raw-output .version package.json)"',
-      `hash=$("\${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \\`,
-      `--eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')`,
-      'echo "$hash"',
-      '[[ $hash == "arm64 \\$argon2id\\$"* ]]',
-      "bash scripts/agent-outage-and-upgrade.sh &",
+      imageChecks,
     ],
     inputs: [
       ...productSources,
@@ -208,7 +203,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "compose-smoke": {
     cost: "ci-only",
-    ciCommands: ["scripts/compose-smoke.sh"],
+    ciCommands: [imageChecks],
     local: [],
     inputs: [
       ...productSources,
@@ -220,13 +215,13 @@ export const checks: Record<CheckId, Check> = {
   },
   "agent-e2e": {
     cost: "ci-only",
-    ciCommands: ["bash scripts/agent-e2e.sh"],
+    ciCommands: [imageChecks],
     local: [],
     inputs: agentRuns,
   },
   "agent-outage": {
     cost: "ci-only",
-    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh &"],
+    ciCommands: [imageChecks],
     local: [],
     inputs: agentRuns,
   },
@@ -269,7 +264,7 @@ const runnerImageCleanup = [
   'docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true',
 ];
 
-const shellBlockEnds = ["fi", "done", "{", "(", ") &"];
+const shellBlockEnds = ["fi", "done", "{"];
 
 const documentationDeploy = [
   "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc",
@@ -286,10 +281,6 @@ export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
-  "unset GITHUB_TOKEN",
-  "examples=$!",
-  "integration=$!",
-  `trap 'status=$?; wait "$examples" || status=1; wait "$integration" || status=1; exit "$status"' EXIT`,
   ...shellBlockEnds,
   ...documentationDeploy,
 ];

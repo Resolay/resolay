@@ -18,14 +18,8 @@ class SizeSequencer extends BaseSequencer {
 }
 
 export default defineConfig({
-  resolve: { conditions: ["@resolay/source"] },
-  ssr: { resolve: { conditions: ["@resolay/source"] } },
   test: {
-    projects: [
-      { root: "scripts", test: { name: "scripts" } },
-      "packages/*",
-      "apps/*",
-    ],
+    projects: ["scripts", "packages/*", "apps/*"],
     sequence: { sequencer: SizeSequencer },
   },
 });

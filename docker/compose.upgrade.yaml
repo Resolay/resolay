@@ -1,9 +1,7 @@
 services:
   resolay:
     image: ${UPGRADE_IMAGE:?set UPGRADE_IMAGE to the image to start}
-    healthcheck: &startup_probes
-      start_period: 5s
-      start_interval: 1s
+    healthcheck: &startup_probes { start_period: 5s, start_interval: 1s }
     ports: !override
       - "127.0.0.1::3000"
     extra_hosts:
