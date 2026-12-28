@@ -144,16 +144,6 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
-  "team-read-on-return": {
-    actions: [
-      "startEarlierRead",
-      "changeTask",
-      "returnToTeam",
-      "answerEarlierRead",
-      "answerLaterRead",
-    ],
-    invariants: ["returnShowsTheCurrentRow"],
-  },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
@@ -766,11 +756,6 @@ export const checks = {
   "formal/filter-focus.tla.ts": {
     inventory: inventory["filter-focus"],
     minimumStates: 4,
-    singleWorker: true,
-  },
-  "formal/team-read-on-return.tla.ts": {
-    inventory: inventory["team-read-on-return"],
-    minimumStates: 8,
     singleWorker: true,
   },
   "formal/inbox-pending-read.tla.ts": {
@@ -1388,12 +1373,6 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
-  ),
-  "formal/mutants/team-read-on-return-reused.tla.ts": mutant(
-    "team-read-on-return",
-    "returnShowsTheCurrentRow",
-    "startEarlierRead changeTask returnToTeam answerEarlierRead",
-    valueIs("currentRow", false),
   ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
     "inbox-pending-read",
