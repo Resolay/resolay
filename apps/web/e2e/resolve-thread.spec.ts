@@ -16,7 +16,12 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, stopFollowingChanges } from "./api.ts";
+import {
+  agentApi,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -622,7 +627,10 @@ test("server and offline refusals show beside the control that was used, send no
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
   await openSignedIn(page, reader.api);
+  await following;
   const followAgain = await stopFollowingChanges(page);
   await page.goto(`/tasks/${task.identifier}`);
 
@@ -731,9 +739,7 @@ test("server and offline refusals show beside the control that was used, send no
   await reader.api.request(reopenCommentRoute, {
     params: { id: endRefusedRoot.id },
   });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await expect(resolvedLine(openRow)).toHaveCount(0);
   await expect(endAlert).toHaveCount(0);
 });
@@ -752,8 +758,11 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
   const idleRoot = await say(writer, "Idle thread to fold.");
   await say(writer, "Hidden zebrafinch calibration note.", idleRoot.id);
 
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
   await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   await expect(threadRows(page)).toHaveCount(6);
+  await following;
 
   const rowReply = threadRows(page).nth(0);
   const rowEdit = threadRows(page).nth(1);
@@ -808,9 +817,7 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
   ]) {
     await writer.api.request(resolveCommentRoute, { params: { id } });
   }
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await timelineHeld;
 
   const menuTrigger = rowMenu
@@ -859,9 +866,7 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
   await writer.api.request(reopenCommentRoute, {
     params: { id: focusRoot.id },
   });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await expect(resolvedLine(rowFocus)).toHaveCount(0);
   const focusTarget = rowFocus.getByRole("button", {
     name: "Reply to Morgan Hale",
@@ -871,9 +876,7 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
   await writer.api.request(resolveCommentRoute, {
     params: { id: focusRoot.id },
   });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await expect(resolvedLine(rowFocus)).toBeVisible();
   await expect(threadDetails(rowFocus)).toHaveAttribute("open", "");
   await expect(focusTarget).toBeFocused();
@@ -898,9 +901,7 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
     details.open = false;
   });
   await writer.api.request(reopenCommentRoute, { params: { id: idleRoot.id } });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await expect(resolvedLine(rowIdle)).toHaveCount(0);
   await expect(rowIdle.getByRole("article")).toHaveCount(2);
   await threadDetails(rowIdle).evaluate((details: HTMLDetailsElement) => {
@@ -912,16 +913,12 @@ test("remote resolution keeps threads open for active editors, saved drafts, ope
   await writer.api.request(resolveCommentRoute, {
     params: { id: idleRoot.id },
   });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await expect(resolvedLine(rowIdle)).toBeVisible();
   await resolvedLine(rowIdle).focus();
   await expect(resolvedLine(rowIdle)).toBeFocused();
   await writer.api.request(reopenCommentRoute, { params: { id: idleRoot.id } });
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await nextChangeCheck(page);
   await expect(resolvedLine(rowIdle)).toHaveCount(0);
   await expect(
     rowIdle.getByRole("button", { name: "Resolve thread", exact: true }),

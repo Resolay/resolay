@@ -17,7 +17,13 @@ import {
   updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, answered, stopFollowingChanges } from "./api.ts";
+import {
+  agentApi,
+  answered,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { expectFocusOn } from "./focus.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { boxesOf, resizeApp } from "./layout.ts";
@@ -2603,6 +2609,7 @@ test("reopening a cached task after a new comment shows the comment and marks it
     { title: "Review billing export", type: "taskAssignedToYou" },
   ]);
 
+  await page.clock.install();
   const followAgain = await stopFollowingChanges(page);
   const row = await openInbox(page, reader);
   let timelineGets = 0;
@@ -2640,10 +2647,13 @@ test("reopening a cached task after a new comment shows the comment and marks it
   await untilInbox(reader, [
     { title: "Review billing export", type: "taskNewComment" },
   ]);
+  const following = changeCheckAnswered(page);
   await followAgain();
   await page.evaluate(() =>
     window.dispatchEvent(new Event("visibilitychange")),
   );
+  await nextChangeCheck(page);
+  await following;
   await expect(row("Review billing export")).toContainText(
     "Updated totals are ready.",
   );

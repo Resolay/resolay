@@ -149,6 +149,30 @@ test("a saved view filters before paging and follows changes to the view", async
 
   await page.goto(`/agents?view=${building.id}&blocked=true`);
   await expect(main.getByText("No agent tasks in this view")).toBeVisible();
+  const checking = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const viewPath = `/api/v1/views/${all.id}`;
+  const earlierReads = new Set<Promise<unknown>>();
+  let holdReads = false;
+  await page.route(
+    (url) =>
+      url.pathname === viewPath ||
+      (url.pathname === "/api/v1/tasks" &&
+        url.searchParams.get("view") === all.id),
+    async (route) => {
+      if (holdReads) {
+        if (new URL(route.request().url()).pathname === viewPath)
+          checking.resolve();
+        await release.promise;
+        return route.fallback();
+      }
+      const read = route.request().response();
+      earlierReads.add(read);
+      const settled = () => earlierReads.delete(read);
+      void read.then(settled, settled);
+      await route.fallback();
+    },
+  );
   await page.goto(`/agents?view=${all.id}`);
   const more = main.getByRole("button", { name: "Show more" });
   await expect(more).toBeVisible();
@@ -167,27 +191,20 @@ test("a saved view filters before paging and follows changes to the view", async
   await more.click();
   await expect(main).toContainText("Under way");
   await expect(rows).toHaveText(["Build roof", "Build walls"]);
-  const checking = Promise.withResolvers<void>();
-  const hovered = Promise.withResolvers<void>();
-  const viewPath = `/api/v1/views/${all.id}`;
-  await page.route(
-    (url) =>
-      url.pathname === viewPath || url.searchParams.get("view") === all.id,
-    async (route) => {
-      if (new URL(route.request().url()).pathname === viewPath)
-        checking.resolve();
-      await hovered.promise;
-      await route.fallback();
-    },
-  );
-  await api.request(updateViewRoute, {
-    params: { id: all.id },
-    body: { shared: false },
-  });
-  await page.clock.fastForward(30_000);
-  await checking.promise;
-  await rows.first().hover();
-  hovered.resolve();
+  holdReads = true;
+  try {
+    await Promise.all(earlierReads);
+    await api.request(updateViewRoute, {
+      params: { id: all.id },
+      body: { shared: false },
+    });
+    await page.clock.fastForward(30_000);
+    await checking.promise;
+    await expect(rows).toHaveText(["Build roof", "Build walls"]);
+    await rows.first().hover();
+  } finally {
+    release.resolve();
+  }
   await expect(main.getByText("View unavailable")).toBeVisible();
   await expect(rows).toHaveCount(0);
   await main.getByRole("link", { name: "Clear view" }).click();

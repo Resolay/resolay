@@ -378,7 +378,7 @@ test("a title and a description written offline say that they are not saved yet,
       return [title, description.trim()];
     })
     .toEqual(["Turn the wet soil", "Start at the gate."]);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText([]);
   await expect(descriptionField(page)).toHaveText("Start at the gate.");
 });
 
