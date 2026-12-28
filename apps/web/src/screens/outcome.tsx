@@ -22,6 +22,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   api,
   captureSession,
+  managesProject,
   membersQuery,
   meQuery,
   networkFailures,
@@ -81,6 +82,7 @@ import {
 } from "../ui/menu.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { NotFound } from "./not-found.tsx";
+import { OutcomeUpdates } from "./outcome-updates.tsx";
 import { Progress, ProgressExplanation, stateLabels } from "./outcomes.tsx";
 
 declare module "@tanstack/react-router" {
@@ -358,6 +360,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     },
   });
   const locked = archive.isPending || outcome.archivedAt !== null;
+  const lead = teams.data.find((team) => team.id === outcome.leadTeamId);
   const disabled = edit.isPending || locked;
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
@@ -493,6 +496,12 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         {name.alert}
         {favorite.alert}
         <ErrorAlert error={archive.error} />
+        <OutcomeUpdates
+          id={outcome.id}
+          viewer={me.id}
+          editable={!locked}
+          managesLead={!!lead && !teams.isError && managesProject(lead, me)}
+        />
         <section aria-label="Description" inert={disabled}>
           <MarkdownEditor
             label={{ "aria-label": "Description" }}
