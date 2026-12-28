@@ -1,0 +1,497 @@
+import { randomUUID } from "node:crypto";
+import {
+  createFavoriteRoute,
+  createProjectRoute,
+  createTaskRoute,
+  deleteTeamRoute,
+  getTeamDeletionPreviewRoute,
+  listDeletedTeamsRoute,
+  meRoute,
+  restoreTeamRoute,
+} from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
+import { moveFocusTo } from "./acceptance/keyboard.ts";
+import { withDatabase } from "./acceptance/world.ts";
+import { changeCheckAnswered, stopFollowingChanges } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { newReader, workspace } from "./people.ts";
+import { openSignedIn } from "./sign-in.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
+
+const listPath = listDeletedTeamsRoute.path;
+type Team = Awaited<ReturnType<typeof makeTeam>>;
+
+function makeTeam(api: Client) {
+  const key = `R${uniqueSuffix(8).toUpperCase()}`;
+  return api.request(createProjectRoute, {
+    body: { key, name: `Garden ${key}` },
+  });
+}
+
+async function remove(api: Client, { key }: Team) {
+  const { token } = await api.request(getTeamDeletionPreviewRoute, {
+    params: { key },
+  });
+  return api.request(deleteTeamRoute, {
+    params: { key },
+    body: { key, token },
+    headers: { "idempotency-key": randomUUID() },
+  });
+}
+
+function restore(api: Client, { id }: Team, generation: number) {
+  return api.request(restoreTeamRoute, {
+    params: { id },
+    body: { generation },
+    headers: { "idempotency-key": randomUUID() },
+  });
+}
+
+async function personalTeam() {
+  const { api, project } = await workspace();
+  const owner = await newReader(api, project);
+  return { api: owner.api, team: await makeTeam(owner.api) };
+}
+
+const mine = (page: Page) => page.getByRole("region", { name: "Your teams" });
+const recent = (page: Page) =>
+  page.getByRole("region", { name: "Recently deleted" });
+const reopen = (page: Page, team: Team) =>
+  recent(page).getByRole("button", { name: `Restore team ${team.name}` });
+const modal = (page: Page, team: Team) =>
+  page.getByRole("dialog", { name: `Restore ${team.name}?` });
+const confirm = (page: Page, team: Team) =>
+  modal(page, team).getByRole("button", { name: "Restore team" });
+const notice = (page: Page, message: string) =>
+  page.getByRole("status").filter({ hasText: message });
+
+test.describe("Recently deleted", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const width of [1280, 390]) {
+    test(`the keyboard restores a deleted team at ${width} pixels`, async ({
+      page,
+      context,
+    }) => {
+      const { api, team } = await personalTeam();
+      const deleted = await remove(api, team);
+      const another = await makeTeam(api);
+      await remove(api, another);
+      await page.route(
+        (url) => url.pathname === listPath,
+        (route) => {
+          const url = new URL(route.request().url());
+          url.searchParams.set("limit", "1");
+          return route.fallback({ url: url.href });
+        },
+      );
+      await page.setViewportSize({ width, height: 844 });
+      await openSignedIn(page, api, "/teams");
+      await expect(reopen(page, another)).toBeVisible();
+      const row = recent(page)
+        .getByRole("listitem")
+        .filter({ hasText: team.name });
+      await expect(row.getByText(team.key, { exact: true })).toBeVisible();
+      await expect(row.getByRole("img", { name: "Private" })).toBeVisible();
+      await expect(row.locator("time")).toHaveAttribute(
+        "datetime",
+        deleted.deletionDeadline,
+      );
+      await moveFocusTo(page, "Tab", reopen(page, team));
+      await page.keyboard.press("Enter");
+      await expect(modal(page, team)).toHaveAccessibleDescription(
+        /Previous members, including agents.*projects again.*Webhooks and channels will stay paused/,
+      );
+      await expect(
+        modal(page, team).getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(reopen(page, team)).toBeFocused();
+      await page.keyboard.press("Enter");
+      if (width === 390) {
+        await setWorkerOffline(context, true);
+        await expect(confirm(page, team)).toHaveAccessibleDescription(
+          "You're offline",
+        );
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await expect(modal(page, team)).toBeVisible();
+        expect(await api.requestAll(listDeletedTeamsRoute)).toEqual(
+          expect.arrayContaining([expect.objectContaining({ id: team.id })]),
+        );
+        await setWorkerOffline(context, false);
+        await expect(confirm(page, team)).toBeEnabled();
+      } else {
+        await page.keyboard.press("Tab");
+      }
+      await expect(confirm(page, team)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(
+        mine(page).getByRole("link", { name: team.name, exact: true }),
+      ).toBeFocused();
+      await expect(notice(page, `${team.name} restored`)).toBeAttached();
+      await expect(reopen(page, team)).toHaveCount(0);
+    });
+  }
+
+  test("retrying after a lost restore answer restores the team once", async ({
+    page,
+    context,
+  }) => {
+    const { api, team } = await personalTeam();
+    await remove(api, team);
+    await openSignedIn(page, api, "/teams");
+    const keys: (string | undefined)[] = [];
+    const statuses: number[] = [];
+    await page.route(`**${listPath}/${team.id}/restore`, async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      const response = await fetchFromItsOwnAddress(route, context);
+      statuses.push(response.status());
+      if (statuses.length === 1) await route.abort("connectionreset");
+      else await route.fulfill({ response });
+    });
+    await reopen(page, team).click();
+    await confirm(page, team).click();
+    await expect(modal(page, team).getByRole("alert")).toBeVisible();
+    await expect(confirm(page, team)).toBeEnabled();
+    const retried = page.waitForResponse((response) =>
+      response.url().endsWith(`${listPath}/${team.id}/restore`),
+    );
+    await confirm(page, team).click();
+    await retried;
+    expect(keys).toEqual([expect.any(String), keys[0]]);
+    expect(statuses).toEqual([200, 200]);
+    await expect(notice(page, `${team.name} restored`)).toBeAttached();
+    const activity = await withDatabase((db) =>
+      db.query(
+        "select type from event where project_id = $1 and type = 'project.restored'",
+        [team.id],
+      ),
+    );
+    expect(activity.rows).toHaveLength(1);
+  });
+
+  test("a workspace owner restoring a team they never joined returns to the Teams heading", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await remove(api, team);
+    const owner = await workspace();
+    await openSignedIn(page, owner.api, "/teams");
+    await reopen(page, team).click();
+    await confirm(page, team).click();
+    await expect(
+      page.getByRole("heading", { name: "Teams", exact: true }),
+    ).toBeFocused();
+    await expect(notice(page, `${team.name} restored`)).toBeAttached();
+  });
+
+  test("a changed team is read again and a team past its deadline goes away", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    const first = await remove(api, team);
+    await openSignedIn(page, api, "/teams");
+    await reopen(page, team).click();
+    await restore(api, team, first.generation);
+    const latest = await remove(api, team);
+    const conflict = page.waitForResponse(
+      (response) =>
+        response.status() === 409 && response.url().endsWith("/restore"),
+    );
+    await confirm(page, team).click();
+    await conflict;
+    await expect(notice(page, "The team changed.")).toBeVisible();
+    await expect(reopen(page, team)).toBeFocused();
+    await expect(recent(page).locator("time")).toHaveAttribute(
+      "datetime",
+      latest.deletionDeadline,
+    );
+
+    await reopen(page, team).click();
+    await withDatabase((db) =>
+      db.query(
+        "update project set deleted_at = now() - interval '31 days', deletion_deadline = now() - interval '1 day' where id = $1",
+        [team.id],
+      ),
+    );
+    const expired = page.waitForResponse(
+      (response) =>
+        response.status() === 404 && response.url().endsWith("/restore"),
+    );
+    await confirm(page, team).click();
+    await expired;
+    await expect(
+      notice(page, `${team.name} can no longer be restored.`),
+    ).toBeVisible();
+    await expect(recent(page)).toHaveCount(0);
+  });
+
+  for (const status of [403, 404]) {
+    test(`the Teams page works when the deleted teams list answers ${status}`, async ({
+      page,
+    }) => {
+      const { api, team } = await personalTeam();
+      await page.route(
+        (url) => url.pathname === listPath,
+        (route) => route.fulfill({ status, body: "Unavailable" }),
+      );
+      const refused = page.waitForResponse(
+        (response) =>
+          response.url().includes(listPath) && response.status() === status,
+      );
+      await openSignedIn(page, api, "/teams");
+      await (await refused).finished();
+      await changeCheckAnswered(page);
+      await expect(
+        mine(page).getByRole("link", { name: team.name, exact: true }),
+      ).toBeVisible();
+      await expect(recent(page)).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+    });
+  }
+
+  test("a deleted teams list error is local and can be retried", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await remove(api, team);
+    const unavailable = (url: URL) => url.pathname === listPath;
+    await page.route(unavailable, (route) => route.fulfill({ status: 500 }));
+    await stopFollowingChanges(page);
+    await openSignedIn(page, api, "/teams");
+    await expect(mine(page)).toBeVisible();
+    await expect(recent(page).getByRole("alert")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.unroute(unavailable);
+    await recent(page).getByRole("button", { name: "Try again" }).click();
+    await expect(reopen(page, team)).toBeVisible();
+    await expect(recent(page).getByRole("alert")).toHaveCount(0);
+  });
+
+  test("a person who never joined a private team cannot see it before, during, or after deletion", async ({
+    page,
+  }) => {
+    const { api, project } = await workspace();
+    const reader = await newReader(api, project);
+    const owner = await newReader(api, project);
+    const team = await makeTeam(owner.api);
+    const invisible = async () => {
+      await openSignedIn(page, reader.api, "/teams");
+      await expect(
+        mine(page).getByRole("link", { name: project.name, exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(team.name, { exact: true })).toHaveCount(0);
+      expect(await reader.api.requestAll(listDeletedTeamsRoute)).toEqual([]);
+    };
+    await invisible();
+    const deleted = await remove(owner.api, team);
+    await invisible();
+    await page.goto(`/teams/${team.key}`);
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+    await restore(owner.api, team, deleted.generation);
+    await invisible();
+  });
+});
+
+async function openWithWorker(
+  page: Page,
+  api: Parameters<typeof openSignedIn>[1],
+  path: string,
+) {
+  await page.goto("/sign-in");
+  await expect
+    .poll(() =>
+      page.evaluate(() => navigator.serviceWorker.controller !== null),
+    )
+    .toBe(true);
+  await openSignedIn(page, api, path);
+}
+
+const missing = (page: Page) =>
+  page.getByRole("heading", { name: "Not found", exact: true });
+const main = (page: Page) => page.getByRole("main");
+const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
+const favorite = (page: Page, team: Team) =>
+  nav(page)
+    .getByRole("list", { name: "Favorites" })
+    .getByRole("link", { name: team.name });
+const teamLink = (page: Page, team: Team) =>
+  nav(page).getByRole("link", { name: team.name, exact: true });
+
+async function pin(api: Client, team: Team) {
+  await api.request(createFavoriteRoute, {
+    body: { type: "team", id: team.id },
+  });
+}
+
+test("the open task keeps its draft while My tasks and navigation follow deletion and restore", async ({
+  context,
+  page,
+}) => {
+  const { api, team } = await personalTeam();
+  const spare = await makeTeam(api);
+  await pin(api, team);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: `Plant seedlings ${team.key}`,
+      assigneeId: (await api.request(meRoute)).id,
+    },
+  });
+  const taskPath = `/tasks/${task.identifier}`;
+  const list = await context.newPage();
+  await openWithWorker(page, api, taskPath);
+  const title = main(page).getByRole("heading", { name: task.title });
+  await expect(title).toBeVisible();
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  const draft = "Set the seedlings by the east window.";
+  await comment.fill(draft);
+  await openSignedIn(list, api);
+  const listed = main(list).getByRole("link", { name: new RegExp(task.title) });
+  await expect(listed).toBeVisible();
+  await expect(favorite(list, team)).toBeVisible();
+
+  const moveFixture = (to: Team) =>
+    withDatabase(async (db) => {
+      await db.query("begin");
+      await db.query(
+        "insert into task_alias (project_id, number, task_id) select $2, number, id from task where id = $1",
+        [task.id, to.id],
+      );
+      await db.query(
+        "update task t set project_id = $2, status_id = (select s.id from status s join status old on s.position = old.position where s.project_id = $2 and old.id = t.status_id) where t.id = $1",
+        [task.id, to.id],
+      );
+      await db.query(
+        "delete from task_alias where task_id = $1 and project_id <> $2",
+        [task.id, to.id],
+      );
+      await db.query("commit");
+    });
+  await moveFixture(spare);
+  const deleted = await remove(api, team);
+  await moveFixture(team);
+  await page.bringToFront();
+  await expect(missing(page)).toBeVisible({ timeout: 12_000 });
+  await expect(title).toHaveCount(0);
+  await expect(
+    page.getByRole("textbox", { name: "Unsent comment" }),
+  ).toHaveValue(draft);
+  await expect(
+    page.getByRole("button", { name: "Copy unsent comment" }),
+  ).toBeVisible();
+  await list.bringToFront();
+  await expect(teamLink(list, team)).toHaveCount(0, { timeout: 12_000 });
+  await expect(listed).toHaveCount(0);
+  await expect(favorite(list, team)).toHaveCount(0);
+  await list.getByRole("button", { name: "Command menu" }).click();
+  const command = list.getByRole("dialog", { name: "Command menu" });
+  await expect(
+    command.getByRole("option", { name: `Go to ${team.name}` }),
+  ).toHaveCount(0);
+  await command.getByRole("combobox").fill(task.title);
+  await expect(command.getByRole("status")).toContainText("No results");
+  await list.keyboard.press("Escape");
+
+  await restore(api, team, deleted.generation);
+  await expect(listed).toBeVisible({ timeout: 12_000 });
+  await expect(favorite(list, team)).toBeVisible();
+  await page.bringToFront();
+  await expect(title).toBeVisible({ timeout: 12_000 });
+  await expect(comment).toHaveText(draft);
+  await expect(page).toHaveURL(taskPath);
+  await expect(list).toHaveURL("/my-tasks/assigned");
+});
+
+test("an earlier answer cannot return a deleted team to another tab or to saved answers", async ({
+  context,
+  page,
+}) => {
+  const { api, team } = await personalTeam();
+  await pin(api, team);
+  const path = `/teams/${team.key}`;
+  await openWithWorker(page, api, path);
+  await expect(favorite(page, team)).toBeVisible();
+  const other = await context.newPage();
+  await openSignedIn(other, api);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const url = "/api/v1/favorites?limit=17";
+  let intercepted = false;
+  await context.route(`**${url}`, async (route) => {
+    if (intercepted) return route.fallback();
+    intercepted = true;
+    expect(route.request().serviceWorker()).not.toBeNull();
+    const before = await fetchFromItsOwnAddress(route, context);
+    expect(await before.text()).toContain(team.name);
+    held.resolve();
+    await release.promise;
+    await route.fulfill({ response: before });
+  });
+  const answer = other.evaluate(
+    async (path) => (await fetch(path)).json(),
+    url,
+  );
+  try {
+    await held.promise;
+    await remove(api, team);
+    await page.bringToFront();
+    await expect(missing(page)).toBeVisible({ timeout: 12_000 });
+  } finally {
+    release.resolve();
+  }
+  expect(JSON.stringify(await answer)).not.toContain(team.name);
+  await expect
+    .poll(() =>
+      other.evaluate(async (teamName) => {
+        const paths = (await caches.keys()).filter((name) =>
+          name.startsWith("resolay-api-"),
+        );
+        const found: string[] = [];
+        for (const path of paths) {
+          const cache = await caches.open(path);
+          for (const key of await cache.keys()) {
+            if ((await (await cache.match(key))?.text())?.includes(teamName))
+              found.push(key.url);
+          }
+        }
+        return found;
+      }, team.name),
+    )
+    .toEqual([]);
+});
+
+test("an offline team stays visible until reconnect, and then stays gone on another offline visit", async ({
+  context,
+  page,
+}) => {
+  const { api, team } = await personalTeam();
+  const path = `/teams/${team.key}`;
+  await openWithWorker(page, api, path);
+  const link = teamLink(page, team);
+  await expect(link).toBeVisible();
+  await setWorkerOffline(context, true);
+  const deleted = await remove(api, team);
+  await expect(link).toBeVisible();
+  const online = changeCheckAnswered(page);
+  await setWorkerOffline(context, false);
+  await online;
+  await expect(missing(page)).toBeVisible({ timeout: 12_000 });
+  await expect(link).toHaveCount(0);
+  await setWorkerOffline(context, true);
+  await page.goto("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await setWorkerOffline(context, false);
+  await page.goto(path);
+  await expect(missing(page)).toBeVisible();
+  await restore(api, team, deleted.generation);
+  await expect(link).toBeVisible({ timeout: 12_000 });
+  await expect(missing(page)).toHaveCount(0);
+  await expect(page).toHaveURL(path);
+});

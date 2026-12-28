@@ -22,6 +22,7 @@ import {
   meQuery,
   networkFailures,
   projectById,
+  projectByKey,
   projectsQuery,
   projectTasksQuery,
   statusesQuery,
@@ -135,15 +136,19 @@ export async function loadProject(
 
 export function ProjectScreen({
   projectId,
+  teamKey,
   ...view
 }: {
   projectId: ProjectId | null;
+  teamKey: string;
   viewType: TeamViewType;
   search: TeamSearch;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project =
-    projectId === null ? undefined : projectById(projects, projectId);
+    projectId === null
+      ? projectByKey(projects, teamKey)
+      : projectById(projects, projectId);
   if (!project) return <NotFound />;
   return <ProjectTasks key={project.id} project={project} {...view} />;
 }
