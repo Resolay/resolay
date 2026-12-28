@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import {
   EventsPage,
   Label,
   LabelGroup,
   page,
+  TeamDeletionPreview,
   TimelineItem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
@@ -969,6 +971,49 @@ describe("converting project labels into a workspace-wide label", () => {
     expect((await rename()).status).toBe(200);
     expect(await labelIdsOf("ENG")).toEqual([defect.id]);
     expect(await labelIdsOf("OPS")).toEqual([defect.id]);
+  });
+
+  test("converting labels held by a deleted team explains the conflict without naming the team", async () => {
+    const { workspace, ada, eng, ops, projectLabel, createWide, labelIdsOf } =
+      await twoProjects();
+    const local = await projectLabel(eng.id, "bug");
+    await projectLabel(ops.id, "bug");
+    const wide = await createLabel(workspace, workspace.admin, {
+      name: "defect",
+    });
+    const path = `/api/v1/teams/${ops.key}/delete`;
+    const preview = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/teams/${ops.key}/deletion-preview`,
+      {
+        as: workspace.admin,
+      },
+    );
+    const { token } = TeamDeletionPreview.parse(preview.body);
+    const deleted = await send(workspace.app, "POST", path, {
+      as: workspace.admin,
+      body: { key: ops.key, token },
+      headers: { "idempotency-key": randomUUID() },
+    });
+    expect(deleted.status, deleted.text).toBe(200);
+    const from = await lastSeq(workspace);
+    const body = { name: "bug", replaceProjectLabels: true };
+    for (const result of [
+      await createWide(body),
+      await send(workspace.app, "PATCH", `/api/v1/labels/${wide.id}`, {
+        as: ada.credentials,
+        body,
+      }),
+    ]) {
+      expect(refused(result, "name-taken").detail).toBe(
+        "A team that is hidden from you has a label with this name. Rename this label first.",
+      );
+      expect(result.text).not.toContain(ops.id);
+      expect(result.text).not.toContain(ops.name);
+    }
+    expect(await labelIdsOf(eng.key)).toEqual(sorted([local.id, wide.id]));
+    expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
   });
 
   test("replaceProjectLabels leaves project labels of other names alone", async () => {

@@ -31,6 +31,7 @@ import {
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
   listConnectionEventsRoute,
+  listDeletedTeamsRoute,
   listDeliveriesRoute,
   listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
@@ -379,6 +380,17 @@ export const joinableTeamsQuery = queryOptions({
   queryKey: ["joinable-teams"],
   queryFn: ({ signal }) =>
     api.requestAll(listJoinableTeamsRoute, { query: { limit: 200 }, signal }),
+});
+
+export const deletedTeamsQuery = queryOptions({
+  queryKey: ["deleted-teams"],
+  queryFn: ({ signal }) =>
+    api
+      .requestAll(listDeletedTeamsRoute, { query: { limit: 200 }, signal })
+      .catch((error: unknown) => {
+        if (isProblem(error) && [403, 404].includes(error.status)) return [];
+        throw error;
+      }),
 });
 
 export function statusesQuery(key: ProjectKey) {

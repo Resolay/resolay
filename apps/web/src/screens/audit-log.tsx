@@ -25,6 +25,7 @@ import {
   agentsQuery,
   auditEntriesQuery,
   auditEntryTypesQuery,
+  deletedTeamsQuery,
   identityProvidersQuery,
   meQuery,
   projectsQuery,
@@ -406,6 +407,11 @@ function useNames(): ReadonlyMap<string, string> {
   const { data: agents } = useSuspenseQuery(agentsQuery);
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
+  const deletedTeams = useQuery({ ...deletedTeamsQuery, staleTime: 0 });
+  const restorable =
+    deletedTeams.isSuccess && deletedTeams.isFetchedAfterMount
+      ? deletedTeams.data
+      : [];
   return new Map<string, string>([
     ...[...users, ...agents].map(
       ({ id, displayName, handle }) =>
@@ -414,7 +420,7 @@ function useNames(): ReadonlyMap<string, string> {
     ...providers.map(
       ({ id, displayName, slug }) => [id, `${displayName} (${slug})`] as const,
     ),
-    ...teams.map(
+    ...[...restorable, ...teams].map(
       ({ id, key, name }) => [id, `${key} · ${name} (${id})`] as const,
     ),
   ]);
