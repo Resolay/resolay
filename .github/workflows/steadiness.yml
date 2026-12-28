@@ -11,7 +11,13 @@ on:
         type: string
   schedule:
     - cron: "0 18 * * *"
-  pull_request: { paths: [.github/workflows/steadiness.yml] }
+  pull_request:
+    paths:
+      - .github/workflows/steadiness.yml
+      - docker/e2e.Dockerfile
+      - docker/e2e.Dockerfile.dockerignore
+      - scripts/e2e.sh
+      - docker/e2e.sh
 permissions: { contents: read }
 concurrency:
   group: "${{ github.event_name == 'pull_request' && format('steadiness-{0}', github.ref) || 'steadiness' }}"
