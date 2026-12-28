@@ -57,7 +57,7 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
-import { outcomes, result } from "./outcome-fixtures.ts";
+import { outcomes, listed as projects, result } from "./outcome-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
 import {
   act,
@@ -75,10 +75,10 @@ import {
   written,
 } from "./task-fixtures.ts";
 
-async function setup() {
-  const workspace = await setUpWorkspace();
+async function setup(existing?: Workspace) {
+  const workspace = existing ?? (await setUpWorkspace());
   const { admin, app, pool } = workspace;
-  const team = await createProject(workspace, admin, "ENG");
+  const team = await createProject(workspace, admin, existing ? "OPS" : "ENG");
   const { id, key } = team;
   const list = (as = admin) =>
     send(app, "GET", "/api/v1/deleted-teams", { as });
@@ -455,8 +455,8 @@ test("shared views, settings, statuses, labels, groups, rules and moved tasks al
 });
 
 test.each([
-  "lead",
-  "archived lead",
+  "shared lead",
+  "archived shared lead",
   "parent",
   "dependency",
   "hidden dependency",
@@ -465,15 +465,15 @@ test.each([
   const manager = await person(workspace, "manager");
   await setMember(workspace, key, manager.id, "admin");
   const lead = kind.endsWith("lead");
+  const other = await createProject(workspace, admin, "OPS");
   if (lead) {
     const api = outcomes(workspace, admin);
     const item = result(
-      await api.create({ name: "Launch", leadTeamId: id }),
+      await api.create({ name: "Launch", leadTeamId: id, teamIds: [other.id] }),
       201,
     );
-    if (kind === "archived lead") result(await api.archive(item.id));
+    if (kind === "archived shared lead") result(await api.archive(item.id));
   } else {
-    const other = await createProject(workspace, admin, "OPS");
     const inside = await newTask(workspace, admin, {
       teamId: id,
       title: "Inside",
@@ -503,6 +503,242 @@ test.each([
   if (kind === "hidden dependency")
     expect(answer.text).not.toContain("Outside");
 });
+
+test("a deleted participant still blocks the lead team until removed", async () => {
+  const { workspace, admin, id, key, preview, remove } = await setup();
+  const other = await setup(workspace);
+  const manager = await person(workspace, "manager");
+  await setMember(workspace, key, manager.id, "admin");
+  const api = outcomes(workspace, admin);
+  const item = result(
+    await api.create({ name: "Garden", leadTeamId: id, teamIds: [other.id] }),
+    201,
+  );
+  const as = manager.credentials;
+  const active = await preview(as);
+  expect(active.blockers.ledProjects).toEqual([
+    { id: item.id, name: item.name, archived: false, otherTeamsDeleted: false },
+  ]);
+  expect(JSON.stringify(active)).not.toContain(other.id);
+  receipt(await other.remove((await other.preview()).token));
+  const blocked = await preview(as);
+  expect(blocked.blockers).toEqual(active.blockers);
+  expect(listed(await other.list(as))).toEqual([]);
+  expect((await preview()).blockers.ledProjects).toEqual([
+    { id: item.id, name: item.name, archived: false, otherTeamsDeleted: true },
+  ]);
+  const answer = await remove(blocked.token, as);
+  refused(answer, "team-not-empty");
+  expect(answer.text).not.toContain(other.team.name);
+  expect(answer.text).not.toContain(other.id);
+  receipt(await other.restore());
+  result(await api.edit(item.id, { teamIds: [id] }));
+  receipt(await other.remove((await other.preview()).token));
+  receipt(await remove((await preview(as)).token, as));
+});
+
+test("an expired participant blocks deletion without suggesting a restore", async () => {
+  const { workspace, admin, id, preview } = await setup();
+  const other = await setup(workspace);
+  result(
+    await outcomes(workspace, admin).create({
+      name: "Garden",
+      leadTeamId: id,
+      teamIds: [other.id],
+    }),
+    201,
+  );
+  receipt(await other.remove((await other.preview()).token));
+  expect((await preview()).blockers.ledProjects[0]?.otherTeamsDeleted).toBe(
+    true,
+  );
+  await other.due();
+  expect(listed(await other.list())).toEqual([]);
+  expect((await preview()).blockers.ledProjects).toMatchObject([
+    { otherTeamsDeleted: false },
+  ]);
+});
+
+test("replacing a project with the same counts requires a fresh preview", async () => {
+  const { workspace, admin, id, preview, remove } = await setup();
+  const other = await createProject(workspace, admin, "OPS");
+  const api = outcomes(workspace, admin);
+  const input = { name: "Launch", leadTeamId: id };
+  const item = result(await api.create(input), 201);
+  const before = await preview();
+  result(
+    await api.edit(item.id, { leadTeamId: other.id, teamIds: [other.id] }),
+  );
+  const replacement = result(await api.create(input), 201);
+  const conflict = refused(await remove(before.token), "team-changed");
+  const fresh = TeamDeletionPreview.parse(conflict.preview);
+  expect(before.projectsToDelete).toEqual([
+    { id: item.id, name: item.name, archived: false },
+  ]);
+  expect(fresh.projectsToDelete).toEqual([
+    { id: replacement.id, name: replacement.name, archived: false },
+  ]);
+  expect(fresh.counts).toEqual(before.counts);
+  expect(fresh.reasons).toEqual([]);
+  receipt(await remove(fresh.token));
+});
+
+test("active and archived projects follow their only team through restore and purge", async () => {
+  const {
+    workspace,
+    app,
+    pool,
+    admin,
+    id,
+    key,
+    preview,
+    remove,
+    list,
+    restore,
+    due,
+    purge,
+  } = await setup();
+  const member = await person(workspace, "reader");
+  await setMember(workspace, key, member.id);
+  const api = outcomes(workspace, admin);
+  const other = await createProject(workspace, admin, "OPS");
+  const outside = result(
+    await api.create({ name: "Outside", leadTeamId: other.id }),
+    201,
+  );
+  const input = {
+    leadTeamId: id,
+    leadId: member.id,
+    description: "Plant bulbs",
+    state: "started",
+    startOn: "2026-01-01",
+    targetOn: "2026-04-01",
+  };
+  const active = result(await api.create({ ...input, name: "Garden" }), 201);
+  const archived = result(await api.create({ ...input, name: "Park" }), 201);
+  for (const item of [active, archived])
+    await newTask(workspace, admin, {
+      teamId: id,
+      title: `Plant ${item.name}`,
+      outcomeId: item.id,
+    });
+  result(await api.archive(archived.id));
+  const favorites = "/api/v1/favorites";
+  const pin = (as: Credentials, target: string) =>
+    send(app, "POST", favorites, { as, body: { type: "outcome", id: target } });
+  expect((await pin(member.credentials, active.id)).status).toBe(201);
+  const rows = async () => ({
+    projects: (await pool.query("select * from outcome order by id")).rows,
+    teams: (
+      await pool.query("select * from outcome_team order by outcome_id,team_id")
+    ).rows,
+    favorites: (await pool.query("select * from favorite order by id")).rows,
+    tasks: (await pool.query("select id,outcome_id from task order by id"))
+      .rows,
+  });
+  const before = await rows();
+  const visible = async () => {
+    expect(result(await api.get(active.id)).name).toBe(active.name);
+    expect(result(await api.get(archived.id)).archivedAt).not.toBeNull();
+    expect((await listTasks(workspace, admin, "q=Plant")).data).toHaveLength(2);
+    expect(
+      (await send(app, "GET", favorites, { as: member.credentials })).text,
+    ).toContain(active.id);
+  };
+  await visible();
+  const current = await preview();
+  expect(current.counts.ledProjects).toBe(2);
+  receipt(await remove(current.token));
+  expect(listed(await list())).toMatchObject([{ id, ledProjects: 2 }]);
+  for (const as of [admin, member.credentials]) {
+    const reader = outcomes(workspace, as);
+    expect(projects(await reader.list()).data.map((item) => item.id)).toEqual(
+      as === admin ? [outside.id] : [],
+    );
+    expect(projects(await reader.list("?archived=true")).data).toEqual([]);
+    expect((await listTasks(workspace, as, "q=Plant")).data).toEqual([]);
+    expect((await send(app, "GET", favorites, { as })).body).toMatchObject({
+      data: [],
+    });
+    for (const item of [active, archived]) {
+      refused(await reader.get(item.id), "not-found");
+      refused(await reader.edit(item.id, { name: "Change" }), "not-found");
+      refused(await reader.archive(item.id), "not-found");
+      refused(await reader.restore(item.id), "not-found");
+      refused(await pin(as, item.id), "not-found");
+      refused(
+        await send(app, "GET", `/api/v1/tasks?outcome=${item.id}`, { as }),
+        "not-found",
+      );
+      refused(
+        await postTask(workspace, as, {
+          teamId: id,
+          title: "Plant",
+          outcomeId: item.id,
+        }),
+        "not-found",
+      );
+    }
+  }
+  receipt(await restore());
+  expect(await rows()).toEqual(before);
+  await visible();
+  receipt(await remove((await preview()).token));
+  await due();
+  let parts = 0;
+  await purgeDueTeams(database(pool), async () => ++parts < 2);
+  expect(await rows()).toEqual({ ...before, tasks: [] });
+  await purge();
+  expect(await rows()).toEqual({
+    projects: before.projects.filter((row) => row.id === outside.id),
+    teams: before.teams.filter((row) => row.outcome_id === outside.id),
+    favorites: [],
+    tasks: [],
+  });
+});
+
+test.each(["add", "remove"])(
+  "deletion serializes both ways with a participant %s",
+  async (kind) => {
+    for (const first of [true, false]) {
+      const { workspace, admin, id, preview, remove } = await setup();
+      const other = await createProject(workspace, admin, "OPS");
+      const api = outcomes(workspace, admin);
+      const adding = kind === "add";
+      const item = result(
+        await api.create({
+          name: "Garden",
+          leadTeamId: id,
+          teamIds: adding ? [] : [other.id],
+        }),
+        201,
+      );
+      const { token } = await preview();
+      const deleting = () => remove(token);
+      const edit = () =>
+        api.edit(item.id, { teamIds: adding ? [id, other.id] : [id] });
+      const [winner, loser] = await ordered(
+        workspace,
+        id,
+        first ? deleting : edit,
+        first ? edit : deleting,
+      );
+      if (first && adding) {
+        receipt(winner);
+        refused(loser, "not-found");
+      } else if (first) {
+        refused(winner, "team-not-empty");
+        result(loser);
+      } else {
+        result(winner);
+        const conflict = refused(loser, "team-changed");
+        const fresh = TeamDeletionPreview.parse(conflict.preview);
+        expect(fresh.reasons).toEqual(adding ? ["ledProjects"] : []);
+        if (!adding) receipt(await remove(fresh.token));
+      }
+    }
+  },
+);
 
 async function ordered(
   workspace: Workspace,
@@ -872,9 +1108,20 @@ test.each(["the oldest team", "the due list"])(
   },
 );
 
-test("a lead role stops removal and leaves all team data hidden", async () => {
-  const { pool, id, preview, remove, restore, purge, due, list } =
-    await setup();
+test("a shared lead role stops removal and leaves all team data hidden", async () => {
+  const {
+    workspace,
+    admin,
+    pool,
+    id,
+    preview,
+    remove,
+    restore,
+    purge,
+    due,
+    list,
+  } = await setup();
+  const other = await createProject(workspace, admin, "OPS");
   receipt(await remove((await preview()).token));
   await due();
   await pool.query(
@@ -884,9 +1131,11 @@ test("a lead role stops removal and leaves all team data hidden", async () => {
   await pool.query(
     `with participation as (
        insert into outcome_team(outcome_id,team_id) values (uuidv7(),$1) returning *
+     ), shared as (
+       insert into outcome_team(outcome_id,team_id) select outcome_id,$2 from participation
      )
      insert into outcome(id,name,lead_team_id) select outcome_id,'Launch',team_id from participation`,
-    [id],
+    [id, other.id],
   );
   const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   try {
@@ -926,6 +1175,10 @@ test("interruption after each finish statement leaves the whole team or one fini
     due,
   } = await setup();
   const owner = await adminId(workspace);
+  result(
+    await outcomes(workspace, admin).create({ name: "Garden", leadTeamId: id }),
+    201,
+  );
   await pool.query(
     "insert into favorite(user_id,team_id,position) values ($1,$2,0)",
     [owner, id],
@@ -938,6 +1191,7 @@ test("interruption after each finish statement leaves the whole team or one fini
     (
       await pool.query(
         `select name,removal_started_at is not null as started,removal_finished_at is not null as done,
+    (select count(*)::int from outcome where lead_team_id=$1) as projects,
     (select count(*)::int from favorite where team_id=$1) as favorites,
     (select count(*)::int from view_preferences where project_id=$1) as preferences,
     (select count(*)::int from project_member where project_id=$1) as members,
@@ -993,6 +1247,7 @@ test("interruption after each finish statement leaves the whole team or one fini
       name: "",
       started: true,
       done: true,
+      projects: 0,
       favorites: 0,
       preferences: 0,
       members: 0,

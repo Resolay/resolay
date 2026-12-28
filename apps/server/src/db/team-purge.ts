@@ -67,6 +67,7 @@ async function checkLinks(tx: Transaction, id: ProjectId, batch?: SQL) {
   const { rows } = await tx.execute<{ kind: string }>(sql`
     select 'lead' as kind from ${outcomeTeam} join ${outcome} on outcome_id = outcome.id
       where team_id = ${id} and lead_team_id = ${id}
+        and exists (select from ${outcomeTeam} other where other.outcome_id = outcome.id and other.team_id <> ${id})
     union all
     select links.kind from ${task} own cross join lateral (
       select 'parent', own.parent_id where own.parent_id is not null
@@ -150,6 +151,10 @@ function purgePart(db: Database, id: ProjectId, generation: number) {
       await removeTasks(tx, id, batch);
       return { result: true, events: [] };
     }
+    await tx.execute(sql`
+      delete from ${outcome} using ${outcomeTeam}
+      where outcome_id = outcome.id and team_id = ${id} and lead_team_id = ${id}
+    `);
     for (const table of [favorite, template, webhookSubscription, outcomeTeam])
       await tx.delete(table).where(eq(table.teamId, id));
     for (const table of [
