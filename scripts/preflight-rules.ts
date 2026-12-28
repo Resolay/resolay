@@ -75,7 +75,7 @@ export const checks: Record<CheckId, Check> = {
   typecheck: {
     cost: "fast",
     ciCommands: [
-      `pnpm typecheck \${{ matrix.part != 2 && 'packages/schema' || '' }}`,
+      `pnpm typecheck \${{ matrix.part != 2 && 'packages/sdk' || '' }}`,
     ],
     local: [["pnpm", "typecheck"]],
     inputs: [],
