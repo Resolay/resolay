@@ -7,7 +7,12 @@ import {
   updateAgentRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi, stopFollowingChanges } from "./api.ts";
+import {
+  agentApi,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
@@ -329,10 +334,10 @@ test("changes refresh agents with work and bring in new agents", async ({
 });
 
 test("expanded agent work stays expanded after leaving and returning", async ({
-  page,
+  emptyWorkspace: { page, url },
 }) => {
   test.setTimeout(60_000);
-  const { api, project } = await workspace();
+  const { api, project } = await workspace(url);
   const tag = uniqueSuffix();
   const agent = await api.request(createAgentRoute, {
     body: { displayName: `Aspen ${tag}`, handle: `aspen-${tag}` },
@@ -350,7 +355,9 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   const { task } = await add("Pack the final sample");
 
   await page.clock.install();
-  await openSignedIn(page, (await newReader(api, project)).api);
+  const following = changeCheckAnswered(page);
+  await openSignedIn(page, (await newReader(api, project, undefined, url)).api);
+  await following;
   const navigation = page.getByRole("navigation", { name: "Main" });
   const agents = navigation.getByRole("link", { name: "Agents" });
   await agents.click();
@@ -367,11 +374,18 @@ test("expanded agent work stays expanded after leaving and returning", async ({
   ).toBeVisible();
   await navigation.getByRole("link", { name: "My tasks" }).click();
   await agents.click();
+  await expect(group.getByRole("heading")).toHaveAccessibleName(
+    `${agent.displayName}, 51 visible open tasks`,
+  );
+  await page.keyboard.press("End");
+  await expect(
+    group.getByRole("link", { name: /Pack the final sample/ }),
+  ).toBeVisible();
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { title: "Seal the final sample" },
   });
-  await page.clock.fastForward(5_000);
+  await nextChangeCheck(page);
   await expect(
     group.getByRole("link", { name: /Seal the final sample/ }),
   ).toBeVisible();
