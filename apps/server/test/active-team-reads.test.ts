@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "@resolay/mcp";
-import { Favorite, OAuthConsent, SavedView } from "@resolay/schema";
+import {
+  Favorite,
+  getTeamDeletionPreviewRoute,
+  OAuthConsent,
+  SavedView,
+  TeamDeletionPreview,
+} from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { expect, onTestFinished, test } from "vitest";
 import { z } from "zod";
@@ -29,6 +35,7 @@ import { act, newTask, refused, statusIdOf } from "./task-fixtures.ts";
 const decisions = {
   getProject: "read",
   getTeam: "read",
+  getTeamDeletionPreview: "read",
   listProjectMembers: "read",
   listTeamMembers: "read",
   listStatuses: "read",
@@ -182,6 +189,7 @@ test("team reads match an unknown team during deletion and match the original re
   const toolsUnknown = await toolReads("GONE");
   expect(toolsUnknown.every((answer) => answer.isError)).toBe(true);
   const readFor = async (as: Credentials, key: string, viewId: string) => {
+    const previewPath = getTeamDeletionPreviewRoute.path.replace("{key}", key);
     const scoped = [
       ...routes.map(({ path }) => path.replace("{key}", key)),
       `/api/v1/labels?project=${key}`,
@@ -197,8 +205,12 @@ test("team reads match an unknown team during deletion and match the original re
     ];
     const entries = [];
     for (const path of scoped) {
-      const { status, text } = await get(as, path);
-      entries.push([status, text]);
+      const { status, text, body } = await get(as, path);
+      const answer =
+        path === previewPath && status === 200
+          ? JSON.stringify({ ...TeamDeletionPreview.parse(body), token: "" })
+          : text;
+      entries.push([status, answer]);
     }
     return entries;
   };
