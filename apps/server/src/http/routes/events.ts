@@ -26,6 +26,7 @@ import {
   connectionEvent,
   event,
   eventLogHead,
+  notificationFanout,
   oauthGrant,
   task,
 } from "../../db/schema.ts";
@@ -96,7 +97,23 @@ export function registerEventRoutes(
           const next = tx.select({ seq: event.seq }).from(event).where(asked);
           const changed =
             pruned || (await next.orderBy(asc(event.seq)).limit(1)).length > 0;
-          return { data: [], lastSeq: headSeq, changed };
+          if (after === headSeq) return { data: [], lastSeq: headSeq, changed };
+          const fresh = sql`${event.occurredAt} >= now() - interval '1 minute'`;
+          const [pending] = await tx
+            .select({
+              seq: sql`(
+                select case when ${fresh} then ${event.seq} else (
+                  select min(${event.seq}) filter (where ${event.seq} > ${notificationFanout.fanoutSeq})
+                  from ${event} where ${fresh}
+                ) end
+                from ${event} where ${event.seq} > ${notificationFanout.fanoutSeq}
+                order by ${event.seq} limit 1
+              )`.mapWith(event.seq),
+            })
+            .from(notificationFanout);
+          const cap = pending?.seq == null ? headSeq : pending.seq - 1;
+          const lastSeq = after > headSeq ? cap : Math.max(after, cap);
+          return { data: [], lastSeq, changed };
         }
         const rows = await tx
           .select()
