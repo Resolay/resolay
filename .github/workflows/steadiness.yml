@@ -70,10 +70,9 @@ jobs:
             *) args=(--project="$SUITE");;
           esac
           if [[ -n $FILTER ]]; then args+=(--pass-with-no-tests); fi
-          loops=$rounds repeat=1 failed=0
-          if [[ $SUITE != vitest* && $SUITE != first-run ]]; then loops=1 repeat=$rounds; fi
+          failed=0
           if [[ $SUITE == vitest* && $RUNNER_ENVIRONMENT == github-hosted ]]; then df -h -- "$HOME"; fi
-          for ((i=1; i<=loops; i++)); do
+          for ((i=1; i<=rounds; i++)); do
             code=0
             if [[ $SUITE == vitest* ]]; then
               export RESOLAY_TEST_SEED=$((GITHUB_RUN_NUMBER * 100 + offset + i))
@@ -90,7 +89,7 @@ jobs:
               export E2E_REPORT_DIR="$RUNNER_TEMP/steadiness/$i"
               mkdir "$E2E_REPORT_DIR"
               GITHUB_OUTPUT="$output" E2E_TIMEOUT=105m scripts/e2e.sh --reporter=list,json --max-failures=0 \
-                --retries=0 --repeat-each="$repeat" "${args[@]}" ${pattern:+"$pattern"} || code=$?
+                --retries=0 --repeat-each=1 "${args[@]}" ${pattern:+"$pattern"} || code=$?
               if [[ -s $output ]]; then mv -- "$(sed -n 's/^results=//p' "$output")" "$RUNNER_TEMP/steadiness-failures/"; fi
             fi
             if ((code == 124)); then jq -n --arg message "Invocation $i timed out" '{suites:[], errors:[{message:$message}]}' > "$RUNNER_TEMP/steadiness/timeout-$i.json"; fi
