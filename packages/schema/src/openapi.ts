@@ -122,8 +122,12 @@ import {
 import {
   archiveOutcomeRoute,
   createOutcomeRoute,
+  createOutcomeUpdateRoute,
+  deleteOutcomeUpdateRoute,
+  editOutcomeUpdateRoute,
   getOutcomeRoute,
   listOutcomesRoute,
+  listOutcomeUpdatesRoute,
   restoreOutcomeRoute,
   updateOutcomeRoute,
 } from "./outcomes.ts";
@@ -416,6 +420,10 @@ export const contractRoutes = [
   updateLabelRoute,
   deleteLabelRoute,
   listOutcomesRoute,
+  listOutcomeUpdatesRoute,
+  createOutcomeUpdateRoute,
+  editOutcomeUpdateRoute,
+  deleteOutcomeUpdateRoute,
   createOutcomeRoute,
   getOutcomeRoute,
   updateOutcomeRoute,

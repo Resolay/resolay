@@ -275,6 +275,23 @@ Send an `Idempotency-Key` on creation to retry the same request safely for 24 ho
 
 To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`. Changes to the project's own fields and to its teams, including teams you cannot see, advance its `version`, `updatedAt` and `ETag`. Changes to task counts leave all three unchanged.
 
+### Project updates
+
+Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates send no notifications or events.
+
+| Request under `/api/v1`                    | Result                                                                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/updates`               | A page of updates, newest first.                                                                                                       |
+| `POST /outcomes/{id}/updates`              | Creates an update and returns it with status `201`. Send `health` (`onTrack`, `atRisk`, or `offTrack`) and a nonblank Markdown `body`. |
+| `PATCH /outcomes/{id}/updates/{updateId}`  | Changes the health, body, or both. Only the author can edit an update.                                                                 |
+| `DELETE /outcomes/{id}/updates/{updateId}` | Removes the update and returns `204`. The author or a person who manages the lead team can delete it.                                  |
+
+All writes require permission to edit the project. Archived projects return `422 outcome-archived`. Retry the same post with its `Idempotency-Key` within 24 hours to get the current update and its `ETag`. If you lose access or someone deletes the update, the retry returns `404`.
+
+For edits and deletions, send the update's `ETag` as `If-Match`, or quote its `version` from the list, for example `"2"`. A stale version returns `412 precondition-failed` with the current version.
+
+The project list and detail include `latestUpdate` with the newest update's `id`, `health`, and `createdAt`, or `null` if none remain. Editing an update keeps its place in the list. Updates leave the project's version unchanged.
+
 ### Tasks in a project
 
 Send `outcomeId` to `POST /tasks` or `PATCH /tasks/{ref}` to link a task to a project. Each task has at most one project. Linking leaves the task's team, number, identifier and readers unchanged. Send `outcomeId: null` to unlink, including from an archived project. An unknown or hidden project ID returns `422 team-not-in-outcome`, as does a project that does not include the task's team. A new link to an archived project returns `422 outcome-archived` once the team check passes.

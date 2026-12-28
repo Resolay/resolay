@@ -616,18 +616,27 @@ test("active and archived projects follow their only team through restore and pu
   };
   const active = result(await api.create({ ...input, name: "Garden" }), 201);
   const archived = result(await api.create({ ...input, name: "Park" }), 201);
-  for (const item of [active, archived])
+  const updates = (id: string) => `/api/v1/outcomes/${id}/updates`;
+  for (const item of [active, archived]) {
+    const posted = await send(app, "POST", updates(item.id), {
+      as: member.credentials,
+      body: { health: "onTrack", body: item.name },
+    });
+    expect(posted.status, posted.text).toBe(201);
     await newTask(workspace, admin, {
       teamId: id,
       title: `Plant ${item.name}`,
       outcomeId: item.id,
     });
+  }
   result(await api.archive(archived.id));
   const favorites = "/api/v1/favorites";
   const pin = (as: Credentials, target: string) =>
     send(app, "POST", favorites, { as, body: { type: "outcome", id: target } });
   expect((await pin(member.credentials, active.id)).status).toBe(201);
   const rows = async () => ({
+    updates: (await pool.query("select * from outcome_update order by id"))
+      .rows,
     projects: (await pool.query("select * from outcome order by id")).rows,
     teams: (
       await pool.query("select * from outcome_team order by outcome_id,team_id")
@@ -638,6 +647,14 @@ test("active and archived projects follow their only team through restore and pu
   });
   const before = await rows();
   const visible = async () => {
+    for (const item of [active, archived]) {
+      const feed = await send(app, "GET", updates(item.id), {
+        as: member.credentials,
+      });
+      expect(feed.body).toMatchObject({
+        data: [{ body: item.name, authorId: member.id }],
+      });
+    }
     expect(result(await api.get(active.id)).name).toBe(active.name);
     expect(result(await api.get(archived.id)).archivedAt).not.toBeNull();
     expect((await listTasks(workspace, admin, "q=Plant")).data).toHaveLength(2);
@@ -661,6 +678,7 @@ test("active and archived projects follow their only team through restore and pu
       data: [],
     });
     for (const item of [active, archived]) {
+      refused(await send(app, "GET", updates(item.id), { as }), "not-found");
       refused(await reader.get(item.id), "not-found");
       refused(await reader.edit(item.id, { name: "Change" }), "not-found");
       refused(await reader.archive(item.id), "not-found");
@@ -692,6 +710,7 @@ test("active and archived projects follow their only team through restore and pu
   expect(await rows()).toEqual({
     projects: before.projects.filter((row) => row.id === outside.id),
     teams: before.teams.filter((row) => row.outcome_id === outside.id),
+    updates: [],
     favorites: [],
     tasks: [],
   });

@@ -42,6 +42,7 @@ import { projectFor, projectKeyIs, readsTeam } from "./projects.ts";
 import {
   outcome,
   outcomeTeam,
+  outcomeUpdate,
   project,
   projectMember,
   status,
@@ -139,6 +140,38 @@ async function withTotals(
     teams.set(id, team);
     teamsByOutcome.set(outcomeId, teams);
   }
+  const latest = db
+    .select({
+      id: outcomeUpdate.id,
+      health: outcomeUpdate.health,
+      createdAt: outcomeUpdate.createdAt,
+    })
+    .from(outcomeUpdate)
+    .where(
+      and(
+        eq(outcomeUpdate.outcomeId, outcome.id),
+        isNull(outcomeUpdate.deletedAt),
+      ),
+    )
+    .orderBy(desc(outcomeUpdate.createdAt), desc(outcomeUpdate.id))
+    .limit(1)
+    .as("latest");
+  const updates = await db
+    .select({
+      outcomeId: outcome.id,
+      id: latest.id,
+      createdAt: latest.createdAt,
+      health: latest.health,
+    })
+    .from(outcome)
+    .innerJoinLateral(latest, sql`true`)
+    .where(inArray(outcome.id, [...teamsByOutcome.keys()]));
+  const byOutcome = new Map(
+    updates.map(({ outcomeId, ...latest }) => [
+      outcomeId,
+      { ...latest, createdAt: latest.createdAt.toISOString() },
+    ]),
+  );
   return rows.map((row) => {
     const visible = teamsByOutcome.get(row.id);
     const teams = Array.from(visible?.values() ?? []);
@@ -150,6 +183,7 @@ async function withTotals(
     }
     return Outcome.parse({
       ...row,
+      latestUpdate: byOutcome.get(row.id) ?? null,
       leadTeamId: visible?.has(row.leadTeamId) ? row.leadTeamId : null,
       teams,
       taskCounts,
@@ -366,7 +400,7 @@ async function removalConflict(
   return linked;
 }
 
-async function lockOutcomeWrite(
+export async function lockOutcomeWrite(
   tx: Transaction,
   authenticated: Caller,
   {

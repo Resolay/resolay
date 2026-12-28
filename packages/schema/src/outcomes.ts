@@ -55,6 +55,45 @@ const fields = {
   targetOn: date,
 };
 
+export const OutcomeHealth = z
+  .enum(["onTrack", "atRisk", "offTrack"])
+  .openapi("OutcomeHealth");
+export type OutcomeHealth = z.infer<typeof OutcomeHealth>;
+export const OutcomeUpdateId = z
+  .uuid()
+  .toLowerCase()
+  .brand<"OutcomeUpdateId">()
+  .openapi("OutcomeUpdateId");
+export type OutcomeUpdateId = z.infer<typeof OutcomeUpdateId>;
+
+export const CreateOutcomeUpdate = z.strictObject({
+  health: OutcomeHealth,
+  body: fields.description.regex(/\S/),
+});
+export type CreateOutcomeUpdate = z.infer<typeof CreateOutcomeUpdate>;
+export const EditOutcomeUpdate = CreateOutcomeUpdate.partial()
+  .refine((value) => Object.keys(value).length > 0)
+  .openapi({ minProperties: 1 });
+export type EditOutcomeUpdate = z.infer<typeof EditOutcomeUpdate>;
+
+export const OutcomeUpdate = z
+  .object({
+    id: OutcomeUpdateId,
+    outcomeId: OutcomeId,
+    authorId: ActorId,
+    ...CreateOutcomeUpdate.shape,
+    createdAt: z.iso.datetime(),
+    version: z.int().positive(),
+    editedAt: z.iso.datetime().nullable(),
+  })
+  .openapi("OutcomeUpdate");
+export type OutcomeUpdate = z.infer<typeof OutcomeUpdate>;
+const latestUpdate = OutcomeUpdate.pick({
+  id: true,
+  health: true,
+  createdAt: true,
+});
+
 export const Outcome = z
   .object({
     id: OutcomeId,
@@ -66,6 +105,7 @@ export const Outcome = z
       description: "Only teams visible to the caller contribute to the totals.",
     }),
     ...totals,
+    latestUpdate: latestUpdate.nullable().optional(),
     archivedAt: z.iso.datetime().nullable(),
     version: z.int().positive(),
     createdAt: z.iso.datetime(),
@@ -227,3 +267,95 @@ function archiveRoute(action: "archive" | "restore") {
 
 export const archiveOutcomeRoute = archiveRoute("archive");
 export const restoreOutcomeRoute = archiveRoute("restore");
+
+const updates = "/api/v1/outcomes/{id}/updates";
+const updatePath = `${updates}/{updateId}`;
+const updateAnswer = {
+  description: "The project update.",
+  headers: {
+    ETag: {
+      description: "The update version.",
+      schema: { type: "string" as const },
+    },
+  },
+  ...json(OutcomeUpdate),
+};
+const updateRequest = {
+  params: params.extend({ updateId: OutcomeUpdateId }),
+  headers: z.object({
+    "if-match": z
+      .string()
+      .regex(/^"[0-9]+"$/)
+      .openapi({ description: "The project update's ETag." }),
+  }),
+};
+const updateErrors = {
+  ...writeErrors,
+  412: problemResponse("precondition-failed carries the current version."),
+  422: problemResponse("outcome-archived"),
+};
+
+export const listOutcomeUpdatesRoute = createRoute({
+  method: "get",
+  path: updates,
+  operationId: "listOutcomeUpdates",
+  security: authenticated,
+  request: { params, query: PageQuery },
+  responses: {
+    200: {
+      description: "Project updates, newest first.",
+      ...json(page(OutcomeUpdate)),
+    },
+    ...readErrors,
+  },
+});
+
+export const createOutcomeUpdateRoute = createRoute({
+  method: "post",
+  path: updates,
+  operationId: "createOutcomeUpdate",
+  security: authenticated,
+  request: {
+    params,
+    headers: z.object({
+      "idempotency-key": IdempotencyKey.openapi({
+        description:
+          "Retry the same request within 24 hours to get the current update and ETag with `Idempotency-Replayed: true`.",
+      }).optional(),
+    }),
+    body: { required: true, ...json(CreateOutcomeUpdate) },
+  },
+  responses: {
+    201: updateAnswer,
+    ...writeErrors,
+    409: problemResponse("idempotency-key-in-use"),
+    422: problemResponse("outcome-archived or idempotency-key-reused"),
+  },
+});
+
+export const editOutcomeUpdateRoute = createRoute({
+  method: "patch",
+  path: updatePath,
+  operationId: "editOutcomeUpdate",
+  security: authenticated,
+  request: {
+    ...updateRequest,
+    body: {
+      required: true,
+      ...json(EditOutcomeUpdate),
+    },
+  },
+  responses: { 200: updateAnswer, ...updateErrors },
+});
+
+export const deleteOutcomeUpdateRoute = createRoute({
+  method: "delete",
+  path: updatePath,
+  operationId: "deleteOutcomeUpdate",
+  security: authenticated,
+  request: updateRequest,
+  responses: {
+    204: { description: "The project update was deleted." },
+    ...updateErrors,
+  },
+});

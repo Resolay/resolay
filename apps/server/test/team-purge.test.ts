@@ -62,6 +62,9 @@ const references = {
   "outcome.lead_id -> actor.id": "keep target",
   "outcome_team.outcome_id -> outcome.id": "remove participation",
   "outcome_team.team_id -> project.id": "remove participation",
+  "outcome_update.outcome_id -> outcome.id cascade":
+    "remove updates of removed projects",
+  "outcome_update.author_id -> actor.id": "keep target",
   "project.key,id -> project_key.key,project_id": "keep target",
   "project_member.actor_id -> actor.id": "keep target",
   "project_member.project_id -> project.id": "remove",
@@ -365,6 +368,10 @@ test("ownership follows both moves and every surviving row stays byte for byte t
       teamIds: [team.id],
     }),
     201,
+  );
+  await pool.query(
+    "insert into outcome_update(outcome_id, author_id, health, body) values ($1, $2, 'atRisk', 'Keep')",
+    [shared.id, owner],
   );
   await pool.query("update task set outcome_id=$1 where id in ($2,$3)", [
     shared.id,

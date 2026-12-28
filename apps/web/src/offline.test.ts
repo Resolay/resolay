@@ -171,6 +171,9 @@ describe("offlineRuleFor", () => {
   });
 
   test.each([
+    "/api/v1/outcomes?limit=200",
+    "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b",
+    "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b/updates",
     "/api/v1/agents?limit=200",
     "/api/v1/projects/ENG",
     "/api/v1/projects/ENG/chat-integrations?limit=200",
