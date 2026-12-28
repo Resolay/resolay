@@ -610,7 +610,7 @@ function rowContext(
   );
   const finished = completed + canceled;
   const ratio = `${finished}/${total}`;
-  const words = `${finished} of ${total} sub-tasks done${canceled ? `, ${canceled} canceled` : ""}`;
+  const words = `${finished} of ${total} sub-tasks ${canceled ? `closed, ${canceled} canceled` : "done"}`;
   if (!parent && (!fields.fieldSubTasks || !total)) return null;
   return (
     <span
