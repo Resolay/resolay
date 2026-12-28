@@ -4248,6 +4248,141 @@
         "additionalProperties": false,
         "description": "teamIds replaces the participating teams visible to the caller and preserves hidden teams. The lead team must remain a participant."
       },
+      "AgentTasksPage": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ViewId"
+              },
+              "version": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "description": "Present with `view` only: the view and the version whose filter this page used."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Task"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "lastHandoff": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "actorId": {
+                                "$ref": "#/components/schemas/ActorId"
+                              },
+                              "text": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "actorId",
+                              "text"
+                            ]
+                          },
+                          "statusName": {
+                            "type": "string"
+                          },
+                          "statusType": {
+                            "$ref": "#/components/schemas/StatusType"
+                          },
+                          "parentIdentifier": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/TaskIdentifier"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "myActivityAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "Present with `activity` only: the time of the latest action that `activity` keeps the task for."
+                          },
+                          "holderActedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time",
+                            "description": "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "nextCursor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "agentId": {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              },
+              "required": [
+                "data",
+                "nextCursor",
+                "agentId"
+              ]
+            }
+          },
+          "nextAgent": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextAgent"
+        ]
+      },
+      "ViewId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "TaskIdentifier": {
         "type": "string",
         "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
@@ -4506,10 +4641,6 @@
           "canceledAt",
           "archivedAt"
         ]
-      },
-      "ViewId": {
-        "type": "string",
-        "format": "uuid"
       },
       "TaskRef": {
         "anyOf": [
@@ -26339,6 +26470,124 @@
           },
           "403": {
             "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/agent-tasks": {
+      "get": {
+        "operationId": "listAgentTasks",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isBlocked` matches."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isBlocked` matches.",
+            "name": "blocked",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ViewId"
+                },
+                {
+                  "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
+            "name": "view",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": false,
+            "name": "after",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 2,000 visible tasks in complete agent entries ordered by agent ID. Each entry starts with up to 50 open, unarchived tasks in holderSince order. Pass nextAgent as after for more agents. For more tasks from an entry, pass nextCursor as cursor to GET /tasks with holder, open=true, sort=holderSince, limit=50, rowContext=true and holderActivity=true. Keep the same blocked and view filters on either continuation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTasksPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team, outcome, view, or task named by a filter is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
             "content": {
               "application/problem+json": {
                 "schema": {

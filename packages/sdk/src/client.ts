@@ -1,6 +1,7 @@
 import {
   type contractRoutes,
   EventsPage,
+  listAgentTasksRoute,
   listTasksRoute,
   oauthTokenRoute,
   Problem,
@@ -221,7 +222,9 @@ export function createClient(options: ClientOptions = {}): Client {
     const url = `${baseUrl}${pathOf(route.path, params)}${searchOf(query)}`;
     const json = body === undefined ? {} : { body: JSON.stringify(body) };
     const listsTasks =
-      route.method === "get" && route.path === listTasksRoute.path;
+      route.method === "get" &&
+      (route.path === listTasksRoute.path ||
+        route.path === listAgentTasksRoute.path);
     const view = listsTasks ? query?.view : undefined;
     const response = await authorize((authorization) => {
       const sent = new Headers(headers);
