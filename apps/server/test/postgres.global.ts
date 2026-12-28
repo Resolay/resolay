@@ -69,7 +69,7 @@ export default async function startPostgres(project: TestProject) {
   });
   await cluster.initialise();
   await cluster.start();
-  const adminUrl = `postgres://resolay:resolay@localhost:${port}/postgres`;
+  const adminUrl = `postgres://resolay:resolay@127.0.0.1:${port}/postgres`;
   await cluster.createDatabase(templateDatabase);
   const template = new pg.Pool({
     max: clusterSetupConnections,

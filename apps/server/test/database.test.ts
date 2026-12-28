@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import pg from "pg";
 import { afterAll, describe, expect, inject, test, vi } from "vitest";
 import { runAdminCommand } from "./admin-run.ts";
@@ -19,6 +20,11 @@ import {
   runInTestPoolScope,
   type TestDatabase,
 } from "./database.ts";
+import { stubLookup } from "./dns.ts";
+
+function holdNameLookups() {
+  return vi.spyOn(dns, "lookup").mockImplementation(() => {});
+}
 
 describe("database fixture lifetime", () => {
   let fixture: TestDatabase;
@@ -26,7 +32,9 @@ describe("database fixture lifetime", () => {
 
   test("a test's database connections are released before file teardown", async () => {
     fixture = await createDatabase();
+    using lookup = holdNameLookups();
     const client = await fixture.pool.connect();
+    expect(lookup).not.toHaveBeenCalled();
     client.once("end", () => {
       disconnected = true;
     });
@@ -177,7 +185,9 @@ test.each([
 
 test("the cluster port counts direct and pooled connections through an alternate loopback address", async () => {
   const url = new URL(inject("postgresAdminUrl"));
-  url.hostname = "127.0.0.1";
+  expect(url.hostname).toBe("127.0.0.1");
+  url.hostname = "database.example.test";
+  stubLookup(url.hostname, () => [{ address: "127.0.0.1", family: 4 }]);
   const client = new pg.Client(url.href);
   const pool = createTestPool(url.href);
   const onConnect = vi.fn();
@@ -266,9 +276,11 @@ test("pool drain names its owner, closes sockets and rejects queued checkouts ev
       const client = await pool.connect();
       client.connection.stream.once("close", socketsClosed);
       const lastCheckout = pool.connect();
+      using lookup = holdNameLookups();
       vi.useFakeTimers();
       try {
         results = await Promise.allSettled([lastCheckout, closePool(pool)]);
+        expect(lookup).not.toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
       }

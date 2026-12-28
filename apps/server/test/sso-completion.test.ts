@@ -17,7 +17,11 @@ import { lockIdentitySubject, lockUserAccount } from "../src/db/locks.ts";
 import { appUser, identityProvider, userIdentity } from "../src/db/schema.ts";
 import { createUser } from "../src/db/users.ts";
 import { type Credentials, type Sent, send, session } from "./client.ts";
-import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
+import {
+  expireDuringWait,
+  requestDuringChange,
+  waitersOnLocks,
+} from "./during-lock.ts";
 import {
   type FakeOidcProvider,
   type FakeUser,
@@ -144,17 +148,6 @@ const holdProviderRow = (workspace: OidcWorkspace) => (tx: Transaction) =>
 function sessionIdOf(credentials: Credentials): string {
   if (credentials.kind !== "session") throw new Error("Not a session");
   return credentials.sessionId;
-}
-
-function expireDuringWait(
-  table: "invite" | "sso_flow" | "web_session",
-  waitingPid: number,
-) {
-  return sql`
-    UPDATE ${sql.identifier(table)}
-    SET expires_at = waiting.xact_start + (clock_timestamp() - waiting.xact_start) / 2
-    FROM pg_stat_activity AS waiting
-    WHERE waiting.pid = ${waitingPid}`;
 }
 
 const changeIssuer = (workspace: OidcWorkspace) => (tx: Transaction) =>

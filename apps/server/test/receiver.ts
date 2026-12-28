@@ -1,3 +1,4 @@
+import { EventEmitter, once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import {
   createServer as createHttpsServer,
@@ -41,6 +42,7 @@ export async function startReceiver(
   answer: (request: Received) => Reply = () => accepted,
 ): Promise<Receiver> {
   const received: Received[] = [];
+  const arrivals = new EventEmitter();
   let requestsStarted = 0;
   let replies: Reply[] = [];
   const server = tls ? createHttpsServer(tls) : createServer();
@@ -58,6 +60,7 @@ export async function startReceiver(
         bytes,
       };
       received.push(taken);
+      arrivals.emit("received");
       const reply = replies.shift() ?? answer(taken);
       await reply.beforeReplying?.();
       response.writeHead(reply.status, reply.headers ?? {});
@@ -77,10 +80,9 @@ export async function startReceiver(
       replies = [...next];
     },
     async waitFor(count, timeoutMs = 5000) {
-      const deadline = Date.now() + timeoutMs;
-      while (received.length < count && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+      const signal = AbortSignal.timeout(timeoutMs);
+      while (received.length < count)
+        await once(arrivals, "received", { signal });
       return received;
     },
   };
