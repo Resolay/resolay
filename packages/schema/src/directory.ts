@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, ActorSummary } from "./actors.ts";
+import { ActorId, ActorSummary, Handle } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
@@ -15,6 +15,13 @@ const ActorListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description:
       "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
+  }),
+  handle: Handle.optional().openapi({
+    description: "Keeps only the person or agent with this exact handle.",
+  }),
+  q: z.string().trim().min(1).max(100).optional().openapi({
+    description:
+      "Keeps people and agents whose handle or display name contains this text, without regard to case.",
   }),
 });
 

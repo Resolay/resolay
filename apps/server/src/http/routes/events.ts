@@ -6,6 +6,7 @@ import {
 } from "@resolay/schema";
 import {
   and,
+  arrayContains,
   asc,
   desc,
   eq,
@@ -60,7 +61,9 @@ export function registerEventRoutes(
   app.openapi(listEventsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { after, types, limit, changesOnly } = c.req.valid("query");
+    const { after, since, types, limit, involves, changesOnly } =
+      c.req.valid("query");
+    const hasAfter = c.req.query("after") !== undefined;
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
@@ -81,10 +84,21 @@ export function registerEventRoutes(
                   : undefined,
               )
             : undefined;
+        const involvesMe =
+          involves === "me"
+            ? or(
+                arrayContains(event.involvedActorIds, [viewer.id]),
+                arrayContains(event.notifiedActorIds, [viewer.id]),
+              )
+            : undefined;
         const asked = and(
           gt(event.seq, after),
+          since === undefined
+            ? undefined
+            : gte(event.occurredAt, new Date(since)),
           visibleCondition(viewer, refresh),
           typePatternCondition(event.type, types),
+          involvesMe,
         );
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
@@ -139,7 +153,10 @@ export function registerEventRoutes(
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
     if (page.changed !== undefined) return c.json(page, 200);
-    if (prunedPast(after, page.oldestSeq, page.headSeq)) {
+    if (
+      (since === undefined || hasAfter) &&
+      prunedPast(after, page.oldestSeq, page.headSeq)
+    ) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }
     const lastRow = page.lastRow;

@@ -646,7 +646,14 @@ export const TaskListQuery = PageQuery.extend({
     }),
   project: ProjectKey.optional(),
   status: StatusId.optional(),
-  statusType: StatusType.optional(),
+  statusType: z
+    .union([StatusType, z.array(StatusType).min(1)])
+    .transform((value) => (Array.isArray(value) ? value : [value]))
+    .optional()
+    .openapi({
+      description:
+        "Keeps tasks with this status type, or repeat to match any of several status types.",
+    }),
   open: BooleanQuery.optional().openapi({
     type: "string",
     enum: ["true", "false"],
@@ -742,6 +749,12 @@ export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
 export const TaskListInput = TaskListQuery.extend({
   team: ProjectKey.optional(),
+  statusType: z
+    .union([StatusType, z.array(StatusType).min(1)])
+    .optional()
+    .describe(
+      "One status type, or an array of status types to match any of them.",
+    ),
   handoffLine: z
     .boolean()
     .optional()
@@ -928,7 +941,7 @@ export const TaskDetail = Task.extend({
     .optional()
     .openapi({
       description:
-        "With `include=comments`: who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here.",
+        "Who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here.",
     }),
   sentHandoffId: CommentId.optional().openapi({
     description:
