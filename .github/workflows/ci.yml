@@ -107,12 +107,12 @@ jobs:
       webkit-1: ${{ steps.passed.outputs.webkit-1 }}
     steps:
       - uses: actions/checkout@v7
-      - name: Run the browser test shards in parallel
+      - name: Run the browser tests as two shards at the same time
         id: e2e
         timeout-minutes: 40
         env:
           E2E_VOLUME: "1"
-          E2E_SHARDS: ${{ matrix.tests == 'workspace' && '4' || '2' }}
+          E2E_SHARDS: "2"
           E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
         run: exec scripts/e2e.sh ${{ matrix.projects }}
       - uses: actions/upload-artifact@v7
@@ -237,28 +237,23 @@ jobs:
         run: |
           (
             unset GITHUB_TOKEN
-            scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
-            arm64=(docker run --rm --platform linux/arm64)
-            version=$("${arm64[@]}" resolay:linux-arm64 version)
-            echo "version: $version"
-            test "$version" = "$(jq --raw-output .version package.json)"
-            hash=$("${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \
-              --eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')
-            echo "$hash"
-            [[ $hash == "arm64 \$argon2id\$"* ]]
-          ) &
-          native=$!
-          (
-            unset GITHUB_TOKEN
             scripts/compose-smoke.sh
             bash scripts/agent-e2e.sh
           ) &
           examples=$!
-          status=0
-          bash scripts/agent-outage-and-upgrade.sh || status=1
-          wait "$native" || { echo "::error::Image layout or arm64 smoke test failed"; status=1; }
-          wait "$examples" || { echo "::error::Compose smoke or agent examples failed"; status=1; }
-          exit "$status"
+          bash scripts/agent-outage-and-upgrade.sh &
+          integration=$!
+          trap 'status=$?; wait "$examples" || status=1; wait "$integration" || status=1; exit "$status"' EXIT
+          unset GITHUB_TOKEN
+          scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
+          arm64=(docker run --rm --platform linux/arm64)
+          version=$("${arm64[@]}" resolay:linux-arm64 version)
+          echo "version: $version"
+          test "$version" = "$(jq --raw-output .version package.json)"
+          hash=$("${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \
+            --eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')
+          echo "$hash"
+          [[ $hash == "arm64 \$argon2id\$"* ]]
       - name: Upgrade test, sign out of ghcr.io in this job's directory only
         if: always() && env.UPGRADE_DOCKER_CONFIG != ''
         run: docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true

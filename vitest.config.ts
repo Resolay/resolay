@@ -12,17 +12,20 @@ class SizeSequencer extends BaseSequencer {
         (a, b) =>
           b.size - a.size || a.file.moduleId.localeCompare(b.file.moduleId),
       )
-      .filter((_, position) => {
-        const offset = position % (2 * count);
-        return Math.min(offset, 2 * count - 1 - offset) === index - 1;
-      })
+      .filter((_, position) => position % count === index - 1)
       .map(({ file }) => file);
   }
 }
 
 export default defineConfig({
+  resolve: { conditions: ["@resolay/source"] },
+  ssr: { resolve: { conditions: ["@resolay/source"] } },
   test: {
-    projects: ["scripts", "packages/*", "apps/*"],
+    projects: [
+      { root: "scripts", test: { name: "scripts" } },
+      "packages/*",
+      "apps/*",
+    ],
     sequence: { sequencer: SizeSequencer },
   },
 });

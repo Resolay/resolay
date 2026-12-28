@@ -562,7 +562,7 @@ test("local and CI browser commands select the intended projects and CI shards",
       id: "e2e",
       env: {
         E2E_VOLUME: "1",
-        E2E_SHARDS: `\${{ matrix.tests == 'workspace' && '4' || '2' }}`,
+        E2E_SHARDS: "2",
         E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
       },
     }),

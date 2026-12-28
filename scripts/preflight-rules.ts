@@ -189,7 +189,7 @@ export const checks: Record<CheckId, Check> = {
       `--eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')`,
       'echo "$hash"',
       '[[ $hash == "arm64 \\$argon2id\\$"* ]]',
-      "bash scripts/agent-outage-and-upgrade.sh || status=1",
+      "bash scripts/agent-outage-and-upgrade.sh &",
     ],
     inputs: [
       ...productSources,
@@ -226,7 +226,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "agent-outage": {
     cost: "ci-only",
-    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh || status=1"],
+    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh &"],
     local: [],
     inputs: agentRuns,
   },
@@ -287,12 +287,9 @@ export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
   "unset GITHUB_TOKEN",
-  "native=$!",
   "examples=$!",
-  "status=0",
-  'wait "$native" || { echo "::error::Image layout or arm64 smoke test failed"; status=1; }',
-  'wait "$examples" || { echo "::error::Compose smoke or agent examples failed"; status=1; }',
-  'exit "$status"',
+  "integration=$!",
+  `trap 'status=$?; wait "$examples" || status=1; wait "$integration" || status=1; exit "$status"' EXIT`,
   ...shellBlockEnds,
   ...documentationDeploy,
 ];
