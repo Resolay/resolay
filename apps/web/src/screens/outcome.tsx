@@ -122,6 +122,7 @@ type Edit = {
   body: UpdateOutcome;
   version?: number | undefined;
   focus?: FocusAfter | undefined;
+  refocus?: "startOn" | "targetOn" | undefined;
   finish?: (error: Error | null) => void;
 };
 
@@ -282,13 +283,25 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       }),
     onSuccess: async (next, { finish, focus }, { session }) => {
       if (focus && session?.isCurrent()) setFocusAfter(focus);
+      if (
+        next &&
+        session?.isCurrent() &&
+        (openPicker === "startOn" || openPicker === "targetOn")
+      )
+        setDateVersion(next.version);
       await showSavedOutcome(queryClient, session, outcome.id, next, leave);
       if (session?.isCurrent()) finish?.(null);
     },
-    onError: async (error, { finish }, context) => {
+    onError: async (error, { finish, refocus }, context) => {
       const session = context?.session;
       if (!session?.isCurrent()) return;
       finish?.(error);
+      if (refocus && document.activeElement?.matches("body, :disabled")) {
+        const name = refocus === "startOn" ? "Start date" : "Target date";
+        properties.current
+          ?.querySelector<HTMLButtonElement>(`button[aria-label^="${name}: "]`)
+          ?.focus();
+      }
       if (outcomeNotFound(error)) {
         void queryClient.invalidateQueries({
           queryKey: projectsQuery.queryKey,
@@ -314,11 +327,16 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         });
     },
   });
-  const update = (body: UpdateOutcome, focus?: FocusAfter, version?: number) =>
+  const update = (
+    body: UpdateOutcome,
+    focus?: FocusAfter,
+    version?: number,
+    refocus?: "startOn" | "targetOn",
+  ) =>
     Object.entries(body).some(
       ([field, value]) => value !== outcome[field as keyof Outcome],
     )
-      ? edit.mutate({ body, focus, version })
+      ? edit.mutate({ body, focus, version, refocus })
       : undefined;
   const archive = useMutation({
     onMutate: () => ({ session: captureSession(queryClient) }),
@@ -352,6 +370,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     open: !locked && openPicker === name,
     onOpenChange: (open: boolean) => {
       if (!(open ? !edit.isPending && !locked : openPicker === name)) return;
+      if (open) (document.activeElement as HTMLElement).blur();
       setOpenPicker(open ? name : null);
       setDateVersion(open ? outcome.version : null);
     },
@@ -678,7 +697,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                     update(
                       { [field]: date },
                       undefined,
-                      dateVersion ?? outcome.version,
+                      openPicker === field
+                        ? (dateVersion ?? outcome.version)
+                        : undefined,
+                      field,
                     )
                   }
                 />
