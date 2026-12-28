@@ -1,7 +1,15 @@
-import { type Outcome, OutcomeState, ProjectKey } from "@resolay/schema";
+import {
+  listOutcomeUpdatesRoute,
+  type Outcome,
+  OutcomeState,
+  ProjectKey,
+} from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { Popover } from "radix-ui";
+import { useState } from "react";
 import {
+  api,
   meQuery,
   networkFailures,
   outcomesQuery,
@@ -14,6 +22,13 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { Markdown } from "../ui/markdown.tsx";
+import {
+  preserveOverlayFocus,
+  trackOverlayFocus,
+} from "../ui/overlay-focus.ts";
+import { useOnline } from "../ui/use-online.ts";
+import { When } from "../ui/when.tsx";
 import { healthLabels } from "./outcome-updates.tsx";
 
 export const stateLabels: Record<OutcomeState, string> = {
@@ -297,19 +312,96 @@ const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
 
 function LatestUpdate({ outcome }: { outcome: Outcome }) {
   const update = outcome.latestUpdate;
+  const { data: me } = useSuspenseQuery(meQuery);
+  const online = useOnline();
+  const [open, setOpen] = useState(false);
+  const query = useQuery({
+    queryKey: [
+      "outcome-latest-update",
+      me.id,
+      outcome.id,
+      update?.createdAt ?? null,
+    ],
+    queryFn: ({ signal }) =>
+      api.request(listOutcomeUpdatesRoute, {
+        params: { id: outcome.id },
+        query: { limit: 1 },
+        signal,
+      }),
+    enabled: open && online && update !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
   if (!update) return "—";
   const date = new Date(update.createdAt);
   const health = healthLabels[update.health];
+  const shown = query.data?.data[0];
   return (
-    <Link
-      to="/project/$id"
-      params={{ id: outcome.id }}
-      hash="project-updates"
-      aria-label={`Latest update for ${outcome.name}, ${health}, ${fullDate.format(date)}`}
-      className="underline"
-    >
-      {health} ·{" "}
-      <time dateTime={update.createdAt}>{shortDate.format(date)}</time>
-    </Link>
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={`Latest update for ${outcome.name}, ${health}, ${fullDate.format(date)}`}
+          className="text-left underline"
+        >
+          {health} ·{" "}
+          <time dateTime={update.createdAt}>{shortDate.format(date)}</time>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          ref={trackOverlayFocus}
+          align="start"
+          sideOffset={6}
+          collisionPadding={16}
+          aria-label={`Latest update for ${outcome.name}`}
+          className="z-50 grid w-[min(24rem,calc(100vw-2rem))] gap-2 rounded-lg border border-line bg-surface p-3 text-[13px] text-ink shadow-lg"
+          onCloseAutoFocus={preserveOverlayFocus}
+        >
+          {!online && !shown ? (
+            <p className="text-ink-muted">
+              Connect to the internet to see this update.
+            </p>
+          ) : query.isError ? (
+            <div className="grid gap-2">
+              <p className="text-danger">Could not load this update.</p>
+              <Button
+                className="justify-self-start"
+                onClick={() => void query.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : !query.data ? (
+            <p className="text-ink-muted">Loading update…</p>
+          ) : !shown ? (
+            <p className="text-ink-muted">No updates yet.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <strong>{healthLabels[shown.health]}</strong>
+                <span className="wrap-anywhere">
+                  <ActorName id={shown.authorId} />
+                </span>
+                <When at={shown.createdAt} />
+                {shown.editedAt && <small>Edited</small>}
+              </div>
+              <div className="max-h-60 min-w-0 overflow-y-auto wrap-anywhere">
+                <Markdown source={shown.body} />
+              </div>
+            </>
+          )}
+          <Link
+            to="/project/$id"
+            params={{ id: outcome.id }}
+            hash="project-updates"
+            className="justify-self-start text-xs underline"
+          >
+            Open updates
+          </Link>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

@@ -39,8 +39,10 @@ import {
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
+  localDateTimeInput,
   newestShownId,
   snoozeChoices,
+  snoozeChoiceTime,
   taskHref,
   unreadCountOf,
 } from "../inbox.ts";
@@ -594,7 +596,10 @@ function InboxRow({
               <span className="font-medium text-ink">Mentioned you</span>
             ) : null}
             {commentText ? (
-              <span dir="auto" className="min-w-0 grow basis-32 truncate">
+              <span
+                dir="auto"
+                className="min-w-0 grow basis-32 max-md:basis-full max-md:line-clamp-2 md:truncate"
+              >
                 {moved && holderId && "Now with "}
                 {commentText}
               </span>
@@ -670,15 +675,26 @@ function SnoozeForm({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const [now] = useState(() => new Date());
+  const [error, setError] = useState<string | undefined>();
+  const min = localDateTimeInput(
+    new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000),
+  );
   return (
     <DialogContent title="Snooze until" onCloseAutoFocus={onCloseAutoFocus}>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-flow-col sm:auto-cols-fr">
         {snoozeChoices(now).map((choice) => (
           <Button
             key={choice.label}
+            className="h-auto min-h-9 flex-col gap-0 py-1.5 any-pointer-coarse:min-h-11"
             onClick={() => onChoose(choice.until.toISOString())}
           >
-            {choice.label}
+            <span>{choice.label}</span>
+            <time
+              dateTime={choice.until.toISOString()}
+              className="text-xs font-normal text-ink-muted"
+            >
+              {snoozeChoiceTime(choice.until, now)}
+            </time>
           </Button>
         ))}
       </div>
@@ -687,21 +703,41 @@ function SnoozeForm({
         onSubmit={(event) => {
           event.preventDefault();
           const until = textOf(new FormData(event.currentTarget), "until");
-          onChoose(new Date(until).toISOString());
+          const parsed = new Date(until);
+          if (
+            Number.isNaN(parsed.getTime()) ||
+            parsed.getTime() <= Date.now()
+          ) {
+            setError("Choose a future date and time.");
+            return;
+          }
+          setError(undefined);
+          onChoose(parsed.toISOString());
         }}
       >
         <TextField
           label="Date and time"
           name="until"
           type="datetime-local"
+          min={min}
+          error={error}
+          onChange={() => setError(undefined)}
           required
         />
-        <Button type="submit" variant="primary" className="h-9">
+        <Button
+          type="submit"
+          variant="primary"
+          className="h-9 any-pointer-coarse:h-11"
+        >
           Snooze
         </Button>
       </form>
       {item.snoozedUntilAt === null ? null : (
-        <Button variant="ghost" onClick={() => onChoose(null)}>
+        <Button
+          variant="ghost"
+          className="any-pointer-coarse:h-11"
+          onClick={() => onChoose(null)}
+        >
           Unsnooze
         </Button>
       )}
@@ -876,23 +912,31 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
   const session = currentSession();
   const here = () =>
     history.state?.__TSR_key === entry && session === currentSession();
-  const go = async (next?: Notification, focusStayed = watchFocus()) => {
+  const go = async (
+    next?: Notification,
+    focusStayed = watchFocus(),
+    keepTop = false,
+  ) => {
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     const destination = next && taskHref(next);
+    const href =
+      next && keepTop
+        ? `/tasks/${next.task.identifier}`
+        : (destination?.href ?? inboxHref);
     await navigate({
-      href: destination?.href ?? inboxHref,
+      href,
       state: next ? { opened: { ...opened, id: next.id, tab } } : {},
       replace: true,
     });
     if (
-      !destination?.hash &&
+      (keepTop || !destination?.hash) &&
       (focusStayed() || document.activeElement === document.body)
     )
       focusPageHeading();
   };
   const inbox = useInboxChanges(({ done }, focusStayed) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
-    void go(neighbors[1], focusStayed);
+    void go(neighbors[1], focusStayed, done.startsWith("Task given back."));
   });
   useKeyDown((event) => {
     const command =
@@ -914,9 +958,17 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
     <>
       <fieldset
         aria-label="Notification actions"
-        className="flex flex-wrap gap-1 any-pointer-coarse:[&_button]:h-11"
+        className="flex flex-wrap gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
         disabled={inbox.pending}
       >
+        <Link
+          to="/inbox"
+          search={tab === "other" ? { tab: "other" } : {}}
+          aria-label="Back to Inbox"
+          className={buttonStyles("ghost")}
+        >
+          <span aria-hidden>‹</span> Inbox
+        </Link>
         <Button
           title={
             shortcuts ? "Archive notification (Backspace or Delete)" : undefined

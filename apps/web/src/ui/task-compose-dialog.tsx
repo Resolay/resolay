@@ -448,7 +448,7 @@ export function TaskComposeDialog({
       const headers = { "idempotency-key": retry.current.key };
       return api.request(createTaskRoute, { body, headers });
     },
-    onSuccess: async ({ task }, { more }) => {
+    onSuccess: async ({ task }, { body, more }) => {
       if (!session?.isCurrent()) return;
       lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
@@ -473,16 +473,21 @@ export function TaskComposeDialog({
       const {
         assigneeId: _,
         holderId: _holder,
+        statusId: _status,
+        priority: _priority,
         ...start
       } = context?.start ?? {};
-      const { projectId, assigneeId } = task;
+      const { projectId, assigneeId, priority } = task;
+      const statusId = body.statusId ?? null;
       start.delegateId = task.delegateId;
       setDraft({
         ...emptyDraft,
         projectId,
         assigneeId,
+        statusId,
+        priority,
+        outcomeId: task.outcomeId,
         start,
-        ...(openingOutcome && { outcomeId: task.outcomeId }),
       });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
