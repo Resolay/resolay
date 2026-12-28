@@ -1010,6 +1010,7 @@ export const holderMentionsQuery = queryOptions({
       signal,
     }),
   refetchInterval: 30_000,
+  refetchOnReconnect: "always",
 });
 
 export const unreadInboxBadgeQuery = queryOptions({

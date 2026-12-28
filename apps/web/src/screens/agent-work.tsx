@@ -274,7 +274,9 @@ function AgentGroups({
   });
   useQueries({ queries: keys.map(queries.labelsQuery) });
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
-  const failedStatuses = statusQueries.filter(({ isError }) => isError);
+  const failedStatuses = statusQueries.filter(
+    ({ error }) => error && !queries.networkFailures.has(error),
+  );
   const side = [waiting, ...statusQueries];
   const ready = useRef(false);
   if (view && found === undefined) return <LoadingRows />;

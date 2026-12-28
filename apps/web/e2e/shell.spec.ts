@@ -457,18 +457,58 @@ test.describe("with live task and session reads", () => {
   });
 });
 
-test("Sign out on a page that shows one person after another person signed in elsewhere signs the browser out", async ({
-  page,
-}) => {
-  const { first, second } = await twoPeopleAndATaskOfTheSecond();
-  await signIn(page, first.credentials);
-  await signInElsewhere(page, second.credentials);
-  await signOut(page);
-  await expect(page).toHaveURL("/sign-in");
-  expect(
-    await page.evaluate('fetch("/api/v1/me").then((answer) => answer.status)'),
-  ).toBe(401);
-});
+for (const refresh of [false, true]) {
+  test(
+    refresh
+      ? "Sign out after the workspace reloads for the person who signed in elsewhere"
+      : "Sign out on a page that shows one person after another person signed in elsewhere signs the browser out",
+    async ({ page }) => {
+      const { first, second } = await twoPeopleAndATaskOfTheSecond();
+      await page.clock.install();
+      await signIn(page, first.credentials);
+      const checking = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.context().route("**/api/v1/me", async (route) => {
+        if (!route.request().headers()["resolay-expected-user"]) {
+          checking.resolve();
+          await release.promise;
+        }
+        await route.fallback();
+      });
+      await signInElsewhere(page, second.credentials);
+      try {
+        const menu = await openWorkspaceMenu(page);
+        await expect(menu).toContainText(first.credentials.email);
+        await page.clock.fastForward(30_000);
+        await checking.promise;
+        await expect(menu).toContainText(first.credentials.email);
+        if (refresh) {
+          const replaced = page.waitForEvent("domcontentloaded");
+          release.resolve();
+          await replaced;
+          await expect(menu).toHaveCount(0);
+          await expect(await openWorkspaceMenu(page)).toContainText(
+            second.credentials.email,
+          );
+        }
+        await menu
+          .getByRole("menuitem", { name: "Sign out", exact: true })
+          .click();
+        await expect(page).toHaveURL("/sign-in");
+      } finally {
+        release.resolve();
+      }
+      await expect(
+        page.getByRole("heading", { name: /^Sign in to / }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(
+          'fetch("/api/v1/me").then((answer) => answer.status)',
+        ),
+      ).toBe(401);
+    },
+  );
+}
 
 test("a description typed just before signing out is saved", async ({
   page,
