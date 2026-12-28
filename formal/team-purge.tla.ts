@@ -33,11 +33,11 @@ export const commitPart = (worker: Worker) => {
   if (finishes > 0 && !options.repeatFinish) return;
   if (selected[worker] !== generation && !options.skipGeneration) return;
   if (selected[worker] !== generation) stale = true;
+  if (crossing && !options.skipLinks) return;
   if (!started) {
     started = true;
     return;
   }
-  if (crossing && !options.skipLinks) return;
   if (crossing) crossed = true;
   if (remaining > 0) remaining--;
   else finishes++;

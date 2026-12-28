@@ -1581,11 +1581,7 @@ export const comment = pgTable(
   ],
 );
 
-export const answerTaskIds = sql`(array[
-  response_body #>> '{task,id}', response_body ->> 'taskId',
-  response_body ->> 'blockerId', response_body ->> 'blockedId',
-  case when response_body ? 'identifier' then response_body ->> 'id' end
-])`;
+export const replayWindow = sql`now() - interval '24 hours'`;
 
 export const idempotencyKey = pgTable(
   "idempotency_key",
@@ -1597,10 +1593,7 @@ export const idempotencyKey = pgTable(
     responseBody: jsonb().$type<unknown>(),
     createdAt: instant().notNull().defaultNow(),
   },
-  (table) => [
-    primaryKey({ columns: [table.actorId, table.key] }),
-    index("idempotency_key_tasks").using("gin", answerTaskIds),
-  ],
+  (table) => [primaryKey({ columns: [table.actorId, table.key] })],
 );
 
 export const taskSubscriber = pgTable(
@@ -1872,7 +1865,6 @@ export const notificationEmail = pgTable(
       "notification_email_state",
       sql`${table.state} IN (${literalList(DeliveryState.options)})`,
     ),
-    index("notification_email_ids").using("gin", table.notificationIds),
     index("notification_email_due")
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),

@@ -4,7 +4,11 @@ import pg from "pg";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import { purgeDueTeams } from "../src/db/team-purge.ts";
-import { startDispatcher } from "../src/events/dispatcher.ts";
+import {
+  dispatchOnce,
+  pruneExpired,
+  startDispatcher,
+} from "../src/events/dispatcher.ts";
 import { dispatcherFor, send } from "./client.ts";
 import { holdDispatcherPoll } from "./dispatcher-poll.ts";
 import {
@@ -32,10 +36,11 @@ const references = {
   "chat_integration.user_id -> app_user.actor_id": "keep target",
   "chat_ping.integration_id -> chat_integration.id cascade": "remove",
   "comment.author_id,author_kind -> actor.id,kind": "keep target",
-  "comment.change_id,task_id -> task_change.id,task_id": "remove replies first",
-  "comment.parent_id,task_id -> comment.id,task_id": "remove replies first",
+  "comment.change_id,task_id -> task_change.id,task_id":
+    "remove thread together",
+  "comment.parent_id,task_id -> comment.id,task_id": "remove thread together",
   "comment.resolved_by_id -> actor.id": "keep target",
-  "comment.task_id -> task.id": "remove replies first",
+  "comment.task_id -> task.id": "remove thread together",
   "dependency.blocked_id -> task.id": "remove internal edges",
   "dependency.blocker_id -> task.id": "remove internal edges",
   "dependency.created_by_id -> actor.id": "keep target",
@@ -107,7 +112,7 @@ test("every foreign key reachable from a team has a removal decision", async () 
   const { pool } = await setUpWorkspace();
   const { rows } = await pool.query(`
  with recursive affected(oid) as (
-   select 'project'::regclass::oid
+   select 'project_key'::regclass::oid
    union
    select conrelid from pg_constraint join affected on confrelid = affected.oid where contype='f'
  )
@@ -255,9 +260,15 @@ test("a changed generation stops the next part and started teams resume first", 
   expect(await count()).toBe(0);
 });
 
-test.each(["parent", "dependency", "lead"])(
-  "a %s link stops only its team before any row goes",
-  async (kind) => {
+test.each([
+  ["parent", false],
+  ["dependency", false],
+  ["lead", false],
+  ["parent", true],
+  ["dependency", true],
+] as const)(
+  "a %s link stops only its team before any row goes (already started %s)",
+  async (kind, started) => {
     const { workspace, pool, team, live, admin, owner, expire, db, count } =
       await setup();
     await seed(workspace, team.id, owner, 251);
@@ -276,16 +287,17 @@ test.each(["parent", "dependency", "lead"])(
         201,
       );
     await expire();
-    await purgeDueTeams(db, async () => false);
+    if (started) await purgeDueTeams(db, async () => false);
+    const number = started ? 2 : 251;
     if (kind === "parent")
       await pool.query(
-        "update task set parent_id=(select id from task where number=251) where id=$1",
-        [outside.id],
+        "update task set parent_id=(select id from task where number=$2) where id=$1",
+        [outside.id, number],
       );
     if (kind === "dependency")
       await pool.query(
-        "insert into dependency(blocker_id,blocked_id,created_by_id) select id,$1,$2 from task where number=251",
-        [outside.id, owner],
+        "insert into dependency(blocker_id,blocked_id,created_by_id) select id,$1,$2 from task where number=$3",
+        [outside.id, owner, number],
       );
     await expire(next.id);
     using log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -293,6 +305,14 @@ test.each(["parent", "dependency", "lead"])(
     expect(log).toHaveBeenCalledWith(
       expect.stringMatching(new RegExp(`${team.id}.*${kind}`)),
     );
+    expect(
+      (
+        await pool.query(
+          "select removal_started_at is not null as started from project where id=$1",
+          [team.id],
+        )
+      ).rows,
+    ).toEqual([{ started }]);
     expect(await count()).toBe(251);
     expect((await pool.query("select from task_alias")).rowCount).toBe(252);
     expect(
@@ -377,7 +397,7 @@ test("ownership follows both moves and every surviving row stays byte for byte t
     await pool.query(
       `with notice as (insert into notification(user_id,event_seq,type,task_id,comment_id,created_at)
    select $1,$3,'taskNewComment',$2,id,now() from comment where task_id=$2 limit 1 returning id)
-   insert into notification_email(user_id,notification_ids) select $1,array[id] from notice`,
+   insert into notification_email(user_id,notification_ids,next_attempt_at) select $1,array[id],now()-interval '31 days' from notice`,
       [owner, id, seq],
     );
   };
@@ -392,7 +412,6 @@ test("ownership follows both moves and every surviving row stays byte for byte t
     comment: ["task_id <> $1", came.id],
     task_change: ["task_id <> $1", came.id],
     task_subscriber: ["task_id <> $1", came.id],
-    idempotency_key: ["key = 'keep'"],
   };
   const copy = async (before: boolean) => {
     const tables = new Set([
@@ -422,15 +441,14 @@ test("ownership follows both moves and every surviving row stays byte for byte t
   };
   const before = await copy(true);
   await attach(came.id, 2);
+  await dispatchOnce(dispatcherFor(workspace));
+  await pruneExpired(db);
+  expect(
+    (await pool.query("select from notification_email where state='pending'"))
+      .rowCount,
+  ).toBe(2);
   await pool.query(
     "update notification_email set notification_ids=array(select id from notification order by event_seq) where id=1",
-  );
-  await pool.query(
-    `insert into idempotency_key(actor_id,key,fingerprint,response_status,response_body)
- select $1,body::text,'',200,body from (values
- (jsonb_build_object('identifier','LIVE-1','id',$2::uuid)),(jsonb_build_object('taskId',$2::uuid)),
- (jsonb_build_object('blockerId',$2::uuid)),(jsonb_build_object('blockedId',$2::uuid))) answers(body)`,
-    [owner, came.id],
   );
   await pool.query(
     `with g as (insert into label_group(project_id,name) values ($1,'Group') returning id),
@@ -495,6 +513,12 @@ test("large teams yield to a live webhook between task batches", async () => {
  select task_id,author_id,author_kind,'comment',id,$1 from comment where body=$2`,
       [String(i), i === 1 ? "Root" : String(i - 1)],
     );
+  await pool.query(`with root as (
+    select id,task_id,author_id from comment where body='Root' order by task_id limit 1
+  ), replies as (select uuidv7() id,n from generate_series(1,3000) n)
+  insert into comment(id,task_id,author_id,author_kind,type,parent_id,body)
+  select replies.id,task_id,author_id,'human','comment',lag(replies.id,1,root.id) over(order by n),'Deep'
+  from replies cross join root`);
   await pool.query(
     `insert into notification(user_id,event_seq,type,task_id,comment_id,created_at)
  select $1,row_number() over (order by task_id),'taskNewComment',task_id,id,now() from comment where body='4'`,
@@ -515,8 +539,8 @@ test("large teams yield to a live webhook between task batches", async () => {
  insert into task_label(task_id,label_id) select task.id,l.id from task,l`,
     [team.id],
   );
-  await pool.query(`insert into idempotency_key(actor_id,key,fingerprint,response_status,response_body)
- select creator_id,id::text,'',201,jsonb_build_object('task',jsonb_build_object('id',id)) from task`);
+  await pool.query(`insert into idempotency_key(actor_id,key,fingerprint,response_status,response_body,created_at)
+ select creator_id,id::text,'',201,jsonb_build_object('task',jsonb_build_object('id',id)),now()-interval '31 days' from task`);
   const tables = [
     "task_change",
     "notification",
@@ -535,12 +559,16 @@ test("large teams yield to a live webhook between task batches", async () => {
         ),
       ),
     );
-  expect(await counts()).toEqual([...Array(7).fill(size), 5 * size]);
+  expect(await counts()).toEqual([...Array(7).fill(size), 5 * size + 3000]);
+  const other = await createProject(workspace, admin, "OTHER");
+  await seed(workspace, other.id, owner, 100_000);
   await pool.query("analyze");
   let ready = 0;
   let arrived = 0;
   const durations: number[] = [];
   let deliveredAfter = 0;
+  let queuedBeforeNextPart = false;
+  let commentDeletes = 0;
   const receiver = await startReceiver(undefined, () => {
     arrived = performance.now();
     deliveredAfter = durations.length;
@@ -561,19 +589,42 @@ test("large teams yield to a live webhook between task batches", async () => {
       apply(target, client, args) {
         const q = typeof args[0] === "string" ? args[0] : args[0].text;
         if (q === "begin") began.set(client, performance.now());
+        if (q.includes('delete from "comment"')) commentDeletes++;
         if (
           q.includes('from "project"') &&
           q.includes("for update skip locked")
         )
           parts.add(client);
         if (!ready && q.includes('update "task" set parent_id')) {
-          return newTask(workspace, admin, {
-            teamId: live.id,
-            title: "Deliver",
-          }).then(() => {
-            ready = performance.now();
-            return Reflect.apply(target, client, args);
-          });
+          return pool
+            .query(
+              `with head as (update event_log_head set last_seq=last_seq+1000 returning last_seq)
+            insert into event(seq,type,actor_id,actor_kind,subject_type,subject_id,project_id,data)
+            select last_seq-i,type,actor_id,actor_kind,subject_type,subject_id,project_id,data
+            from head,generate_series(0,999) i,event where project_id=$1 and type='project.created'`,
+              [other.id],
+            )
+            .then(async ({ rowCount }) => {
+              if (rowCount !== 1000) throw Error("Missing event page");
+              await newTask(workspace, admin, {
+                teamId: live.id,
+                title: "Deliver",
+              });
+              ready = performance.now();
+              return Reflect.apply(target, client, args);
+            });
+        }
+        if (
+          durations.length === 2 &&
+          q.includes('from "project"') &&
+          q.includes("for update skip locked")
+        ) {
+          return pool
+            .query("select from webhook_delivery")
+            .then(({ rowCount }) => {
+              queuedBeforeNextPart = rowCount === 1;
+              return Reflect.apply(target, client, args);
+            });
         }
         const answer = Reflect.apply(target, client, args);
         if (q === "commit" && parts.delete(client))
@@ -597,12 +648,22 @@ test("large teams yield to a live webhook between task batches", async () => {
   expect(await count()).toBe(0);
   expect(await counts()).toEqual([1, ...Array(7).fill(0)]);
   expect((await pool.query("select count(*) from task_alias")).rows).toEqual([
-    { count: "1" },
+    { count: "100001" },
   ]);
+  expect(
+    (
+      await pool.query(
+        "select count(*)::int as kept from task where project_id=$1",
+        [other.id],
+      )
+    ).rows,
+  ).toEqual([{ kept: 100_000 }]);
+  expect(commentDeletes).toBe(size / 250);
   expect(durations).toHaveLength(size / 250 + 2);
   expect(receiver.received).toHaveLength(1);
+  expect(queuedBeforeNextPart).toBe(true);
   expect(deliveredAfter).toBe(2);
   process.stdout.write(
-    `${durations.length} parts in ${elapsed.toFixed(1)} ms, longest part ${Math.max(...durations).toFixed(1)} ms, webhook ${(arrived - ready).toFixed(1)} ms\n`,
+    `${durations.length} parts in ${elapsed.toFixed(1)} ms, deep thread ${durations[1]?.toFixed(1)} ms, longest part ${Math.max(...durations).toFixed(1)} ms, webhook ${(arrived - ready).toFixed(1)} ms\n`,
   );
 }, 120000);

@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { sha256 } from "../auth/secrets.ts";
 import type { Database, Transaction } from "../db/client.ts";
 import { tryLockIdempotencyKey } from "../db/locks.ts";
-import { idempotencyKey } from "../db/schema.ts";
+import { idempotencyKey, replayWindow } from "../db/schema.ts";
 import { type Refusable, transactWithEvents } from "../events/log.ts";
 import type { AppEnv } from "./caller.ts";
 import { type ProblemResponse, problem } from "./problem.ts";
@@ -22,8 +22,6 @@ export type IdempotentRun<Refusal> =
   | { outcome: "refused"; refusal: Refusal }
   | { outcome: "running" }
   | { outcome: "reused" };
-
-const replayWindow = sql`now() - interval '24 hours'`;
 
 class RolledBack<Refusal> extends Error {
   readonly refusal: Refusal;

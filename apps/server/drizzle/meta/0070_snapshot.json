@@ -1,5 +1,5 @@
 {
-  "id": "366252e8-226e-4086-be7d-b022842e6204",
+  "id": "77c89d82-44a5-4510-bcb3-cdcde3d02688",
   "prevId": "4083ebc1-b92b-4b36-9da7-5443c427e08a",
   "version": "7",
   "dialect": "postgresql",
@@ -2340,23 +2340,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "idempotency_key_tasks": {
-          "name": "idempotency_key_tasks",
-          "columns": [
-            {
-              "expression": "(array[\n  response_body #>> '{task,id}', response_body ->> 'taskId',\n  response_body ->> 'blockerId', response_body ->> 'blockedId',\n  case when response_body ? 'identifier' then response_body ->> 'id' end\n])",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "gin",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "idempotency_key_actor_id_key_pk": {
@@ -3195,21 +3179,6 @@
         }
       },
       "indexes": {
-        "notification_email_ids": {
-          "name": "notification_email_ids",
-          "columns": [
-            {
-              "expression": "notification_ids",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "gin",
-          "with": {}
-        },
         "notification_email_due": {
           "name": "notification_email_due",
           "columns": [

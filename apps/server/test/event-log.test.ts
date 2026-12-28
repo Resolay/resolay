@@ -42,6 +42,38 @@ import {
   refused,
 } from "./task-fixtures.ts";
 
+test("pruning expires task and saved view answers and keeps recent replays", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const team = await createProject(workspace, admin, "ENG");
+  const create = (key: string, resource: "tasks" | "views") =>
+    send(app, "POST", `/api/v1/${resource}`, {
+      as: admin,
+      headers: { "Idempotency-Key": key },
+      body:
+        resource === "tasks"
+          ? { teamId: team.id, title: key }
+          : { teamId: team.id, name: key, shared: false },
+    });
+  expect((await create("old-task", "tasks")).status).toBe(201);
+  expect((await create("old-view", "views")).status).toBe(201);
+  const recent = await create("recent", "tasks");
+  expect(recent.status).toBe(201);
+  expect(
+    (
+      await pool.query(`update idempotency_key set created_at = now() -
+    case when key='recent' then interval '23 hours' else interval '24 hours' end`)
+    ).rowCount,
+  ).toBe(3);
+  await pruneExpired(database(pool));
+  expect((await pool.query("select key from idempotency_key")).rows).toEqual([
+    { key: "recent" },
+  ]);
+  const replay = await create("recent", "tasks");
+  expect(replay.headers.get("idempotency-replayed")).toBe("true");
+  expect(replay.body).toEqual(recent.body);
+});
+
 async function appendPings(workspace: Workspace, count: number) {
   const db = database(workspace.pool);
   const system = await systemActor(db);

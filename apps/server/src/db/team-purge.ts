@@ -1,16 +1,14 @@
-import type { ProjectId, TaskId } from "@resolay/schema";
-import { and, eq, sql } from "drizzle-orm";
+import type { ProjectId } from "@resolay/schema";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { audit } from "../auth/audit.ts";
 import { newEvent, systemActor, transactWithEvents } from "../events/log.ts";
-import { type Database, one, type Transaction } from "./client.ts";
+import type { Database, Transaction } from "./client.ts";
 import { queryFailure } from "./query-failure.ts";
 import {
-  answerTaskIds,
   chatIntegration,
   comment,
   dependency,
   favorite,
-  idempotencyKey,
   label,
   labelGroup,
   notification,
@@ -65,24 +63,25 @@ export async function purgeDueTeams(
   }
 }
 
-async function checkLinks(tx: Transaction, id: ProjectId) {
-  const { rows } = await tx.execute<{ kind: string | null }>(sql`
-    select case
-      when exists (select from ${outcomeTeam} join ${outcome} on outcome_id = outcome.id
-        where team_id = ${id} and lead_team_id = ${id}) then 'lead'
-      when exists (select from ${task} child join ${task} parent on child.parent_id = parent.id
-        where (child.project_id = ${id}) <> (parent.project_id = ${id})) then 'parent'
-      when exists (select from ${dependency}
-        join ${task} a on blocker_id = a.id join ${task} b on blocked_id = b.id
-        where (a.project_id = ${id}) <> (b.project_id = ${id})) then 'dependency'
-    end as kind
+async function checkLinks(tx: Transaction, id: ProjectId, batch?: SQL) {
+  const { rows } = await tx.execute<{ kind: string }>(sql`
+    select 'lead' as kind from ${outcomeTeam} join ${outcome} on outcome_id = outcome.id
+      where team_id = ${id} and lead_team_id = ${id}
+    union all
+    select links.kind from ${task} own cross join lateral (
+      select 'parent', own.parent_id where own.parent_id is not null
+      union all select 'parent', id from ${task} where parent_id = own.id
+      union all select 'dependency', blocked_id from ${dependency} where blocker_id = own.id
+      union all select 'dependency', blocker_id from ${dependency} where blocked_id = own.id
+    ) links(kind, other)
+    where own.project_id = ${id} ${batch ? sql`and own.id = ${batch}` : sql``}
+      and (select project_id from ${task} where id = links.other) <> ${id}
+    limit 1
   `);
-  const { kind } = one(rows);
-  if (kind) throw Error(`Removal stopped at a ${kind} link`);
+  if (rows[0]) throw Error(`Removal stopped at a ${rows[0].kind} link`);
 }
 
-async function removeTasks(tx: Transaction, id: ProjectId, ids: TaskId[]) {
-  const batch = sql`any(${sql.param(ids)}::uuid[])`;
+async function removeTasks(tx: Transaction, id: ProjectId, batch: SQL) {
   await tx.execute(sql`
     update ${task} set parent_id = null where project_id = ${id}
       and parent_id is not null and (id = ${batch} or parent_id = ${batch})
@@ -104,14 +103,9 @@ async function removeTasks(tx: Transaction, id: ProjectId, ids: TaskId[]) {
     delete from ${notificationEmail} e using affected
     where e.id = affected.id and cardinality(kept) = 0
   `);
-  for (const table of [notification, taskSubscriber])
-    await tx.delete(table).where(sql`${table.taskId} = ${batch}`);
-  const deleteReplies = sql`
-    delete from ${comment} c where c.task_id = ${batch} and c.parent_id is not null
-      and not exists (select from ${comment} r where r.parent_id = c.id and r.task_id = c.task_id and r.task_id = ${batch})
-  `;
-  while ((await tx.execute(deleteReplies)).rowCount) {}
   for (const table of [
+    notification,
+    taskSubscriber,
     comment,
     taskChange,
     taskLabel,
@@ -119,9 +113,6 @@ async function removeTasks(tx: Transaction, id: ProjectId, ids: TaskId[]) {
     removedPullRequest,
   ])
     await tx.delete(table).where(sql`${table.taskId} = ${batch}`);
-  await tx
-    .delete(idempotencyKey)
-    .where(sql`${answerTaskIds} && ${sql.param(ids)}::text[]`);
   await tx
     .delete(task)
     .where(and(eq(task.projectId, id), sql`${task.id} = ${batch}`));
@@ -138,6 +129,7 @@ function purgePart(db: Database, id: ProjectId, generation: number) {
     if (!team?.deletionDeadline || team.deletionGeneration !== generation)
       return { result: false, events: [] };
     if (!team.removalStartedAt) {
+      await checkLinks(tx, id);
       const started = await tx
         .update(project)
         .set({ removalStartedAt: sql`clock_timestamp()` })
@@ -152,13 +144,10 @@ function purgePart(db: Database, id: ProjectId, generation: number) {
       .orderBy(task.id)
       .limit(250)
       .for("update");
-    await checkLinks(tx, id);
+    const batch = sql`any(${sql.param(tasks.map(({ id }) => id))}::uuid[])`;
+    await checkLinks(tx, id, batch);
     if (tasks.length) {
-      await removeTasks(
-        tx,
-        id,
-        tasks.map(({ id }) => id),
-      );
+      await removeTasks(tx, id, batch);
       return { result: true, events: [] };
     }
     for (const table of [favorite, template, webhookSubscription, outcomeTeam])
