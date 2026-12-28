@@ -2,7 +2,7 @@ import type { Project } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { lazy, type ReactNode, type Ref, Suspense } from "react";
 import {
-  actorsQuery,
+  everyActorQuery,
   membersQuery,
   projectsQuery,
   projectTasksQuery,
@@ -52,7 +52,7 @@ export function useMentionSource(project: Project): MentionSource {
 }
 
 export function useWorkspaceMentionSource(): MentionSource {
-  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const { data: actors = [] } = useQuery(everyActorQuery);
   return useMentionsOf(actors, []);
 }
 

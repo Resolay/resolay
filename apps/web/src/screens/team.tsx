@@ -20,6 +20,7 @@ import {
   managesProject,
   membersQuery,
   meQuery,
+  networkFailures,
   projectById,
   projectsQuery,
   projectTasksQuery,
@@ -446,7 +447,11 @@ function ProjectTaskResults({
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: actors = [] } = useQuery(everyActorQuery);
+  const { data: actors = [] } = useQuery({
+    ...everyActorQuery,
+    throwOnError: (error, query) =>
+      query.state.data === undefined && !networkFailures.has(error),
+  });
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
