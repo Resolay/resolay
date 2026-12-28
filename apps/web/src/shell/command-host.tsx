@@ -267,6 +267,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }, [href]);
 
   async function settleFocus(event: Event) {
+    const restore = !event.defaultPrevented;
     event.preventDefault();
     const how = closing.current;
     if (current.current.kind !== "closed" || how === null) return;
@@ -274,7 +275,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     const opener = invoker.current;
     switch (how.kind) {
       case "dismissed":
-        focusAfterDismissal(opener);
+        if (restore) focusAfterDismissal(opener);
         return;
       case "ranPageCommand":
         await how.run(opener);
