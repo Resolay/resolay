@@ -1271,7 +1271,7 @@ export const outcomeUpdate = pgTable(
       .$type<ActorId>(),
     health: text().notNull().$type<OutcomeHealth>(),
     body: text().notNull(),
-    createdAt: instant().notNull().defaultNow(),
+    createdAt: instant().notNull().default(sql`clock_timestamp()`),
     version: integer().notNull().default(1),
     editedAt: instant(),
     deletedAt: instant(),
@@ -1281,14 +1281,15 @@ export const outcomeUpdate = pgTable(
       "outcome_update_health",
       sql`${table.health} IN (${literalList(OutcomeHealth.options)})`,
     ),
-    check("outcome_update_body", sql`${table.body} ~ '[^[:space:]]'`),
-    index("outcome_update_latest")
-      .on(
-        table.outcomeId,
-        table.createdAt.desc().nullsFirst(),
-        table.id.desc().nullsFirst(),
-      )
-      .where(isNull(table.deletedAt)),
+    check(
+      "outcome_update_body",
+      sql`length(btrim(${table.body}, E' \\t\\r\\n')) > 0`,
+    ),
+    index("outcome_update_latest").on(
+      table.outcomeId,
+      table.createdAt.desc().nullsFirst(),
+      table.id.desc().nullsFirst(),
+    ),
   ],
 );
 

@@ -286,7 +286,7 @@ Post an update to share a project's health without changing its description. Eve
 | `PATCH /outcomes/{id}/updates/{updateId}`  | Changes the health, body, or both. Only the author can edit an update.                                                                 |
 | `DELETE /outcomes/{id}/updates/{updateId}` | Removes the update and returns `204`. The author or a person who manages the lead team can delete it.                                  |
 
-All writes require permission to edit the project. Archived projects return `422 outcome-archived`. You can retry a post with the same `Idempotency-Key`. If you lose access or someone deletes the update, the retry returns `404`.
+All writes require permission to edit the project. Archived projects return `422 outcome-archived`. Retry the same post with its `Idempotency-Key` within 24 hours to get the current update and its `ETag`. If you lose access or someone deletes the update, the retry returns `404`.
 
 For edits and deletions, send the update's `ETag` as `If-Match`, or quote its `version` from the list, for example `"2"`. A stale version returns `412 precondition-failed` with the current version.
 

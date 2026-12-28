@@ -46,6 +46,9 @@ const invalidLead = {
 
 const etag = (item: { version: number }) => ({ ETag: `"${item.version}"` });
 
+const updateHeaders = { "Cache-Control": "private, no-store" };
+const updateReceipt = OutcomeUpdate.pick({ id: true });
+
 function updateProblem(c: Context, refusal: UpdateRefusal) {
   if (refusal.problem === "precondition-failed")
     return problem(c, refusal.problem, {
@@ -170,7 +173,7 @@ export function registerOutcomeRoutes(
       if (!page) return problem(c, "not-found");
       if ("errors" in page)
         return problem(c, "validation", { errors: page.errors });
-      return c.json(page, 200);
+      return c.json(page, 200, updateHeaders);
     },
   );
 
@@ -180,6 +183,7 @@ export function registerOutcomeRoutes(
     const { caller } = auth;
     const { id } = c.req.valid("param");
     const fields = c.req.valid("json");
+    let body: OutcomeUpdate | undefined;
     const run = await transactIdempotently(
       db,
       idempotencyRequest(
@@ -189,17 +193,25 @@ export function registerOutcomeRoutes(
         fields,
       ),
       (tx) => postOutcomeUpdate(tx, caller, id, fields),
-      (body) => ({ status: 201, body }),
+      (created) => {
+        body = created;
+        return { status: 201, body: { id: created.id } };
+      },
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const body = OutcomeUpdate.parse(run.response.body);
-    if (run.replayed) {
+    if (!body) {
+      const receipt = updateReceipt.parse(run.response.body);
       const replay = await db.transaction((tx) =>
-        postOutcomeUpdate(tx, caller, id, fields, body),
+        postOutcomeUpdate(tx, caller, id, receipt),
       );
       if ("refusal" in replay) return problem(c, replay.refusal.problem);
+      body = replay.result;
     }
-    return c.json(body, 201, { ...etag(body), ...replayHeaders(run.replayed) });
+    return c.json(body, 201, {
+      ...updateHeaders,
+      ...etag(body),
+      ...replayHeaders(run.replayed),
+    });
   });
 
   app.openapi(editOutcomeUpdateRoute, async (c) => {
@@ -218,7 +230,7 @@ export function registerOutcomeRoutes(
       ),
     );
     if ("refusal" in done) return updateProblem(c, done.refusal);
-    return c.json(done.result, 200, etag(done.result));
+    return c.json(done.result, 200, { ...updateHeaders, ...etag(done.result) });
   });
 
   app.openapi(deleteOutcomeUpdateRoute, async (c) => {

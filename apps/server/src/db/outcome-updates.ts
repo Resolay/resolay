@@ -91,21 +91,23 @@ export async function postOutcomeUpdate(
   tx: Transaction,
   authenticated: Caller,
   id: OutcomeId,
-  fields: CreateOutcomeUpdate,
-  replay?: OutcomeUpdate,
+  fields: CreateOutcomeUpdate | Pick<OutcomeUpdate, "id">,
 ): Promise<Refusable<OutcomeUpdate, AccessRefusal>> {
   const access = await writable(tx, authenticated, id);
   if (access.refusal) return { refusal: access.refusal };
-  if (replay) {
-    if (!(await tx.$count(update, current(id, replay.id))))
-      return { refusal: { problem: "not-found" } };
-    return { result: replay, events: [] };
-  }
-  const rows = await tx
-    .insert(update)
-    .values({ outcomeId: id, authorId: access.caller.actor.id, ...fields })
-    .returning();
-  return { result: shown(one(rows)), events: [] };
+  const [row] =
+    "id" in fields
+      ? await tx.select().from(update).where(current(id, fields.id))
+      : await tx
+          .insert(update)
+          .values({
+            outcomeId: id,
+            authorId: access.caller.actor.id,
+            ...fields,
+          })
+          .returning();
+  if (!row) return { refusal: { problem: "not-found" } };
+  return { result: shown(row), events: [] };
 }
 
 export type UpdateRefusal =

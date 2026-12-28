@@ -182,6 +182,82 @@ test.each([
   30000,
 );
 
+test("responses carrying project updates are private and never stored", async () => {
+  const { mine } = await setup();
+  const posted = await mine.post("private");
+  const edited = await mine.edit(saved(posted).id);
+  saved(edited, 200);
+  const responses = [
+    posted,
+    edited,
+    await mine.post("private"),
+    await mine.list(),
+  ];
+  expect(
+    responses.map((answer) => answer.headers.get("cache-control")),
+  ).toEqual(responses.map(() => "private, no-store"));
+});
+
+test("a post receipt keeps only the ID and a retry returns the current update and ETag", async () => {
+  const { w, id, writer, mine } = await setup();
+  const original = saved(await mine.post("receipt"));
+  const edited = saved(
+    await mine.edit(original.id, { body: "Revised", health: "offTrack" }),
+    200,
+  );
+  const { rows } = await w.pool.query(
+    "select response_body from idempotency_key where actor_id=$1 and key=$2",
+    [writer.id, "receipt"],
+  );
+  expect.soft(rows).toEqual([{ response_body: { id: original.id } }]);
+  const retry = await mine.post("receipt");
+  expect.soft(saved(retry)).toEqual(edited);
+  expect(retry.headers.get("Idempotency-Replayed")).toBe("true");
+  const next = await send(
+    w.app,
+    "PATCH",
+    `/api/v1/outcomes/${id}/updates/${original.id}`,
+    {
+      as: writer.credentials,
+      body: { health: "atRisk" },
+      headers: { "If-Match": retry.headers.get("etag") ?? "" },
+    },
+  );
+  expect(saved(next, 200)).toMatchObject({
+    id: original.id,
+    version: 3,
+    health: "atRisk",
+  });
+});
+
+test("publication order determines the newest update when an earlier request waits for its author", async () => {
+  const { w, api, id, writer, mine, owner } = await setup();
+  const delayed = await requestDuringChange(w, {
+    lock: (tx) =>
+      tx.execute(
+        sql`select from app_user where actor_id=${writer.id} for no key update`,
+      ),
+    request: () => mine.post("delayed", { ...fields, health: "offTrack" }),
+    beforeCommit: async () => saved(await owner.post()),
+  });
+  const latest = saved(delayed);
+  expect
+    .soft((await mine.list()).body)
+    .toMatchObject({ data: [latest, { health: "onTrack" }] });
+  expect.soft(result(await api.get(id)).latestUpdate?.id).toBe(latest.id);
+  expect(
+    listed(await api.list()).data.map((item) => item.latestUpdate?.health),
+  ).toEqual(["offTrack"]);
+}, 30000);
+
+test("the database accepts a Markdown body containing Unicode NEXT LINE", async () => {
+  const { mine } = await setup();
+  const body = "\u0085";
+  expect(saved(await mine.post("unicode", { ...fields, body })).body).toBe(
+    body,
+  );
+});
+
 test("retries, paging, edits and deletion keep the project plan and event log intact", async () => {
   const { w, id, api, mine, owner, writer, lead } = await setup();
   const before = result(await api.get(id));
@@ -408,8 +484,8 @@ test("one indexed lookup per project supplies a full page of latest updates in o
   ), projects as (
     insert into outcome(id,lead_team_id,name) select outcome_id,team_id,'Launch' from teams returning id
   )
-  insert into outcome_update(outcome_id,author_id,health,body,created_at)
-  select id,$2,case when n=20 then 'offTrack' else 'onTrack' end,'Report',now()+n*interval '1 second'
+  insert into outcome_update(outcome_id,author_id,health,body,created_at,deleted_at)
+  select id,$2,case when n=20 then 'offTrack' else 'onTrack' end,'Report',now()+n*interval '1 second',case when n=1 then now() end
   from projects cross join generate_series(1,20) n`,
     [lead.id, author],
   );
@@ -432,6 +508,8 @@ test("one indexed lookup per project supplies a full page of latest updates in o
   await measure();
   const times = [];
   for (let run = 0; run < 5; run++) times.push(await measure());
+  process.stdout.write(`Project list times (ms) ${times.join(", ")}\n`);
+  const [project] = listed(await api.list("?limit=1")).data;
   using requests = vi.spyOn(pg.Client.prototype, "query");
   await measure();
   const calls: ReadonlyArray<readonly unknown[]> = requests.mock.calls;
@@ -446,15 +524,17 @@ test("one indexed lookup per project supplies a full page of latest updates in o
       : [],
   );
   expect(statements).toHaveLength(1);
+  statements.push({
+    text: "delete from outcome_update where outcome_id=$1",
+    params: [project?.id],
+  });
   for (const { text, params } of statements) {
     const plan = await w.pool.query<{ "QUERY PLAN": string }>(
       `explain (analyze,buffers) ${text}`,
       params,
     );
     const lines = plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+    process.stdout.write(`${lines}\n`);
     expect(lines).toContain("outcome_update_latest");
-    process.stdout.write(
-      `Project list times (ms) ${times.join(", ")}\n${lines}\n`,
-    );
   }
 }, 30000);

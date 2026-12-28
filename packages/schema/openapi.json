@@ -25492,10 +25492,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 255,
-              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+              "description": "Retry the same request within 24 hours to get the current update and ETag with `Idempotency-Replayed: true`."
             },
             "required": false,
-            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "description": "Retry the same request within 24 hours to get the current update and ETag with `Idempotency-Replayed: true`.",
             "name": "idempotency-key",
             "in": "header"
           }

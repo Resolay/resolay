@@ -4214,7 +4214,7 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
-          "default": "now()"
+          "default": "clock_timestamp()"
         },
         "version": {
           "name": "version",
@@ -4260,7 +4260,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"outcome_update\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -4304,7 +4303,7 @@
         },
         "outcome_update_body": {
           "name": "outcome_update_body",
-          "value": "\"outcome_update\".\"body\" ~ '[^[:space:]]'"
+          "value": "length(btrim(\"outcome_update\".\"body\", E' \\t\\r\\n')) > 0"
         }
       },
       "isRLSEnabled": false

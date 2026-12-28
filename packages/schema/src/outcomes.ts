@@ -317,7 +317,12 @@ export const createOutcomeUpdateRoute = createRoute({
   security: authenticated,
   request: {
     params,
-    headers: z.object({ "idempotency-key": IdempotencyKey.optional() }),
+    headers: z.object({
+      "idempotency-key": IdempotencyKey.openapi({
+        description:
+          "Retry the same request within 24 hours to get the current update and ETag with `Idempotency-Replayed: true`.",
+      }).optional(),
+    }),
     body: { required: true, ...json(CreateOutcomeUpdate) },
   },
   responses: {
