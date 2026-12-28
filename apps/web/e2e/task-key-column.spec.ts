@@ -373,19 +373,37 @@ test("task identifiers fit across list groups and board widths while narrow rows
     .getByRole("menuitemradio", { name: "Status" })
     .click();
   const clippedGroup = page.getByRole("region", { name: clippedStatusName });
-  const clipped = await clippedGroup.evaluate((group) => {
-    const heading = group.querySelector<HTMLElement>("h2");
-    const link = group.querySelector("[data-row]");
-    const id = link?.getAttribute("aria-labelledby")?.split(" ")[0] ?? "";
-    const number = document.getElementById(id);
-    if (!heading || !number) return null;
-    const bounds = number.getBoundingClientRect();
-    return {
-      headingFits: heading.scrollWidth <= heading.clientWidth,
-      numberVisible: number.getClientRects().length > 0,
-      numberInside: bounds.left >= 0 && bounds.right <= innerWidth,
-      pageFits: document.documentElement.scrollWidth <= innerWidth,
-    };
-  });
-  expect(Object.values(clipped ?? {})).toEqual([true, true, true, true]);
+  await expect(async () => {
+    const clipped = await clippedGroup.evaluate((group) => {
+      const heading = group.querySelector<HTMLElement>("h2");
+      const spans = heading?.querySelectorAll<HTMLElement>("span");
+      const name = spans?.[0];
+      const count = spans?.[spans.length - 1];
+      if (!heading || !name || !count) return null;
+      const headingBounds = heading.getBoundingClientRect();
+      const nameBounds = name.getBoundingClientRect();
+      const countBounds = count.getBoundingClientRect();
+      return {
+        headingFits: heading.scrollWidth <= heading.clientWidth,
+        nameTruncated: name.scrollWidth > name.clientWidth,
+        countVisible: count.getClientRects().length > 0,
+        countAfterName: countBounds.left >= nameBounds.right,
+        countInsideHeading:
+          countBounds.left >= headingBounds.left &&
+          countBounds.right <= headingBounds.right,
+        countInsideWindow:
+          countBounds.left >= 0 && countBounds.right <= innerWidth,
+        pageFits: document.documentElement.scrollWidth <= innerWidth,
+      };
+    });
+    expect(clipped).toEqual({
+      headingFits: true,
+      nameTruncated: true,
+      countVisible: true,
+      countAfterName: true,
+      countInsideHeading: true,
+      countInsideWindow: true,
+      pageFits: true,
+    });
+  }).toPass({ timeout: 5000 });
 });
