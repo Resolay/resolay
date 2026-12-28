@@ -775,7 +775,7 @@ export function createMcpServer(
     "save_outcome_update",
     {
       description:
-        "Everyone who can open the project can read its updates, including people from other teams and people who join later. Post only when asked and to report a real change, a change in health, or a concrete request. Leave out names, counts, and facts from private teams.",
+        "Post an update on a project, or edit your own with `updateId` and `version`. Everyone who can open the project can read its updates, including people from other teams and people who join later. Post only when asked and to report a real change, a change in health, or a concrete request. Leave out names, counts, and facts from private teams.",
       inputSchema: z.strictObject({
         outcomeId: createOutcomeUpdateRoute.request.params.shape.id,
         updateId: editOutcomeUpdateRoute.request.params.shape.updateId
