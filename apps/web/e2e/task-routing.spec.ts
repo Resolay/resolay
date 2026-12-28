@@ -473,33 +473,38 @@ test("agent links open a persistent view of one agent", async ({
       url.pathname === "/api/v1/tasks" &&
       url.searchParams.get("waiting") === "true",
   );
-  await page.goto(new URL("/agents", base).href);
-  await held.requested;
-  await expect(
-    page.locator("main a[data-row]").filter({ hasText: "Read the index" }),
-  ).toBeVisible();
-  held.release();
-  const otherLink = page.getByRole("link", {
-    name: other.displayName,
-    exact: true,
-  });
-  await expect(otherLink).toBeVisible();
-  const link = page
-    .getByRole("main")
-    .getByRole("link", { name: agent.displayName });
-  await expect(link).toBeVisible();
-  await link.click();
-  await expect(page).toHaveURL(/agents\?agent=/);
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { level: 1, name: agent.displayName }),
-  ).toBeVisible();
-  await expect(page.locator("main a[data-row]")).toHaveText([
-    "Review type sizes",
-  ]);
-  await expect(otherLink).toHaveCount(0);
-  await page.getByRole("link", { name: "All agents" }).click();
-  await expect(page).toHaveURL(/\/agents$/);
+  try {
+    await page.goto(new URL("/agents", base).href);
+    await held.requested;
+    await expect(
+      page.locator("main a[data-row]").filter({ hasText: "Read the index" }),
+    ).toBeVisible();
+    held.release();
+    const otherLink = page.getByRole("link", {
+      name: other.displayName,
+      exact: true,
+    });
+    await expect(otherLink).toBeVisible();
+    const link = page
+      .getByRole("main")
+      .getByRole("link", { name: agent.displayName });
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(/agents\?agent=/);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { level: 1, name: agent.displayName }),
+    ).toBeVisible();
+    await expect(page.locator("main a[data-row]")).toHaveText([
+      "Review type sizes",
+    ]);
+    await expect(otherLink).toHaveCount(0);
+    await page.getByRole("link", { name: "All agents" }).click();
+    await expect(page).toHaveURL(/\/agents$/);
+  } finally {
+    held.release();
+    await page.close();
+  }
 });
 
 test("an unavailable agent has a way back", async ({ page }) => {

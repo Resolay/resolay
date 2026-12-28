@@ -67,7 +67,6 @@ test("agent groups appear in order while the middle group loads", async ({
   );
   const rows = page.locator("main a[data-row]");
   const loading = page.getByRole("status").filter({ hasText: "Loading…" });
-  let top: number | undefined;
   try {
     await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
     await held.promise;
@@ -75,18 +74,20 @@ test("agent groups appear in order while the middle group loads", async ({
     await expect(page.getByText("Nothing is waiting for you")).toBeVisible();
     await expect(rows).toHaveText([first.task.title]);
     await expect(loading).toBeVisible();
-    top = (await rows.first().boundingBox())?.y;
+    const top = (await rows.first().boundingBox())?.y;
     expect(top).toBeDefined();
+    release.resolve();
+    await expect(rows).toHaveText([
+      first.task.title,
+      middle.task.title,
+      last.task.title,
+    ]);
+    await expect(loading).toHaveCount(0);
+    expect((await rows.first().boundingBox())?.y).toBe(top);
   } finally {
     release.resolve();
+    await page.close();
   }
-  await expect(rows).toHaveText([
-    first.task.title,
-    middle.task.title,
-    last.task.title,
-  ]);
-  await expect(loading).toHaveCount(0);
-  expect((await rows.first().boundingBox())?.y).toBe(top);
 });
 
 test("agent rows appear while mentions load", async ({
@@ -128,10 +129,12 @@ test("agent rows appear while mentions load", async ({
       last.task.title,
     ]);
     await expect(mention).toHaveCount(0);
+    release.resolve();
+    await expect(mention).toBeVisible();
   } finally {
     release.resolve();
+    await page.close();
   }
-  await expect(mention).toBeVisible();
 });
 
 test("people can inspect an agent's visible work and retry its list", async ({
