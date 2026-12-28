@@ -144,7 +144,10 @@ function Members({ me }: { me: User }) {
   const { data: users } = useSuspenseQuery(usersQuery);
   const { data: invites } = useSuspenseQuery(invitesQuery);
   const [filter, setFilter] = useState(everyMember);
-  const [suspended, onSuspend] = useState<User>();
+  const [suspendedId, setSuspendedId] = useState<User["id"]>();
+  const suspended = users.find(
+    (user) => user.id === suspendedId && user.deactivatedAt !== null,
+  );
   const shown = filterMembers(memberRowsOf(users, invites, me), filter);
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
@@ -185,7 +188,10 @@ function Members({ me }: { me: User }) {
           {shown.length === 0 ? (
             <p className="text-[13px] text-ink-muted">No members match.</p>
           ) : (
-            <MembersTable shown={shown} onSuspend={onSuspend} />
+            <MembersTable
+              shown={shown}
+              onSuspend={(u) => setSuspendedId(u.id)}
+            />
           )}
         </div>
       </Section>
@@ -355,6 +361,14 @@ function updateUser(user: User, body: UpdateUser) {
   return api.request(updateUserRoute, { params: { id: user.id }, body });
 }
 
+async function save(client: QueryClient, user: User, deactivated: boolean) {
+  const updated = await updateUser(user, { deactivated });
+  client.setQueryData(usersQuery.queryKey, (users) =>
+    users?.map((u) => (u.id === updated.id ? { ...u, ...updated } : u)),
+  );
+  return updated;
+}
+
 function RowActions({ row, onSuspend }: { row: MemberRow } & OnSuspend) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [acting, setActing] = useState<MemberAction | null>(null);
@@ -435,9 +449,7 @@ function dialogOf(
           <Confirm
             confirm="Suspend"
             stale={shownPeople}
-            write={() =>
-              updateUser(action.user, { deactivated: true }).then(onSuspend)
-            }
+            write={(client) => save(client, action.user, true).then(onSuspend)}
             answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
@@ -451,7 +463,7 @@ function dialogOf(
           <Confirm
             confirm="Unsuspend"
             stale={shownPeople}
-            write={() => updateUser(action.user, { deactivated: false })}
+            write={(client) => save(client, action.user, false)}
             answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
