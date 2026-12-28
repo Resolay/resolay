@@ -3,22 +3,49 @@ import {
   type ProjectId,
   ProjectKey,
   type TeamDeletionPreview,
+  type TeamDeletionReceipt,
 } from "@resolay/schema";
-import { eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, or, type SQL, sql } from "drizzle-orm";
+import { audit } from "../auth/audit.ts";
+import type { Reader } from "../auth/scopes.ts";
 import { sameHash, sha256 } from "../auth/secrets.ts";
-import { openedOrNull, type SecretKey, seal } from "../secret-box.ts";
-import { one, type Transaction } from "./client.ts";
+import type { ClientInfo } from "../auth/sessions.ts";
+import { projectAccessChanged } from "../events/actor-events.ts";
 import {
+  newEvent,
+  type Refusable,
+  systemActor,
+  transactWithEvents,
+} from "../events/log.ts";
+import { openedOrNull, type SecretKey, seal } from "../secret-box.ts";
+import {
+  type Database,
+  one,
+  type Queryable,
+  type Transaction,
+} from "./client.ts";
+import { holdCallerRole, lockTaskGraph } from "./locks.ts";
+import {
+  defaultStatuses,
+  managesTeam,
   type ProjectRefusal,
+  type ProjectRow,
   projectFor,
   readsTeam,
+  statusesOf,
   type TeamReader,
 } from "./projects.ts";
+import { queryFailure } from "./query-failure.ts";
 import {
   actor,
   chatIntegration,
+  chatPing,
   comment,
   dependency,
+  eventLogHead,
+  favorite,
+  label,
+  labelGroup,
   outcome,
   outcomeTeam,
   project,
@@ -26,8 +53,11 @@ import {
   savedView,
   status,
   task,
+  taskAlias,
   taskPullRequest,
+  teamPullRequestStatus,
   template,
+  viewPreferences,
   webhookSubscription,
 } from "./schema.ts";
 import { findUserRow, toUser } from "./users.ts";
@@ -188,6 +218,13 @@ export async function teamDeletionPreview(
 ): Promise<ProjectRefusal | TeamDeletionPreview> {
   const state = await previewState(tx, callerId, where);
   if ("problem" in state) return state;
+  return confirmedPreview(state, secretKey);
+}
+
+function confirmedPreview(
+  state: { preview: Preview; digest: string },
+  secretKey: SecretKey,
+) {
   return {
     ...state.preview,
     token: seal(secretKey, state.digest).toString("base64url"),
@@ -201,12 +238,285 @@ export async function matchesTeamDeletionPreview(
   token: string,
   secretKey: SecretKey,
 ): Promise<boolean> {
+  const state = await previewState(tx, callerId, eq(project.id, teamId));
+  return "digest" in state && matchesDigest(token, secretKey, state.digest);
+}
+
+function matchesDigest(token: string, secretKey: SecretKey, expected: string) {
   if (!/^[A-Za-z0-9_-]{95}$/.test(token)) return false;
   const digest = openedOrNull(secretKey, Buffer.from(token, "base64url"));
   if (digest === null) return false;
-  const state = await previewState(tx, callerId, eq(project.id, teamId));
-  return (
-    "digest" in state &&
-    sameHash(Buffer.from(digest), Buffer.from(state.digest))
+  return sameHash(Buffer.from(digest), Buffer.from(expected));
+}
+
+export const beforeDeadline = sql`${project.deletionDeadline} > clock_timestamp() and ${project.removalStartedAt} is null`;
+
+export function storedTeams(db: Queryable, caller: Reader) {
+  return db
+    .select({
+      id: project.id,
+      row: project,
+      manages: managesTeam(caller),
+      joined: projectMember.role,
+    })
+    .from(project)
+    .innerJoin(
+      actor,
+      and(eq(actor.id, caller.actor.id), isNull(actor.deactivatedAt)),
+    )
+    .leftJoin(
+      projectMember,
+      and(
+        eq(projectMember.projectId, project.id),
+        eq(projectMember.actorId, caller.actor.id),
+      ),
+    );
+}
+
+export async function storedTeamRefusal(
+  db: Queryable,
+  caller: Reader,
+  id: ProjectId,
+): Promise<ProjectRefusal | null> {
+  const [access] = await storedTeams(db, caller).where(
+    and(eq(project.id, id), or(isNull(project.deletedAt), beforeDeadline)),
   );
+  if (
+    !access ||
+    (!access.manages && !access.joined && access.row.visibility === "private")
+  )
+    return { problem: "not-found" };
+  return access.manages ? null : { problem: "forbidden" };
+}
+
+async function deletionBlockers(tx: Transaction, team: ProjectRow) {
+  const { id } = team;
+  const { rows: results } = await tx.execute<Record<string, boolean>>(sql`
+    select
+      (select count(*) <> 1 or not bool_and(kind = 'human' and role = 'admin')
+       from ${projectMember} join ${actor} on actor_id = actor.id where project_id = ${id}) as members,
+      exists(select from ${task} where project_id = ${id}) as tasks,
+      exists(select from ${taskAlias} where project_id = ${id}) as "taskAliases",
+      exists(select from ${outcomeTeam} where team_id = ${id}) as projects,
+      exists(select from ${savedView} where project_id = ${id} and shared) as views,
+      exists(select from ${template} where team_id = ${id}) as templates,
+      exists(select from ${webhookSubscription} where team_id = ${id}) as webhooks,
+      exists(select from ${chatIntegration} where project_id = ${id}) as channels,
+      exists(select from ${label} where project_id = ${id}) as labels,
+      exists(select from ${labelGroup} where project_id = ${id}) as groups,
+      exists(select from ${teamPullRequestStatus} where project_id = ${id}) as "pullRequestRules",
+      exists(select from ${viewPreferences} where project_id = ${id} and type = 'workspace' and preferences <> '{}'::jsonb) as settings
+  `);
+  const checks = one(results);
+  const rows = await statusesOf(tx, id);
+  checks.statuses =
+    rows.length !== defaultStatuses.length ||
+    rows.some(({ position, name, type, color }, i) => {
+      const expected = defaultStatuses[i];
+      return (
+        i !== position ||
+        name !== expected?.name ||
+        type !== expected.type ||
+        color !== expected.color
+      );
+    });
+  checks.settings ||= team.agentGuidance !== null || team.mergedDefaultOnly;
+  return Object.keys(checks).filter((key) => checks[key]);
+}
+
+type Refusal =
+  | ProjectRefusal
+  | {
+      problem: "team-changed" | "team-not-empty";
+      preview?: TeamDeletionPreview;
+      blockers?: string[];
+    };
+export type TeamChange =
+  | { key: string; token: string }
+  | { generation: number };
+
+export async function changeTeamDeletion(
+  tx: Transaction,
+  reader: Reader,
+  where: SQL,
+  change: TeamChange,
+  secretKey: SecretKey,
+  client: ClientInfo,
+): Promise<Refusable<TeamDeletionReceipt, Refusal>> {
+  const caller = await holdCallerRole(tx, reader);
+  const by = caller.actor;
+  await lockTaskGraph(tx);
+  const [team] = await tx.select().from(project).where(where).for("update");
+  const missing = { refusal: { problem: "not-found" } } as const;
+  if (!team) return missing;
+  const { id } = team;
+  const members = await tx
+    .select({ id: actor.id, kind: actor.kind })
+    .from(projectMember)
+    .innerJoin(actor, eq(actor.id, projectMember.actorId))
+    .where(eq(projectMember.projectId, id))
+    .orderBy(projectMember.actorId)
+    .for("share", { of: projectMember });
+  const subject = { type: "project", id } as const;
+  const generation = team.deletionGeneration + 1;
+  const restore = "generation" in change;
+  let deadline = team.deletionDeadline;
+  if (restore) {
+    const refusal = await storedTeamRefusal(tx, caller, id);
+    if (refusal) return { refusal };
+    if (!deadline && team.deletionGeneration === 0) return missing;
+    if (!deadline || team.deletionGeneration !== change.generation)
+      return { refusal: { problem: "team-changed" } };
+    const head = one(await tx.select().from(eventLogHead).for("update"));
+    await tx
+      .update(project)
+      .set({
+        deletedAt: null,
+        deletionDeadline: null,
+        deletionGeneration: generation,
+        skipDeliveryThroughSeq: head.lastSeq,
+      })
+      .where(eq(project.id, id));
+  } else {
+    const state = await previewState(tx, by.id, eq(project.id, id));
+    if ("problem" in state) return { refusal: state };
+    const blockers = await deletionBlockers(tx, team);
+    const stale =
+      change.key !== team.key ||
+      !matchesDigest(change.token, secretKey, state.digest);
+    if (stale || blockers.length)
+      return {
+        refusal: {
+          problem: stale ? "team-changed" : "team-not-empty",
+          preview: confirmedPreview(state, secretKey),
+          blockers,
+        },
+      };
+    const updated = one(
+      (
+        await tx.execute<{ deadline: string }>(sql`
+          update ${project} set deleted_at = stamp, deletion_deadline = stamp + interval '720 hours',
+            deletion_generation = ${generation} from (select clock_timestamp() as stamp) as deletion
+          where id = ${id} returning deletion_deadline as deadline
+        `)
+      ).rows,
+    );
+    deadline = new Date(updated.deadline);
+    await tx.execute(sql`
+      update ${webhookSubscription} set disabled_reason = 'paused'
+      where team_id = ${id} and disabled_reason is null
+    `);
+    await tx.execute(sql`
+      with paused as (
+        update ${chatIntegration} set disabled_reason = 'paused'
+        where project_id = ${id} and disabled_reason is null
+      )
+      delete from ${chatPing} where state = 'pending'
+        and integration_id in (select id from ${chatIntegration} where project_id = ${id})
+    `);
+  }
+  const detail = { teamId: id, deletionDeadline: deadline.toISOString() };
+  await audit(tx, {
+    action: restore ? "teamRestore" : "teamDelete",
+    outcome: "success",
+    actorId: by.id,
+    userId: by.id,
+    client,
+    detail,
+  });
+  return {
+    result: { ...detail, generation },
+    events: [
+      newEvent(
+        restore ? "project.restored" : "project.deleted",
+        by,
+        subject,
+        detail,
+        id,
+      ),
+      ...members.flatMap((member) =>
+        projectAccessChanged(
+          by,
+          member,
+          restore ? { added: id } : { removed: id },
+        ),
+      ),
+    ],
+  };
+}
+
+const due = sql`${project.deletionDeadline} <= clock_timestamp() and ${project.removalFinishedAt} is null`;
+
+export async function purgeDueTeams(db: Database) {
+  const teams = await db
+    .select({ id: project.id, generation: project.deletionGeneration })
+    .from(project)
+    .where(due)
+    .orderBy(project.deletionDeadline, project.id);
+  for (const { id, generation } of teams) {
+    try {
+      await purgeTeam(db, id, generation);
+    } catch (error) {
+      process.stderr.write(
+        `Team ${id} removal failed: ${queryFailure(error) ?? error}\n`,
+      );
+    }
+  }
+}
+
+async function purgeTeam(db: Database, id: ProjectId, generation: number) {
+  await transactWithEvents(db, async (tx) => {
+    const none = { result: null, events: [] };
+    const [team] = await tx
+      .select()
+      .from(project)
+      .where(eq(project.id, id))
+      .for("update", { skipLocked: true });
+    if (!team?.deletionDeadline || team.deletionGeneration !== generation)
+      return none;
+    const [claimed] = await tx
+      .update(project)
+      .set({
+        removalStartedAt: sql`coalesce(${project.removalStartedAt},clock_timestamp())`,
+      })
+      .where(and(eq(project.id, id), due))
+      .returning({ id: project.id });
+    if (!claimed) return none;
+    const blockers = await deletionBlockers(tx, team);
+    if (blockers.length) {
+      process.stderr.write(
+        `Team ${id} still has ${blockers.join(", ")}. Removal stopped.\n`,
+      );
+      return none;
+    }
+    await tx.delete(favorite).where(eq(favorite.teamId, id));
+    for (const table of [viewPreferences, savedView, projectMember, status])
+      await tx.delete(table).where(eq(table.projectId, id));
+    await tx
+      .update(project)
+      .set({
+        name: "",
+        agentGuidance: null,
+        visibility: "private",
+        nextNumber: 1,
+        mergedDefaultOnly: false,
+        removalFinishedAt: sql`clock_timestamp()`,
+      })
+      .where(eq(project.id, id));
+    const by = await systemActor(tx);
+    await audit(tx, {
+      action: "teamPurge",
+      outcome: "success",
+      actorId: by.id,
+      detail: {
+        teamId: id,
+        deletionDeadline: team.deletionDeadline.toISOString(),
+      },
+    });
+    const subject = { type: "project", id } as const;
+    return {
+      result: null,
+      events: [newEvent("project.purged", by, subject, { teamId: id }, id)],
+    };
+  });
 }

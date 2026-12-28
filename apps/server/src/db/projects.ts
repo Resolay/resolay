@@ -270,6 +270,18 @@ export type ProjectRefusal = { problem: "not-found" | "forbidden" };
 
 export type ProjectLookup = { found: VisibleProject } | ProjectRefusal;
 
+export function managesTeam(reader: Reader) {
+  const admin = actsAsWorkspaceAdmin(reader)
+    ? holdsAdminRole(reader.actor.id)
+    : undefined;
+  const manages = or(
+    reachesEveryTeam(reader),
+    eq(projectMember.role, "admin"),
+    admin && and(isNotNull(projectMember.actorId), admin),
+  );
+  return sql<boolean>`coalesce(${manages}, false)`;
+}
+
 export async function projectFor(
   db: Queryable,
   reader: Reader,
@@ -283,10 +295,7 @@ export async function projectFor(
       myRole: projectMember.role,
       pullRequestStatuses: pullRequestStatusesColumn,
       reads: sql<boolean>`${readsTeam(reader, project.id, "read", held)}`,
-      reachesEvery: reachesEveryTeam(reader) ?? sql<boolean>`false`,
-      isAdmin: actsAsWorkspaceAdmin(reader)
-        ? holdsAdminRole(reader.actor.id)
-        : sql<boolean>`false`,
+      manages: managesTeam(reader),
       active: sql<boolean>`exists (select 1 from ${actor} where ${and(eq(actor.id, reader.actor.id), isNull(actor.deactivatedAt))})`,
     })
     .from(project)
@@ -301,11 +310,7 @@ export async function projectFor(
     .where(where);
   if (!visible?.reads || (need === "manage" && !visible.active))
     return { problem: "not-found" };
-  const manages =
-    visible.reachesEvery ||
-    visible.myRole === "admin" ||
-    (visible.myRole !== null && visible.isAdmin);
-  if (need === "manage" && !manages) return { problem: "forbidden" };
+  if (need === "manage" && !visible.manages) return { problem: "forbidden" };
   const { row, myRole, pullRequestStatuses } = visible;
   return { found: { row, myRole, pullRequestStatuses } };
 }

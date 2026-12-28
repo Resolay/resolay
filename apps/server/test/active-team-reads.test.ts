@@ -36,6 +36,7 @@ const decisions = {
   getProject: "read",
   getTeam: "read",
   getTeamDeletionPreview: "read",
+  deleteTeam: "write",
   listProjectMembers: "read",
   listTeamMembers: "read",
   listStatuses: "read",

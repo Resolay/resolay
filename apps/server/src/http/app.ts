@@ -1,10 +1,13 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  deleteTeamRoute,
   getTeamDeletionPreviewRoute,
   healthzRoute,
+  listDeletedTeamsRoute,
   openApiDocument,
   openApiDocumentRoute,
   readyzRoute,
+  restoreTeamRoute,
 } from "@resolay/schema";
 import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
@@ -144,11 +147,18 @@ export function createApp(dependencies: AppDependencies) {
   registerOAuthRoutes(app, dependencies);
   registerMcpRoutes(app, dependencies);
 
-  app.get(getTeamDeletionPreviewRoute.getRoutingPath(), async (c, next) => {
-    if (c.req.header("authorization") !== undefined)
-      return problem(c, "session-required");
-    return next();
-  });
+  for (const route of [
+    getTeamDeletionPreviewRoute,
+    deleteTeamRoute,
+    listDeletedTeamsRoute,
+    restoreTeamRoute,
+  ])
+    app.on(route.method, route.getRoutingPath(), async (c, next) => {
+      c.header("cache-control", "no-store");
+      if (c.req.header("authorization") !== undefined)
+        return problem(c, "session-required");
+      return next();
+    });
   app.use(
     "/api/v1/*",
     originCheck(publicUrl),

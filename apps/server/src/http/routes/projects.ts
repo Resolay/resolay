@@ -2,6 +2,8 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   createProjectRoute,
   createTeamRoute,
+  DeletedTeam,
+  deleteTeamRoute,
   getActorRoute,
   getProjectRoute,
   getTeamDeletionPreviewRoute,
@@ -10,6 +12,7 @@ import {
   joinProjectRoute,
   joinTeamRoute,
   listActorsRoute,
+  listDeletedTeamsRoute,
   listJoinableTeamsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
@@ -20,12 +23,24 @@ import {
   type ProjectMember,
   removeProjectMemberRoute,
   removeTeamMemberRoute,
+  restoreTeamRoute,
   setProjectMemberRoute,
   setTeamMemberRoute,
+  TeamDeletionReceipt,
   updateProjectRoute,
   updateTeamRoute,
 } from "@resolay/schema";
-import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  isNull,
+  ne,
+  notInArray,
+  type SQL,
+} from "drizzle-orm";
+import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one, readSnapshot } from "../../db/client.ts";
@@ -39,6 +54,7 @@ import {
   actorSummaries,
   createProject,
   joinsTeam,
+  managesTeam,
   memberKey,
   membersQuery,
   type ProjectRefusal,
@@ -62,7 +78,14 @@ import {
   projectMember,
 } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
-import { teamDeletionPreview } from "../../db/team-deletion.ts";
+import {
+  beforeDeadline,
+  changeTeamDeletion,
+  storedTeamRefusal,
+  storedTeams,
+  type TeamChange,
+  teamDeletionPreview,
+} from "../../db/team-deletion.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
 import {
@@ -80,6 +103,12 @@ import {
   authorizeVisit,
   clientInfo,
 } from "../caller.ts";
+import {
+  idempotencyRequest,
+  replayHeaders,
+  transactIdempotently,
+  unanswered,
+} from "../idempotency.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { registerTeamRoute } from "../team-routes.ts";
@@ -197,7 +226,6 @@ export function registerProjectRoutes(
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     if (auth.caller.authority !== "full") return problem(c, "session-required");
-    c.header("cache-control", "no-store");
     const { key } = c.req.valid("param");
     const preview = await db.transaction(
       (tx) =>
@@ -207,6 +235,86 @@ export function registerProjectRoutes(
     if ("problem" in preview) return problem(c, preview.problem);
     return c.json(preview, 200);
   });
+
+  app.openapi(listDeletedTeamsRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    if (auth.caller.authority !== "full") return problem(c, "session-required");
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await storedTeams(db, auth.caller)
+      .where(
+        and(
+          beforeDeadline,
+          managesTeam(auth.caller),
+          start.after
+            ? gt(project.id, ProjectId.parse(start.after))
+            : undefined,
+        ),
+      )
+      .orderBy(project.id)
+      .limit(limit + 1);
+    return c.json(
+      pageOf(rows, limit, ({ row }) =>
+        DeletedTeam.parse({
+          ...row,
+          deletedAt: row.deletedAt?.toISOString(),
+          deletionDeadline: row.deletionDeadline?.toISOString(),
+          generation: row.deletionGeneration,
+        }),
+      ),
+      200,
+    );
+  });
+
+  async function writeDeletion(
+    c: Context<AppEnv>,
+    where: SQL,
+    change: TeamChange,
+    key: string,
+  ) {
+    const auth = authorizeSession(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    if (auth.caller.authority !== "full") return problem(c, "session-required");
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(c, auth.user.id, key, change),
+      (tx) =>
+        changeTeamDeletion(
+          tx,
+          auth.caller,
+          where,
+          change,
+          secretKey,
+          clientInfo(c),
+        ),
+      (body) => ({ status: 200, body }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const receipt = TeamDeletionReceipt.parse(run.response.body);
+    if (run.replayed) {
+      const refusal = await storedTeamRefusal(db, auth.caller, receipt.teamId);
+      if (refusal) return problem(c, refusal.problem);
+    }
+    return c.json(receipt, 200, replayHeaders(run.replayed));
+  }
+  app.openapi(deleteTeamRoute, (c) =>
+    writeDeletion(
+      c,
+      projectKeyIs(c.req.valid("param").key),
+      c.req.valid("json"),
+      c.req.valid("header")["idempotency-key"],
+    ),
+  );
+  app.openapi(restoreTeamRoute, (c) =>
+    writeDeletion(
+      c,
+      eq(project.id, c.req.valid("param").id),
+      c.req.valid("json"),
+      c.req.valid("header")["idempotency-key"],
+    ),
+  );
 
   registerTeamRoute(app, [updateProjectRoute, updateTeamRoute], async (c) => {
     const { pullRequestStatuses: chosen = {}, ...change } = c.req.valid("json");

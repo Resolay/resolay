@@ -2,7 +2,12 @@ type Writer = "move" | "edit";
 type Team = 0 | 1;
 
 const mutation = {};
-const options = { reverseEdit: false, ignoreDeletion: false, ...mutation };
+const options = {
+  reverseEdit: false,
+  ignoreDeletion: false,
+  staleRestore: false,
+  ...mutation,
+};
 const held: [Writer | "delete" | null, Writer | "delete" | null] = [null, null];
 const done = { move: false, edit: false, delete: false };
 let deleted = false;
@@ -51,3 +56,29 @@ export const noDeadlock = () =>
   canRun("move") ||
   canRun("edit") ||
   (!done.delete && (held[0] === null || held[0] === "delete"));
+
+let expired = false;
+let restoring = false;
+let purged = false;
+let restored = false;
+
+export const requestRestore = () => {
+  if (deleted && !expired) restoring = true;
+};
+
+export const reachDeadline = () => {
+  if (deleted) expired = true;
+};
+
+export const purge = () => {
+  if (deleted && expired && held[0] === null) purged = true;
+};
+
+export const restore = () => {
+  if (restoring && held[0] === null && (options.staleRestore || !expired)) {
+    deleted = false;
+    restored = true;
+  }
+};
+
+export const removalIsFinal = () => !(purged && restored);

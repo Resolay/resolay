@@ -1,6 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { sessionOnly, unauthenticatedResponse } from "./auth.ts";
 import { OutcomeId } from "./outcome-id.ts";
+import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import {
   ProjectId,
@@ -10,7 +11,7 @@ import {
   projectParams,
   TeamVisibility,
 } from "./projects.ts";
-import { TaskId, TaskIdentifier } from "./tasks.ts";
+import { IdempotencyKey, TaskId, TaskIdentifier } from "./tasks.ts";
 
 const count = z.int().nonnegative();
 const linkedTask = z.object({
@@ -93,4 +94,89 @@ export const getTeamDeletionPreviewRoute = createRoute({
     ),
     404: projectNotFoundResponse,
   },
+});
+
+export const DeletedTeam = TeamDeletionPreview.shape.team
+  .extend({
+    deletedAt: z.iso.datetime(),
+    deletionDeadline: z.iso.datetime(),
+    generation: count,
+  })
+  .openapi("DeletedTeam");
+
+export const TeamDeletionReceipt = z
+  .object({
+    teamId: ProjectId,
+    generation: count,
+    deletionDeadline: z.iso.datetime(),
+  })
+  .openapi("TeamDeletionReceipt");
+export type TeamDeletionReceipt = z.infer<typeof TeamDeletionReceipt>;
+
+const headers = z.object({ "idempotency-key": IdempotencyKey });
+const json = <Schema extends z.ZodType>(schema: Schema) => ({
+  content: { "application/json": { schema } },
+});
+const errors = {
+  400: validationResponse,
+  401: unauthenticatedResponse,
+  403: problemResponse(
+    "A browser session and permission to manage the team are required.",
+  ),
+};
+const writeResponses = {
+  200: {
+    description: "Team ID, new generation and deletion deadline.",
+    ...json(TeamDeletionReceipt),
+  },
+  ...errors,
+  404: projectNotFoundResponse,
+  409: problemResponse(
+    "The key is in use, the generation changed, or the deletion needs a new preview. A deletion conflict includes the current preview and the kinds of records blocking deletion.",
+  ),
+  422: problemResponse("The idempotency key was used for a different request."),
+};
+
+export const deleteTeamRoute = createRoute({
+  method: "post",
+  path: "/api/v1/teams/{key}/delete",
+  operationId: "deleteTeam",
+  security: sessionOnly,
+  request: {
+    params: projectParams,
+    headers,
+    body: {
+      required: true,
+      ...json(z.object({ key: ProjectKey, token: z.string() })),
+    },
+  },
+  responses: writeResponses,
+});
+
+export const listDeletedTeamsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/deleted-teams",
+  operationId: "listDeletedTeams",
+  security: sessionOnly,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "Deleted teams the caller can still restore.",
+      ...json(page(DeletedTeam)),
+    },
+    ...errors,
+  },
+});
+
+export const restoreTeamRoute = createRoute({
+  method: "post",
+  path: "/api/v1/deleted-teams/{id}/restore",
+  operationId: "restoreTeam",
+  security: sessionOnly,
+  request: {
+    params: z.object({ id: ProjectId }),
+    headers,
+    body: { required: true, ...json(z.object({ generation: count })) },
+  },
+  responses: writeResponses,
 });

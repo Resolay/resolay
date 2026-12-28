@@ -402,8 +402,15 @@ export const inventory = {
     ],
   },
   "team-deletion": {
-    actions: ["write", "removeTeam"],
-    invariants: ["noLateWrite", "noDeadlock"],
+    actions: [
+      "write",
+      "removeTeam",
+      "requestRestore",
+      "reachDeadline",
+      "purge",
+      "restore",
+    ],
+    invariants: ["noLateWrite", "noDeadlock", "removalIsFinal"],
   },
   "team-deletion-preview": {
     actions: ["beginPreview", "readCounts", "changeTeam", "readLinks"],
@@ -1949,6 +1956,13 @@ export const checks = {
     "noLateWrite",
     "removeTeam removeTeam write(*) write(*) write(*)",
     valueIs("lateWrite", true),
+  ),
+  "formal/mutants/team-deletion-stale-restore.tla.ts": mutant(
+    "team-deletion",
+    "removalIsFinal",
+    "removeTeam removeTeam requestRestore reachDeadline purge restore",
+    valueIs("purged", true),
+    valueIs("restored", true),
   ),
   "formal/mutants/team-deletion-reversed.tla.ts": mutant(
     "team-deletion",
