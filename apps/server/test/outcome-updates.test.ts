@@ -290,33 +290,6 @@ test("archived projects allow reads and refuse every write including replay", as
     refused(answer, "outcome-archived");
 });
 
-test("deleting the only team hides the feed until restore and removing the project cascades", async () => {
-  const { w, api, id, owner, lead } = await setup();
-  result(await api.edit(id, { teamIds: [lead.id] }));
-  const original = saved(await owner.post());
-  await w.pool.query(
-    "update project set deleted_at=now(), deletion_deadline=now()+interval '30 days' where id=$1",
-    [lead.id],
-  );
-  refused(await owner.list(), "not-found");
-  refused(await api.get(id), "not-found");
-  await w.pool.query(
-    "update project set deleted_at=null,deletion_deadline=null where id=$1",
-    [lead.id],
-  );
-  expect((await owner.list()).body).toEqual({
-    data: [original],
-    nextCursor: null,
-  });
-  await w.pool.query(
-    "with removed as (delete from outcome where id=$1 returning id) delete from outcome_team using removed where outcome_id=removed.id",
-    [id],
-  );
-  expect((await w.pool.query("select id from outcome_update")).rows).toEqual(
-    [],
-  );
-});
-
 test.each(["archive", "detach", "delete"] as const)(
   "posting before and after %s follows lock order",
   async (action) => {

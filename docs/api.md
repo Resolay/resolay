@@ -279,12 +279,12 @@ To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `4
 
 Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates send no notifications or events.
 
-| Request under `/api/v1` | Result |
-| --- | --- |
-| `GET /outcomes/{id}/updates` | A page of updates, newest first. |
-| `POST /outcomes/{id}/updates` | Creates an update and returns it with status `201`. Send `health` (`onTrack`, `atRisk`, or `offTrack`) and a nonblank Markdown `body`. |
-| `PATCH /outcomes/{id}/updates/{updateId}` | Changes the health, body, or both. Only the author can edit an update. |
-| `DELETE /outcomes/{id}/updates/{updateId}` | Removes the update and returns `204`. The author or a person who manages the lead team can delete it. |
+| Request under `/api/v1`                    | Result                                                                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/updates`               | A page of updates, newest first.                                                                                                       |
+| `POST /outcomes/{id}/updates`              | Creates an update and returns it with status `201`. Send `health` (`onTrack`, `atRisk`, or `offTrack`) and a nonblank Markdown `body`. |
+| `PATCH /outcomes/{id}/updates/{updateId}`  | Changes the health, body, or both. Only the author can edit an update.                                                                 |
+| `DELETE /outcomes/{id}/updates/{updateId}` | Removes the update and returns `204`. The author or a person who manages the lead team can delete it.                                  |
 
 All writes require permission to edit the project. Archived projects return `422 outcome-archived`. You can retry a post with the same `Idempotency-Key`. If you lose access or someone deletes the update, the retry returns `404`.
 
