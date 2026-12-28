@@ -4,12 +4,20 @@ import {
   type Project,
   type TeamDeletionBlocker,
   TeamDeletionPreview,
+  type TeamDeletionReceipt,
 } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
+import { idempotencyKey, isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { api, meQuery, offlineMessage } from "../api.ts";
+import {
+  api,
+  meQuery,
+  networkFailures,
+  offlineMessage,
+  projectById,
+  projectsQuery,
+} from "../api.ts";
 import { isFollowed } from "../follow-changes.ts";
 import { focusPageHeading, useCommandHost } from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
@@ -24,8 +32,11 @@ import { useWriteTrigger } from "../ui/menu.tsx";
 import { Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 
+const summary =
+  "Everyone will lose access now, and you can restore this team for 30 days.";
+
 const reasons: Record<TeamDeletionBlocker, string> = {
-  members: "The team has other members.",
+  members: "The team must have one owner and no other members.",
   tasks: "The team has tasks.",
   taskAliases: "Task identifiers still use this team's key.",
   projects: "The team takes part in projects.",
@@ -73,35 +84,49 @@ export function DeleteTeam({ project }: { project: Project }) {
   const preview = attempt?.preview;
   const { name, key } = preview?.team ?? project;
 
-  async function showTeams(deadline?: string) {
-    await navigate({ to: "/teams", replace: true });
+  async function showTeams(receipt?: TeamDeletionReceipt, repeated = false) {
+    const here = cancel.current;
+    if (receipt) {
+      const { queryKey } = projectsQuery;
+      void client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, (teams) =>
+        teams?.filter(({ id }) => id !== receipt.teamId),
+      );
+    }
+    if (here) await navigate({ to: "/teams", replace: true });
     void client.invalidateQueries({ predicate: isFollowed });
-    requestAnimationFrame(() => {
-      focusPageHeading();
-      if (deadline) {
-        const date = new Date(deadline).toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "long",
-        });
-        announce(`${name} deleted. Restore before ${date}.`);
-      }
+    if (!here) return;
+    requestAnimationFrame(focusPageHeading);
+    if (!receipt) return;
+    if (repeated) {
+      const teams = await client.fetchQuery(projectsQuery).catch(() => null);
+      if (!teams || projectById(teams, receipt.teamId)) return;
+    }
+    if (location.pathname !== "/teams") return;
+    const date = new Date(receipt.deletionDeadline).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "long",
     });
+    announce(`${name} deleted. Restore before ${date}.`);
   }
 
   function review(preview: TeamDeletionPreview) {
     setTyped("");
-    setAttempt({ preview, request: crypto.randomUUID() });
+    setAttempt({ preview, request: idempotencyKey() });
   }
 
   function onError(error: Error) {
-    if (isProblem(error) && error.status === 404) void showTeams();
+    if (isProblem(error) && error.status === 404) return void showTeams();
     if (isProblem(error) && changed(error)) {
       const fresh = TeamDeletionPreview.safeParse(error.problem.preview);
       if (fresh.success) review(fresh.data);
       else setAttempt(undefined);
       requestAnimationFrame(() => cancel.current?.focus());
     }
-    if (error.message === offlineMessage && navigator.onLine)
+    if (
+      (networkFailures.has(error) || error.message === offlineMessage) &&
+      navigator.onLine
+    )
       void client.refetchQueries(meQuery);
   }
 
@@ -111,49 +136,46 @@ export function DeleteTeam({ project }: { project: Project }) {
         params: { key: project.key },
       }),
   });
+  function readPreview() {
+    read.mutate(undefined, { onSuccess: review, onError });
+  }
   const remove = useMutation({
-    mutationFn: ({ preview, request }: Attempt) =>
+    mutationFn: ({ preview, request }: Attempt & { repeated: boolean }) =>
       api.request(deleteTeamRoute, {
         params: { key },
         body: { key, token: preview.token },
         headers: { "idempotency-key": request },
       }),
-    onSuccess: (receipt) => showTeams(receipt.deletionDeadline),
+    onSuccess: (receipt, { repeated }) => showTeams(receipt, repeated),
     onError,
   });
   const error = read.error ?? remove.error;
   const forbidden = isProblem(error) && error.status === 403;
-  const allowed = preview?.reasons?.length === 0 && !forbidden;
+  const allowed = preview && !preview.reasons?.length && !forbidden;
   const description = allowed
     ? `Everyone will lose access now. You can restore this team for 30 days in Teams > Recently deleted. Then its tasks, archived tasks, comments and settings will be permanently removed. Logs, backups and sent messages may keep copies. The key ${key} stays reserved.`
-    : "This team cannot be deleted yet.";
+    : preview
+      ? "This team cannot be deleted yet."
+      : summary;
 
   return (
     <Section title="Delete team">
-      <p>
-        Everyone loses access immediately, and you have 30 days to restore the
-        team.
-      </p>
+      <p>{summary}</p>
       <Dialog
-        open={read.isSuccess || read.isError}
+        open={!read.isIdle}
         onOpenChange={(open) => {
           if (remove.isPending) return;
-          if (open) read.mutate(undefined, { onSuccess: review, onError });
+          if (open) readPreview();
           else {
             read.reset();
             remove.reset();
             setAttempt(undefined);
-            setTyped("");
           }
         }}
       >
         <DialogTrigger asChild>
-          <Button
-            className="justify-self-start text-danger"
-            disabled={read.isPending}
-            {...offline}
-          >
-            {read.isPending ? "Checking team…" : "Delete team"}
+          <Button className="justify-self-start text-danger" {...offline}>
+            Delete team
           </Button>
         </DialogTrigger>
         <DialogContent
@@ -178,7 +200,7 @@ export function DeleteTeam({ project }: { project: Project }) {
           ) : (
             <ErrorAlert error={changed(error) ? null : error} />
           )}
-          {allowed && preview ? (
+          {allowed ? (
             <>
               <dl className="grid gap-2 sm:grid-cols-2">
                 {(Object.keys(labels) as (keyof typeof labels)[]).map(
@@ -213,12 +235,20 @@ export function DeleteTeam({ project }: { project: Project }) {
                 {allowed ? "Cancel" : "Close"}
               </Button>
             </DialogClose>
+            {read.isError && !forbidden && (
+              <Button onClick={readPreview}>Try again</Button>
+            )}
             {allowed && attempt && (
               <Button
                 variant="primary"
                 disabled={typed !== key || remove.isPending}
                 {...offline}
-                onClick={() => remove.mutate(attempt)}
+                onClick={() =>
+                  remove.mutate({
+                    ...attempt,
+                    repeated: remove.variables?.request === attempt.request,
+                  })
+                }
               >
                 Delete team
               </Button>

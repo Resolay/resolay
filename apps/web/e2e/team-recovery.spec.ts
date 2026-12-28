@@ -647,7 +647,7 @@ test.describe("Delete team", () => {
         `Delete ${name} (${team.key})?`,
       );
       await expect(dialog.getByRole("listitem")).toHaveText([
-        "The team has other members.",
+        "The team must have one owner and no other members.",
         "The team has tasks.",
         "Task identifiers still use this team's key.",
       ]);
@@ -662,6 +662,141 @@ test.describe("Delete team", () => {
       await expect(trigger(page)).toBeFocused();
     });
   }
+
+  for (const pending of [false, true]) {
+    test(`Back keeps the other team's settings when deletion is ${pending ? "pending" : "armed"}`, async ({
+      page,
+    }) => {
+      const { api, team } = await personalTeam();
+      const other = await makeTeam(api);
+      await openSignedIn(page, api, settings(other));
+      const sidebar = page.getByRole("navigation", { name: "Settings" });
+      const link = sidebar.getByRole("link", { name: team.name });
+      await link.click();
+      await expect(page).toHaveURL(settings(team));
+      await enterKey(page, team);
+      await expect(submit(page)).toBeEnabled();
+      const release = Promise.withResolvers<void>();
+      try {
+        if (pending) {
+          const path = `**/teams/${team.key}/delete`;
+          await page.route(path, async (route) => {
+            await release.promise;
+            await route.fallback();
+          });
+          const sent = page.waitForRequest(path);
+          await submit(page).click();
+          await sent;
+        }
+        await page.goBack();
+        await expect(page).toHaveURL(settings(other));
+        await expect(
+          page.getByText(`${other.key} · ${other.name}`, { exact: true }),
+        ).toBeAttached();
+        if (pending) {
+          const refreshed = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === listProjectsRoute.path,
+          );
+          release.resolve();
+          await refreshed;
+          await expect(link).toHaveCount(0);
+          await expect(page).toHaveURL(settings(other));
+        }
+        await expect(deletion(page)).toHaveCount(0);
+        await trigger(page).click();
+        await expect(
+          deletion(page).getByLabel(`Type ${other.key} to confirm.`),
+        ).toHaveValue("");
+      } finally {
+        release.resolve();
+      }
+    });
+  }
+
+  test("a deleted team leaves Your teams before the next list arrives", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await stopFollowingChanges(page);
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    const release = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === listProjectsRoute.path,
+      async (route) => {
+        held.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+    );
+    try {
+      await submit(page).click();
+      await held.promise;
+      await expect(reopen(page, team)).toBeVisible();
+      await expect(
+        mine(page).getByRole("link", { name: team.name, exact: true }),
+      ).toHaveCount(0);
+      await expect(teamLink(page, team)).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  test("a replay after restoration announces no restore deadline", async ({
+    page,
+    context,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    await page.route(
+      `**/teams/${team.key}/delete`,
+      async (route) => {
+        const receipt = await fetchFromItsOwnAddress(route, context);
+        await restore(api, team, (await receipt.json()).generation);
+        await route.abort("connectionreset");
+      },
+      { times: 1 },
+    );
+    await submit(page).click();
+    await expect(deletion(page).getByRole("alert")).toBeVisible();
+    const replay = page.waitForResponse((response) =>
+      response.url().endsWith("/delete"),
+    );
+    await submit(page).click();
+    expect((await replay).headers()["idempotency-replayed"]).toBe("true");
+    await expect(teamsHeading(page)).toBeFocused();
+    await expect(
+      mine(page).getByRole("link", { name: team.name, exact: true }),
+    ).toBeVisible();
+    await expect(notice(page, "Restore before")).toHaveCount(0);
+  });
+
+  test("a dropped preview can be retried in the dialog or after closing it", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await page.route(
+      "**/deletion-preview",
+      (route) => route.abort("connectionreset"),
+      { times: 2 },
+    );
+    await trigger(page).click();
+    const dialog = deletion(page);
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(trigger(page)).toBeEnabled();
+    await trigger(page).click();
+    const retry = dialog.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(dialog.getByLabel(`Type ${team.key} to confirm.`)).toHaveValue(
+      "",
+    );
+  });
 
   test("a new preview replaces the old name and key and requires confirmation again", async ({
     page,

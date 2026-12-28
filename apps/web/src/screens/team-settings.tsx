@@ -99,7 +99,10 @@ export function ProjectSettingsScreen({
   useComposeProject(project?.id);
   if (!project) return <NotFound />;
   return (
-    <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
+    <div
+      key={project.id}
+      className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8"
+    >
       <header>
         <Link
           to="/teams/$key"
