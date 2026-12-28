@@ -148,6 +148,10 @@ export const inventory = {
     actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
     invariants: ["currentLeadFocus"],
   },
+  "inbox-action-focus": {
+    actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
+    invariants: ["focusFollowsTheLatestAction"],
+  },
   "compose-holder": {
     actions: [
       "chooseAssignee",
@@ -839,6 +843,11 @@ export const checks = {
     minimumStates: 6,
     singleWorker: true,
   },
+  "formal/inbox-action-focus.tla.ts": {
+    inventory: inventory["inbox-action-focus"],
+    minimumStates: 8,
+    singleWorker: true,
+  },
   "formal/compose-holder.tla.ts": {
     inventory: inventory["compose-holder"],
     minimumStates: 12,
@@ -1520,6 +1529,12 @@ export const checks = {
     "currentLeadFocus",
     "openMenu pressArrow arrivePeople",
     valueIs("focus", "lead"),
+  ),
+  "formal/mutants/inbox-action-focus-overwrites-title.tla.ts": mutant(
+    "inbox-action-focus",
+    "focusFollowsTheLatestAction",
+    "focusTitle",
+    valueIs("focus", "target"),
   ),
   "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
     "compose-holder",

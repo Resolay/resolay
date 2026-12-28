@@ -780,7 +780,12 @@ for (const width of [390, 1280]) {
       await expect(page).toHaveURL(`/tasks/${lamps.identifier}`);
       await expect(rowActions(page).undo).toBeVisible();
       await expect(open).toHaveCount(0);
-      const title = page.getByRole("textbox", { name: "Task title" });
+      const heading = page.getByRole("heading", {
+        name: "Order lamps",
+        level: 1,
+      });
+      await expect(heading).toBeFocused();
+      const title = heading.getByRole("textbox", { name: "Task title" });
       await title.click();
       await expect(title).toBeFocused();
       if (width === 390) {
@@ -796,6 +801,181 @@ for (const width of [390, 1280]) {
     });
   });
 }
+
+test.describe(() => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const [action, description] of [
+    ["archive", "archiving a notification"],
+    ["snooze", "snoozing a notification"],
+    ["next", "opening the next notification"],
+  ] as const) {
+    test(`focus stays on the Inbox link while ${description}`, async ({
+      page,
+    }) => {
+      const { reader, assign } = await setUp();
+      const lamps = await assign("Order lamps");
+      await assign("Order desks");
+      await untilInbox(reader, [
+        { title: "Order desks", type: "taskAssignedToYou" },
+        { title: "Order lamps", type: "taskAssignedToYou" },
+      ]);
+      await stopFollowingChanges(page);
+      const row = await openInbox(page, reader);
+      await row("Order desks").click();
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const path = {
+        archive: /\/api\/v1\/notifications\/[^/]+\/archive$/,
+        snooze: /\/api\/v1\/notifications\/[^/?]+$/,
+        next: new RegExp(`/api/v1/tasks/${lamps.identifier}[?]`),
+      }[action];
+      await page.route(
+        path,
+        async (route) => {
+          const response = await route.fetch();
+          held.resolve();
+          await release.promise;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      const seen = answered(
+        page,
+        "POST",
+        new RegExp(`/tasks/${lamps.identifier}/notifications/read$`),
+      );
+      if (action === "archive") {
+        await page
+          .getByRole("button", { name: "Archive notification" })
+          .click();
+      } else if (action === "snooze") {
+        await page.getByRole("button", { name: "Snooze…" }).click();
+        await rowActions(page).oneHour.click();
+      } else {
+        await page.getByTitle("Next notification").click();
+      }
+      await held.promise;
+      const inbox = page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: /^Inbox/ });
+      await inbox.focus();
+      await expect(inbox).toBeFocused();
+      release.resolve();
+      await expect(
+        page.getByRole("heading", { name: "Order lamps", level: 1 }),
+      ).toBeVisible();
+      await seen;
+      await expectFocusOn(inbox);
+    });
+  }
+
+  test("a delayed Undo keeps focus after leaving and returning to a row", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Order lamps");
+    await assign("Order desks");
+    await untilInbox(reader, [
+      { title: "Order desks", type: "taskAssignedToYou" },
+      { title: "Order lamps", type: "taskAssignedToYou" },
+    ]);
+    await stopFollowingChanges(page);
+    const row = await openInbox(page, reader);
+    const lamps = row("Order lamps");
+    const desks = row("Order desks");
+    await desks.focus();
+    await page.keyboard.press("Backspace");
+    await expect(desks).toHaveCount(0);
+    await expect(lamps).toBeFocused();
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/notifications/*/restore", async (route) => {
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    await page.keyboard.press("Control+z");
+    await held.promise;
+    await page.getByRole("button", { name: "Inbox actions" }).focus();
+    await lamps.focus();
+    release.resolve();
+    await expect(desks).toBeVisible();
+    await expect(rowActions(page).undo).toHaveCount(0);
+    await expectFocusOn(lamps);
+  });
+
+  test("a delayed mention after an archive leaves the next task title focused", async ({
+    page,
+  }) => {
+    const { api, project, reader, assign } = await setUp();
+    const lamps = await assign("Order lamps");
+    const agent = await api.request(createAgentRoute, {
+      body: {
+        displayName: "Delivery agent",
+        handle: reader.user.handle.replace("reader", "delivery"),
+      },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: agent.id },
+      body: { role: "member" },
+    });
+    const delivery = await agentApi(agent);
+    const comment = await delivery.request(createCommentRoute, {
+      params: { ref: lamps.identifier },
+      body: {
+        body: `@${reader.user.handle} Which lamps?`,
+        type: "agent_progress",
+      },
+    });
+    await delivery.request(updateCommentRoute, {
+      params: { id: comment.id },
+      body: { body: "Which lamps?" },
+    });
+    await assign("Order desks");
+    await untilInbox(reader, [
+      { title: "Order desks", type: "taskAssignedToYou" },
+      { title: "Order lamps", type: "taskCommentMention" },
+    ]);
+    await stopFollowingChanges(page);
+    const row = await openInbox(page, reader);
+    await row("Order desks").click();
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route(
+      `**/api/v1/tasks/${lamps.identifier}/timeline`,
+      async (route) => {
+        if (++reads === 1) return route.continue();
+        const response = await route.fetch();
+        held.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      },
+    );
+    await page.getByRole("button", { name: "Archive notification" }).click();
+    await expect(page).toHaveURL(
+      `/tasks/${lamps.identifier}#comment-${comment.id}`,
+    );
+    await held.promise;
+    const title = page
+      .getByRole("heading", { name: "Order lamps", level: 1 })
+      .getByRole("textbox", { name: "Task title" });
+    const mention = page.locator(`#comment-${comment.id}`);
+    await expect(mention).toBeAttached();
+    await expect(mention).toBeHidden();
+    await title.click();
+    await expect(title).toBeFocused();
+    release.resolve();
+    await expect(mention).toBeVisible();
+    await expectFocusOn(title);
+    await page.keyboard.press("End");
+    await page.keyboard.type(" today");
+    await expect(title).toHaveValue("Order lamps today");
+    await page.keyboard.press("Escape");
+  });
+});
 
 test.describe(() => {
   test.use({ serviceWorkers: "block" });
@@ -1093,16 +1273,19 @@ test("Undo follows an archived notification to the next task and leaves text und
   await expect(page.getByRole("status").filter({ has: undo })).toContainText(
     "Notification archived",
   );
+  await expect(
+    page.getByRole("heading", { name: "Order the desks", level: 1 }),
+  ).toBeFocused();
 
   const editor = page.getByRole("textbox", { name: "Comment", exact: true });
   await editor.press("x");
+  await expect(editor).toHaveText("x");
   await editor.press("Control+z");
   await expect(editor).toHaveText("");
   await untilInbox(reader, [assigned("Order the desks")]);
   await page
-    .getByRole("heading", { name: "Order the desks", level: 1 })
-    .focus();
-  await page.keyboard.press("Control+z");
+    .getByRole("button", { name: "Task actions", exact: true })
+    .press("Control+z");
   await untilInbox(reader, [
     assigned("Order lamps"),
     assigned("Order the desks"),

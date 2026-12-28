@@ -136,6 +136,26 @@ export function focusPageHeading() {
   heading.focus();
 }
 
+let focusVersion = 0;
+let lastFocused: EventTarget | null = null;
+globalThis.addEventListener?.(
+  "focusin",
+  ({ target }) => {
+    focusVersion += 1;
+    lastFocused = target;
+  },
+  { capture: true },
+);
+
+export function watchFocus(returnTo?: HTMLElement | null) {
+  const version = focusVersion;
+  return () =>
+    focusVersion === version ||
+    (returnTo != null &&
+      lastFocused === returnTo &&
+      focusVersion === version + 1);
+}
+
 export function focusTeam(key: string, fallback?: HTMLElement | null) {
   setTimeout(() => {
     const focused = document.activeElement;
