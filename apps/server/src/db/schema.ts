@@ -21,8 +21,10 @@ import {
   type NotificationSettings,
   NotificationType,
   OAuthAccess,
+  OutcomeHealth,
   type OutcomeId,
   OutcomeState,
+  type OutcomeUpdateId,
   type ProjectId,
   ProjectRole,
   type PullRequestDetails,
@@ -1252,6 +1254,41 @@ export const outcome = pgTable(
       columns: [table.id, table.leadTeamId],
       foreignColumns: [outcomeTeam.outcomeId, outcomeTeam.teamId],
     }),
+  ],
+);
+
+export const outcomeUpdate = pgTable(
+  "outcome_update",
+  {
+    id: uuidv7().primaryKey().$type<OutcomeUpdateId>(),
+    outcomeId: uuid()
+      .notNull()
+      .references(() => outcome.id, { onDelete: "cascade" })
+      .$type<OutcomeId>(),
+    authorId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    health: text().notNull().$type<OutcomeHealth>(),
+    body: text().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+    version: integer().notNull().default(1),
+    editedAt: instant(),
+    deletedAt: instant(),
+  },
+  (table) => [
+    check(
+      "outcome_update_health",
+      sql`${table.health} IN (${literalList(OutcomeHealth.options)})`,
+    ),
+    check("outcome_update_body", sql`${table.body} ~ '[^[:space:]]'`),
+    index("outcome_update_latest")
+      .on(
+        table.outcomeId,
+        table.createdAt.desc().nullsFirst(),
+        table.id.desc().nullsFirst(),
+      )
+      .where(isNull(table.deletedAt)),
   ],
 );
 

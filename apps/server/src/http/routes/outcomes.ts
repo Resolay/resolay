@@ -2,12 +2,24 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   archiveOutcomeRoute,
   createOutcomeRoute,
+  createOutcomeUpdateRoute,
+  deleteOutcomeUpdateRoute,
+  editOutcomeUpdateRoute,
   getOutcomeRoute,
   listOutcomesRoute,
+  listOutcomeUpdatesRoute,
   Outcome,
+  OutcomeUpdate,
   restoreOutcomeRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
+import type { Context } from "hono";
+import {
+  changeOutcomeUpdate,
+  listOutcomeUpdates,
+  postOutcomeUpdate,
+  type UpdateRefusal,
+} from "../../db/outcome-updates.ts";
 import {
   canReplayOutcome,
   createOutcome,
@@ -23,6 +35,7 @@ import {
   replayHeaders,
   transactIdempotently,
   transactRefusable,
+  unanswered,
 } from "../idempotency.ts";
 import { problem } from "../problem.ts";
 
@@ -31,7 +44,16 @@ const invalidLead = {
     "The lead must be an active member of a participating team you can see, or an active person when such a team is public",
 };
 
-const etag = (item: Outcome) => ({ ETag: `"${item.version}"` });
+const etag = (item: { version: number }) => ({ ETag: `"${item.version}"` });
+
+function updateProblem(c: Context, refusal: UpdateRefusal) {
+  if (refusal.problem === "precondition-failed")
+    return problem(c, refusal.problem, {
+      title: "The project update changed since the version in If-Match",
+      version: refusal.version,
+    });
+  return problem(c, refusal.problem);
+}
 
 export function registerOutcomeRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -130,4 +152,84 @@ export function registerOutcomeRoutes(
       return c.json(run.result, 200, etag(run.result));
     });
   }
+
+  app.openapi(
+    {
+      ...listOutcomeUpdatesRoute,
+      request: { params: listOutcomeUpdatesRoute.request.params },
+    },
+    async (c) => {
+      const auth = await authorizeVisit(c, db);
+      if ("denied" in auth) return auth.denied;
+      const page = await listOutcomeUpdates(
+        db,
+        auth.caller,
+        c.req.valid("param").id,
+        c.req.query(),
+      );
+      if (!page) return problem(c, "not-found");
+      if ("errors" in page)
+        return problem(c, "validation", { errors: page.errors });
+      return c.json(page, 200);
+    },
+  );
+
+  app.openapi(createOutcomeUpdateRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { caller } = auth;
+    const { id } = c.req.valid("param");
+    const fields = c.req.valid("json");
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(
+        c,
+        caller.actor.id,
+        c.req.valid("header")["idempotency-key"],
+        fields,
+      ),
+      (tx) => postOutcomeUpdate(tx, caller, id, fields),
+      (body) => ({ status: 201, body }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const body = OutcomeUpdate.parse(run.response.body);
+    if (run.replayed) {
+      const replay = await db.transaction((tx) =>
+        postOutcomeUpdate(tx, caller, id, fields, body),
+      );
+      if ("refusal" in replay) return problem(c, replay.refusal.problem);
+    }
+    return c.json(body, 201, { ...etag(body), ...replayHeaders(run.replayed) });
+  });
+
+  app.openapi(editOutcomeUpdateRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const params = c.req.valid("param");
+    const version = Number(c.req.valid("header")["if-match"].slice(1, -1));
+    const done = await transactRefusable(db, (tx) =>
+      changeOutcomeUpdate(
+        tx,
+        auth.caller,
+        params,
+        version,
+        c.req.valid("json"),
+        now(),
+      ),
+    );
+    if ("refusal" in done) return updateProblem(c, done.refusal);
+    return c.json(done.result, 200, etag(done.result));
+  });
+
+  app.openapi(deleteOutcomeUpdateRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const params = c.req.valid("param");
+    const version = Number(c.req.valid("header")["if-match"].slice(1, -1));
+    const done = await transactRefusable(db, (tx) =>
+      changeOutcomeUpdate(tx, auth.caller, params, version, null, now()),
+    );
+    if ("refusal" in done) return updateProblem(c, done.refusal);
+    return c.body(null, 204);
+  });
 }

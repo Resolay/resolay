@@ -436,6 +436,10 @@ export const inventory = {
     actions: ["beginPreview", "readCounts", "changeTeam", "readLinks"],
     invariants: ["previewMatchesSnapshot"],
   },
+  "project-updates": {
+    actions: ["beginPost", "loseAccessOrArchive", "lockProject", "commitPost"],
+    invariants: ["projectWritableAtPost"],
+  },
   "team-writes": {
     actions: [
       "beginWrite",
@@ -1007,6 +1011,11 @@ export const checks = {
   },
   "formal/team-deletion-preview.tla.ts": {
     inventory: inventory["team-deletion-preview"],
+    minimumStates: 8,
+    singleWorker: true,
+  },
+  "formal/project-updates.tla.ts": {
+    inventory: inventory["project-updates"],
     minimumStates: 8,
     singleWorker: true,
   },
@@ -2071,6 +2080,12 @@ export const checks = {
     "beginPreview readCounts changeTeam readLinks",
     valueIs("count", 0),
     valueIs("links", 1),
+  ),
+  "formal/mutants/project-updates-before-lock.tla.ts": mutant(
+    "project-updates",
+    "projectWritableAtPost",
+    "beginPost loseAccessOrArchive lockProject commitPost",
+    valueIs("postedAfterLoss", true),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
     "team-writes",

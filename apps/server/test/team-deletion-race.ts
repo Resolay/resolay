@@ -32,6 +32,7 @@ const tables = [
   "task_subscriber",
   "outcome",
   "outcome_team",
+  "outcome_update",
   "view_preferences",
   "saved_view",
   "favorite",

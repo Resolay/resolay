@@ -19,6 +19,7 @@ import {
   OAuthGrant,
   OidcIdentityProvider,
   Outcome,
+  OutcomeUpdate,
   type oauthAuthorizeRoute,
   type oauthDecisionRoute,
   type oauthRegisterRoute,
@@ -407,6 +408,19 @@ export const accessContract = defineAccessContract({
   createLabel: operation("post /api/v1/labels", writeTasks),
   updateLabel: operation("patch /api/v1/labels/{id}", writeTasks),
   deleteLabel: operation("delete /api/v1/labels/{id}", writeTasks),
+  listOutcomeUpdates: operation("get /api/v1/outcomes/{id}/updates", read),
+  createOutcomeUpdate: operation(
+    "post /api/v1/outcomes/{id}/updates",
+    writeTasks,
+  ),
+  editOutcomeUpdate: operation(
+    "patch /api/v1/outcomes/{id}/updates/{updateId}",
+    writeTasks,
+  ),
+  deleteOutcomeUpdate: operation(
+    "delete /api/v1/outcomes/{id}/updates/{updateId}",
+    writeTasks,
+  ),
   listOutcomes: operation("get /api/v1/outcomes", read),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
@@ -943,6 +957,14 @@ async function seedAccessResources(
     { name: "Access", leadTeamId: project.id },
     Outcome,
   );
+  const postUpdate = (body: string) =>
+    create(
+      `/api/v1/outcomes/${outcome.id}/updates`,
+      { body, health: "onTrack" },
+      OutcomeUpdate,
+    );
+  const update = await postUpdate("Edit");
+  const updateToDelete = await postUpdate("Delete");
   const outcomeToArchive = await create(
     "/api/v1/outcomes",
     { name: "Archive", leadTeamId: project.id },
@@ -1291,6 +1313,8 @@ async function seedAccessResources(
     savedView,
     savedViewToDelete,
     outcome,
+    update,
+    updateToDelete,
     outcomeToArchive,
     archivedOutcome,
     task,
@@ -1766,6 +1790,21 @@ function requestFixtures(
       body: { name: "Renamed label" },
     },
     deleteLabel: { params: { id: r.labelToDelete.id } },
+    listOutcomeUpdates: { params: { id: r.outcome.id }, query: {} },
+    createOutcomeUpdate: {
+      params: { id: r.outcome.id },
+      headers: {},
+      body: { body: "Ready", health: "onTrack" },
+    },
+    editOutcomeUpdate: {
+      params: { id: r.outcome.id, updateId: r.update.id },
+      headers: { "if-match": '"1"' },
+      body: { body: "Edited" },
+    },
+    deleteOutcomeUpdate: {
+      params: { id: r.outcome.id, updateId: r.updateToDelete.id },
+      headers: { "if-match": '"1"' },
+    },
     listOutcomes: { query: {} },
     getOutcome: { params: { id: r.outcome.id } },
     createOutcome: {
