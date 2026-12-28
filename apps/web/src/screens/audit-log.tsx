@@ -407,6 +407,11 @@ function useNames(): ReadonlyMap<string, string> {
   const { data: agents } = useSuspenseQuery(agentsQuery);
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
+  const deletedTeams = useQuery({ ...deletedTeamsQuery, staleTime: 0 });
+  const restorable =
+    deletedTeams.isSuccess && deletedTeams.isFetchedAfterMount
+      ? deletedTeams.data
+      : [];
   return new Map<string, string>([
     ...[...users, ...agents].map(
       ({ id, displayName, handle }) =>
@@ -415,7 +420,7 @@ function useNames(): ReadonlyMap<string, string> {
     ...providers.map(
       ({ id, displayName, slug }) => [id, `${displayName} (${slug})`] as const,
     ),
-    ...teams.map(
+    ...[...restorable, ...teams].map(
       ({ id, key, name }) => [id, `${key} · ${name} (${id})`] as const,
     ),
   ]);
@@ -423,9 +428,6 @@ function useNames(): ReadonlyMap<string, string> {
 
 const cell = "px-2 py-2 align-top font-normal @xl:px-3";
 const wideOnly = "hidden @xl:table-cell";
-
-const isTeamLifecycleEntry = ({ type }: AuditEntry) =>
-  type === "teamDelete" || type === "teamRestore";
 
 function Entries({
   search,
@@ -496,21 +498,6 @@ function Entries({
   );
   const names = useNames();
   const shown = entries.data?.pages.flatMap((page) => page.data) ?? [];
-  const deletedTeams = useQuery({
-    ...deletedTeamsQuery,
-    enabled: shown.some(
-      (entry) =>
-        isTeamLifecycleEntry(entry) &&
-        typeof entry.metadata.teamId === "string" &&
-        !names.has(entry.metadata.teamId),
-    ),
-    staleTime: 0,
-  });
-  const lifecycleNames = new Map(names);
-  if (deletedTeams.isSuccess && deletedTeams.isFetchedAfterMount)
-    for (const { id, key, name } of deletedTeams.data)
-      if (!lifecycleNames.has(id))
-        lifecycleNames.set(id, `${key} · ${name} (${id})`);
   async function loadMore(button: HTMLButtonElement) {
     const hadFocus = document.activeElement === button;
     setAdded(null);
@@ -595,7 +582,7 @@ function Entries({
                 key={entry.id}
                 entry={entry}
                 description={descriptions.get(entry.type)}
-                names={isTeamLifecycleEntry(entry) ? lifecycleNames : names}
+                names={names}
               />
             ))}
           </tbody>
