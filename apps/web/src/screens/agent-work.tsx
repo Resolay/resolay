@@ -244,7 +244,7 @@ function AgentGroups({
   const agents = actors
     .filter(({ kind, id }) => kind === "agent" && (!only || id === only))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const { byTask, isPending, problem } = useAgentMentions();
+  const { byTask, problem } = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
   const results = useQueries({
@@ -281,10 +281,16 @@ function AgentGroups({
   if (view && found === undefined) return <LoadingRows />;
   if (only && !agents.length && (!scoped || scope))
     return <EmptyState title="Agent not found" />;
-  ready.current ||=
-    !isPending &&
-    !results.some((q) => q.isPending) &&
-    !statusQueries.some((q) => q.isPending && !q.failureCount);
+  const pendingStatuses = statusQueries.flatMap((q, index) =>
+    q.isPending && !q.failureCount ? [keys[index]] : [],
+  );
+  const waitsFor = (tasks: ListedTask[]) =>
+    projectKeysOf(tasks, projects).some((key) => pendingStatuses.includes(key));
+  const pending = results.findIndex(
+    (q) => !ready.current && (q.isPending || waitsFor(q.data?.tasks ?? [])),
+  );
+  ready.current ||= pending < 0;
+  const prefix = ready.current ? agents : agents.slice(0, pending);
   const unavailable =
     scoped &&
     (!scope || results.some(({ error }) => error && unavailableView(error)));
@@ -297,7 +303,7 @@ function AgentGroups({
       ? "No blocked tasks"
       : "No visible open tasks";
   const idle: React.ReactNode[] = [];
-  const groups = agents.flatMap((agent, index) => {
+  const groups = prefix.flatMap((agent, index) => {
     const result = results[index];
     if (!result || result.isPending) return [];
     const { id, displayName, handle, deactivatedAt } = agent;
@@ -356,7 +362,7 @@ function AgentGroups({
       },
     ];
   });
-  const Rows = ready.current ? (timeline ? TaskAxis : TaskList) : LoadingRows;
+  const Rows = timeline ? TaskAxis : TaskList;
   return (
     <>
       {waiting.isSuccess && waiting.data.length === 0 ? (
@@ -403,8 +409,9 @@ function AgentGroups({
           statusInHeading: false,
           holder: "group",
         }}
-        empty={!idle.length && <EmptyState title={none} />}
+        empty={ready.current && !idle.length && <EmptyState title={none} />}
       />
+      {!ready.current && <LoadingRows />}
       {ready.current && idle.length > 0 && (
         <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle}
