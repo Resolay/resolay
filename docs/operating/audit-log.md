@@ -27,6 +27,8 @@ An entry's `metadata` holds what the type recorded and its `outcome`: `success`,
 
 `GET /api/v1/audit-entry-types` lists every type with what it records.
 
+The audit log records team deletion as `teamDelete`, restoration as `teamRestore`, and permanent removal as `teamPurge`.
+
 Filter by `type=setup` to see completed setup, wrong setup tokens (`failure`), and attempts refused by the client address limit (`denied`). Setup entries omit the submitted token.
 
 ## Two-factor authentication

@@ -61,6 +61,7 @@ import { row, rows, Section } from "../ui/section.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
+import { DeleteTeam } from "./delete-team.tsx";
 import { NotFound } from "./not-found.tsx";
 import { AssignedOpenTasks, TeamAccess } from "./team-access.tsx";
 import { TeamWebhooks } from "./webhooks.tsx";
@@ -141,6 +142,7 @@ const sections = [
   { id: "labels", title: "Labels", Content: Labels },
   { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
   { id: "webhooks", title: "Webhooks", Content: TeamWebhooksSection },
+  { id: "delete-team", title: "Delete team", Content: DeleteTeam },
 ];
 
 function focusHeading(sectionId: string) {
