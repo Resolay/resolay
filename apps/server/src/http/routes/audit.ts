@@ -7,6 +7,7 @@ import {
   auditEntryTypes,
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
+  TeamLifecycleAuditMetadata,
 } from "@resolay/schema";
 import {
   and,
@@ -98,14 +99,24 @@ function toAuditEntry(
     type: row.type,
     createdAt: row.createdAt,
     actor: row.actorId === null ? null : (actors.get(row.actorId) ?? null),
+    ...(row.type === "teamPurge" &&
+      row.actorId !== null && { systemActorId: row.actorId }),
     ip: row.ip,
-    metadata: {
-      ...row.detail,
-      outcome: row.outcome,
-      ...(row.userId !== null &&
-        row.userId !== row.actorId && { userId: row.userId }),
-      ...(row.providerId !== null && { providerId: row.providerId }),
-    },
+    metadata:
+      row.type === "teamDelete" ||
+      row.type === "teamRestore" ||
+      row.type === "teamPurge"
+        ? {
+            ...TeamLifecycleAuditMetadata.parse(row.detail),
+            outcome: row.outcome,
+          }
+        : {
+            ...row.detail,
+            outcome: row.outcome,
+            ...(row.userId !== null &&
+              row.userId !== row.actorId && { userId: row.userId }),
+            ...(row.providerId !== null && { providerId: row.providerId }),
+          },
     requestInformation:
       row.userAgent === null ? null : { userAgent: row.userAgent },
   });
@@ -145,9 +156,11 @@ export function registerAuditRoutes(
       return problem(c, "validation", { errors: [unknownCursor] });
     }
     const actors = await actorsOf(rows, query.limit, async (ids) =>
-      (await actorSummaries(db).where(inArray(actor.id, ids))).map(
-        toActorSummary,
-      ),
+      (
+        await actorSummaries(db).where(
+          and(inArray(actor.id, ids), ne(actor.kind, "system")),
+        )
+      ).map(toActorSummary),
     );
     return c.json(
       pageOf(rows, query.limit, (row) => toAuditEntry(row, actors)),

@@ -3,6 +3,7 @@ import { ActorId, ActorSummary } from "./actors.ts";
 import { authenticated, unauthenticatedResponse } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { validationResponse } from "./problem.ts";
+import { ProjectId } from "./projects.ts";
 import { BooleanQuery } from "./tasks.ts";
 import { ownerOnlyResponse } from "./users.ts";
 
@@ -67,6 +68,11 @@ export const auditEntryTypes = {
     "A workspace owner disconnected the server from its GitHub App, which deleted its key, secrets, and repositories.",
   githubSecretChange:
     "A workspace owner replaced the GitHub App's private key or webhook secret.",
+  teamDelete: "A team was deleted. Records its team ID and deletion deadline.",
+  teamRestore:
+    "A team was restored. Records its team ID and deletion deadline.",
+  teamPurge:
+    "The system permanently removed a team. Records its team ID and deletion deadline.",
 } as const;
 
 export type AuditEntryType = keyof typeof auditEntryTypes;
@@ -75,14 +81,21 @@ export const AuditEntryType = z
   .enum(Object.keys(auditEntryTypes) as AuditEntryType[])
   .openapi("AuditEntryType");
 
+export const TeamLifecycleAuditMetadata = z.object({
+  teamId: ProjectId,
+  deletionDeadline: z.iso.datetime(),
+});
+
 export const AuditEntry = z
   .object({
     id: z.uuid(),
     type: AuditEntryType,
     createdAt: z.iso.datetime(),
     actor: z.union([ActorSummary, z.null()]).openapi({
-      description:
-        "Who acted. Null for a server CLI command, a failure, and a refusal.",
+      description: "The person or agent who acted, when present.",
+    }),
+    systemActorId: ActorId.optional().openapi({
+      description: "The system actor for a team removal at its deadline.",
     }),
     ip: z.string().nullable(),
     metadata: z.record(z.string(), z.unknown()).openapi({

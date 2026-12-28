@@ -36,6 +36,31 @@ import {
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
+test("the team audit migration preserves released audit records and admits only known actions", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0067_view_display") });
+  const add = (actions: string[]) =>
+    pool.query(
+      "INSERT INTO auth_audit (action, outcome, detail) SELECT action, 'success', jsonb_build_object('source', 'test') FROM unnest($1::text[]) AS action",
+      [actions],
+    );
+  const list = async () =>
+    (await pool.query("SELECT * FROM auth_audit ORDER BY id")).rows;
+  await add(["login", "teamVisibilityChange", "githubDisconnect"]);
+  const before = await list();
+  const actions = ["teamDelete", "teamRestore", "teamPurge"];
+  await expect(add(actions)).rejects.toMatchObject({ code: "23514" });
+  await migrate(db, { migrationsFolder });
+  expect(await list()).toEqual(before);
+  await add(actions);
+  expect((await list()).slice(3).map(({ action }) => action)).toEqual(actions);
+  await expect(add(["teamUnknown"])).rejects.toMatchObject({
+    code: "23514",
+    constraint: "auth_audit_known_action",
+  });
+});
+
 function migrationsUpTo(lastTag: string): string {
   const folder = mkdtempSync(join(tmpdir(), "resolay-migrations-"));
   cpSync(migrationsFolder, folder, { recursive: true });

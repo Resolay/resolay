@@ -131,6 +131,14 @@ async function teamEventSeqs(
 
 async function assertVisibleParity(workspace: Workspace, viewer: Viewer) {
   const db = database(workspace.pool);
+  const reader = {
+    ...viewer,
+    projectIds: new Set(viewer.projectIds),
+    publicProjectIds: new Set(viewer.publicProjectIds),
+    hiddenProjectIds: [],
+    deletedMemberships: [],
+    deletedPublicProjectIds: [],
+  };
   const all = await db
     .select(visibleColumns)
     .from(event)
@@ -142,10 +150,11 @@ async function assertVisibleParity(workspace: Workspace, viewer: Viewer) {
     await db
       .select({ seq: event.seq })
       .from(event)
-      .where(visibleCondition(viewer))
+      .where(visibleCondition(reader, undefined))
       .orderBy(asc(event.seq))
   ).map((row) => row.seq);
   expect(fromSql).toEqual(fromMemory);
+  return fromSql;
 }
 
 async function smtpSink() {
@@ -882,12 +891,7 @@ test("visibleCondition returns no events for an inactive viewer, including an in
     await viewerOf(db, noah.id, publicTeams),
   ]) {
     expect(viewer.active).toBe(false);
-    const rows = await db
-      .select({ seq: event.seq })
-      .from(event)
-      .where(visibleCondition(viewer));
-    expect(rows).toEqual([]);
-    await assertVisibleParity(workspace, viewer);
+    expect(await assertVisibleParity(workspace, viewer)).toEqual([]);
   }
 }, 60_000);
 

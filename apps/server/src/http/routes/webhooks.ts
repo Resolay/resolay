@@ -59,6 +59,7 @@ import {
 } from "../../events/log.ts";
 import {
   matchableColumns,
+  outsideDeletedTeams,
   subscriptionMatches,
 } from "../../events/matching.ts";
 import { matchableOf } from "../../events/viewer.ts";
@@ -504,6 +505,7 @@ export function registerWebhookRoutes(
           and(
             gt(event.seq, after),
             toSeq === undefined ? undefined : lte(event.seq, toSeq),
+            outsideDeletedTeams(),
           ),
         )
         .orderBy(asc(event.seq))
