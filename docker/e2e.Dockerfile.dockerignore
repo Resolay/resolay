@@ -1,6 +1,7 @@
 **
 !package.json
 !pnpm-*.yaml
+!patches/
 !tsconfig*.json
 !scripts/tsconfig.json
 !packages/*/test/tsconfig.json

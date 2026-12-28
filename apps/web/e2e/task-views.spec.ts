@@ -18,6 +18,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { contrast } from "../src/color-contrast.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
+import { goOfflineDuringActorRead } from "./actor-pages.ts";
 import { stopFollowingChanges } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
@@ -1838,11 +1839,16 @@ test("a Display change made offline applies to the open page only, and the menu 
   const { api } = await workspace();
   const project = await newProject(api, "Boathouse");
   const reader = await newReader(api, project);
-  await newTask(api, project, `Patch the hull ${suffix()}`);
-  await openSignedIn(page, reader.api, `/projects/${project.key}`);
-  await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
-
-  await setWorkerOffline(context, true);
+  const task = await newTask(api, project, `Patch the hull ${suffix()}`, {
+    assigneeId: reader.user.id,
+  });
+  await goOfflineDuringActorRead(page, async () => {
+    await openSignedIn(page, reader.api, `/projects/${project.key}`);
+    await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
+  });
+  await expect(
+    taskItem(page, task).getByText("…", { exact: true }),
+  ).toBeVisible();
   const menu = await openDisplay(page);
   await option(menu, "Grouping", "Priority").click();
   await expect(page.getByRole("region", { name: "No priority" })).toBeVisible();
@@ -1852,6 +1858,7 @@ test("a Display change made offline applies to the open page only, and the menu 
   await page.keyboard.press("Escape");
   await setWorkerOffline(context, false);
 
+  await expect(taskItem(page, task)).toContainText(reader.user.displayName);
   expect(await personalOptions(reader, "allTasks", project)).toBeNull();
   await page.reload();
   await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
@@ -1866,12 +1873,12 @@ test("at 390 pixels a layout chosen offline stays in the tab without a save mess
   const reader = await newReader(api, project);
   await newTask(api, project, `Clean the lens ${suffix()}`);
   await page.setViewportSize({ width: 390, height: 844 });
-  await openSignedIn(page, reader.api, `/teams/${project.key}/backlog`);
-  await expect(rows(main(page))).toHaveCount(1);
   const notSaved = main(page).getByRole("status").getByText("Not saved");
-  await expect(notSaved).toHaveCount(0);
-
-  await setWorkerOffline(context, true);
+  await goOfflineDuringActorRead(page, async () => {
+    await openSignedIn(page, reader.api, `/teams/${project.key}/backlog`);
+    await expect(rows(main(page))).toHaveCount(1);
+    await expect(notSaved).toHaveCount(0);
+  });
   await layoutButton(page, "Board").click();
   await expect(board(page)).toBeVisible();
   await expect(notSaved).toHaveCount(0);

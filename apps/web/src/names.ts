@@ -37,11 +37,11 @@ export const useLoadedActorNames = () =>
   namesOf(useQuery(everyActorQuery).data ?? []);
 
 export function usePersonNames(): (handle: string) => string | undefined {
-  const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const { data: actors } = useQuery(everyActorQuery);
   const names = useMemo(
     () =>
       new Map<string, string>(
-        actors.map((actor) => [actor.handle, shownName(actor)]),
+        actors?.map((actor) => [actor.handle, shownName(actor)]),
       ),
     [actors],
   );

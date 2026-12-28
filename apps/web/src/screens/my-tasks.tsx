@@ -304,8 +304,13 @@ function MyTasksResults({
   display: Display;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const queries = display.taskGrouping === "holder" ? [everyActorQuery] : [];
-  const [actors] = useSuspenseQueries({ queries });
+  const groupByHolder = display.taskGrouping === "holder";
+  const directory = useQuery({
+    ...everyActorQuery,
+    enabled: groupByHolder,
+  });
+  const loadingHolders =
+    groupByHolder && directory.isPending && directory.errorUpdatedAt === 0;
   const filters = useTextFilter();
   const q = filters.filters.q;
   const offline = !useOnline() && !!q;
@@ -336,7 +341,7 @@ function MyTasksResults({
       finishedFirst: display.orderByRecentlyFinished,
       statuses,
       activityDate: localActivityDate,
-      assignee: { me: me.id, actors: actors?.data ?? [] },
+      assignee: { me: me.id, actors: directory.data ?? [] },
     });
   const mentionsFirst = (others: typeof rows) => [
     {
@@ -389,7 +394,7 @@ function MyTasksResults({
       )}
       {offline ? (
         <EmptyState title="Connect to search" />
-      ) : result.isPending ? (
+      ) : result.isPending || loadingHolders ? (
         <LoadingRows />
       ) : (
         <TaskList
