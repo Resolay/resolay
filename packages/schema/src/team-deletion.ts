@@ -103,6 +103,7 @@ export const DeletedTeam = TeamDeletionPreview.shape.team
     generation: count,
   })
   .openapi("DeletedTeam");
+export type DeletedTeam = z.infer<typeof DeletedTeam>;
 
 export const TeamDeletionReceipt = z
   .object({

@@ -3,7 +3,6 @@ import {
   answerNetworkFirst,
   apiCacheName,
   changesSession,
-  checkedAnswer,
   forgetSavedAnswers,
   isServerError,
   type OfflineRule,
@@ -63,20 +62,16 @@ let pendingWrites: Promise<unknown> = caches
     () => {},
   );
 
-async function asLatestAnswer<Saved>(
+async function asLatestAnswer(
   request: Request,
   response: Response,
   order: number,
-  save: () => Promise<Saved>,
-): Promise<Saved | undefined> {
-  const { pathname } = new URL(request.url);
-  if (pathname === ownerKey || pathname === teamsPath) {
+  save: () => Promise<void>,
+): Promise<void> {
+  if (new URL(request.url).pathname === ownerKey) {
     const body = await readJson(response);
     const valid =
-      pathname === ownerKey
-        ? typeof body?.id === "string" && ["human", "agent"].includes(body.kind)
-        : Array.isArray(body?.data) &&
-          body.data.every((t: { id: string }) => typeof t?.id === "string");
+      typeof body?.id === "string" && ["human", "agent"].includes(body.kind);
     if (!valid || order < (latestChecks.get(request.url) ?? 0)) return;
     latestChecks.set(request.url, order);
   }
@@ -266,7 +261,7 @@ async function networkFirst(
   const { request } = event;
   const startedIn = session;
   const deletionsAtStart = deletions;
-  const canDescribeTeams = rule.kind !== "public";
+  const teams = new URL(request.url).pathname === teamsPath;
   const order = ++requestNumber;
   const { response, savable } = await answerNetworkFirst(
     () => fetchAndCheckSession(event),
@@ -288,9 +283,27 @@ async function networkFirst(
         reason,
       }),
   );
-  if (canDescribeTeams && deletionsAtStart !== deletions)
-    return networkFirst(event, rule);
-  let savedTeams: Promise<number | undefined> | undefined;
+  if (teams) {
+    const body = await readJson(response);
+    if (startedIn === session && order < (latestChecks.get(request.url) ?? 0))
+      return networkFirst(event, rule);
+    if (savable && response.ok && startedIn === session) {
+      if (
+        !Array.isArray(body?.data) ||
+        !body.data.every((t: { id: string }) => typeof t?.id === "string")
+      )
+        return response;
+      latestChecks.set(request.url, order);
+    }
+  } else {
+    const body = await response
+      .clone()
+      .arrayBuffer()
+      .catch(() => null);
+    if (rule.kind !== "public" && deletionsAtStart !== deletions)
+      return networkFirst(event, rule);
+    if (body === null && response.ok) return response;
+  }
   if (savable && startedIn === session) {
     const refused = [403, 404].includes(response.status);
     if (rule.kind === "team") {
@@ -301,22 +314,16 @@ async function networkFirst(
       event.waitUntil(afterPendingWrites(() => openSavedAnswers(rule.ref)));
     } else if (response.ok && rule.kind !== "owner") {
       const answer = response.clone();
-      const saved = asLatestAnswer(request, answer, order, () =>
-        save(request, answer, rule, startedIn, deletionsAtStart, order),
+      event.waitUntil(
+        asLatestAnswer(request, answer, order, () =>
+          save(request, answer, rule, startedIn, deletionsAtStart, order),
+        ),
       );
-      if (new URL(request.url).pathname === teamsPath) savedTeams = saved;
-      event.waitUntil(saved);
     } else if (response.ok) {
       saveSignedInUser(event, response.clone(), startedIn, order);
     }
   }
-  return canDescribeTeams && response.ok
-    ? checkedAnswer(
-        response,
-        savedTeams?.catch(() => undefined),
-        (savedAt) => (savedAt ?? deletionsAtStart) === deletions,
-      )
-    : response;
+  return response;
 }
 
 async function save(
@@ -326,13 +333,12 @@ async function save(
   startedIn: number,
   deletionsAtStart: number,
   order: number,
-): Promise<number | undefined> {
-  await response.clone().blob();
-  return afterPendingWrites(async () => {
+): Promise<void> {
+  await afterPendingWrites(async () => {
     let cache = await openSavedAnswers();
     if (startedIn !== session || personUnknown) return;
     const teams = new URL(request.url).pathname === teamsPath;
-    if (deletionsAtStart !== deletions) return;
+    if (!teams && deletionsAtStart !== deletions) return;
     if (latestAnswers.get(request.url) !== response) return;
     if (rule.kind === "task" && order <= (latestChecks.get(rule.ref) ?? 0))
       return;
@@ -351,7 +357,6 @@ async function save(
     }
     if (rule.kind === "task") await recordOpened(cache, rule);
     await cache.put(request, await withoutPullRequestDetails(response));
-    return deletions;
   });
 }
 

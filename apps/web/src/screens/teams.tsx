@@ -146,7 +146,7 @@ function RecentlyDeleted() {
   const client = useQueryClient();
   const { data = [], error, refetch } = useQuery(deletedTeamsQuery);
   const [attempt, setAttempt] = useState<{
-    team: typeof DeletedTeam._output;
+    team: DeletedTeam;
     key: string;
   } | null>(null);
   const [notice, setNotice] = useState("");
