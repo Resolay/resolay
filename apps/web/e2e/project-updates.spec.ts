@@ -84,6 +84,20 @@ async function openPost(page: Page) {
   return page.getByRole("dialog", { name: "Write update" });
 }
 
+async function answerDiscard(
+  page: Page,
+  gesture: () => Promise<void>,
+  message: string,
+  answer: "accept" | "dismiss",
+) {
+  const nextDialog = page.waitForEvent("dialog");
+  const dismissal = gesture();
+  const question = await nextDialog;
+  expect(question.message()).toBe(message);
+  await question[answer]();
+  await dismissal;
+}
+
 for (const width of [1280, 390]) {
   test(`post, edit and delete with the keyboard at ${width}px`, async ({
     page,
@@ -285,7 +299,7 @@ test("a concurrent edit reloads the version and keeps the draft", async ({
   await expect(updates(page).getByText("Findings for the team")).toBeVisible();
 });
 
-test("a post that finishes after the dialog closes leaves focus where the reader moved", async ({
+test("a pending post stays open and a failure keeps the draft visible", async ({
   page,
 }) => {
   const { api, params, path } = await projectFixture();
@@ -295,10 +309,17 @@ test("a post that finishes after the dialog closes leaves focus where the reader
   const release = Promise.withResolvers<void>();
   await page.route(`**/api/v1/outcomes/${params.id}/updates`, async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
-    const result = await route.fetch();
     requested.resolve();
     await release.promise;
-    await route.fulfill({ response: result });
+    await route.fulfill({
+      status: 503,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "The update could not be saved.",
+        status: 503,
+      },
+    });
   });
   const dialog = await openPost(page);
   await dialog.getByLabel("Health").selectOption("onTrack");
@@ -307,15 +328,80 @@ test("a post that finishes after the dialog closes leaves focus where the reader
   await requested.promise;
   try {
     await page.keyboard.press("Escape");
-    await expect(writeButton(page)).toBeFocused();
-    const description = page.getByRole("textbox", { name: "Description" });
-    await moveFocusTo(page, "Tab", description);
-    release.resolve();
-    await expect(updates(page).getByText("Review is scheduled")).toBeVisible();
-    await expect(description).toBeFocused();
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(5, 5);
+    await expect(dialog).toBeVisible();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toBeDisabled();
+    await cancel.click({ force: true });
+    await expect(dialog).toBeVisible();
   } finally {
     release.resolve();
   }
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The update could not be saved.",
+  );
+  await expect(editor(dialog)).toHaveText("Review is scheduled");
+  await expect(dialog.getByLabel("Health")).toHaveValue("onTrack");
+});
+
+test("dismissing a changed draft asks before discarding it", async ({
+  page,
+}) => {
+  const { api, path, add } = await projectFixture();
+  await add("Initial findings");
+  await openWithoutChanges(page, api, path);
+  const post = await openPost(page);
+  const health = post.getByLabel("Health");
+  await health.selectOption("atRisk");
+  await answerDiscard(
+    page,
+    () => page.keyboard.press("Escape"),
+    "Discard this update?",
+    "dismiss",
+  );
+  await expect(health).toHaveValue("atRisk");
+  await health.selectOption("onTrack");
+  await editor(post).fill("Findings to share");
+  await answerDiscard(
+    page,
+    () => page.mouse.click(5, 5),
+    "Discard this update?",
+    "accept",
+  );
+  await expect(post).toBeHidden();
+  await expect(writeButton(page)).toBeFocused();
+
+  const edit = page.getByRole("dialog", { name: "Edit update" });
+  const editItem = { name: "Edit update" };
+  await (await actions(page)).getByRole("menuitem", editItem).press("Enter");
+  await expect(editor(edit)).toHaveText("Initial findings");
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeHidden();
+
+  await (await actions(page)).getByRole("menuitem", editItem).press("Enter");
+  await editor(edit).fill("Revised findings");
+  await answerDiscard(
+    page,
+    () => page.mouse.click(5, 5),
+    "Discard changes?",
+    "dismiss",
+  );
+  await expect(editor(edit)).toHaveText("Revised findings");
+  await answerDiscard(
+    page,
+    () => edit.getByRole("button", { name: "Cancel" }).click(),
+    "Discard changes?",
+    "accept",
+  );
+  await expect(edit).toBeHidden();
+  await expect(updates(page).getByText("Initial findings")).toBeVisible();
+
+  await updates(page).getByRole("button", { name: "Update actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete update" }).click();
+  const remove = page.getByRole("dialog", { name: "Delete this update?" });
+  await remove.getByRole("button", { name: "Cancel" }).click();
+  await expect(remove).toBeHidden();
 });
 
 test("a second-team member can post and only a lead-team manager can delete an agent's update", async ({
@@ -451,13 +537,13 @@ test("returning to the window refreshes the list and clears updates after access
   await expect(page.getByRole("link", { name: project.name })).toBeVisible();
   await expect(latest).toHaveCount(0);
   await add("Decision ready");
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await returnToWindow(page);
   await expect(latest).toBeVisible();
   await latest.click();
   await expect(page).toHaveURL(`${path}#project-updates`);
   await expect(updates(page).getByText("Decision ready")).toBeVisible();
   await add("Decision recorded");
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await returnToWindow(page);
   await expect(updates(page).getByText("Decision recorded")).toBeVisible();
   await api.request(removeProjectMemberRoute, {
     params: { key: second.key, actorId: reader.user.id },

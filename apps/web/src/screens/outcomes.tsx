@@ -14,7 +14,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { healthLabels, useProjectReadOnFocus } from "./outcome-updates.tsx";
+import { healthLabels } from "./outcome-updates.tsx";
 
 export const stateLabels: Record<OutcomeState, string> = {
   backlog: "Backlog",
@@ -73,10 +73,10 @@ export function Progress({
 export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
-  const query = useQuery(
-    outcomesQuery(me.id, search.team, search.state, search.archived),
-  );
-  useProjectReadOnFocus(query.refetch);
+  const query = useQuery({
+    ...outcomesQuery(me.id, search.team, search.state, search.archived),
+    refetchOnWindowFocus: "always",
+  });
   const navigate = useNavigate();
   const { openOutcomeCreate } = useCommandHost();
   const change = (next: OutcomeSearch) =>

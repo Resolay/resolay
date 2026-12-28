@@ -452,10 +452,6 @@ export const inventory = {
     actions: ["beginPost", "loseAccessOrArchive", "lockProject", "commitPost"],
     invariants: ["projectWritableAtPost"],
   },
-  "project-update-focus": {
-    actions: ["submit", "close", "move", "answer"],
-    invariants: ["lateAnswerPreservesFocus"],
-  },
   "team-writes": {
     actions: [
       "beginWrite",
@@ -1038,11 +1034,6 @@ export const checks = {
   "formal/project-updates.tla.ts": {
     inventory: inventory["project-updates"],
     minimumStates: 8,
-    singleWorker: true,
-  },
-  "formal/project-update-focus.tla.ts": {
-    inventory: inventory["project-update-focus"],
-    minimumStates: 6,
     singleWorker: true,
   },
   "formal/team-writes.tla.ts": {
@@ -2126,12 +2117,6 @@ export const checks = {
     "projectWritableAtPost",
     "beginPost loseAccessOrArchive lockProject commitPost",
     valueIs("postedAfterLoss", true),
-  ),
-  "formal/mutants/project-update-focus-after-close.tla.ts": mutant(
-    "project-update-focus",
-    "lateAnswerPreservesFocus",
-    "submit close answer",
-    valueIs("focus", "update"),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
     "team-writes",

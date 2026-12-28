@@ -14,7 +14,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
 import { uniqueById } from "../task-list.ts";
 import { ActorName } from "../ui/actor-name.tsx";
@@ -53,17 +53,6 @@ const feedback = {
   edit: ["Edit update", "Save changes", "Update saved."],
   delete: ["Delete this update?", "Delete update", "Update deleted."],
 } as const;
-
-export function useProjectReadOnFocus(
-  refetch?: (options: { cancelRefetch: false }) => Promise<unknown>,
-) {
-  useEffect(() => {
-    if (!refetch) return;
-    const read = () => void refetch({ cancelRefetch: false });
-    window.addEventListener("focus", read);
-    return () => window.removeEventListener("focus", read);
-  }, [refetch]);
-}
 
 export function OutcomeUpdates({
   id,
@@ -107,9 +96,9 @@ export function OutcomeUpdates({
     enabled: online,
     gcTime: 0,
     staleTime: 0,
+    refetchOnWindowFocus: "always",
     retry: false,
   });
-  useProjectReadOnFocus(online ? list.refetch : undefined);
   const rows = uniqueById(list.data?.pages.flatMap((page) => page.data) ?? []);
   const visible = earlier ? rows : rows.slice(0, 1);
   const denied =
@@ -290,6 +279,7 @@ function UpdateDialog({
   const client = useQueryClient();
   const online = useOnline();
   const mentions = useWorkspaceMentionSource();
+  const form = useRef<HTMLFormElement>(null);
   const after = useRef<string | null>(null);
   const initial = action.kind === "post" ? undefined : action.update;
   const [current, setCurrent] = useState(initial);
@@ -350,25 +340,31 @@ function UpdateDialog({
     },
   });
   const blocked = write.isPending || !online || !editable;
+  const stayOpenWhileSaving = (event: Event) => {
+    if (write.isPending) event.preventDefault();
+  };
+  const dismiss = () => {
+    if (write.isPending) return;
+    if (deleting) return close();
+    const fields = new FormData(form.current ?? undefined);
+    const unchanged =
+      (fields.get("health") ?? "") === (initial?.health ?? "") &&
+      fields.get("body") === (initial?.body ?? "");
+    const prompt = initial ? "Discard changes?" : "Discard this update?";
+    if (unchanged || window.confirm(prompt)) close();
+  };
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
+    <Dialog open onOpenChange={dismiss}>
       <DialogContent
         title={feedback[action.kind][0]}
         {...(!deleting && {
           description:
             "Everyone who can open this project can read this, also people who join later.",
         })}
+        onEscapeKeyDown={stayOpenWhileSaving}
+        onInteractOutside={stayOpenWhileSaving}
         onCloseAutoFocus={(event) => {
-          if (
-            event.defaultPrevented ||
-            document.activeElement !== document.body
-          )
-            return;
+          if (event.defaultPrevented) return;
           event.preventDefault();
           const target = document.getElementById(
             after.current ?? triggerId(initial),
@@ -377,6 +373,7 @@ function UpdateDialog({
         }}
       >
         <form
+          ref={form}
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -442,7 +439,9 @@ function UpdateDialog({
             <ErrorAlert error={write.error} />
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button onClick={close}>Cancel</Button>
+            <Button onClick={dismiss} disabled={write.isPending}>
+              Cancel
+            </Button>
             <Button type="submit" variant="primary" aria-disabled={blocked}>
               {feedback[action.kind][1]}
             </Button>
