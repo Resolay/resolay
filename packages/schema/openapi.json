@@ -32168,10 +32168,10 @@
                 "false"
               ],
               "default": "false",
-              "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again."
+              "description": "With `true`, `data` is empty, `lastSeq` is the log head capped before the first event from the past minute awaiting notification fan-out and floored at `after` when `after` is at or below the head, and `changed` says whether to read again."
             },
             "required": false,
-            "description": "With `true`, `data` is empty, `lastSeq` is the end of the log, and `changed` says whether to read again.",
+            "description": "With `true`, `data` is empty, `lastSeq` is the log head capped before the first event from the past minute awaiting notification fan-out and floored at `after` when `after` is at or below the head, and `changed` says whether to read again.",
             "name": "changesOnly",
             "in": "query"
           }

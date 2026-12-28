@@ -169,6 +169,10 @@ export const inventory = {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
   },
+  "notification-poll": {
+    actions: ["publish", "fanOut", "look", "read"],
+    invariants: ["settledPageHasNotifications"],
+  },
   "inbox-archive-read": {
     actions: [
       "archiveElsewhere",
@@ -839,6 +843,11 @@ export const checks = {
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/notification-poll.tla.ts": {
+    inventory: inventory["notification-poll"],
+    minimumStates: 12,
     singleWorker: true,
   },
   "formal/inbox-archive-read.tla.ts": {
@@ -1514,6 +1523,12 @@ export const checks = {
     "pendingReadStays",
     "markRead refresh",
     valueIs("shownRead", false),
+  ),
+  "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
+    "notification-poll",
+    "settledPageHasNotifications",
+    "publish look read fanOut",
+    valueIs("seen", 0),
   ),
   "formal/mutants/inbox-archive-read-cached-row.tla.ts": mutant(
     "inbox-archive-read",
