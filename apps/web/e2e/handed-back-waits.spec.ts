@@ -90,7 +90,7 @@ for (const width of [1280, 390])
   test(`tasks that an agent hands back wait in every open status with the note in one line, and a snoozed one comes last and is not counted at ${width} px`, async ({
     page,
   }) => {
-    const { reader, agent, give, handBack } = await setUp();
+    const { reader, give, handBack } = await setUp();
     const question = "Ascending or descending? I stopped.";
     const backlog = await handBack(
       "Sort the export",
@@ -165,9 +165,7 @@ for (const width of [1280, 390])
     const agentRead = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await page.route(
-      (url) =>
-        url.pathname === "/api/v1/tasks" &&
-        url.searchParams.get("holder") === agent.id,
+      (url) => url.pathname === "/api/v1/agent-tasks",
       async (route) => {
         agentRead.resolve();
         await release.promise;

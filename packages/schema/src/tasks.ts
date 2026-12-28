@@ -1057,6 +1057,56 @@ export const getAgentTaskCountsRoute = createRoute({
   },
 });
 
+export const agentTasksLimit = 50;
+export const agentTasksMaxAgents = 200;
+
+export const AgentTasksQuery = z.object({
+  blocked: TaskListQuery.shape.blocked,
+  view: TaskListQuery.shape.view,
+});
+export type AgentTasksQuery = z.infer<typeof AgentTasksQuery>;
+
+export const AgentTaskGroup = z
+  .object({
+    agentId: ActorId,
+    data: z.array(ListedTask),
+    nextCursor: z.string().nullable(),
+  })
+  .openapi("AgentTaskGroup");
+export type AgentTaskGroup = z.infer<typeof AgentTaskGroup>;
+
+export const AgentTasksPage = z
+  .object({
+    data: z.array(AgentTaskGroup),
+    hasMoreAgents: z.boolean().openapi({
+      description: `True when more than ${agentTasksMaxAgents} agents hold matching open tasks. Fetch any remaining agent with \`GET /api/v1/tasks?holder={agentId}&open=true&sort=holderSince&rowContext=true&holderActivity=true\`.`,
+    }),
+    view: TaskListPage.shape.view,
+  })
+  .openapi("AgentTasksPage");
+export type AgentTasksPage = z.infer<typeof AgentTasksPage>;
+
+export const listAgentTasksRoute = createRoute({
+  method: "get",
+  path: "/api/v1/agent-tasks",
+  operationId: "listAgentTasks",
+  security: authenticated,
+  request: { query: AgentTasksQuery },
+  responses: {
+    200: {
+      description: `The first page of visible, unarchived open tasks held by each agent with at least one such task, up to ${agentTasksLimit} tasks per agent and ${agentTasksMaxAgents} agents.`,
+      ...json(AgentTasksPage),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: problemResponse("No such view is visible to the caller."),
+    422: problemResponse(
+      "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
+    ),
+  },
+});
+
 export const taskSpanDays = 90;
 
 const maxSpannedTasks = 50;

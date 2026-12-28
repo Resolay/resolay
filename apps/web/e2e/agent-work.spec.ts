@@ -49,21 +49,15 @@ async function listedAgents(url: URL) {
   return { reader, first, middle, last };
 }
 
-test("agent groups appear in order while the middle group loads", async ({
+test("agent groups appear in order when the single request finishes", async ({
   page,
   emptyInstance: { listenUrl },
 }) => {
   const { reader, first, middle, last } = await listedAgents(listenUrl);
-  const matches = (url: URL, holder: string) =>
-    url.pathname === "/api/v1/tasks" &&
-    url.searchParams.get("holder") === holder;
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const lastRead = page.waitForResponse((response) =>
-    matches(new URL(response.url()), last.agent.id),
-  );
   await page.route(
-    (url) => matches(url, middle.agent.id),
+    (url) => url.pathname === "/api/v1/agent-tasks",
     async (route) => {
       held.resolve();
       await release.promise;
@@ -75,12 +69,9 @@ test("agent groups appear in order while the middle group loads", async ({
   try {
     await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
     await held.promise;
-    await (await lastRead).finished();
     await expect(page.getByText("Nothing is waiting for you")).toBeVisible();
-    await expect(rows).toHaveText([first.task.title]);
     await expect(loading).toBeVisible();
-    const top = (await rows.first().boundingBox())?.y;
-    expect(top).toBeDefined();
+    await expect(rows).toHaveCount(0);
     release.resolve();
     await expect(rows).toHaveText([
       first.task.title,
@@ -88,14 +79,13 @@ test("agent groups appear in order while the middle group loads", async ({
       last.task.title,
     ]);
     await expect(loading).toHaveCount(0);
-    expect((await rows.first().boundingBox())?.y).toBe(top);
   } finally {
     release.resolve();
     await page.close();
   }
 });
 
-test("agent rows appear while mentions load", async ({
+test("agent rows appear when mentions fail and show the mention after retry", async ({
   page,
   emptyInstance: { listenUrl },
 }) => {
@@ -110,11 +100,25 @@ test("agent rows appear while mentions load", async ({
   );
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  let tries = 0;
   await page.route(
     (url) =>
       url.pathname === "/api/v1/notifications" &&
       url.searchParams.get("holderMentionOnly") === "true",
     async (route) => {
+      tries += 1;
+      if (tries === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/problem+json",
+          body: JSON.stringify({
+            type: "about:blank",
+            title: "Service Unavailable",
+            status: 503,
+          }),
+        });
+        return;
+      }
       held.resolve();
       await release.promise;
       await route.fallback();
@@ -175,9 +179,7 @@ test("people can inspect an agent's visible work and retry its list", async ({
   }
   await stopFollowingChanges(page);
   await openSignedIn(page, reader.api);
-  const agentTasks = (url: URL) =>
-    url.pathname === "/api/v1/tasks" &&
-    url.searchParams.get("holder") === agent.id;
+  const agentTasks = (url: URL) => url.pathname === "/api/v1/agent-tasks";
   await page.route(agentTasks, (route) => route.fulfill({ status: 400 }), {
     times: 1,
   });
@@ -274,6 +276,7 @@ test("changes refresh agents with work and bring in new agents", async ({
   const reader = await newReader(api, project, undefined, url);
   await openSignedIn(page, reader.api);
   let idleReads = 0;
+  let agentTaskReads = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (
@@ -281,6 +284,7 @@ test("changes refresh agents with work and bring in new agents", async ({
       url.searchParams.get("holder") === idle.id
     )
       idleReads++;
+    if (url.pathname === "/api/v1/agent-tasks") agentTaskReads++;
   });
   const navigation = page.getByRole("navigation", { name: "Main" });
   const agents = navigation.getByRole("link", { name: "Agents" });
@@ -289,7 +293,8 @@ test("changes refresh agents with work and bring in new agents", async ({
     name: `${former.displayName} (deactivated), 1 visible open task`,
   });
   await expect(heading).toBeVisible();
-  expect(idleReads).toBe(1);
+  expect(idleReads).toBe(0);
+  expect(agentTaskReads).toBe(1);
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { title: `Count parts ${tag}` },
@@ -317,11 +322,11 @@ test("changes refresh agents with work and bring in new agents", async ({
       name: `${newcomer.displayName}, 1 visible open task`,
     }),
   ).toBeVisible();
-  expect(idleReads).toBe(1);
+  expect(idleReads).toBe(0);
   await navigation.getByRole("link", { name: "My tasks" }).click();
   await agents.click();
   await expect(heading).toBeVisible();
-  await expect.poll(() => idleReads).toBe(2);
+  expect(idleReads).toBe(0);
 
   await page.goto("/agents?blocked=true");
   await expect(page.getByText("No blocked tasks")).toBeVisible();
@@ -433,4 +438,55 @@ test("a row says when the agent last wrote on the task", async ({ page }) => {
   await expect(row).toHaveAccessibleDescription(
     /no update in 24 h, last 1 day ago/,
   );
+});
+
+test("Agents sends the same number of requests for 1 and 12 agents", async ({
+  emptyWorkspace: { page, url },
+}) => {
+  const { api, project } = await workspace(url);
+  const reader = await newReader(api, project, undefined, url);
+  const addAgentWithTask = async (n: number) => {
+    const padded = String(n).padStart(2, "0");
+    const agent = await api.request(createAgentRoute, {
+      body: { displayName: `Worker ${padded}`, handle: `worker-${padded}` },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: agent.id },
+      body: { role: "member" },
+    });
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Job ${padded}`,
+        assigneeId: reader.user.id,
+        delegateId: agent.id,
+      },
+    });
+  };
+  await addAgentWithTask(1);
+  await stopFollowingChanges(page);
+  await openSignedIn(page, reader.api);
+
+  const countRequests = async (expectedRows: number) => {
+    let taskReads = 0;
+    const listener = (request: { url: () => string }) => {
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/v1/agent-tasks" || path === "/api/v1/tasks")
+        taskReads++;
+    };
+    page.on("request", listener);
+    try {
+      await page.goto(new URL("/agents", url).href);
+      await expect(page.locator("main a[data-row]")).toHaveCount(expectedRows);
+      return taskReads;
+    } finally {
+      page.off("request", listener);
+    }
+  };
+
+  const withOne = await countRequests(1);
+  for (let i = 2; i <= 12; i++) await addAgentWithTask(i);
+  const withTwelve = await countRequests(12);
+  expect(withOne).toBe(2);
+  expect(withTwelve).toBe(withOne);
 });

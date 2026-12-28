@@ -533,7 +533,7 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
 
   const shiftLimit = 0.005;
 
-  {
+  for (const last of ["tasks", "statuses", "mentions"] as const) {
     const context = await browser.newContext({
       storageState,
       viewport: { width: 1280, height: 800 },
@@ -543,27 +543,40 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     const page = await context.newPage();
     await stopFollowingChanges(page);
     await trackLayoutShift(page);
-    const releaseAlpha = Promise.withResolvers<void>();
-    const betaAnswered = Promise.withResolvers<void>();
-    await page.route("**/api/v1/tasks?*", async (route) => {
-      const holder = new URL(route.request().url()).searchParams.get("holder");
-      if (holder === alpha.id) {
-        await releaseAlpha.promise;
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const matches = (kind: typeof last, url: URL) =>
+      kind === "tasks"
+        ? url.pathname === "/api/v1/agent-tasks"
+        : kind === "statuses"
+          ? url.pathname === `/api/v1/projects/${project.key}/statuses`
+          : url.pathname === "/api/v1/notifications" &&
+            url.searchParams.get("holderMentionOnly") === "true";
+    const others = (["tasks", "statuses", "mentions"] as const).filter(
+      (kind) => kind !== last && !(last === "tasks" && kind === "statuses"),
+    );
+    const othersDone = others.map((kind) =>
+      page.waitForResponse((response) =>
+        matches(kind, new URL(response.url())),
+      ),
+    );
+    await page.route(
+      (url) => matches(last, url),
+      async (route) => {
+        requested.resolve();
+        await release.promise;
         await route.fallback();
-        return;
-      }
-      if (holder === beta.id) {
-        const response = await route.fetch();
-        await route.fulfill({ response });
-        betaAnswered.resolve();
-        return;
-      }
-      await route.fallback();
-    });
+      },
+    );
     const opening = page.goto("/agents");
-    await betaAnswered.promise;
+    await requested.promise;
+    await Promise.all(othersDone);
+    await expect(
+      page.getByRole("status").filter({ hasText: "Loading…" }),
+    ).toBeVisible();
+    await expect(page.locator("main a[data-row]")).toHaveCount(0);
     await twoFrames(page);
-    releaseAlpha.resolve();
+    release.resolve();
     await opening;
     await expect(
       page.getByRole("heading", { name: new RegExp(alpha.displayName) }),
@@ -571,6 +584,7 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     await expect(
       page.getByRole("heading", { name: new RegExp(beta.displayName) }),
     ).toBeVisible();
+    await expect(page.getByText("Which pier should open first?")).toBeVisible();
     expect(await readLayoutShift(page)).toBeLessThan(shiftLimit);
     await context.close();
   }

@@ -574,7 +574,7 @@ export function taskSpansQuery(
           return spans;
         if (!attempt)
           await client.refetchQueries(
-            { queryKey: ["tasks", "agent-work", holderId], type: "active" },
+            { queryKey: ["tasks", "agent-work"], type: "active" },
             { cancelRefetch: false },
           );
       }

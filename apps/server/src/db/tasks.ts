@@ -3,6 +3,10 @@ import {
   type Actor,
   ActorId,
   ActorRef,
+  type AgentTasksPage,
+  type AgentTasksQuery,
+  agentTasksLimit,
+  agentTasksMaxAgents,
   type ChildCounts,
   CommentId,
   type CreateTask,
@@ -45,6 +49,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lte,
   ne,
   not,
   notExists,
@@ -230,22 +235,30 @@ const taskColumns = {
   },
 };
 
+function tasksSelection<Extra extends Record<string, SQL | SQL.Aliased>>(
+  db: Queryable,
+  extra?: Extra,
+  reader?: TeamReader,
+) {
+  return {
+    ...taskColumns,
+    outcomeId: reader ? shownTaskOutcome(db, reader) : taskColumns.outcomeId,
+    childCounts: childCountsOf(
+      reader
+        ? readsTeam(reader, sql`child.project_id`)
+        : sql`child.project_id = ${task.projectId}`,
+    ),
+    ...(extra as Extra),
+  };
+}
+
 function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
   db: Queryable,
   extra?: Extra,
   reader?: TeamReader,
 ) {
   return db
-    .select({
-      ...taskColumns,
-      outcomeId: reader ? shownTaskOutcome(db, reader) : taskColumns.outcomeId,
-      childCounts: childCountsOf(
-        reader
-          ? readsTeam(reader, sql`child.project_id`)
-          : sql`child.project_id = ${task.projectId}`,
-      ),
-      ...(extra as Extra),
-    })
+    .select(tasksSelection(db, extra, reader))
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .innerJoin(status, eq(status.id, task.statusId))
@@ -1980,13 +1993,15 @@ function toListedTask(row: ListedRow): ListedTask {
   };
 }
 
+const holderActivityAt = sql`greatest(
+  (select max(${taskChange.createdAt}) filter (where ${taskChange.actorId} = ${task.holderId} and ${taskChange.createdAt} >= ${task.holderSince})
+    from ${taskChange} where ${taskChange.taskId} = ${task.id}),
+  (select max(greatest(${comment.createdAt}, ${comment.editedAt})) filter (where ${comment.authorId} = ${task.holderId} and greatest(${comment.createdAt}, ${comment.editedAt}) >= ${task.holderSince})
+    from ${comment} where ${comment.taskId} = ${task.id})
+)`;
+
 const holderActivityColumn = sql<{ at: string | null } | null>`(
-  select json_build_object('at', greatest(
-    (select max(${taskChange.createdAt}) filter (where ${taskChange.actorId} = ${task.holderId} and ${taskChange.createdAt} >= ${task.holderSince})
-      from ${taskChange} where ${taskChange.taskId} = ${task.id}),
-    (select max(greatest(${comment.createdAt}, ${comment.editedAt})) filter (where ${comment.authorId} = ${task.holderId} and greatest(${comment.createdAt}, ${comment.editedAt}) >= ${task.holderSince})
-      from ${comment} where ${comment.taskId} = ${task.id})
-  )) from ${actor}
+  select json_build_object('at', ${holderActivityAt}) from ${actor}
   where ${actor.id} = ${task.holderId} and ${actor.kind} = 'agent' and ${notInArray(status.type, resolvedTypes)}
 )`;
 
@@ -2187,6 +2202,168 @@ export function listTasks(
     if (!current) return { problem: "not-found" } as const;
     return taskPage(tx, current, query, now);
   }, readSnapshot);
+}
+
+function encodeTaskCursor(
+  sort: TaskSort,
+  key: string | number,
+  id: TaskId,
+  view?: z.infer<typeof TaskCursor>["view"],
+): string {
+  return Buffer.from(JSON.stringify({ sort, key, id, view })).toString(
+    "base64url",
+  );
+}
+
+function parentIdentifierColumn(caller: TeamReader) {
+  return sql<
+    string | null
+  >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`;
+}
+
+function cursorInstant(sortKey: SQL) {
+  return sql<string>`coalesce(to_char(${sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${sortKey}::text)`;
+}
+
+export function listAgentTasks(
+  db: Database,
+  caller: Caller,
+  query: AgentTasksQuery,
+  now: Date,
+) {
+  if (query.view === undefined) return agentTasksPage(db, caller, query, now);
+  return db.transaction(async (tx) => {
+    const current = await callerInSnapshot(tx, caller);
+    if (!current) return { problem: "not-found" } as const;
+    return agentTasksPage(tx, current, query, now);
+  }, readSnapshot);
+}
+
+async function agentTasksPage(
+  db: Queryable,
+  caller: Caller,
+  query: AgentTasksQuery,
+  now: Date,
+): Promise<
+  AgentTasksPage | { problem: "not-found" | "view-filter-unsupported" }
+> {
+  const view = query.view && (await readView(db, caller, query.view, now));
+  if (view?.problem) return { problem: view.problem };
+  const heldAt = sql`coalesce(${task.holderSince}, ${task.statusSince})`;
+  const matched = db.$with("matched").as(
+    db
+      .select({
+        id: task.id,
+        holderId: task.holderId,
+        sortKey: sql<Date>`${heldAt}`.as("sort_key"),
+        rn: sql<number>`row_number() over (partition by ${task.holderId} order by ${heldAt} asc, ${task.id} asc)`.as(
+          "rn",
+        ),
+      })
+      .from(task)
+      .innerJoin(status, eq(status.id, task.statusId))
+      .innerJoin(actor, eq(actor.id, task.holderId))
+      .where(
+        and(
+          visibleTo(caller),
+          openTasks,
+          unarchivedTasks,
+          eq(actor.kind, "agent"),
+          view?.matching,
+          query.blocked === undefined
+            ? undefined
+            : sql`${isBlockedColumn} = ${query.blocked}`,
+        ),
+      ),
+  );
+  const rankedAgents = db.$with("ranked_agents").as(
+    db
+      .select({
+        holderId: matched.holderId,
+        agentRn:
+          sql<number>`row_number() over (order by ${matched.holderId} asc)`.as(
+            "agent_rn",
+          ),
+      })
+      .from(matched)
+      .where(eq(matched.rn, 1)),
+  );
+  const page = db.$with("page").as(
+    db
+      .select({
+        id: matched.id,
+        holderId: matched.holderId,
+        sortKey: matched.sortKey,
+        agentRn: rankedAgents.agentRn,
+      })
+      .from(matched)
+      .innerJoin(rankedAgents, eq(rankedAgents.holderId, matched.holderId))
+      .where(
+        or(
+          and(
+            lte(rankedAgents.agentRn, agentTasksMaxAgents),
+            lte(matched.rn, agentTasksLimit + 1),
+          ),
+          and(
+            eq(rankedAgents.agentRn, agentTasksMaxAgents + 1),
+            eq(matched.rn, 1),
+          ),
+        ),
+      ),
+  );
+  const rows = await db
+    .with(matched, rankedAgents, page)
+    .select(
+      tasksSelection(
+        db,
+        {
+          waitingSince: waitingSinceColumn,
+          parentIdentifier: parentIdentifierColumn(caller),
+          holderActivity: sql<{
+            at: string | null;
+          }>`json_build_object('at', ${holderActivityAt})`,
+          pullRequestState: pullRequestStateColumn(db),
+          cursorValue: cursorInstant(sql`${page.sortKey}`),
+          myActivityAt: sql<Date | null>`null::timestamptz`.mapWith(
+            task.updatedAt,
+          ),
+          agentRn: sql<number>`${page.agentRn}`,
+        },
+        caller,
+      ),
+    )
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(status, eq(status.id, task.statusId))
+    .innerJoin(page, eq(page.id, task.id))
+    .orderBy(asc(page.agentRn), asc(page.sortKey), asc(page.id));
+  const hasMoreAgents = rows.some((row) => row.agentRn > agentTasksMaxAgents);
+  const grouped = Map.groupBy(
+    rows.filter((row) => row.agentRn <= agentTasksMaxAgents),
+    (row) => row.holderId as ActorId,
+  );
+  const data = [...grouped.entries()].map(([agentId, groupRows]) => {
+    const items = groupRows.slice(0, agentTasksLimit);
+    const last = items.at(-1);
+    return {
+      agentId,
+      data: items.map(toListedTask),
+      nextCursor:
+        groupRows.length > agentTasksLimit && last
+          ? encodeTaskCursor(
+              "holderSince",
+              last.cursorValue,
+              last.id,
+              view?.paged,
+            )
+          : null,
+    };
+  });
+  return {
+    data,
+    hasMoreAgents,
+    ...(view && { view: view.shown }),
+  };
 }
 
 export function agentTaskCounts(db: Queryable, caller: Caller) {
@@ -2429,9 +2606,7 @@ export async function taskPage(
     {
       waitingSince: waitingSinceColumn,
       ...(query.rowContext && {
-        parentIdentifier: sql<
-          string | null
-        >`(select parent_team.key || '-' || parent.number from ${task} as parent join ${project} as parent_team on parent_team.id = parent.project_id where parent.id = ${task.parentId} and ${readsTeam(caller, sql`parent.project_id`)})`,
+        parentIdentifier: parentIdentifierColumn(caller),
       }),
       ...(query.holderActivity && {
         holderActivity: holderActivityColumn,
@@ -2442,7 +2617,7 @@ export async function taskPage(
       }),
       pullRequestState,
       cursorValue: key.instant
-        ? sql<string>`coalesce(to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${page.sortKey}::text)`
+        ? cursorInstant(sql`${page.sortKey}`)
         : sql<string | number>`${page.sortKey}`,
       myActivityAt: sql<Date | null>`${page.myActivityAt}`.mapWith(
         task.updatedAt,
@@ -2466,14 +2641,7 @@ export async function taskPage(
     data: items.map(toListedTask),
     nextCursor:
       rows.length > query.limit && last
-        ? Buffer.from(
-            JSON.stringify({
-              sort: query.sort,
-              key: last.cursorValue,
-              id: last.id,
-              view: view?.paged,
-            }),
-          ).toString("base64url")
+        ? encodeTaskCursor(query.sort, last.cursorValue, last.id, view?.paged)
         : null,
     ...(view && { view: view.shown }),
   };

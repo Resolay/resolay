@@ -10,6 +10,7 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  listAgentTasksRoute,
   listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
@@ -38,6 +39,7 @@ import {
   agentTaskCounts,
   createTask,
   findTask,
+  listAgentTasks,
   listTasks,
   locateCurrentTask,
   locateTask,
@@ -183,6 +185,28 @@ export function registerTaskRoutes(
     return c.json(one(await agentTaskCounts(db, auth.caller)), 200, {
       "Cache-Control": "no-store",
     });
+  });
+
+  app.openapi(listAgentTasksRoute, async (c) => {
+    const auth = await authorizeVisit(c, db);
+    if ("denied" in auth) return auth.denied;
+    const page = await listAgentTasks(
+      db,
+      auth.caller,
+      c.req.valid("query"),
+      now(),
+    );
+    if ("problem" in page) return problem(c, page.problem);
+    return c.json(
+      {
+        ...page,
+        data: page.data.map((group) => ({
+          ...group,
+          data: group.data.map(withTeamId),
+        })),
+      },
+      200,
+    );
   });
 
   app.openapi(getTaskRoute, async (c) => {

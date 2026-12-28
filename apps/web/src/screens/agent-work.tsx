@@ -1,12 +1,16 @@
 import {
   type ActorId,
+  type AgentTaskGroup,
   type ListedTask,
+  listAgentTasksRoute,
   listTasksRoute,
   type SavedView,
   type TaskListPage,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
+  keepPreviousData,
+  type QueryClient,
   queryOptions,
   useQueries,
   useQuery,
@@ -35,6 +39,20 @@ import { useSnoozed } from "./inbox.tsx";
 
 type Scope = TaskListPage["view"] & { day: string | false };
 
+function invalidateChangedView(
+  client: QueryClient,
+  error: unknown,
+  scope?: Scope,
+) {
+  if (
+    scope &&
+    (error instanceof queries.ReloadNeeded || isProblem(error, "validation"))
+  )
+    void client.invalidateQueries(queries.viewQuery(scope.id), {
+      cancelRefetch: false,
+    });
+}
+
 async function heldTasks(
   holder: ActorId,
   pages: number,
@@ -42,8 +60,10 @@ async function heldTasks(
   blocked: boolean,
   signal: AbortSignal,
   scope?: Scope,
+  start?: AgentTaskGroup,
 ) {
   const tasks = new Map<ListedTask["id"], ListedTask>();
+  for (const task of start?.data ?? []) tasks.set(task.id, task);
   const sort = "holderSince";
   const query = {
     holder,
@@ -55,8 +75,10 @@ async function heldTasks(
     holderActivity: "true",
     ...(blocked && { blocked: "true" as const }),
   } as const;
-  let nextCursor: string | null = null;
-  for (let page = 0; page < pages; page++) {
+  let nextCursor: string | null = start ? start.nextCursor : null;
+  const startPage = start ? 1 : 0;
+  for (let page = startPage; page < pages; page++) {
+    if (page > 0 && !nextCursor) break;
     const cursor: string | undefined = nextCursor ?? undefined;
     const answer: TaskListPage = await queries.api.request(listTasksRoute, {
       query: { ...query, cursor },
@@ -73,6 +95,12 @@ async function heldTasks(
 
 type AgentTasks = Awaited<ReturnType<typeof heldTasks>>;
 
+const allAgentTasksKey = (blocked: boolean, scope?: Scope) =>
+  ["tasks", "agent-work", "all", blocked, scope] as const;
+
+const expandedPagesKey = (blocked: boolean, scope?: Scope) =>
+  ["agent-work-pages", blocked, scope] as const;
+
 const agentTasksKey = (holder: ActorId, blocked: boolean, scope?: Scope) =>
   ["tasks", "agent-work", holder, blocked, scope] as const;
 
@@ -80,38 +108,83 @@ const unavailableView = (error: Error) =>
   !queries.networkFailures.has(error) &&
   (!isProblem(error) || error.status < 500);
 
+function allAgentTasks(blocked: boolean, scope?: Scope, enabled = true) {
+  return queryOptions({
+    queryKey: allAgentTasksKey(blocked, scope),
+    enabled,
+    retry: (count, error) =>
+      (!scope || !unavailableView(error)) && queries.shouldRetry(count, error),
+    queryFn: async ({ client, signal }) => {
+      try {
+        const answer = await queries.api.request(listAgentTasksRoute, {
+          query: {
+            view: scope?.id,
+            ...(blocked && { blocked: "true" as const }),
+          },
+          signal,
+        });
+        if (scope && answer.view?.version !== scope.version)
+          throw new queries.ReloadNeeded();
+        return answer;
+      } catch (error) {
+        invalidateChangedView(client, error, scope);
+        throw error;
+      }
+    },
+    refetchOnMount: true,
+  });
+}
+
 function agentTasks(
   holder: ActorId,
   visit: string,
   former: boolean,
   blocked: boolean,
   scope?: Scope,
+  more?: { pages: number; group: AgentTaskGroup },
 ) {
-  const queryKey = agentTasksKey(holder, blocked, scope);
+  const queryKey = more
+    ? ([
+        "tasks",
+        "agent-work",
+        "more",
+        holder,
+        blocked,
+        scope,
+        more.pages,
+        more.group.nextCursor,
+      ] as const)
+    : agentTasksKey(holder, blocked, scope);
   return queryOptions({
     queryKey,
+    ...(more && { placeholderData: keepPreviousData }),
     retry: (count, error) =>
       (!scope || !unavailableView(error)) && queries.shouldRetry(count, error),
     queryFn: async ({ client, signal }) => {
-      const cached = client.getQueryData<AgentTasks>(queryKey);
-      const pages = cached?.pages ?? 1;
+      const pages =
+        more?.pages ?? client.getQueryData<AgentTasks>(queryKey)?.pages ?? 1;
       try {
-        return await heldTasks(holder, pages, visit, blocked, signal, scope);
+        return await heldTasks(
+          holder,
+          pages,
+          visit,
+          blocked,
+          signal,
+          scope,
+          more?.group,
+        );
       } catch (error) {
-        if (
-          scope &&
-          (error instanceof queries.ReloadNeeded ||
-            isProblem(error, "validation"))
-        )
-          void client.invalidateQueries(queries.viewQuery(scope.id), {
-            cancelRefetch: false,
-          });
+        invalidateChangedView(client, error, scope);
         throw error;
       }
     },
     enabled: ({ state: { data } }) =>
-      blocked || !former || data?.visit !== visit || data.tasks.length > 0,
-    refetchOnMount: former ? "always" : true,
+      Boolean(more) ||
+      blocked ||
+      !former ||
+      data?.visit !== visit ||
+      data.tasks.length > 0,
+    refetchOnMount: !more && former ? "always" : true,
   });
 }
 
@@ -134,6 +207,22 @@ export function AgentWorkScreen() {
     enabled: online && !!view,
   });
   const found = saved.isSuccess && saved.data?.id === view ? saved.data : null;
+  const today = useToday(found?.timeZone);
+  const scope =
+    found && !found.missing.length
+      ? {
+          id: found.id,
+          version: found.version,
+          day: found.filter.some(({ field }) => field === "due") && today,
+        }
+      : undefined;
+  useQuery(
+    allAgentTasks(
+      Boolean(blocked),
+      scope,
+      online && !agent && (view === undefined || Boolean(scope)),
+    ),
+  );
   const teams = useQuery({ ...queries.projectsQuery, enabled: false }).data;
   const team = teams?.find(({ id }) => id === found?.teamId);
   const across = view !== undefined && " · All visible teams";
@@ -210,6 +299,7 @@ export function AgentWorkScreen() {
             key={key}
             choose={choose}
             found={saved.isPending ? undefined : found}
+            scope={scope}
           />
         ) : (
           <EmptyState title="Not available offline" />
@@ -222,39 +312,69 @@ export function AgentWorkScreen() {
 function AgentGroups({
   choose,
   found,
+  scope,
 }: {
   choose: (days?: AxisDays) => void;
   found: SavedView | null | undefined;
+  scope: Scope | undefined;
 }) {
   const search = useSearch({ from: "/app/agents" });
   const { agent: only, blocked = false, view, timeline } = search;
   const scoped = view !== undefined;
-  const today = useToday(found?.timeZone);
-  const scope =
-    found && !found.missing.length
-      ? {
-          id: found.id,
-          version: found.version,
-          day: found.filter.some(({ field }) => field === "due") && today,
-        }
-      : undefined;
   const actors = useSuspenseQuery(queries.everyActorQuery).data;
   const projects = useSuspenseQuery(queries.projectsQuery).data;
   const me = useSuspenseQuery(queries.meQuery).data.id;
   const agents = actors
     .filter(({ kind, id }) => kind === "agent" && (!only || id === only))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const { byTask, problem } = useAgentMentions();
+  const { byTask, isPending: loadingMentions, problem } = useAgentMentions();
   const visit = useId();
   const client = useQueryClient();
-  const results = useQueries({
-    queries:
-      scoped && !scope
-        ? []
-        : agents.map(({ id, deactivatedAt }) =>
-            agentTasks(id, visit, Boolean(deactivatedAt), blocked, scope),
-          ),
+  const canRead = !scoped || Boolean(scope);
+  const allQuery = useQuery(allAgentTasks(blocked, scope, !only && canRead));
+  const expanded =
+    useQuery({
+      queryKey: expandedPagesKey(blocked, scope),
+      queryFn: () => ({}) as Partial<Record<ActorId, number>>,
+      staleTime: Number.POSITIVE_INFINITY,
+      gcTime: Number.POSITIVE_INFINITY,
+    }).data ?? {};
+  const byAgent = new Map(
+    (allQuery.data?.data ?? []).map((group) => [group.agentId, group]),
+  );
+  type ExtraTarget = {
+    agent: (typeof agents)[number];
+    more?: { pages: number; group: AgentTaskGroup };
+  };
+  const extraTargets: ExtraTarget[] = !canRead
+    ? []
+    : only
+      ? agents.map((agent) => ({ agent }))
+      : allQuery.isSuccess
+        ? agents.flatMap((agent): ExtraTarget[] => {
+            const group = byAgent.get(agent.id);
+            const pages = expanded[agent.id] ?? 1;
+            if (group?.nextCursor && pages > 1)
+              return [{ agent, more: { pages, group } }];
+            if (!group && allQuery.data.hasMoreAgents) return [{ agent }];
+            return [];
+          })
+        : [];
+  const extraResults = useQueries({
+    queries: extraTargets.map(({ agent, more }) =>
+      agentTasks(
+        agent.id,
+        visit,
+        Boolean(agent.deactivatedAt),
+        blocked,
+        scope,
+        more,
+      ),
+    ),
   });
+  const extraByAgent = new Map(
+    extraTargets.map((target, index) => [target.agent.id, extraResults[index]]),
+  );
   const waiting = useQuery({
     queryKey: ["tasks", "agent-work", "waiting"],
     queryFn: ({ signal }) =>
@@ -267,7 +387,10 @@ function AgentGroups({
   const awake = waiting.data?.filter(({ id }) => !snoozed.get(id)) ?? [];
   const starts = awake.flatMap(({ waitingSince }) => waitingSince ?? []);
   const oldest = starts.length === awake.length ? starts.sort()[0] : undefined;
-  const shown = results.flatMap(({ data }) => data?.tasks ?? []);
+  const shown = [
+    ...(only ? [] : (allQuery.data?.data ?? []).flatMap(({ data }) => data)),
+    ...extraResults.flatMap(({ data }) => data?.tasks ?? []),
+  ];
   const keys = projectKeysOf(shown, projects);
   const statusQueries = useQueries({
     queries: keys.map(queries.statusesQuery),
@@ -279,21 +402,25 @@ function AgentGroups({
   );
   const ready = useRef(false);
   if (view && found === undefined) return <LoadingRows />;
-  if (only && !agents.length && (!scoped || scope))
+  if (only && !agents.length && canRead)
     return <EmptyState title="Agent not found" />;
   const pendingStatuses = statusQueries.flatMap((q, index) =>
     q.isPending && !q.failureCount ? [keys[index]] : [],
   );
   const waitsFor = (tasks: ListedTask[]) =>
     projectKeysOf(tasks, projects).some((key) => pendingStatuses.includes(key));
-  const pending = results.findIndex(
-    (q) => !ready.current && (q.isPending || waitsFor(q.data?.tasks ?? [])),
-  );
-  ready.current ||= pending < 0;
-  const prefix = ready.current ? agents : agents.slice(0, pending);
+  const stillLoading =
+    (!only && canRead && allQuery.isPending) ||
+    extraResults.some((q) => q.isPending) ||
+    waitsFor(shown) ||
+    loadingMentions;
+  ready.current ||= !stillLoading;
   const unavailable =
     scoped &&
-    (!scope || results.some(({ error }) => error && unavailableView(error)));
+    (!scope ||
+      Boolean(allQuery.error && unavailableView(allQuery.error)) ||
+      extraResults.some(({ error }) => error && unavailableView(error)));
+  const allFailed = !only && allQuery.isError && !unavailable;
   const across = scoped && " · All visible teams";
   const none = scoped
     ? unavailable
@@ -303,10 +430,12 @@ function AgentGroups({
       ? "No blocked tasks"
       : "No visible open tasks";
   const idle: React.ReactNode[] = [];
-  const groups = prefix.flatMap((agent, index) => {
-    const result = results[index];
-    if (!result || result.isPending) return [];
+  const listed = ready.current && !allFailed ? agents : [];
+  const groups = listed.flatMap((agent) => {
     const { id, displayName, handle, deactivatedAt } = agent;
+    const group = only ? undefined : byAgent.get(id);
+    const extra = extraByAgent.get(id);
+    if (extra?.isPending && !group) return [];
     const duplicate = agents.some(
       (other) => other.id !== id && other.displayName === displayName,
     );
@@ -322,40 +451,60 @@ function AgentGroups({
         {name}
       </Link>
     );
-    const tasks = result.data?.tasks ?? [];
-    if (result.isSuccess && !tasks.length) {
+    const tasks = extra?.data?.tasks ?? group?.data ?? [];
+    const isError = Boolean(extra?.isError);
+    const isSuccess = extra ? extra.isSuccess || Boolean(group) : true;
+    const isFetching = Boolean(extra?.isFetching);
+    if (isSuccess && !isError && !tasks.length) {
       if (!scoped && !deactivatedAt && !only && !blocked)
         idle.push(idle.length ? ", " : "", link);
       return [];
     }
-    const more = result.data?.nextCursor;
+    const more = extra?.data
+      ? extra.data.nextCursor
+      : (group?.nextCursor ?? null);
     const count = more ? `${tasks.length}+` : tasks.length;
     const load = () => {
-      if (!result.isError && result.data) {
-        client.setQueryData<AgentTasks>(
-          agentTasksKey(id, blocked, scope),
-          (data) => data && { ...data, pages: data.pages + 1 },
-        );
+      if (extra && !group) {
+        if (!extra.isError && extra.data) {
+          client.setQueryData<AgentTasks>(
+            agentTasksKey(id, blocked, scope),
+            (data) => data && { ...data, pages: data.pages + 1 },
+          );
+        }
+        void extra.refetch();
+        return;
       }
-      void result.refetch();
+      if (extra?.isError) {
+        void extra.refetch();
+        return;
+      }
+      client.setQueryData<Partial<Record<ActorId, number>>>(
+        expandedPagesKey(blocked, scope),
+        (prev) => ({ ...prev, [id]: (prev?.[id] ?? 1) + 1 }),
+      );
     };
     return [
       {
         key: id,
-        heading: { kind: "agent" as const, label, link: only ? name : link },
-        count: result.isSuccess ? count : "",
-        accessibleName: result.isSuccess
+        heading: {
+          kind: "agent" as const,
+          label,
+          link: only ? name : link,
+        },
+        count: isSuccess ? count : "",
+        accessibleName: isSuccess
           ? `${name}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
           : name,
         rows: taskRows(tasks, statuses, me).map((row) => ({
           ...row,
           mention: byTask.get(row.task.id),
         })),
-        footer: (result.isError || more) && (
+        footer: (isError || more) && (
           <div key={id} className="mt-2 flex gap-2 text-sm">
-            {result.isError && "Could not load tasks"}
-            <Button disabled={result.isFetching} onClick={load}>
-              {result.isError ? "Retry" : "Show more"}
+            {isError && "Could not load tasks"}
+            <Button disabled={isFetching} onClick={load}>
+              {isError ? "Retry" : "Show more"}
             </Button>
           </div>
         ),
@@ -387,6 +536,17 @@ function AgentGroups({
         </Link>
       )}
       {problem}
+      {allFailed && (
+        <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
+          Could not load tasks
+          <Button
+            disabled={allQuery.isFetching}
+            onClick={() => void allQuery.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       {failedStatuses.length > 0 && (
         <div role="alert" className="mx-2 mt-2 flex gap-2 text-sm">
           Could not load team statuses
@@ -409,10 +569,14 @@ function AgentGroups({
           statusInHeading: false,
           holder: "group",
         }}
-        empty={ready.current && !idle.length && <EmptyState title={none} />}
+        empty={
+          ready.current &&
+          !idle.length &&
+          !allFailed && <EmptyState title={none} />
+        }
       />
       {!ready.current && <LoadingRows />}
-      {ready.current && idle.length > 0 && (
+      {ready.current && !allFailed && idle.length > 0 && (
         <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle}
         </p>

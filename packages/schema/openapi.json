@@ -4248,6 +4248,131 @@
         "additionalProperties": false,
         "description": "teamIds replaces the participating teams visible to the caller and preserves hidden teams. The lead team must remain a participant."
       },
+      "AgentTasksPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentTaskGroup"
+            }
+          },
+          "hasMoreAgents": {
+            "type": "boolean",
+            "description": "True when more than 200 agents hold matching open tasks. Fetch any remaining agent with `GET /api/v1/tasks?holder={agentId}&open=true&sort=holderSince&rowContext=true&holderActivity=true`."
+          },
+          "view": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ViewId"
+              },
+              "version": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "description": "Present with `view` only: the view and the version whose filter this page used."
+          }
+        },
+        "required": [
+          "data",
+          "hasMoreAgents"
+        ]
+      },
+      "AgentTaskGroup": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Task"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "lastHandoff": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "actorId": {
+                          "$ref": "#/components/schemas/ActorId"
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "actorId",
+                        "text"
+                      ]
+                    },
+                    "statusName": {
+                      "type": "string"
+                    },
+                    "statusType": {
+                      "$ref": "#/components/schemas/StatusType"
+                    },
+                    "parentIdentifier": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/TaskIdentifier"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "myActivityAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Present with `activity` only: the time of the latest action that `activity` keeps the task for."
+                    },
+                    "holderActedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not."
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agentId",
+          "data",
+          "nextCursor"
+        ]
+      },
       "TaskIdentifier": {
         "type": "string",
         "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
@@ -26339,6 +26464,116 @@
           },
           "403": {
             "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/agent-tasks": {
+      "get": {
+        "operationId": "listAgentTasks",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isBlocked` matches."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isBlocked` matches.",
+            "name": "blocked",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ViewId"
+                },
+                {
+                  "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
+            "name": "view",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The first page of visible, unarchived open tasks held by each agent with at least one such task, up to 50 tasks per agent and 200 agents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTasksPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
             "content": {
               "application/problem+json": {
                 "schema": {

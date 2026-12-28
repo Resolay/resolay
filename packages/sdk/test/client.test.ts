@@ -9,6 +9,7 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  listAgentTasksRoute,
   listNotificationsRoute,
   listOutcomesRoute,
   listProjectsRoute,
@@ -1179,6 +1180,18 @@ describe("notifications", () => {
       await expect(
         client(new Response(null, { status })).request(listTasksRoute, asked),
       ).rejects.toThrow("the answer names no view");
+    const agentPage = (view?: string) =>
+      json({
+        data: [],
+        hasMoreAgents: false,
+        ...(view && { view: { id: view, version: 3 } }),
+      });
+    await expect(
+      client(agentPage()).request(listAgentTasksRoute, asked),
+    ).rejects.toThrow("the answer names no view");
+    await expect(
+      client(agentPage(ids.agent)).request(listAgentTasksRoute, asked),
+    ).rejects.toThrow(`the answer names view ${ids.agent}`);
   });
 
   test("the view of an answer is compared with the view that was sent, and only for tasks", async () => {
