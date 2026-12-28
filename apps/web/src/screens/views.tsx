@@ -24,7 +24,6 @@ import {
   api,
   managesProject,
   meQuery,
-  networkFailures,
   projectById,
   projectsQuery,
   projectTasksQuery,
@@ -609,7 +608,7 @@ function ViewTasks({ project, view, draft }: At) {
               {isHeld && wanted.isPending && "Updating"}
             </div>
             {change && alert && <FormAlert>{alert}</FormAlert>}
-            {isHeld && wanted.error && !networkFailures.has(wanted.error) && (
+            {isHeld && wanted.error && (
               <FormAlert>
                 {`The latest tasks could not load. ${problemMessage(wanted.error)} `}
                 <Button className={small} onClick={() => void wanted.refetch()}>
