@@ -155,7 +155,14 @@ export const inventory = {
     invariants: ["holderFollowsChoiceAndEligibility"],
   },
   "view-display": {
-    actions: ["beginRead", "finishRead", "saveBoard", "confirmSave"],
+    actions: [
+      "beginRead",
+      "finishRead",
+      "saveBoard",
+      "publishSave",
+      "observeView",
+      "confirmSave",
+    ],
     invariants: ["confirmedBoardStays"],
   },
   "inbox-pending-read": {
@@ -1407,7 +1414,13 @@ export const checks = {
   "formal/mutants/view-display-keeps-old-read.tla.ts": mutant(
     "view-display",
     "confirmedBoardStays",
-    "beginRead saveBoard confirmSave finishRead",
+    "beginRead saveBoard publishSave confirmSave finishRead",
+    valueIs("shown", "list"),
+  ),
+  "formal/mutants/view-display-clears-before-observing.tla.ts": mutant(
+    "view-display",
+    "confirmedBoardStays",
+    "saveBoard publishSave confirmSave",
     valueIs("shown", "list"),
   ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(

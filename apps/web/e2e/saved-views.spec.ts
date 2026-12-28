@@ -2239,37 +2239,68 @@ test("the saved result stays, marked as updating, until the whole list for a cha
   const plain = await task("Buoy");
   const { id } = await view(ada, "Bugs", { filter: bugs(bug.id) });
   await stopFollowingChanges(page);
+  await page.clock.install();
   await openSignedIn(page, ada.api, `/teams/${key}/views/${id}`);
   await expect(taskLink(page, shown)).toBeVisible();
   const release = Promise.withResolvers<void>();
+  const ordered = Promise.withResolvers<void>();
+  const releaseOrder = Promise.withResolvers<void>();
+  const releaseSave = Promise.withResolvers<void>();
+  const isSorted = ({ pathname, searchParams }: URL) =>
+    pathname === "/api/v1/tasks" &&
+    searchParams.get("view") === id &&
+    searchParams.get("sort") === "-createdAt";
+  await page.route(oneView, async (route) => {
+    if (route.request().method() === "PATCH") await releaseSave.promise;
+    await route.fallback();
+  });
   const asked: URL[] = [];
   await page.route(/\/api\/v1\/tasks\?/, async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("changesOnly")) return route.fallback();
     asked.push(url);
+    if (isSorted(url)) {
+      ordered.resolve();
+      await releaseOrder.promise;
+    }
     if (!url.searchParams.has("view")) await release.promise;
     await route.continue();
   });
-  const reordered = page.waitForResponse((response) => {
-    const { pathname, searchParams } = new URL(response.url());
-    return (
-      pathname === "/api/v1/tasks" &&
-      searchParams.get("view") === id &&
-      searchParams.get("sort") === "-createdAt"
-    );
-  });
-  await displayBy(page, "Ordering", "Newest created");
-  await reordered;
-  await expect(taskLink(page, shown)).toBeVisible();
-  expect(asked.map((url) => url.searchParams.get("view"))).toEqual([id]);
-  await button(page, "Labels is, switch to is not").focus();
-  await page.keyboard.press("Enter");
-  await expect(bar(page)).toContainText("Updating");
-  await expect(taskLink(page, plain)).toHaveCount(0);
-  release.resolve();
-  await expect(taskLink(page, plain)).toBeVisible();
-  await expect(taskLink(page, shown)).toHaveCount(0);
-  await expect(main(page)).not.toContainText("Updating");
+  const saved = answered(page, "PATCH", oneView);
+  const reordered = page.waitForResponse((answer) =>
+    isSorted(new URL(answer.url())),
+  );
+  try {
+    await displayBy(page, "Ordering", "Newest created");
+    await ordered.promise;
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+    releaseSave.resolve();
+    expect(await (await saved).json()).toMatchObject({
+      personalDisplay: { viewOrdering: "dateCreated" },
+    });
+    await button(page, "Display options").press("Enter");
+    await expect(
+      page.getByRole("menuitemradio", { name: "Newest created", exact: true }),
+    ).toBeChecked();
+    await page.keyboard.press("Escape");
+    await page.clock.resume();
+    releaseOrder.resolve();
+    await reordered;
+    await expect(taskLink(page, shown)).toBeVisible();
+    expect(asked.map((url) => url.searchParams.get("view"))).toEqual([id]);
+    await button(page, "Labels is, switch to is not").focus();
+    await page.keyboard.press("Enter");
+    await expect(bar(page)).toContainText("Updating");
+    await expect(taskLink(page, plain)).toHaveCount(0);
+    release.resolve();
+    await expect(taskLink(page, plain)).toBeVisible();
+    await expect(taskLink(page, shown)).toHaveCount(0);
+    await expect(main(page)).not.toContainText("Updating");
+  } finally {
+    releaseSave.resolve();
+    releaseOrder.resolve();
+    release.resolve();
+  }
 });
 
 test("a failed save keeps the change and says why, and a change made during a save stays", async ({
@@ -2841,12 +2872,18 @@ test("personal choices retry after a failed write", async ({ page }) => {
   const warning = main(page).getByText("Not saved", { exact: true });
   await expect(warning).toBeVisible();
   await page.unroute(oneView, fail);
-  await displayBy(page, "Grouping", "Priority");
-  await expect(warning).toHaveCount(0);
-  expect((await storedView(ben, id)).personalDisplay).toMatchObject({
-    layout: "board",
-    taskGrouping: "priority",
-  });
+  const retry = await holding(page, "PATCH");
+  try {
+    await displayBy(page, "Grouping", "Priority");
+    await retry.arrived;
+    await expect(warning).toHaveCount(0);
+    expect((await storedView(ben, id)).personalDisplay).toEqual({});
+  } finally {
+    retry.release();
+  }
+  await expect
+    .poll(async () => (await storedView(ben, id)).personalDisplay)
+    .toMatchObject({ layout: "board", taskGrouping: "priority" });
 });
 
 test("personal choices survive a visit to a link with its own display", async ({

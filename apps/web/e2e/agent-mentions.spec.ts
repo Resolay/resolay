@@ -246,17 +246,20 @@ test("Assigned stays as it is when the mentions cannot load or the server neithe
 test("at 390 px a mention that was read in another tab leaves Assigned within 30 seconds", async ({
   page,
 }) => {
-  const { reader, shared, say } = await setUp();
+  const { reader, juniper, shared, say } = await setUp();
   const task = await shared("Set the prices");
-  await say(task, "@me Euro or dollar?");
+  const { id } = await say(task, "@me Euro or dollar?");
   await page.setViewportSize({ width: 390, height: 844 });
   await stopFollowingChanges(page);
   await page.clock.install();
   await openSignedIn(page, reader.api);
   await expect(mentionGroup(page)).toBeVisible();
-  const readOnceMore = page.waitForResponse(mentionsRequest);
+  await juniper.request(updateCommentRoute, {
+    params: { id },
+    body: { body: `@${reader.user.handle} Choose a currency.` },
+  });
   await page.clock.fastForward(30_000);
-  await readOnceMore;
+  await expect(mentionGroup(page)).toContainText("Choose a currency.");
   const { data } = await reader.api.request(listNotificationsRoute, {
     query: { holderMentionOnly: "true" },
   });
@@ -330,13 +333,31 @@ test("an interrupted mentions refresh resumes on reconnect without showing an al
   page,
   context,
 }) => {
-  const { reader, shared, say } = await setUp();
+  const { reader, juniper, shared, say } = await setUp();
   const task = await shared("Check the prices");
-  await say(task, "@me Check the list first.");
+  const { id } = await say(task, "@me Check the list first.");
   await stopFollowingChanges(page);
   await page.clock.install();
-  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
-  await expect(box(page)).toContainText("Check the list first.");
+  const mark = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/v1/tasks/${task.identifier}/notifications/read`,
+    async (route) => {
+      await mark.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+    await expect(box(page)).toContainText("Check the list first.");
+    await juniper.request(updateCommentRoute, {
+      params: { id },
+      body: { body: `@${reader.user.handle} Check the updated list.` },
+    });
+  } finally {
+    mark.resolve();
+  }
+  await expect(box(page)).toContainText("Check the updated list.");
   let refreshStarted = false;
   const release = Promise.withResolvers<void>();
   await page.route(

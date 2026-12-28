@@ -94,33 +94,42 @@ test("dismissing an edited template asks before discarding and an untouched temp
   await expect(description).toHaveValue("");
 });
 
-test("a sub-task draft keeps its title, label and native date for its task and person", async ({
-  page,
-  context,
-}) => {
+async function proofTask(page: Page) {
   const { api, project, makeTask } = await team();
-  const [reader, teammate] = await Promise.all([
-    newReader(api, project),
-    newReader(api, project),
-  ]);
-  const label = await api.request(createLabelRoute, {
-    body: { name: "Print review", color: "#445588", projectId: project.id },
-  });
+  const reader = await newReader(api, project);
   const task = await makeTask("Prepare proof");
-  const other = await makeTask("Ship copies");
-  const url = (identifier: string) => `/tasks/${identifier}`;
+  const open = () =>
+    openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+
   const relations = page.getByRole("region", { name: "Relations" });
   const add = relations.getByRole("button", { name: "Add sub-task" });
   const title = relations.getByRole("textbox", { name: "Sub-task title" });
   const date = relations.getByLabel("Sub-task due date");
-  const signOut = async () => {
-    await (await openWorkspaceMenu(page))
-      .getByRole("menuitem", { name: "Sign out" })
-      .click();
-    await expect(page).toHaveURL("/sign-in");
+  return {
+    api,
+    project,
+    reader,
+    task,
+    makeTask,
+    open,
+    relations,
+    add,
+    title,
+    date,
   };
-  await signIn(page, reader.credentials);
-  await page.goto(url(task.identifier));
+}
+
+test("a sub-task draft keeps its title, label and native date on its own task", async ({
+  page,
+  context,
+}) => {
+  const { api, project, task, makeTask, open, relations, add, title, date } =
+    await proofTask(page);
+  const label = await api.request(createLabelRoute, {
+    body: { name: "Print review", color: "#445588", projectId: project.id },
+  });
+  const other = await makeTask("Ship copies");
+  await open();
   await add.click();
   await title.fill("Check the cover proof");
   await relations.getByRole("button", { name: "Labels", exact: true }).click();
@@ -153,11 +162,28 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await expect(
     relations.getByRole("button", { name: label.name }),
   ).toBeVisible();
-  await page.goto(url(other.identifier));
+  await page.goto(`/tasks/${other.identifier}`);
   await add.click();
   await expect(title).toHaveValue("");
-  await page.goto(url(task.identifier));
+  await page.goto(`/tasks/${task.identifier}`);
   await expect(date).toHaveValue("2026-12-30");
+});
+
+test("a sub-task draft survives a failed submit and preserves edits during a successful one", async ({
+  page,
+}) => {
+  const { api, project, task, open, relations, add, title, date } =
+    await proofTask(page);
+  const label = await api.request(createLabelRoute, {
+    body: { name: "Print review", color: "#445588", projectId: project.id },
+  });
+  await open();
+  await add.click();
+  await title.fill("Check the cover proof");
+  await date.fill("2026-12-30");
+  await relations.getByRole("button", { name: "Labels", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: label.name }).click();
+  await page.keyboard.press("Escape");
   const refuse = async (route: Route) => {
     if (route.request().method() === "POST")
       await route.fulfill({ status: 500 });
@@ -202,6 +228,13 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await page.reload();
   await expect(add).toBeVisible();
   await expect(title).toHaveCount(0);
+});
+
+test("a sub-task draft can be discarded after storage recovers or a stored draft is invalid", async ({
+  page,
+}) => {
+  const { task, open, relations, add, title } = await proofTask(page);
+  await open();
   await add.click();
   await title.fill("Discard this proof");
   await page.evaluate(() => {
@@ -242,11 +275,24 @@ test("a sub-task draft keeps its title, label and native date for its task and p
     await expect(add).toBeVisible();
     await expect(title).toHaveCount(0);
   }
+});
+
+test("a sub-task draft clears on sign-out and is scoped to its account", async ({
+  page,
+  context,
+}) => {
+  const { api, project, reader, task, open, add, title } =
+    await proofTask(page);
+  const teammate = await newReader(api, project);
+  await open();
   await add.click();
   await title.fill("Clear at sign-out");
-  await signOut();
+  await (await openWorkspaceMenu(page))
+    .getByRole("menuitem", { name: "Sign out" })
+    .click();
+  await expect(page).toHaveURL("/sign-in");
   await signIn(page, reader.credentials);
-  await page.goto(url(task.identifier));
+  await page.goto(`/tasks/${task.identifier}`);
   await expect(add).toBeVisible();
   await expect(title).toHaveCount(0);
   await add.click();
@@ -255,7 +301,7 @@ test("a sub-task draft keeps its title, label and native date for its task and p
   await page.reload();
   await expect(page).toHaveURL(/\/sign-in/);
   await signIn(page, teammate.credentials);
-  await page.goto(url(task.identifier));
+  await page.goto(`/tasks/${task.identifier}`);
   await expect(add).toBeVisible();
   await expect(title).toHaveCount(0);
   await add.click();
