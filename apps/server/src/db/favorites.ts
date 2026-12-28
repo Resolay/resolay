@@ -5,37 +5,19 @@ import {
   type MoveFavorite,
   maxFavorites,
 } from "@resolay/schema";
-import { type SQL, sql } from "drizzle-orm";
+import { and, type SQL, sql } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
-import {
-  holdCallerRole,
-  lockTaskGraph,
-  lockTeams,
-  lockUserAccount,
-} from "./locks.ts";
+import { retryTaskMove, TaskMoved } from "./held-teams.ts";
+import { holdCallerRole, lockTeams, lockUserAccount } from "./locks.ts";
 import { callerInSnapshot } from "./outcomes.ts";
 import { readsTeam } from "./projects.ts";
-import {
-  favorite,
-  outcome,
-  outcomeTeam,
-  project,
-  savedView,
-  task,
-} from "./schema.ts";
+import { activeProject, favorite, outcomeTeam, project } from "./schema.ts";
 import { readsView } from "./views.ts";
 
 const notFound = { refusal: { problem: "not-found" } } as const;
 type AddRefusal = { problem: "not-found" | "too-many-favorites" };
-
-const targets = {
-  team: { table: project, column: "teamId" },
-  view: { table: savedView, column: "viewId" },
-  outcome: { table: outcome, column: "outcomeId" },
-  task: { table: task, column: "taskId" },
-} as const;
 
 async function favoritesOf(tx: Transaction, reader: Reader) {
   const { rows } = await tx.execute(sql`
@@ -71,19 +53,28 @@ async function holdList(tx: Transaction, authenticated: Reader) {
   return holdCallerRole(tx, authenticated);
 }
 
-async function holdFavoriteTeams(tx: Transaction, where: SQL) {
-  await lockTaskGraph(tx);
-  return lockTeams(
-    tx,
-    sql`project.id IN (
+async function holdFavoriteTeams(tx: Transaction, refs: SQL) {
+  const where = sql`project.id IN (
     SELECT coalesce(f.team_id, saved_view.project_id, task.project_id, outcome_team.team_id)
-    FROM favorite f
+    FROM (${refs}) f
     LEFT JOIN saved_view ON saved_view.id = f.view_id
     LEFT JOIN task ON task.id = f.task_id
     LEFT JOIN outcome_team ON outcome_team.outcome_id = f.outcome_id
-    WHERE ${where}
-  )`,
+  )`;
+  const teams = await lockTeams(tx, where);
+  await tx.execute(
+    sql`SELECT FROM outcome WHERE id IN (SELECT outcome_id FROM (${refs}) f) ORDER BY id FOR SHARE`,
   );
+  await tx.execute(
+    sql`SELECT FROM task WHERE id IN (SELECT task_id FROM (${refs}) f) ORDER BY id FOR SHARE`,
+  );
+  const current = await tx
+    .select({ id: project.id })
+    .from(project)
+    .where(and(where, activeProject()));
+  const same = current.every(({ id }) => teams.has(id));
+  if (!same || current.length !== teams.size) throw new TaskMoved();
+  return teams;
 }
 
 export async function addFavorite(
@@ -93,18 +84,16 @@ export async function addFavorite(
 ): Promise<Refusable<{ added: boolean; body: Favorite }, AddRefusal>> {
   const caller = await holdList(tx, authenticated);
   const userId = caller.actor.id;
-  const { table, column } = targets[type];
-  if (type === "task" || type === "outcome") await lockTaskGraph(tx);
-  const team = {
-    team: sql`project.id = ${id}`,
-    view: sql`project.id IN (SELECT project_id FROM saved_view WHERE id = ${id})`,
-    task: sql`project.id IN (SELECT project_id FROM task WHERE id = ${id})`,
-    outcome: sql`project.id IN (SELECT team_id FROM outcome_team WHERE outcome_id = ${id})`,
-  };
-  if (!(await lockTeams(tx, team[type])).size) return notFound;
-  if (type !== "team") {
+  const column = `${type}Id` as const;
+  const refs = sql`SELECT ${type === "team" ? id : null}::uuid AS team_id,
+    ${type === "task" ? id : null}::uuid AS task_id,
+    ${type === "view" ? id : null}::uuid AS view_id,
+    ${type === "outcome" ? id : null}::uuid AS outcome_id`;
+  const teams = await retryTaskMove(tx, (on) => holdFavoriteTeams(on, refs));
+  if (!teams.size) return notFound;
+  if (type === "view") {
     const held = await tx.execute(
-      sql`SELECT FROM ${table} WHERE id = ${id} FOR KEY SHARE`,
+      sql`SELECT FROM saved_view WHERE id = ${id} FOR KEY SHARE`,
     );
     if (!held.rowCount) return notFound;
   }
@@ -129,7 +118,8 @@ export async function moveFavorite(
   to: MoveFavorite,
 ) {
   const caller = await holdList(tx, authenticated);
-  await holdFavoriteTeams(tx, sql`f.user_id = ${caller.actor.id}`);
+  const refs = sql`SELECT * FROM favorite WHERE user_id = ${caller.actor.id}`;
+  await retryTaskMove(tx, (on) => holdFavoriteTeams(on, refs));
   const list = await favoritesOf(tx, caller);
   const [beside, side] = "before" in to ? [to.before, -0.5] : [to.after, 0.5];
   const moved = list.find((at) => at.id === id);
@@ -146,13 +136,13 @@ export async function moveFavorite(
 }
 
 export function removeFavorite(db: Database, me: string, id: FavoriteId) {
-  return db.transaction(async (tx) => {
+  return retryTaskMove(db, async (tx) => {
     await lockUserAccount(tx, me, "change");
+    const where = sql`user_id = ${me} AND id = ${id}`;
     const teams = await holdFavoriteTeams(
       tx,
-      sql`f.user_id = ${me} AND f.id = ${id}`,
+      sql`SELECT * FROM favorite WHERE ${where}`,
     );
-    const where = sql`user_id = ${me} AND id = ${id}`;
     if (!teams.size) return (await tx.$count(favorite, where)) === 0;
     await tx.delete(favorite).where(where);
     return true;

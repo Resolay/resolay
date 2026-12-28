@@ -539,3 +539,32 @@ test.each([
   },
   30000,
 );
+
+test("an unknown lead team respects the project version and access checks", async () => {
+  const { api, input } = await setup();
+  const item = result(await api.create(input), 201);
+  const patch = { leadTeamId: randomUUID() };
+  const current = await api.edit(item.id, patch);
+  const stale = await api.edit(item.id, patch, '"2"');
+  expect([current.status, stale.status]).toEqual([403, 412]);
+  expect(result(await api.get(item.id))).toEqual(item);
+});
+
+test("two edits can remove the same team and keep the second edit's name", async () => {
+  const { workspace, lead, other, api, input } = await setup();
+  const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT pg_advisory_xact_lock(1, 0)");
+  const teamIds = [lead.id];
+  const [first, second] = await runInLockOrder(
+    workspace,
+    gate,
+    () => api.edit(item.id, { teamIds }),
+    () => api.edit(item.id, { teamIds, name: "Launch" }),
+  );
+  expect(result(first).version).toBe(2);
+  expect(result(second)).toMatchObject({ name: "Launch", version: 3 });
+  const saved = result(await api.get(item.id));
+  expect(saved.name).toBe("Launch");
+  expect(saved.teams.map(({ id }) => id)).toEqual(teamIds);
+}, 30000);

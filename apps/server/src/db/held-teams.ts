@@ -7,7 +7,7 @@ import type {
 } from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
-import type { Transaction } from "./client.ts";
+import type { Queryable, Transaction } from "./client.ts";
 import { holdCallerRole, lockTaskGraph, lockTeams } from "./locks.ts";
 import { type ProjectLookup, projectFor } from "./projects.ts";
 import { actor, project, projectMember } from "./schema.ts";
@@ -145,7 +145,7 @@ export async function holdEachTeam(
   return held && teamIds.every((id) => held.reached.has(id)) ? held : null;
 }
 
-class TaskMoved extends Error {}
+export class TaskMoved extends Error {}
 
 export async function confirmTaskTeam(
   tx: Transaction,
@@ -158,7 +158,7 @@ export async function confirmTaskTeam(
 }
 
 export async function retryTaskMove<T>(
-  tx: Transaction,
+  tx: Queryable,
   work: (attempt: Transaction) => Promise<T>,
 ) {
   for (;;) {

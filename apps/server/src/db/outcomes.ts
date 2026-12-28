@@ -404,6 +404,7 @@ async function lockOutcomeWrite(
     : [];
   const wanted = requested ?? new Set<ProjectId>();
   const teams = new Set([...linked.map(({ id }) => id), ...wanted]);
+  if (original) for (const team of original) teams.add(team);
   if (leadTeamId) teams.add(leadTeamId);
   const held = await holdTeams(tx, caller, teams, {
     actorIds: people,
@@ -414,10 +415,16 @@ async function lockOutcomeWrite(
   });
   if (
     !held ||
-    (leadTeamId && !held.teams.has(leadTeamId)) ||
     (original && [...original].some((team) => !held.teams.has(team)))
   )
     return null;
+  if (leadTeamId && !held.teams.has(leadTeamId)) {
+    const deleted = and(
+      eq(project.id, leadTeamId),
+      isNotNull(project.deletedAt),
+    );
+    if (await tx.$count(project, deleted)) return null;
+  }
   const current = held.reached.intersection(new Set(linked.map((at) => at.id)));
   if (id && !current.size) return null;
   const canNameRequested = wanted.isSubsetOf(held.reached);
