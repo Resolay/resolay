@@ -23,6 +23,7 @@ import {
   asc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   or,
   type SQL,
@@ -37,6 +38,7 @@ import {
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import {
+  activeProject,
   actor,
   agent,
   appUser,
@@ -155,7 +157,7 @@ export async function visitsPublicTeams(
   const [open] = await db
     .select({ id: project.id })
     .from(project)
-    .where(eq(project.visibility, "public"))
+    .where(and(activeProject(), eq(project.visibility, "public")))
     .limit(1);
   return open !== undefined;
 }
@@ -166,21 +168,62 @@ export function readsTeam(
   mode: "read" | "joined" = "read",
   held?: ProjectId[],
 ): SQL {
-  const joined = sql`select ${projectMember.projectId} from ${projectMember} where ${and(eq(projectMember.actorId, accountOf(reader)), held && inArray(projectMember.projectId, held))}`;
-  if (mode === "joined") return sql`${teamId} in (${joined})`;
-  const read = !reader.visits
-    ? sql`${teamId} in (${joined})`
-    : teamId === task.projectId
-      ? sql`(${teamId} = any(array(${joined})) or ${teamId} = any(array(select ${project.id} from ${project} where ${project.visibility} = 'public')))`
-      : sql`(${teamId} in (${joined}) or exists (select 1 from ${project} as open_team where open_team.id = ${teamId} and open_team.visibility = 'public'))`;
-  return or(reachesEveryTeam(reader), read) as SQL;
+  const joined = memberships(reader, held);
+  const reads = mode === "read";
+  const owner = reads ? reachesEveryTeam(reader) : undefined;
+  if (teamId === task.projectId) {
+    const scope = or(
+      sql`${project.id} in (${joined})`,
+      reads && reader.visits ? eq(project.visibility, "public") : undefined,
+    );
+    return or(
+      owner &&
+        and(
+          owner,
+          sql`${teamId} <> all(array(select ${project.id} from ${project} where ${isNotNull(project.deletedAt)}))`,
+        ),
+      sql`${teamId} = any(array(select ${project.id} from ${project} where ${and(activeProject(), scope)}))`,
+    ) as SQL;
+  }
+  return and(
+    activeTeam(teamId),
+    or(
+      owner,
+      sql`${teamId} in (${joined})`,
+      reads && reader.visits
+        ? teamId === project.id
+          ? eq(project.visibility, "public")
+          : sql`exists (select 1 from ${project} as open_team where open_team.id = ${teamId} and open_team.visibility = 'public')`
+        : undefined,
+    ),
+  ) as SQL;
+}
+
+export function activeTeam(teamId: SQLWrapper): SQL {
+  if (teamId === project.id) return activeProject();
+  return sql`${teamId} in (select ${project.id} from ${project} where ${activeProject()})`;
+}
+
+function memberships(reader: TeamReader, held?: ProjectId[]): SQL {
+  return sql`select ${projectMember.projectId} from ${projectMember} where ${and(eq(projectMember.actorId, accountOf(reader)), held && inArray(projectMember.projectId, held))}`;
+}
+
+export function reachesStoredPrivateTeam(
+  reader: TeamReader,
+  teamId: SQLWrapper,
+  held?: ProjectId[],
+): SQL {
+  return or(
+    reachesEveryTeam(reader),
+    sql`${teamId} in (${memberships(reader, held)})`,
+  ) as SQL;
 }
 
 export function joinsTeam(reader: Reader): SQL<boolean> {
   const asAdmin = actsAsWorkspaceAdmin(reader)
     ? holdsAdminRole(reader.actor.id)
     : undefined;
-  return sql<boolean>`${or(eq(project.visibility, "public"), asAdmin)}`;
+  return sql<boolean>`${and(activeProject(), or(eq(project.visibility, "public"), asAdmin))}`;
 }
 
 export type VisibleProject = {
@@ -280,7 +323,7 @@ export async function joinedProjects(
     })
     .from(projectMember)
     .innerJoin(project, eq(project.id, projectMember.projectId))
-    .where(eq(projectMember.actorId, actorId))
+    .where(and(activeProject(), eq(projectMember.actorId, actorId)))
     .orderBy(asc(project.id));
   return rows.map((row) => JoinedProject.parse(row));
 }

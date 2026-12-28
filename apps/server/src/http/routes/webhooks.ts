@@ -26,6 +26,7 @@ import { one } from "../../db/client.ts";
 import { holdMembership } from "../../db/held-teams.ts";
 import { lockUserAccount } from "../../db/locks.ts";
 import {
+  activeTeam,
   projectFor,
   reachesEveryTeam,
   readsTeam,
@@ -237,7 +238,11 @@ function ownedBy(caller: WebhookCaller) {
           )
         : undefined,
       and(eq(resource, "workspace"), asAdmin),
-      and(eq(resource, "team"), or(reachesEveryTeam(caller), asTeamManager)),
+      and(
+        eq(resource, "team"),
+        activeTeam(teamId),
+        or(reachesEveryTeam(caller), asTeamManager),
+      ),
     ) ?? sql<boolean>`false`
   );
 }

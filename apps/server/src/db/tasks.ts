@@ -376,7 +376,7 @@ export async function readTasks(
       waitingSince: waitingSinceColumn,
     },
     caller,
-  ).where(and(condition, visibleTo(caller)));
+  ).where(and(condition, visibleTo(caller, project.id)));
   return rows.map(toReadTask);
 }
 

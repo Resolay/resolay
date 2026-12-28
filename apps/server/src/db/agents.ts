@@ -29,8 +29,13 @@ import {
 } from "./client.ts";
 import { holdMembership } from "./held-teams.ts";
 import { lockAccountForChange } from "./locks.ts";
-import { accountOf, readsTeam, type TeamReader } from "./projects.ts";
 import {
+  accountOf,
+  reachesStoredPrivateTeam,
+  type TeamReader,
+} from "./projects.ts";
+import {
+  activeProject,
   actor,
   agent,
   appUser,
@@ -105,7 +110,10 @@ export async function connectableAgents(
     .from(agent)
     .innerJoin(actor, eq(actor.id, agent.actorId))
     .leftJoin(projectMember, eq(projectMember.actorId, agent.actorId))
-    .leftJoin(project, eq(project.id, projectMember.projectId))
+    .leftJoin(
+      project,
+      and(eq(project.id, projectMember.projectId), activeProject()),
+    )
     .rightJoin(
       appUser,
       and(
@@ -138,7 +146,7 @@ export function credentialsOpenTo(
   return sql<boolean>`not exists (select 1 from ${project} where ${and(
     eq(project.visibility, "private"),
     sql`${project.id} in (select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${agentId})`,
-    not(readsTeam(reader, project.id, "read", held)),
+    not(reachesStoredPrivateTeam(reader, project.id, held)),
   )})`;
 }
 

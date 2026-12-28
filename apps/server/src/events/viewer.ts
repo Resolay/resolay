@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { actsAsWorkspaceAdmin, actsAsWorkspaceOwner } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import {
+  activeProject,
   actor,
   appUser,
   project,
@@ -31,7 +32,7 @@ export async function publicTeamIds(
   const rows = await db
     .select({ id: project.id })
     .from(project)
-    .where(eq(project.visibility, "public"));
+    .where(and(activeProject(), eq(project.visibility, "public")));
   return rows.length === 0 ? noTeams : new Set(rows.map((row) => row.id));
 }
 
@@ -53,7 +54,8 @@ export async function viewerOf(
   const memberships = await db
     .select({ projectId: projectMember.projectId })
     .from(projectMember)
-    .where(eq(projectMember.actorId, actorId));
+    .innerJoin(project, eq(project.id, projectMember.projectId))
+    .where(and(activeProject(), eq(projectMember.actorId, actorId)));
   const projectIds = new Set(memberships.map((row) => row.projectId));
   const isOwner = found?.owner === true;
   const isAgent = found?.kind === "agent";
