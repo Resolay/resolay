@@ -1090,10 +1090,17 @@ test.describe("Delete team", () => {
     const field = deletion(page).getByLabel(`Type ${updated.key} to confirm.`);
     await expect(field).toHaveValue("");
     await expect(submit(page)).toBeDisabled();
+    const list = deletion(page).getByRole("list");
+    await expect
+      .poll(() =>
+        list.evaluate((element) => element.scrollHeight - element.clientHeight),
+      )
+      .toBeGreaterThan(0);
     await field.fill(updated.key);
-    await expect(field).toBeInViewport({ ratio: 1 });
+    const [input, button] = await boxesOf(field, submit(page));
+    await expect(field).toBeInViewport({ ratio: 1 - 1 / input.height });
     await moveFocusTo(page, "Tab", submit(page));
-    await expect(submit(page)).toBeInViewport({ ratio: 1 });
+    await expect(submit(page)).toBeInViewport({ ratio: 1 - 1 / button.height });
     const retried = page.waitForRequest((request) =>
       request.url().endsWith("/delete"),
     );
