@@ -6,7 +6,7 @@ import {
   meRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
-import { answered } from "./api.ts";
+import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -134,9 +134,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
     (response) =>
       new URL(response.url()).searchParams.get("outcome") === outcome.id,
   );
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await returnToWindow(page);
   expect((await linked).status()).toBe(200);
   await expect(page.getByText("A linked task")).toBeVisible();
   await page.getByRole("button", { name: "Display options" }).click();
@@ -297,13 +295,27 @@ test("adding a team from an outdated page shows the conflict and keeps the team 
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Shared ${suffix}`, leadTeamId: project.id },
   });
+  await stopFollowingChanges(page);
+  const path = new RegExp(`/outcomes/${outcome.id}$`);
+  const refreshing = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
+  let firstRead = true;
+  await page.route(path, async (route) => {
+    if (route.request().method() === "GET") {
+      if (!firstRead) {
+        refreshing.resolve();
+        await refresh.promise;
+      }
+      firstRead = false;
+    }
+    await route.fallback();
+  });
   await openSignedIn(page, api, `/project/${outcome.id}`);
   await expect(page.getByLabel("Project name")).toHaveValue(outcome.name);
   await api.request(updateOutcomeRoute, {
     params: { id: outcome.id },
     body: { teamIds: [project.id, first.id] },
   });
-  const path = new RegExp(`/outcomes/${outcome.id}$`);
   const add = async (status: number) => {
     const reply = answered(page, "PATCH", path);
     await page.getByRole("button", { name: "Add team" }).click();
@@ -314,7 +326,13 @@ test("adding a team from an outdated page shows the conflict and keeps the team 
   };
   const removal = (name: string) =>
     page.getByRole("button", { name: `Remove ${name}` });
-  await add(412);
+  try {
+    await returnToWindow(page);
+    await refreshing.promise;
+    await add(412);
+  } finally {
+    refresh.resolve();
+  }
   await expect(page.getByRole("alert")).toContainText("The project changed");
   await expect(removal(first.name)).toBeVisible();
   await expect(removal(second.name)).toHaveCount(0);
@@ -372,9 +390,7 @@ test("clean fields follow the server and refused drafts require an explicit retr
     body: { name: "Another name", description: "Another description" },
   });
   const fresh = answered(page, "GET", path);
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
+  await returnToWindow(page);
   expect((await fresh).status()).toBe(200);
   await expect(description).toHaveText("Another description");
   await expect(name).toHaveValue("My name");

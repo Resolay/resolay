@@ -5,11 +5,12 @@ import {
   listStatusesRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { changeCheckAnswered, returnToWindow } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ timezoneId: "Asia/Tokyo", locale: "en-US" });
 
@@ -44,7 +45,7 @@ async function team() {
     (await api.request(getTaskRoute, { params: { ref: id }, query: {} })).dueOn;
   const update = (id: string, body: { dueOn: string | null }) =>
     api.request(updateTaskRoute, { params: { ref: id }, body });
-  return { project, reader, newTask, stored, update };
+  return { api, project, reader, newTask, stored, update };
 }
 
 async function open(page: Page, path: string) {
@@ -68,17 +69,50 @@ const dueInput = (page: Page) => page.getByLabel("Due date", { exact: true });
 
 test("the due date is set, changed and cleared by keyboard, and nothing is saved until it is confirmed", async ({
   page,
+  context,
 }) => {
-  const { reader, newTask, stored } = await team();
+  const { api, reader, newTask, stored } = await team();
   const task = await newTask("Prune the pear tree", null);
   await installApiSession(page, reader.api);
+  const ready = changeCheckAnswered(page);
   await open(page, `/tasks/${task.identifier}`);
+  await ready;
   const patches = patchesOf(page);
   await expect(dueButton(page)).toHaveText("No due date");
 
-  await dueButton(page).press("Enter");
-  await expect(dueInput(page)).toBeFocused();
-  await page.keyboard.type("0115202");
+  const refreshedTitle = "Prune the young pear tree";
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await context.route(
+    (url) =>
+      url.pathname === `/api/v1/tasks/${task.identifier}` &&
+      url.searchParams.has("include"),
+    async (route) => {
+      const answer = await fetchFromItsOwnAddress(route, context);
+      if (answer.ok() && (await answer.json()).title === refreshedTitle) {
+        held.resolve();
+        await release.promise;
+      }
+      await route.fulfill({ response: answer });
+    },
+  );
+  try {
+    await api.request(updateTaskRoute, {
+      params: { ref: task.id },
+      body: { title: refreshedTitle },
+    });
+    await returnToWindow(page);
+    await held.promise;
+    await dueButton(page).press("Enter");
+    await expect(dueInput(page)).toBeFocused();
+    await page.keyboard.type("0");
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue(
+    refreshedTitle,
+  );
+  await page.keyboard.type("115202");
   await expect(dueInput(page)).toHaveValue("0202-01-15");
   expect(patches).toEqual([]);
   await page.keyboard.type("7");

@@ -24,6 +24,12 @@ export const changeCheckAnswered = (page: Page) =>
 
 export const nextChangeCheck = (page: Page) => page.clock.fastForward(5_000);
 
+export function returnToWindow(page: Page) {
+  return page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+}
+
 export async function stopFollowingChanges(page: Page) {
   await page.route(changesRequest, (route) => {
     const { searchParams } = new URL(route.request().url());

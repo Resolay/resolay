@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import {
   archiveTaskRoute,
   createOutcomeRoute,
@@ -9,18 +8,12 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
-import { answered, stopFollowingChanges } from "./api.ts";
+import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import { expect } from "./test.ts";
-
-function returnToWindow(page: Page) {
-  return page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
-}
 
 test("a member sees only the participating team and tasks available to them", async ({
   page,

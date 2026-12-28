@@ -9,7 +9,7 @@ import {
   updateMeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
+import { changeCheckAnswered, nextChangeCheck, returnToWindow } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
@@ -82,6 +82,7 @@ test("a person's new name reaches a task that someone else has open", async ({
     await writer.api.request(updateMeRoute, {
       body: { displayName: "Lighting Lead" },
     });
+    await returnToWindow(page);
     await expect(card).toContainText("Lighting Lead", { timeout: 15_000 });
     await expect(assignee).toHaveAccessibleName("Assignee: Lighting Lead");
     await assignee.click();
