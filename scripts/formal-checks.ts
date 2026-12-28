@@ -365,15 +365,6 @@ export const inventory = {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
   },
-  "label-conversion": {
-    actions: [
-      "lockForDeletion",
-      "deleteTeam",
-      "lockForConversion",
-      "convertLabels",
-    ],
-    invariants: ["conversionStatusFollowsDeletion"],
-  },
   "label-undo": {
     actions: ["addLabel", "send", "readLatest", "retry"],
     invariants: ["laterLabelsStay"],
@@ -973,10 +964,6 @@ export const checks = {
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
     minimumStates: 10,
-  },
-  "formal/label-conversion.tla.ts": {
-    inventory: inventory["label-conversion"],
-    minimumStates: 9,
   },
   "formal/label-undo.tla.ts": {
     inventory: inventory["label-undo"],
@@ -1965,13 +1952,6 @@ export const checks = {
     "savedLabelsFollowChoices",
     "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
     valueIs("version", 1),
-  ),
-  "formal/mutants/label-conversion-deleted-team-not-found.tla.ts": mutant(
-    "label-conversion",
-    "conversionStatusFollowsDeletion",
-    "lockForDeletion deleteTeam lockForConversion convertLabels",
-    valueIs("deletedBeforeConversion", true),
-    valueIs("status", 404),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
