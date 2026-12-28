@@ -144,6 +144,16 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
+  "compose-holder": {
+    actions: [
+      "chooseAssignee",
+      "clearAssignee",
+      "findHolder",
+      "excludeHolder",
+      "requestCreate",
+    ],
+    invariants: ["holderFollowsChoiceAndEligibility"],
+  },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
@@ -756,6 +766,11 @@ export const checks = {
   "formal/filter-focus.tla.ts": {
     inventory: inventory["filter-focus"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/compose-holder.tla.ts": {
+    inventory: inventory["compose-holder"],
+    minimumStates: 12,
     singleWorker: true,
   },
   "formal/inbox-pending-read.tla.ts": {
@@ -1373,6 +1388,12 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
+  ),
+  "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
+    "compose-holder",
+    "holderFollowsChoiceAndEligibility",
+    "findHolder",
+    valueIs("shown", "holder"),
   ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
     "inbox-pending-read",

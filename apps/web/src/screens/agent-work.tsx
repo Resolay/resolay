@@ -275,7 +275,6 @@ function AgentGroups({
   useQueries({ queries: keys.map(queries.labelsQuery) });
   const statuses = statusQueries.flatMap(({ data }) => data ?? []);
   const failedStatuses = statusQueries.filter(({ isError }) => isError);
-  const side = [waiting, ...statusQueries];
   const ready = useRef(false);
   if (view && found === undefined) return <LoadingRows />;
   if (only && !agents.length && (!scoped || scope))
@@ -283,8 +282,7 @@ function AgentGroups({
   ready.current ||=
     !isPending &&
     !results.some((q) => q.isPending) &&
-    !side.some((q) => q.isPending && !q.failureCount);
-  if (!ready.current) return <LoadingRows />;
+    !statusQueries.some((q) => q.isPending && !q.failureCount);
   const unavailable =
     scoped &&
     (!scope || results.some(({ error }) => error && unavailableView(error)));
@@ -356,7 +354,7 @@ function AgentGroups({
       },
     ];
   });
-  const Rows = timeline ? TaskAxis : TaskList;
+  const Rows = ready.current ? (timeline ? TaskAxis : TaskList) : LoadingRows;
   return (
     <>
       {waiting.isSuccess && waiting.data.length === 0 ? (
@@ -405,7 +403,7 @@ function AgentGroups({
         }}
         empty={!idle.length && <EmptyState title={none} />}
       />
-      {idle.length > 0 && (
+      {ready.current && idle.length > 0 && (
         <p className="mt-6 px-2 text-sm wrap-anywhere text-ink-muted">
           No visible open tasks: {idle}
         </p>

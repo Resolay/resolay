@@ -169,9 +169,6 @@ export function TaskComposeDialog({
   const hidden = context?.hidden;
   if (context?.projectId !== ownDraft.projectId) context = null;
   const [column, setColumn] = useState(context?.column);
-  const given = Object.entries({ ...ownDraft.start, ...column });
-  const unchosen = given.filter(([field]) => !ownDraft.chosen?.includes(field));
-  const draft = { ...ownDraft, ...Object.fromEntries(unchosen) };
   const [problems, setProblems] = useState<ComposeProblems>({});
   const formRef = useRef<HTMLFormElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -188,9 +185,9 @@ export function TaskComposeDialog({
   const projectFieldId = useId();
   const loadingMessageId = useId();
   const project =
-    draft.projectId === null
+    ownDraft.projectId === null
       ? null
-      : (projectById(projects, draft.projectId) ?? null);
+      : (projectById(projects, ownDraft.projectId) ?? null);
   const sessionIsCurrent = session?.isCurrent() === true;
   const selectedTeams = project && sessionIsCurrent ? [project] : [];
   const [members] = useQueries({
@@ -216,6 +213,27 @@ export function TaskComposeDialog({
   const moveToTitle = useRef(false);
   const titleInput = useRef<HTMLTextAreaElement>(null);
   const templateButton = useRef<HTMLButtonElement>(null);
+  const actors = useQuery(actorsQuery);
+  const assigneeGroups = useTeamActors(project, members?.data ?? []);
+  const { holderId, ...start } = ownDraft.start ?? {};
+  const holder =
+    holderId === me.id
+      ? me
+      : (assigneeGroups.members.find(({ id }) => id === holderId) ??
+        assigneeGroups.others.find(({ id }) => id === holderId));
+  const missingHolder =
+    !!holderId && !holder && !ownDraft.chosen?.includes("assigneeId");
+  const needsHolder =
+    missingHolder &&
+    project?.visibility === "public" &&
+    members?.isSuccess === true;
+  if (holder?.kind === "agent") {
+    start.assigneeId ??= me.id;
+    start.delegateId = holder.id;
+  } else if (holder) start.assigneeId = holder.id;
+  const given = Object.entries({ ...start, ...column });
+  const unchosen = given.filter(([field]) => !ownDraft.chosen?.includes(field));
+  const draft = { ...ownDraft, ...Object.fromEntries(unchosen) };
   const labels = teamLabels?.data ?? [];
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
@@ -225,17 +243,15 @@ export function TaskComposeDialog({
   const carriesAssignee =
     assignedToMe ||
     (carriedAssignee !== null && carriedAssignee === chosenAssigneeId);
-  const actors = useQuery(actorsQuery);
-  const assigneeGroups = useTeamActors(project, members?.data ?? []);
   const assigneeOutsideMembers =
     chosenAssigneeId !== null &&
     project?.visibility === "public" &&
     members?.isSuccess === true &&
     !assigneeGroups.members.some(({ id }) => id === chosenAssigneeId);
+  const checksDirectory = needsHolder || assigneeOutsideMembers;
   const checkingActors =
-    refreshing ||
-    (assigneeOutsideMembers && (actors.isPending || actors.isFetching));
-  const actorsFailed = assigneeOutsideMembers && actors.isError;
+    refreshing || (checksDirectory && (actors.isPending || actors.isFetching));
+  const actorsFailed = checksDirectory && actors.isError;
   const checkingAssignee =
     (chosenAssigneeId !== null || !!draft.delegateId) &&
     (members?.isPending || members?.isFetching || checkingActors);
@@ -353,7 +369,8 @@ export function TaskComposeDialog({
     retry.current = null;
     setEdited(true);
     if (patch.delegateId && !assigneeId) patch.assigneeId = me.id;
-    if (patch.assigneeId === draft.delegateId) patch.delegateId = null;
+    if (patch.assigneeId === (draft.delegateId ?? holderId ?? null))
+      patch.delegateId = null;
     setDraft(({ chosen = [], retry: _, ...current }) => {
       const fields = new Set([...chosen, ...Object.keys(patch)]);
       return { ...current, ...patch, chosen: [...fields] };
@@ -427,7 +444,11 @@ export function TaskComposeDialog({
       setDraftSaved(true);
       lastTemplate.current = null;
       setColumn(undefined);
-      const { assigneeId: _, ...start } = context?.start ?? {};
+      const {
+        assigneeId: _,
+        holderId: _holder,
+        ...start
+      } = context?.start ?? {};
       const { projectId, assigneeId } = task;
       start.delegateId = task.delegateId;
       setDraft({ ...emptyDraft, projectId, assigneeId, start });
@@ -487,9 +508,14 @@ export function TaskComposeDialog({
   useLayoutEffect(() => {
     if (!queued || (loadingTeamOptions && !lookupFailed)) return;
     setQueued(null);
-    if (!lookupFailed)
-      formRef.current?.requestSubmit(queued.submitter ?? undefined);
-  }, [queued, loadingTeamOptions, lookupFailed]);
+    if (lookupFailed) return;
+    if (missingHolder)
+      setProblems({
+        assigneeId:
+          "The requested holder is unavailable. Review the assignment.",
+      });
+    else formRef.current?.requestSubmit(queued.submitter ?? undefined);
+  }, [queued, loadingTeamOptions, lookupFailed, missingHolder]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const sent = event.nativeEvent as SubmitEvent;

@@ -114,6 +114,7 @@ export const startOf = (f: TaskFilters): ComposeStart => {
   const start = {
     statusId: StatusId.safeParse(only("status")).data,
     assigneeId: ActorId.safeParse(only("assignee")).data,
+    holderId: ActorId.safeParse(only("holder")).data,
     priority: Priority.safeParse(Number(only("priority"))).data,
     labelIds: LabelId.array().safeParse([only("label")]).data,
   };

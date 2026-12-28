@@ -38,6 +38,7 @@ import {
   shellKeyOf,
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
+import { filtersFromSearch, forReader, startOf } from "../task-filters.ts";
 import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
@@ -275,14 +276,20 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }
 
   function pageContext(): ComposeContext | null {
-    const path = router.state.location.pathname.replace(/\/+$/, "");
+    const { pathname, search } = router.state.location;
+    const path = pathname.replace(/\/+$/, "");
     if (path === "/my-tasks/assigned") return { start: { assigneeId: me.id } };
     const registered = [...composeProjects.current].at(-1)?.();
     const [, { key }] = router.getMatchedRoutes(path);
     const id = router.options.context?.queryClient
       .getQueryData(projectsQuery.queryKey)
       ?.find((project) => project.key === key)?.id;
-    if (id && id !== registered?.projectId) return { projectId: id };
+    if (id && id !== registered?.projectId) {
+      const start = /^\/teams\/[^/]+(?:\/(?:active|backlog))?$/.test(path)
+        ? startOf(forReader(filtersFromSearch(search), me.id))
+        : undefined;
+      return { projectId: id, start };
+    }
     return registered ?? null;
   }
 
