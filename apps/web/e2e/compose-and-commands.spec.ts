@@ -957,8 +957,10 @@ test("a refused creation keeps everything typed and says why at the field, a sec
     writeArrived = resolve;
   });
   const writes: Promise<void>[] = [];
+  let holdingWrites = true;
   await page.route("**/api/v1/tasks", (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
+    if (!holdingWrites || route.request().method() !== "POST")
+      return route.fallback();
     const write = (async () => {
       writeArrived();
       await writeGate;
@@ -979,7 +981,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   releaseWrite();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText("Fix the gate", { exact: true })).toBeVisible();
-  await page.unroute("**/api/v1/tasks");
+  holdingWrites = false;
   await Promise.all(writes);
   expect(writes).toHaveLength(1);
   const created = await reader.api.requestAll(listTasksRoute, {

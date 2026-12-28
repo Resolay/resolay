@@ -665,7 +665,6 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
         params: { id: favorite.id },
       });
     }
-    await page.unroute("**/api/v1/favorites");
     await page.reload();
     await expect(
       sidebar.getByRole("link", { name: project.name, exact: true }),

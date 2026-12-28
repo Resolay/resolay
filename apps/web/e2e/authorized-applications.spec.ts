@@ -502,7 +502,10 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   const list = appConnections(asAdmin);
   await expect(list).toBeVisible();
   const path = "**/api/v1/connection-events*";
+  let answer: "page" | "error" | "server" = "page";
   await asAdmin.route(path, async (route) => {
+    if (answer === "server") return route.fallback();
+    if (answer === "error") return route.fulfill({ status: 500 });
     const response = await route.fetch();
     const json = { ...(await response.json()), nextCursor: "more" };
     await route.fulfill({ response, json });
@@ -520,7 +523,7 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   const loadMore = list.getByRole("button", { name: "Load more" });
   await expect(loadMore).toBeVisible();
 
-  await asAdmin.route(path, (route) => route.fulfill({ status: 500 }));
+  answer = "error";
   await asAdmin
     .getByRole("textbox", { name: "Comment", exact: true })
     .fill("Refresh the list");
@@ -529,7 +532,7 @@ test("a workspace admin opens App connections on a task to see the app, its clie
   await expect(list.getByRole("list")).toHaveCount(0);
   await expect(loadMore).toHaveCount(0);
 
-  await asAdmin.unroute(path);
+  answer = "server";
   const usersList = /\/api\/v1\/users\?/;
   const held = Promise.withResolvers<void>();
   await asAdmin.route(usersList, async (route) => {

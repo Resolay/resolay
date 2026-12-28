@@ -268,7 +268,9 @@ test("the open assignments note follows the suspended person and goes away when 
   const usersHeld = new Promise<void>((resolve) => {
     releaseUsers = resolve;
   });
+  let holdingUsers = true;
   await page.route(holdsUsers, async (route) => {
+    if (!holdingUsers) return route.fallback();
     await usersHeld;
     await route.continue();
   });
@@ -290,7 +292,7 @@ test("the open assignments note follows the suspended person and goes away when 
   await expect(note(first.user.displayName)).toBeVisible();
   releaseUsers();
   await expect(firstDialog).toHaveCount(0);
-  await page.unroute(holdsUsers);
+  holdingUsers = false;
 
   await suspend(secondRow, second.user.displayName);
   await expect(note(second.user.displayName)).toBeVisible();

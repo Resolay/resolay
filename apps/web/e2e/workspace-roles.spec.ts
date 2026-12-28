@@ -193,7 +193,9 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
   const held = new Promise<void>((resolve) => {
     answer = resolve;
   });
+  let holding = true;
   await page.route(webhooks, async (route) => {
+    if (!holding) return route.fallback();
     await held;
     await route.fulfill({
       status: 404,
@@ -219,7 +221,7 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
   await expect(retry).toBeVisible();
   await expect(demotion.getByRole("alert")).toBeVisible();
   await expect(save).toBeDisabled();
-  await page.unroute(webhooks);
+  holding = false;
   await retry.click();
   await expect(kept).toHaveText([
     new RegExp(`^${team.name}: webhook .*, Enabled$`),
