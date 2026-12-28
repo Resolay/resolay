@@ -1,7 +1,7 @@
 type Stage = "active" | "deleted" | "restored" | "removed";
 
 const mutation = {};
-const options = { repeatableRead: true, ...mutation };
+const options = { repeatableRead: true, checkCutoff: true, ...mutation };
 let stage: Stage = "active";
 let snapshot: Stage | null = null;
 let result: { stage: Stage; oldEvent: boolean; changed: boolean } | null = null;
@@ -42,3 +42,19 @@ export const pageUsesOneSnapshot = () =>
   (result.oldEvent === readsOldEvent(result.stage) &&
     result.changed ===
       (result.stage === "deleted" || result.stage === "restored"));
+
+let queued = false;
+let startedAt: Stage | null = null;
+
+export const queueOldEvent = () => {
+  if (stage === "active") queued = true;
+};
+
+export const startSend = () => {
+  if (!queued || !readsOldEvent(stage)) return;
+  if (options.checkCutoff && stage === "restored") return;
+  startedAt = stage;
+};
+
+export const oldSendStartedBeforeDeletion = () =>
+  startedAt === null || startedAt === "active";

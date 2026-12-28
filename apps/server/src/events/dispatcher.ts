@@ -59,6 +59,7 @@ import {
   knownBrowser,
   notification,
   notificationEmail,
+  project,
   pushDelivery,
   pushSubscription,
   pushTest,
@@ -105,6 +106,8 @@ import {
 import {
   chatMatchableColumns,
   chatScopeMatches,
+  deliverable,
+  deliverableAt,
   matchableColumns,
   shownTo,
   shownToOwnTeam,
@@ -541,6 +544,7 @@ function stillClaimedBy(
 async function renewClaimForSend(
   {
     db,
+    random,
     monotonicNow = () => performance.now(),
     wallNow = Date.now,
   }: DispatcherDependencies,
@@ -549,6 +553,15 @@ async function renewClaimForSend(
 ): Promise<(() => boolean) | null> {
   const monotonicDeadline = monotonicNow() + sendBudgetMs;
   const wallDeadline = wallNow() + sendBudgetMs;
+  const allowed =
+    queue === pushTestQueue
+      ? sql<boolean>`true`
+      : queue === chatPingQueue
+        ? sql<boolean>`NOT EXISTS (
+      SELECT 1 FROM ${chatIntegration} i JOIN ${project} p ON p.id = i.project_id
+      WHERE i.id = ${delivery.owner_id} AND
+        (p.deleted_at IS NOT NULL OR p.skip_delivery_through_seq <> ${chatPing.teamCutoff}))`
+        : deliverableAt(Number(delivery.key));
   const [renewed] = await withDeliveryLock(db, queue, delivery, (tx) =>
     tx
       .update(queue.deliveries)
@@ -557,11 +570,22 @@ async function renewClaimForSend(
       })
       .where(and(stillClaimedBy(queue, delivery), queue.sendable))
       .returning({
+        allowed,
         until: sql<string>`${queue.deliveries.nextAttemptAt}::text`,
       }),
   );
   if (!renewed) return null;
   delivery.claimed_until = renewed.until;
+  if (!renewed.allowed) {
+    await record(
+      { db, random },
+      queue,
+      delivery,
+      delivery.attempt + 1,
+      notVisible,
+    );
+    return null;
+  }
   return () => monotonicNow() < monotonicDeadline && wallNow() < wallDeadline;
 }
 
@@ -910,7 +934,7 @@ async function chatSendersOf(
 }
 
 export async function fanOut(db: Database): Promise<FannedOut> {
-  const total = { queued: await fanOutNotifications(db), more: false };
+  const total = await fanOutNotifications(db);
   for (const queue of eventFedQueues) {
     for (const ownerId of await sendingOwnerIds(db, queue)) {
       const { queued, more } = await queue.fanOutOne(db, ownerId);
@@ -949,10 +973,20 @@ async function fanOutSubscription(
       )
       .for("update", { skipLocked: true });
     if (!subscription) return fannedOut(0, 0);
+    const after = gt(event.seq, subscription.fanoutSeq);
+    const batch = subscription.teamId
+      ? sql`${event.seq} IN (
+      WITH page AS (
+        SELECT seq, project_id, type FROM ${event} WHERE ${after} ORDER BY seq LIMIT ${fanOutBatch}
+      )
+      SELECT seq FROM page
+      WHERE project_id = ${subscription.teamId} OR type = 'webhook.ping'
+        OR seq = (SELECT min(seq) FROM page) OR seq = (SELECT max(seq) FROM page))`
+      : after;
     const events = await tx
-      .select(matchableColumns)
+      .select({ ...matchableColumns, deliverable })
       .from(event)
-      .where(gt(event.seq, subscription.fanoutSeq))
+      .where(batch)
       .orderBy(asc(event.seq))
       .limit(fanOutBatch);
     const [first] = events;
@@ -964,7 +998,7 @@ async function fanOutSubscription(
     const deliveries: { eventSeq: number; prevSeq: number | null }[] = [];
     for (const row of events) {
       lastRead = row.seq;
-      if (subscriptionMatches(matchable, row)) {
+      if (row.deliverable && subscriptionMatches(matchable, row)) {
         deliveries.push({ eventSeq: row.seq, prevSeq: lastMatched });
         lastMatched = row.seq;
       }
@@ -982,7 +1016,7 @@ async function fanOutSubscription(
         lastMatchedSeq: lastMatched,
       })
       .where(eq(webhookSubscription.id, subscriptionId));
-    return fannedOut(events.length, deliveries.length);
+    return fannedOut(lastRead - first.seq + 1, deliveries.length);
   });
 }
 
@@ -1009,7 +1043,7 @@ async function fanOutChatIntegration(
       .for("update", { skipLocked: true });
     if (!integration) return fannedOut(0, 0);
     const events = await tx
-      .select(chatMatchableColumns)
+      .select({ ...chatMatchableColumns, deliverable })
       .from(event)
       .where(gt(event.seq, integration.fanoutSeq))
       .orderBy(asc(event.seq))
@@ -1026,8 +1060,8 @@ async function fanOutChatIntegration(
               ? await publicTeamIds(tx)
               : undefined,
           );
-    const posted = events.filter((row) =>
-      chatScopeMatches(integration, recipient, row),
+    const posted = events.filter(
+      (row) => row.deliverable && chatScopeMatches(integration, recipient, row),
     );
     if (posted.length > 0) {
       await tx

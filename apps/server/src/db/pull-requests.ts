@@ -53,6 +53,9 @@ type PullRequestRow = typeof pullRequest.$inferSelect;
 const tasksPerTeam = 50;
 const fresh = sql`${githubApp.listedAt} > now() - interval '10 minutes'`;
 const listed = sql<boolean>`EXISTS (SELECT 1 FROM ${githubRepository} JOIN ${githubApp} ON ${githubApp.id} = ${githubRepository.app} WHERE ${githubRepository.githubId} = ${pullRequest.githubRepositoryId} AND ${fresh})`;
+const visibleLink = sql`EXISTS (SELECT 1 FROM ${taskPullRequest} l
+  JOIN ${task} t ON t.id = l.task_id JOIN ${project} p ON p.id = t.project_id
+  WHERE l.pull_request_id = ${pullRequest.id} AND p.deleted_at IS NULL)`;
 const linked = sql`EXISTS (SELECT 1 FROM ${taskPullRequest} WHERE ${taskPullRequest.pullRequestId} = ${pullRequest.id})`;
 
 export const noDetails = {
@@ -124,6 +127,14 @@ export async function bindPullRequests(tx: Queryable): Promise<string[]> {
   return changed.map(({ id }) => id);
 }
 
+export async function hasActiveLink(db: Database, id: string) {
+  const [row] = await db
+    .select({ id: pullRequest.id })
+    .from(pullRequest)
+    .where(and(eq(pullRequest.id, id), visibleLink));
+  return Boolean(row);
+}
+
 export async function claimPullRequest(db: Database, { paused }: GitHubLink) {
   return db.transaction(async (tx) => {
     const [app] = await tx.select().from(githubApp).for("share");
@@ -134,7 +145,7 @@ export async function claimPullRequest(db: Database, { paused }: GitHubLink) {
       .select({ id })
       .from(pullRequest)
       .where(
-        sql`${listed} AND ${linked} AND ${nextReadAt} <= now() AND coalesce(${claimedUntil} < now(), true)`,
+        sql`${listed} AND ${visibleLink} AND ${nextReadAt} <= now() AND coalesce(${claimedUntil} < now(), true)`,
       )
       .orderBy(sql`${readsWanted} > ${readsDone} DESC, ${nextReadAt}`)
       .limit(1)

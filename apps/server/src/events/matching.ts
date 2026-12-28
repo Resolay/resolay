@@ -27,7 +27,7 @@ import {
   showChangeOutcome,
   showTaskOutcome,
 } from "../db/outcome-visibility.ts";
-import { event, project, task } from "../db/schema.ts";
+import { event, project, task, webhookSubscription } from "../db/schema.ts";
 
 export type Viewer = {
   id: string;
@@ -367,6 +367,31 @@ function projectAccess(
       ? and(eq(event.teamPublic, true), inArray(event.projectId, visits))
       : undefined,
   );
+}
+
+export const deliverable = sql<boolean>`CASE WHEN EXISTS (
+  SELECT 1 FROM ${project} WHERE deleted_at IS NOT NULL OR skip_delivery_through_seq > 0
+) THEN NOT EXISTS (
+  SELECT 1 FROM ${project} p
+  WHERE (p.deleted_at IS NOT NULL OR p.skip_delivery_through_seq >= ${event.seq})
+    AND p.id IN (
+      ${event.projectId},
+      (SELECT t.project_id FROM ${task} t WHERE t.id = ${event.taskId}),
+      CASE WHEN ${event.type} = 'webhook.ping' THEN
+        (SELECT s.team_id FROM ${webhookSubscription} s WHERE s.id = ${event.subjectId})
+      END)
+) ELSE true END`;
+
+export function deliverableAt(seq: PgColumn | number) {
+  return sql<boolean>`EXISTS (SELECT 1 FROM ${event} WHERE ${event.seq} = ${seq} AND ${deliverable})`;
+}
+
+export async function deliverableSeqs(db: Queryable, seqs: number[]) {
+  const allowed = await db
+    .select({ seq: event.seq })
+    .from(event)
+    .where(and(inArray(event.seq, seqs), deliverable));
+  return new Set(allowed.map((row) => row.seq));
 }
 
 export function outsideDeletedTeams(
