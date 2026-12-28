@@ -28,10 +28,10 @@ function elapsed(ms: number) {
 }
 
 function facts(r: TaskReport["rows"][number]) {
-  const holder =
-    r.isWaiting && r.holder?.kind === "human"
-      ? "Waiting for a person"
-      : (r.holder?.name ?? "Unassigned");
+  const waiting = r.isWaiting && (!r.holder || r.holder.kind === "human");
+  const holder = waiting
+    ? "Waiting for a person"
+    : (r.holder?.name ?? "Unassigned");
   const by = r.closer ? `By ${r.closer.name}` : "";
   const durations = [
     ["Open", "Open", r.openMs],
@@ -43,6 +43,10 @@ function facts(r: TaskReport["rows"][number]) {
     status: r.status,
     isBlocked: r.isBlocked,
     person: plain(r.outcome === "open" ? holder : by),
+    waitingFor:
+      r.outcome === "open" && waiting && r.holder
+        ? plain(r.holder.name)
+        : undefined,
     time: r.finishedAt ?? r.updatedAt,
     times: durations.flatMap(([short, full, ms]) =>
       ms

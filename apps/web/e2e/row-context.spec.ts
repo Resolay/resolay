@@ -140,11 +140,11 @@ for (const width of [390, 768, 1024, 1280, 1920])
       await page.goto(`/teams/${team.key}?view=${layout}`);
       await expect(link(page, shown)).toHaveAccessibleDescription(
         new RegExp(
-          `Parent ${parent.identifier} 2 of 4 sub-tasks done, 1 canceled`,
+          `Parent ${parent.identifier} 2 of 4 sub-tasks closed, 1 canceled`,
         ),
       );
       const row = item(page, shown);
-      const progress = row.getByTitle("2 of 4 sub-tasks done, 1 canceled");
+      const progress = row.getByTitle("2 of 4 sub-tasks closed, 1 canceled");
       await expect(progress.getByText("2/4", { exact: true })).toHaveCount(1);
       await expect(row.getByRole("link", { name: /Parent/ })).toHaveCount(0);
       await expect(progress.locator("[tabindex], a, button")).toHaveCount(0);
@@ -280,7 +280,7 @@ test("the same readable relationships appear across task lists and follow anothe
     await page.goto(path);
     await expect(link(page, shown)).toHaveAccessibleDescription(
       new RegExp(
-        `Parent ${parent.identifier} 2 of 4 sub-tasks done, 1 canceled`,
+        `Parent ${parent.identifier} 2 of 4 sub-tasks closed, 1 canceled`,
       ),
     );
     await list;
@@ -289,11 +289,11 @@ test("the same readable relationships appear across task lists and follow anothe
   await page.goto(`/teams/${team.key}`);
   await expect(link(page, root)).toBeVisible();
   await expect(link(page, root)).not.toHaveAccessibleDescription(
-    /Parent |sub-tasks done/,
+    /Parent |sub-tasks (done|closed)/,
   );
   await expect(link(page, privateChild)).toBeVisible();
   await expect(link(page, privateChild)).not.toHaveAccessibleDescription(
-    /Parent |sub-tasks done/,
+    /Parent |sub-tasks (done|closed)/,
   );
   await api.request(updateTaskRoute, {
     params: { ref: open.identifier },
@@ -301,7 +301,7 @@ test("the same readable relationships appear across task lists and follow anothe
   });
   await returnToWindow(page);
   await expect(link(page, shown)).toHaveAccessibleDescription(
-    /3 of 4 sub-tasks done, 1 canceled/,
+    /3 of 4 sub-tasks closed, 1 canceled/,
     { timeout: 15_000 },
   );
 
@@ -316,7 +316,7 @@ test("the same readable relationships appear across task lists and follow anothe
   await page.reload();
   await expect(link(page, shown)).toBeVisible();
   await expect(link(page, shown)).not.toHaveAccessibleDescription(
-    /Parent |sub-tasks done/,
+    /Parent |sub-tasks (done|closed)/,
   );
 });
 
@@ -340,7 +340,7 @@ test("Display saves the two properties independently and omits the built-in valu
     exact: true,
   });
   const parentText = new RegExp(`Parent ${parent.identifier}`);
-  const progressText = /2 of 4 sub-tasks done, 1 canceled/;
+  const progressText = /2 of 4 sub-tasks closed, 1 canceled/;
   const row = link(page, shown);
   await page.goto(`/teams/${team.key}`);
   await openDisplay();

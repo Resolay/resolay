@@ -6,6 +6,7 @@ import {
   createTaskRoute,
   createViewRoute,
   listActivityTasksRoute,
+  listStatusesRoute,
   TaskReport,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
@@ -95,8 +96,12 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
         type: outcome === "open" ? "started" : outcome,
       },
       holder:
-        i === 25 ? { ...people[0], name: "Waiting Person" } : people[i % 3],
-      isWaiting: i === 25,
+        i === 25
+          ? { ...people[0], name: "Waiting Person" }
+          : i === 26
+            ? null
+            : people[i % 3],
+      isWaiting: i === 25 || i === 26,
       isBlocked: i === 27,
       finishedAt: outcome === "open" ? null : at,
       closer: outcome !== "open" && i % 7 !== 6 ? people[i % 3] : null,
@@ -182,7 +187,15 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   await expect(page.locator("[data-row]").nth(6)).not.toContainText(
     "By unknown",
   );
-  await expect(page.getByText("Waiting Person")).toHaveCount(0);
+  const waiting = page.getByRole("link", { name: /^PRINT-26 / });
+  const hiddenHolder = page.getByRole("link", { name: /^PRINT-27 / });
+  await expect(waiting).toHaveAccessibleDescription(
+    /Waiting for Waiting Person/,
+  );
+  await expect(hiddenHolder).toHaveAccessibleDescription(
+    /Waiting for a person/,
+  );
+  await expect(hiddenHolder).not.toHaveAccessibleDescription(/Waiting Person/);
   const captures = process.env.RESOLAY_REPORT_CAPTURES;
   if (captures) await mkdir(captures, { recursive: true });
   for (const width of [1280, 390]) {
@@ -230,6 +243,11 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   const copied = await manual.inputValue();
   expect(copied.match(/^- \[/gm)).toHaveLength(40);
   expect(copied).not.toContain("Waiting Person");
+  for (const identifier of ["PRINT-26", "PRINT-27"]) {
+    expect(
+      copied.split("\n").find((line) => line.startsWith(`- [${identifier}]`)),
+    ).toContain("Waiting for a person");
+  }
   expect(copied).toContain(
     "Open 7 min · With agents 3 min · Waited for a person 1 min",
   );
@@ -528,4 +546,59 @@ test("the report counts and copies every row before Show more moves focus", asyn
   await expect(links).toHaveCount(51);
   await expect(links.last()).toBeFocused();
   await expect(more).toHaveCount(0);
+});
+
+test("a period change keeps the report and its selected outcome", async ({
+  page,
+}) => {
+  const { reader, team } = await prepare();
+  const { data: statuses } = await reader.api.request(listStatusesRoute, {
+    params: { key: team.key },
+  });
+  await reader.api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: "Ship the books",
+      statusId: statuses.find(({ type }) => type === "completed")?.id,
+    },
+  });
+  const week = "/activity?group=task&period=week";
+  const choosePeriod = async (name: string) => {
+    await page.getByRole("button", { name: /^Period:/ }).click();
+    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+  };
+  const copy = page.getByRole("button", { name: "Copy 1 task as Markdown" });
+  const outcome = (name: string) =>
+    page.getByRole("button", { name: `Outcome: ${name}` });
+  await openSignedIn(page, reader.api, week);
+  await expect(outcome("All outcomes")).toBeVisible();
+  await choosePeriod("Last 7 days");
+  await expect(outcome("All outcomes")).toBeVisible();
+  await expect(copy).toBeVisible();
+  await page.reload();
+  await expect(copy).toBeVisible();
+  await choosePeriod("This week");
+  await outcome("All outcomes").click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "Completed", exact: true })
+    .click();
+  await choosePeriod("Last 7 days");
+  await expect(outcome("Completed")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Completed 1" }),
+  ).toBeVisible();
+  await expect(copy).toBeVisible();
+  await choosePeriod("Since last review");
+  await expect(outcome("Completed")).toBeVisible();
+  await expect(page.getByText(/Since last review shows changes/)).toBeVisible();
+  await expect(copy).toBeHidden();
+  await page.route(route, (r) => r.fulfill({ status: 503 }));
+  await choosePeriod("Last 24 hours");
+  await expect(page.getByRole("alert")).toContainText("Could not load report.");
+  await expect(outcome("Completed")).toBeVisible();
+  await page.unroute(route);
+  await page.goto("/activity?group=task&period=7d");
+  await expect(page.getByRole("status", { name: "Changes" })).toContainText(
+    "1 changed",
+  );
 });

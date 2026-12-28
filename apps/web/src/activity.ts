@@ -21,6 +21,7 @@ export type ActivitySearch = {
   group?: "task" | undefined;
   period?: "day" | "7d" | "week" | undefined;
   outcome?: keyof typeof outcomes | undefined;
+  report?: true | undefined;
   by?: ActorId | undefined;
   view?: ViewId | undefined;
   actor?: ActorId | undefined;
@@ -28,8 +29,8 @@ export type ActivitySearch = {
   teams?: "all" | undefined;
 };
 
-export const isReport = ({ period, view, outcome }: ActivitySearch) =>
-  period === "week" || !!(view || outcome);
+export const isReport = ({ period, view, outcome, report }: ActivitySearch) =>
+  period === "week" || !!(view || outcome || report);
 
 export const thisWeek = {
   group: "task",
@@ -68,6 +69,7 @@ export function activitySearchOf(
         ? period
         : undefined,
     outcome,
+    report: group === "task" && search.report === true ? true : undefined,
     by:
       outcome === "completed" || outcome === "canceled"
         ? ActorId.safeParse(search.by).data

@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { createTaskRoute } from "@resolay/schema";
+import { createTaskRoute, getNotificationSettingsRoute } from "@resolay/schema";
 import { apiCacheName } from "../src/offline.ts";
 import { admin } from "./instance.ts";
 import { workspace } from "./people.ts";
@@ -28,6 +28,62 @@ async function openTask(page: Page) {
   await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await expect(heading(page, title)).toBeVisible();
   return { title, path: `/tasks/${task.identifier}` };
+}
+
+for (const serviceWorkers of ["allow", "block"] as const) {
+  test.describe(`offline settings with service workers set to ${serviceWorkers}`, () => {
+    test.use({ serviceWorkers });
+
+    test("a cold page explains the connection it needs and reloads once online", async ({
+      context,
+      page,
+    }) => {
+      const { api } = await workspace();
+      await openSignedIn(page, api);
+      if (serviceWorkers === "allow") {
+        await expect
+          .poll(() =>
+            page.evaluate(() => navigator.serviceWorker.controller !== null),
+          )
+          .toBe(true);
+      }
+
+      const visits = page.getByRole("navigation", { name: "Settings" });
+      const offline = page.getByRole("alert").filter({
+        hasText: "This page needs a connection the first time you open it.",
+      });
+      await setWorkerOffline(context, true);
+      const menu = await openWorkspaceMenu(page);
+      await menu.getByRole("menuitem", { name: "Settings" }).click();
+      await expect(
+        offline.getByRole("heading", { name: "Notifications" }),
+      ).toBeVisible();
+      await expect(
+        offline.getByRole("button", { name: "Try again" }),
+      ).toBeVisible();
+
+      let recovered = 0;
+      page.on("response", (response) => {
+        if (
+          response.ok() &&
+          new URL(response.url()).pathname === getNotificationSettingsRoute.path
+        )
+          recovered += 1;
+      });
+      await setWorkerOffline(context, false);
+      await expect(offline).toBeHidden();
+      await expect(heading(page, "Notifications")).toBeVisible();
+      const setting = page.getByRole("rowheader", { name: "Assignments" });
+      await expect(setting).toBeVisible();
+      await visits.getByRole("link", { name: "Preferences" }).click();
+      await expect(heading(page, "Preferences")).toBeVisible();
+      await setWorkerOffline(context, true);
+      await visits.getByRole("link", { name: "Notifications" }).click();
+      await expect(setting).toBeVisible();
+      await expect(offline).toBeHidden();
+      expect(recovered).toBe(1);
+    });
+  });
 }
 
 test.describe("with the service worker", () => {
@@ -62,6 +118,30 @@ test.describe("with the service worker", () => {
 
 test.describe("without the service worker", () => {
   test.use({ serviceWorkers: "block" });
+
+  test("an offline settings script recovers when the browser reconnects", async ({
+    context,
+    page,
+  }) => {
+    const { api } = await workspace();
+    await openSignedIn(page, api);
+    await setWorkerOffline(context, true);
+    const menu = await openWorkspaceMenu(page);
+    await menu.getByRole("menuitem", { name: "Settings" }).click();
+    const visits = page.getByRole("navigation", { name: "Settings" });
+    await visits.getByRole("link", { name: "Members" }).click();
+    const offline = page.getByRole("alert").filter({
+      hasText: "This page needs a connection the first time you open it.",
+    });
+    await expect(
+      offline.getByRole("heading", { name: "Members" }),
+    ).toBeVisible();
+    const reloaded = page.waitForEvent("load");
+    await setWorkerOffline(context, false);
+    await reloaded;
+    await expect(offline).toBeHidden();
+    await expect(heading(page, "Members")).toBeVisible();
+  });
 
   test("the entry omits the account preferences screen", async () => {
     const files = await readdir(assets);
