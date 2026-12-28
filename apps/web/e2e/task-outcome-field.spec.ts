@@ -118,13 +118,13 @@ async function setup() {
   return { api, team, other, first, second, elsewhere, shared };
 }
 
-function projectsFor(team: string) {
+function projectsFor(team?: string) {
   return (url: URL) =>
     url.pathname === "/api/v1/outcomes" &&
-    url.searchParams.get("team") === team;
+    url.searchParams.get("team") === (team ?? null);
 }
 
-function projectsAnswered(page: Page, team: string) {
+function projectsAnswered(page: Page, team?: string) {
   return page.waitForResponse(
     (response) =>
       response.request().method() === "GET" &&
@@ -1178,7 +1178,7 @@ test.describe("Requests held during task edits", () => {
       0,
     );
     await page.keyboard.press("Escape");
-    const list = answered(page, "GET", /\/api\/v1\/outcomes$/);
+    const list = projectsAnswered(page);
     await page.getByRole("link", { name: "Projects", exact: true }).click();
     const rows = await projectRows(list);
     expect(rows.find(({ id }) => id === first.id)).toMatchObject(

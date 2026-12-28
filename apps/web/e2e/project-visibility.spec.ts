@@ -146,13 +146,20 @@ test("a refused team filter replaces previously visible projects with an error",
   page,
 }) => {
   const { api, reader, outcome, team } = await sharedProject();
-  await openSignedIn(page, reader.api, `/projects?team=${team.key}`);
+  await openWithoutChanges(page, reader.api, `/projects?team=${team.key}`);
   const link = page.getByRole("link", { name: outcome.name });
   await expect(link).toBeVisible();
   await api.request(removeProjectMemberRoute, {
     params: { key: team.key, actorId: reader.user.id },
   });
-  const refused = answered(page, "GET", /\/outcomes$/);
+  const refused = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/api/v1/outcomes" &&
+      url.searchParams.get("team") === team.key
+    );
+  });
   await returnToWindow(page);
   expect((await refused).status()).toBe(404);
   await expect(page.getByRole("alert")).toBeVisible();
@@ -186,7 +193,7 @@ test("returning from narrowed detail hides the old team and progress while the l
   const teamOnly = await api.request(createOutcomeRoute, {
     body: { name: `Only ${team.key}`, leadTeamId: team.id },
   });
-  await openSignedIn(page, reader.api, "/projects");
+  await openWithoutChanges(page, reader.api, "/projects");
   const row = page.getByRole("row").filter({ hasText: outcome.name });
   const progress = row.getByRole("progressbar");
   const teamOnlyRow = page.getByRole("row").filter({ hasText: teamOnly.name });
@@ -276,7 +283,7 @@ test("a refused team edit shows its error when the project is still visible and 
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Led by ${lead.key}`, leadTeamId: lead.id },
   });
-  await openSignedIn(page, reader.api, `/project/${outcome.id}`);
+  await openWithoutChanges(page, reader.api, `/project/${outcome.id}`);
   await page.getByRole("button", { name: "Add team" }).click();
   await api.request(removeProjectMemberRoute, {
     params: { key: team.key, actorId: reader.user.id },
@@ -388,7 +395,7 @@ test.describe("with the service worker blocked", () => {
         params: { key: member.key, actorId: reader.user.id },
         body: { role: "member" },
       });
-    await openSignedIn(page, reader.api, `/project/${outcome.id}`);
+    await openWithoutChanges(page, reader.api, `/project/${outcome.id}`);
     const remove = page.getByRole("button", { name: `Remove ${team.name}` });
     const addTeam = page.getByRole("button", { name: "Add team" });
     await expect(remove).toBeVisible();
@@ -437,7 +444,7 @@ test("losing a team hides its removal count and tasks even while task reads are 
     body: { projectId: team.id, outcomeId: outcome.id, title: "Former work" },
   });
   await api.request(archiveTaskRoute, { params: { ref: archived.identifier } });
-  await openSignedIn(
+  await openWithoutChanges(
     page,
     reader.api,
     `/project/${outcome.id}?tasksTeam=${team.key}`,
