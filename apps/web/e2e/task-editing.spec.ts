@@ -354,11 +354,17 @@ test("reloading with only an offline title warns before leaving", async ({
 const descriptionField = (page: Page) =>
   page.getByRole("textbox", { name: "Description" });
 
+const mentionReads = /\/api\/v1\/notifications\?.*holderMentionOnly=true/;
+
 test("a title and a description written offline say that they are not saved yet, and are saved when the connection returns", async ({
   page,
   context,
 }) => {
+  const mentionsAnswered = page.waitForResponse(
+    (response) => mentionReads.test(response.url()) && response.ok(),
+  );
   const { reader, task } = await openedTask(page, "Turn the soil");
+  await (await mentionsAnswered).finished();
   await setWorkerOffline(context, true);
   await titleField(page).fill("Turn the wet soil");
   await titleField(page).press("Enter");
@@ -378,7 +384,7 @@ test("a title and a description written offline say that they are not saved yet,
       return [title, description.trim()];
     })
     .toEqual(["Turn the wet soil", "Start at the gate."]);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText([]);
   await expect(descriptionField(page)).toHaveText("Start at the gate.");
 });
 
