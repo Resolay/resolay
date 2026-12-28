@@ -6,6 +6,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
 
 export const Dialog = RadixDialog.Root;
 export const DialogTrigger = RadixDialog.Trigger;
@@ -64,6 +65,7 @@ export function DialogContent({
   placement = "form",
   titleHidden = false,
   titleStart,
+  onCloseAutoFocus,
   ...events
 }: ContentEvents & {
   title: string;
@@ -94,6 +96,11 @@ export function DialogContent({
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
       <RadixDialog.Content
+        ref={trackOverlayFocus}
+        onCloseAutoFocus={(event) => {
+          preserveOverlayFocus(event);
+          onCloseAutoFocus?.(event);
+        }}
         data-low={low || undefined}
         style={style}
         className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-xl border border-line bg-surface shadow-xl ${placements[placement]}`}
@@ -136,10 +143,14 @@ export function DrawerContent({
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
       <RadixDialog.Content
+        ref={trackOverlayFocus}
         aria-describedby={undefined}
         className="fixed inset-y-0 left-0 z-50 flex w-[min(var(--spacing-rail),85vw)] flex-col border-line border-r bg-canvas shadow-xl"
         onClick={onClick}
-        onCloseAutoFocus={onCloseAutoFocus}
+        onCloseAutoFocus={(event) => {
+          preserveOverlayFocus(event);
+          onCloseAutoFocus(event);
+        }}
       >
         <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
         {children}

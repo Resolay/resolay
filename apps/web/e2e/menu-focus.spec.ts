@@ -177,6 +177,35 @@ test("clicking outside the due date popover restores focus to its button", async
   await expect(selected).toBeChecked();
 });
 
+test("a newer menu keeps the focus when a due date popover is still closing", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await openPage(page, (key) => `/teams/${key}`);
+  const { task } = await (shared ?? createTeam());
+  await page
+    .getByRole("checkbox", { name: `Select ${task.identifier}`, exact: true })
+    .check();
+  await page
+    .getByRole("button", { name: "Due date", exact: true })
+    .press("Enter");
+  const popover = page.getByRole("dialog", { name: "Change due date" });
+  await expect(popover.getByLabel("Due date", { exact: true })).toBeFocused();
+
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await page.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  const display = page.getByRole("button", { name: "Display options" });
+  await display.press("Enter");
+  const menu = page.getByRole("menu", { name: "Display options" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await page.clock.runFor(1);
+  await page.clock.resume();
+  await expect(display).toBeFocused();
+});
+
 test("a choice gives the focus back to the button of its menu", async ({
   page,
 }) => {

@@ -155,7 +155,10 @@ test.describe("touch board", () => {
 test("a joined team offers a direct path past the backlog", async ({
   page,
 }) => {
-  const { api, project, statuses } = await team("Open studio", "public");
+  const { api, project, statuses } = await team(
+    `Open studio ${uniqueSuffix()}`,
+    "public",
+  );
   const { project: home } = await team("Home studio");
   const reader = await newReader(api, home);
   const create = (title: string, name: string) =>

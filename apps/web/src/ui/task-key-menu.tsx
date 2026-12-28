@@ -27,6 +27,7 @@ import {
   MenuTrigger,
   menuSurface,
 } from "./menu.tsx";
+import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
 import { PriorityChoices } from "./priority.tsx";
 import { StatusChoices } from "./status-dot.tsx";
 import {
@@ -441,11 +442,15 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />
         <Popover.Portal>
           <Popover.Content
+            ref={trackOverlayFocus}
             align="start"
             sideOffset={4}
             aria-label="Change due date"
             className={menuSurface}
-            onCloseAutoFocus={returnFocus}
+            onCloseAutoFocus={(event) => {
+              preserveOverlayFocus(event);
+              returnFocus(event);
+            }}
           >
             <DueChoices
               initial={same("dueOn") ? task?.dueOn : undefined}

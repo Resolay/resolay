@@ -8,6 +8,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
 import { useOnline } from "./use-online.ts";
 
 const WriteMenu = createContext(false);
@@ -154,12 +155,14 @@ export function MenuContent({
   return (
     <DropdownMenu.Portal>
       <DropdownMenu.Content
+        ref={trackOverlayFocus}
         sideOffset={4}
         className={`${menuSurface} ${className}`}
         onKeyDownCapture={moveAtOnce}
         onCloseAutoFocus={(event) => {
           const lost = () => document.activeElement === document.body;
           if (!lost()) event.preventDefault();
+          preserveOverlayFocus(event);
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented || !lost()) return;
           const id = (event.target as Element).getAttribute("aria-labelledby");
