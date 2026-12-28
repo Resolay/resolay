@@ -20,6 +20,8 @@ import {
 import {
   actorsQuery,
   meQuery,
+  networkFailures,
+  outcomesQuery,
   projectsQuery,
   viewsQuery,
   workspaceQuery,
@@ -107,13 +109,19 @@ export function usePageCommands(group: string, commands: () => PageCommand[]) {
 
 export function useComposeProject(id?: ProjectId, start?: ComposeContext) {
   const { addComposeProject } = useCommandHost();
+  const active = id !== undefined || start !== undefined;
   const latest = useRef(start);
   useLayoutEffect(() => {
     latest.current = start;
   });
   useEffect(
-    () => id && addComposeProject(() => latest.current ?? { projectId: id }),
-    [addComposeProject, id],
+    () =>
+      active
+        ? addComposeProject(
+            () => latest.current ?? (id ? { projectId: id } : {}),
+          )
+        : undefined,
+    [active, addComposeProject, id],
   );
 }
 
@@ -204,6 +212,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
   }, [message]);
   const { data: views = [] } = useQuery({
     ...viewsQuery(),
+    enabled: overlay.kind === "commandMenu",
+  });
+  const outcomes = useQuery({
+    ...outcomesQuery(me.id),
     enabled: overlay.kind === "commandMenu",
   });
   const { data: actors = [] } = useQuery({
@@ -576,6 +588,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             views={viewCommands}
+            outcomes={
+              !outcomes.isError || networkFailures.has(outcomes.error)
+                ? outcomes.data?.map(({ id, name }) =>
+                    jump(id, `Go to project: ${name}`, `/project/${id}`),
+                  )
+                : undefined
+            }
             people={people}
             templates={templates}
             teamKey={team?.key}

@@ -194,6 +194,7 @@ export function DisplayMenu({
   const choices = localOnly
     ? {
         ...displayViews.allTasks.choices,
+        showCompletedTasks: displayViews.myTasks.choices.showCompletedTasks,
         taskGrouping: [
           { value: "statusType" as const, label: "Status type" },
           ...displayViews.allTasks.choices.taskGrouping.filter(

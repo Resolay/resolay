@@ -1,7 +1,13 @@
 import { type Outcome, OutcomeState, ProjectKey } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { actorsQuery, meQuery, outcomesQuery, projectsQuery } from "../api.ts";
+import {
+  actorsQuery,
+  meQuery,
+  networkFailures,
+  outcomesQuery,
+  projectsQuery,
+} from "../api.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
@@ -34,7 +40,22 @@ export function outcomeSearch(search: Record<string, unknown>): OutcomeSearch {
       : {}),
   };
 }
-export function Progress({ value }: { value: number | null }) {
+export function ProgressExplanation() {
+  return (
+    <p id="project-progress-explanation" className="text-ink-muted">
+      Only tasks from the teams shown count, and in-progress tasks count as one
+      quarter each.
+    </p>
+  );
+}
+
+export function Progress({
+  name,
+  value,
+}: {
+  name: string;
+  value: number | null;
+}) {
   const percent = Math.round((value ?? 0) * 100);
   return (
     <span className="flex min-w-24 items-center gap-2">
@@ -42,7 +63,8 @@ export function Progress({ value }: { value: number | null }) {
         className="h-1.5 w-20 appearance-none overflow-hidden rounded-full bg-line accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-line [&::-webkit-progress-value]:bg-primary"
         max={100}
         value={percent}
-        aria-label="Progress"
+        aria-label={`${name} progress`}
+        aria-describedby="project-progress-explanation"
       />
       {percent}%
     </span>
@@ -114,11 +136,12 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
           Show archived
         </label>
       </div>
-      {query.isError ? (
+      {query.isError && !(query.data && networkFailures.has(query.error)) ? (
         <LoadError error={query.error} onRetry={() => void query.refetch()} />
       ) : query.data ? (
         query.data.length ? (
           <>
+            <ProgressExplanation />
             <ul className="grid gap-3 sm:hidden">
               {query.data.map((outcome) => (
                 <li
@@ -144,7 +167,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                     <dd>{outcome.targetOn ?? "—"}</dd>
                     <dt className="text-ink-muted">Progress</dt>
                     <dd>
-                      <Progress value={outcome.progress} />
+                      <Progress name={outcome.name} value={outcome.progress} />
                     </dd>
                     <dt className="text-ink-muted">Teams</dt>
                     <dd className="break-words">
@@ -249,7 +272,7 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
       </td>
       <td className="p-2">{outcome.targetOn ?? "—"}</td>
       <td className="p-2">
-        <Progress value={outcome.progress} />
+        <Progress name={outcome.name} value={outcome.progress} />
       </td>
       <td className="p-2">
         {outcome.teams.map((team) => team.key).join(", ")}
