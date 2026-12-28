@@ -13,9 +13,14 @@ import {
 import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import { acceptedPreferences } from "../domain/view-preferences.ts";
-import { one, type Queryable, type Transaction } from "./client.ts";
+import {
+  type Database,
+  one,
+  type Queryable,
+  type Transaction,
+} from "./client.ts";
 import { holdEachTeam } from "./held-teams.ts";
-import { holdCallerRole } from "./locks.ts";
+import { holdCallerRole, lockTeams } from "./locks.ts";
 import { type ProjectRefusal, projectFor, projectKeyIs } from "./projects.ts";
 import { project, viewPreferences } from "./schema.ts";
 
@@ -132,7 +137,8 @@ export async function holdView(
   reader: Reader,
   row: Parameters<typeof visibleTo>[2],
 ): Promise<boolean> {
-  const team = row.type === "workspace" ? row.projectId : null;
+  if (row.type === "user" && row.userId !== reader.actor.id) return false;
+  const team = row.projectId;
   const caller = await holdCallerRole(tx, reader);
   return team
     ? (await holdEachTeam(tx, caller, [team])) !== null
@@ -153,8 +159,15 @@ export async function replacePreferences(
 }
 
 export async function deleteViewPreferences(
-  db: Queryable,
-  id: ViewPreferencesId,
-): Promise<void> {
-  await db.delete(viewPreferences).where(eq(viewPreferences.id, id));
+  db: Database,
+  caller: Reader,
+  { id, projectId }: ViewPreferencesRow,
+) {
+  return db.transaction(async (tx) => {
+    await holdCallerRole(tx, caller);
+    if (projectId && !(await lockTeams(tx, eq(project.id, projectId))).size)
+      return false;
+    await tx.delete(viewPreferences).where(eq(viewPreferences.id, id));
+    return true;
+  });
 }
