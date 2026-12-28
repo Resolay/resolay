@@ -562,7 +562,7 @@ test("local and CI browser commands select the intended projects and CI shards",
       id: "e2e",
       env: {
         E2E_VOLUME: "1",
-        E2E_SHARDS: "2",
+        E2E_SHARDS: `\${{ matrix.tests == 'workspace' && '4' || '2' }}`,
         E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
       },
     }),
@@ -633,7 +633,7 @@ test("the parts of check run every share of the unit tests", () => {
   };
   const { part } = strategy.matrix;
   expect(steps.map(({ run }) => run)).toContain(
-    `pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/${part.length}`,
+    `pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/${part.length}`,
   );
 });
 

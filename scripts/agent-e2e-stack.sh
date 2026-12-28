@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-compose=(docker compose --project-name resolay-agent-e2e
+compose=(docker compose --project-name "resolay-agent-e2e${AGENT_E2E_PORT:+-$AGENT_E2E_PORT}"
   --file "$root/docker/compose.yaml" --file "$root/docker/compose.agent-e2e.yaml")
 
 random_hex() {

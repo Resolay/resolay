@@ -125,7 +125,7 @@ export const checks: Record<CheckId, Check> = {
   },
   tests: {
     cost: "fast",
-    ciCommands: [`pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/3`],
+    ciCommands: [`pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/3`],
     local: [["pnpm", "test", ...vitestOptions]],
     inputs: [],
   },
@@ -189,7 +189,7 @@ export const checks: Record<CheckId, Check> = {
       `--eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')`,
       'echo "$hash"',
       '[[ $hash == "arm64 \\$argon2id\\$"* ]]',
-      "bash scripts/agent-outage-and-upgrade.sh",
+      "bash scripts/agent-outage-and-upgrade.sh || status=1",
     ],
     inputs: [
       ...productSources,
@@ -226,7 +226,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "agent-outage": {
     cost: "ci-only",
-    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh"],
+    ciCommands: ["bash scripts/agent-outage-and-upgrade.sh || status=1"],
     local: [],
     inputs: agentRuns,
   },
@@ -269,7 +269,7 @@ const runnerImageCleanup = [
   'docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true',
 ];
 
-const shellBlockEnds = ["fi", "done", "{"];
+const shellBlockEnds = ["fi", "done", "{", "(", ") &"];
 
 const documentationDeploy = [
   "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc",
@@ -286,6 +286,13 @@ export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,
+  "unset GITHUB_TOKEN",
+  "native=$!",
+  "examples=$!",
+  "status=0",
+  'wait "$native" || { echo "::error::Image layout or arm64 smoke test failed"; status=1; }',
+  'wait "$examples" || { echo "::error::Compose smoke or agent examples failed"; status=1; }',
+  'exit "$status"',
   ...shellBlockEnds,
   ...documentationDeploy,
 ];
