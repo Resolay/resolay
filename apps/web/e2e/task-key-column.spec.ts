@@ -181,6 +181,11 @@ test("task identifiers fit across list groups and board widths while narrow rows
       color: "#5e6ad2",
     },
   });
+  const clippedStatusName = "A".repeat(50);
+  const clippedStatus = await api.request(createStatusRoute, {
+    params: { key: long.key },
+    body: { name: clippedStatusName, type: "started", color: "#5e6ad2" },
+  });
   const { task: shortTask } = await api.request(createTaskRoute, {
     body: {
       projectId: short.id,
@@ -201,6 +206,9 @@ test("task identifiers fit across list groups and board widths while narrow rows
       statusId: status.id,
       blockedBy: [blocker.id],
     },
+  });
+  await api.request(createTaskRoute, {
+    body: { projectId: long.id, title: "Clip", statusId: clippedStatus.id },
   });
   const longIdentifier = "ABCDEFGHIJ-123456789";
   const shortIdentifier = "AB-1";
@@ -242,11 +250,18 @@ test("task identifiers fit across list groups and board widths while narrow rows
   await expect(page.getByRole("link", { name: longIdentifier })).toBeVisible();
   await resize(page, 768, "main li:has([data-row])");
   await page.getByRole("button", { name: "Display" }).click();
+  const priorityWrite = page.waitForResponse(
+    (response) =>
+      ["POST", "PATCH"].includes(response.request().method()) &&
+      response.url().includes("/api/v1/view-preferences"),
+  );
   await page
     .getByRole("group", { name: "Grouping" })
     .getByRole("menuitemradio", { name: "Priority" })
     .click();
+  expect((await priorityWrite).ok()).toBe(true);
   const projectRow = page
+    .getByRole("region", { name: "No priority", exact: true })
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: longIdentifier }) });
   await expect(
@@ -267,11 +282,22 @@ test("task identifiers fit across list groups and board widths while narrow rows
       const status = row.querySelector<HTMLElement>('[id$="summary"] span');
       if (!identifier || !link || !holder || !status)
         throw new Error("Missing project row fields");
+      const delegate = holder.lastElementChild;
+      if (!(delegate instanceof HTMLElement))
+        throw new Error("Missing delegate name");
+      const lineCount = (element: HTMLElement) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return new Set(Array.from(range.getClientRects(), (rect) => rect.top))
+          .size;
+      };
       const range = document.createRange();
       range.selectNodeContents(identifier);
       const bounds = row.getBoundingClientRect();
       return {
         lines: range.getClientRects().length,
+        statusLines: lineCount(status),
+        delegateLines: lineCount(delegate),
         fits: identifier.scrollWidth <= identifier.clientWidth,
         titleWidth: link.getBoundingClientRect().width,
         contained: [identifier, holder, status].every((element) => {
@@ -285,6 +311,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
       };
     });
     expect(result.lines).toBe(1);
+    expect([result.statusLines, result.delegateLines]).toEqual([1, 1]);
     expect(result.fits).toBe(true);
     expect(result.titleWidth).toBeGreaterThanOrEqual(96);
     expect(result.contained).toBe(true);
@@ -338,4 +365,27 @@ test("task identifiers fit across list groups and board widths while narrow rows
       ).toBeVisible();
     }).toPass();
   }
+  await page.goto(`/projects/${long.key}`);
+  await resize(page, 320, "main li:has([data-row])");
+  await page.getByRole("button", { name: "Display" }).click();
+  await page
+    .getByRole("group", { name: "Grouping" })
+    .getByRole("menuitemradio", { name: "Status" })
+    .click();
+  const clippedGroup = page.getByRole("region", { name: clippedStatusName });
+  const clipped = await clippedGroup.evaluate((group) => {
+    const heading = group.querySelector<HTMLElement>("h2");
+    const link = group.querySelector("[data-row]");
+    const id = link?.getAttribute("aria-labelledby")?.split(" ")[0] ?? "";
+    const number = document.getElementById(id);
+    if (!heading || !number) return null;
+    const bounds = number.getBoundingClientRect();
+    return {
+      headingFits: heading.scrollWidth <= heading.clientWidth,
+      numberVisible: number.getClientRects().length > 0,
+      numberInside: bounds.left >= 0 && bounds.right <= innerWidth,
+      pageFits: document.documentElement.scrollWidth <= innerWidth,
+    };
+  });
+  expect(Object.values(clipped ?? {})).toEqual([true, true, true, true]);
 });
