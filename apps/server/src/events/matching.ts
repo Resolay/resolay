@@ -369,7 +369,11 @@ function projectAccess(
   );
 }
 
-export const deliverable = sql<boolean>`CASE WHEN EXISTS (
+export const deliverable = sql<boolean>`CASE
+WHEN ${event.taskId} IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM ${task} WHERE ${task.id} = ${event.taskId}
+) THEN false
+WHEN EXISTS (
   SELECT 1 FROM ${project} WHERE deleted_at IS NOT NULL OR skip_delivery_through_seq > 0
 ) THEN NOT EXISTS (
   SELECT 1 FROM ${project} p
@@ -387,6 +391,7 @@ export function deliverableAt(seq: PgColumn | number) {
 }
 
 export async function deliverableSeqs(db: Queryable, seqs: number[]) {
+  if (!seqs.length) return new Set<number>();
   const allowed = await db
     .select({ seq: event.seq })
     .from(event)

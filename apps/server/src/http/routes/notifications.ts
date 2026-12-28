@@ -21,7 +21,6 @@ import { holdTask } from "../../db/held-teams.ts";
 import {
   archiveGroup,
   archiveReadUpTo,
-  changeInbox,
   inboxGroups,
   mergeSettings,
   namedNotification,
@@ -81,72 +80,64 @@ export function registerNotificationRoutes(
   app.openapi(updateNotificationRoute, async (c) => {
     const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { id } = c.req.valid("param");
-    return changeInbox(db, auth.caller, id, async (tx, caller) => {
-      const named = await namedNotification(tx, caller, id, {
-        archived: "refused",
-      });
-      if (!named) return problem(c, "not-found");
-      await updateGroup(tx, auth.user, named, c.req.valid("json"));
-      const [group] = await inboxGroups(tx, caller, {
-        unreadOnly: false,
-        includeSnoozed: true,
-        taskId: named.taskId,
-        limit: 1,
-      });
-      if (!group?.shown) return problem(c, "not-found");
-      return c.json(group.shown, 200);
+    const named = await namedNotification(
+      db,
+      auth.caller,
+      c.req.valid("param").id,
+      { archived: "refused" },
+    );
+    if (!named) return problem(c, "not-found");
+    await updateGroup(db, auth.user, named, c.req.valid("json"));
+    const [group] = await inboxGroups(db, auth.caller, {
+      unreadOnly: false,
+      includeSnoozed: true,
+      taskId: named.taskId,
+      limit: 1,
     });
+    if (!group?.shown) return problem(c, "not-found");
+    return c.json(group.shown, 200);
   });
 
   app.openapi(archiveNotificationRoute, async (c) => {
     const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { id } = c.req.valid("param");
-    return changeInbox(db, auth.caller, id, async (tx, caller) => {
-      const named = await namedNotification(tx, caller, id, {
-        archived: "allowed",
-      });
-      if (!named) return problem(c, "not-found");
-      await archiveGroup(tx, auth.user, named);
-      return c.body(null, 204);
-    });
+    const named = await namedNotification(
+      db,
+      auth.caller,
+      c.req.valid("param").id,
+      { archived: "allowed" },
+    );
+    if (!named) return problem(c, "not-found");
+    await archiveGroup(db, auth.user, named);
+    return c.body(null, 204);
   });
 
   app.openapi(restoreNotificationRoute, async (c) => {
     const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
+    const named = await namedNotification(db, auth.caller, id, {
+      archived: "allowed",
+    });
+    if (!named) return problem(c, "not-found");
     const together = c.req.valid("query").archivedTogether === "true";
-    return changeInbox(
-      db,
-      auth.caller,
-      together ? undefined : id,
-      async (tx, caller) => {
-        const named = await namedNotification(tx, caller, id, {
-          archived: "allowed",
-        });
-        if (!named) return problem(c, "not-found");
-        await restoreGroup(tx, caller, id, together ? undefined : named.taskId);
-        return c.body(null, 204);
-      },
-    );
+    const taskId = together ? undefined : named.taskId;
+    await restoreGroup(db, auth.caller, id, taskId);
+    return c.body(null, 204);
   });
 
   app.openapi(readTaskNotificationsRoute, async (c) => {
     const auth = await authorizeHumanVisit(c, db, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    return db.transaction(async (tx) => {
-      const held = await holdTask(tx, auth.caller, c.req.valid("param").ref);
-      if (!held) return problem(c, "not-found");
-      await readTaskNotifications(
-        tx,
-        auth.caller,
-        held.id,
-        c.req.valid("json").upToEventSeq,
-      );
-      return c.body(null, 204);
-    });
+    const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
+    if (!located) return problem(c, "not-found");
+    await readTaskNotifications(
+      db,
+      auth.caller,
+      located.id,
+      c.req.valid("json").upToEventSeq,
+    );
+    return c.body(null, 204);
   });
 
   app.openapi(readAllNotificationsRoute, async (c) => {
@@ -155,9 +146,7 @@ export function registerNotificationRoutes(
     const { upToId, inboxTab } = c.req.valid("json");
     const seq = await ownNotificationSeq(db, auth.user, upToId);
     if (seq === null) return problem(c, "not-found");
-    await changeInbox(db, auth.caller, undefined, (tx, caller) =>
-      readAllUpTo(tx, caller, seq, inboxTab),
-    );
+    await readAllUpTo(db, auth.caller, seq, inboxTab);
     return c.body(null, 204);
   });
 

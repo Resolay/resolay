@@ -1,7 +1,6 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { and, asc, gt, inArray, lte, max, sql } from "drizzle-orm";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
-import { lockTaskGraph, lockTeams } from "../db/locks.ts";
 import {
   archivedNow,
   readAnsweredMentions,
@@ -12,9 +11,7 @@ import {
   event,
   notification,
   notificationFanout,
-  project,
   pullRequest,
-  task,
 } from "../db/schema.ts";
 import { lockTaskRows } from "../db/tasks.ts";
 import { addressOf } from "../domain/pull-requests.ts";
@@ -113,20 +110,11 @@ export async function fanOutEventsAfter(
         row.type === "comment.created" ||
         row.resolver),
   );
-  let events = candidates;
-  if (candidates.length) {
-    await lockTaskGraph(tx);
-    const seqs = candidates.map((row) => row.seq);
-    const inBatch = sql`${event.seq} = ANY(${sql.param(seqs)}::bigint[])`;
-    await lockTeams(
-      tx,
-      sql`${project.id} IN (
-      SELECT ${event.projectId} FROM ${event} WHERE ${inBatch}
-      UNION SELECT ${task.projectId} FROM ${task} JOIN ${event} ON ${task.id} = ${event.taskId} WHERE ${inBatch})`,
-    );
-    const current = await deliverableSeqs(tx, seqs);
-    events = candidates.filter((row) => current.has(row.seq));
-  }
+  const current = await deliverableSeqs(
+    tx,
+    candidates.map((row) => row.seq),
+  );
+  const events = candidates.filter((row) => current.has(row.seq));
   const publicTeams = events.some(
     (row) =>
       row.taskId !== null && row.notifications.length > 0 && row.teamPublic,

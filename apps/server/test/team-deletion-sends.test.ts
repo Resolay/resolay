@@ -15,7 +15,6 @@ import {
   heldTransaction,
   holdQuery,
   settledBeforeTeardown,
-  untilWaitingOnALock,
 } from "./held-locks.ts";
 import {
   deviceOf,
@@ -187,11 +186,16 @@ test.each(["deleted", "restored", "retried"] as const)(
       );
     }
     await pool.query(hide, [team.id]);
-    if (phase !== "deleted") await pool.query(restore, [team.id]);
+    if (phase === "restored") {
+      await pool.query("DELETE FROM chat_ping WHERE integration_id = $1", [
+        channel.id,
+      ]);
+      await pool.query(restore, [team.id]);
+    }
     expect((await fanOut(deps.db)).queued).toBe(0);
     await dispatchOnce(deps);
     expect(receiver.received).toEqual([]);
-    if (phase === "deleted") await pool.query(restore, [team.id]);
+    if (phase !== "restored") await pool.query(restore, [team.id]);
     await ping();
     await dispatchOnce(deps);
     expect(receiver.received.map((r) => r.path).sort()).toEqual([
@@ -240,10 +244,15 @@ test.each(["before fan-out", "after fan-out"] as const)(
     await pool.query(restore, [away.id]);
     await dispatchOnce(deps);
     const deliveries = () =>
-      receiver.received.map((r) => [
-        Number(r.headers["resolay-event-seq"]),
-        Number(r.headers["resolay-prev-seq"]),
-      ]);
+      receiver.received
+        .map(
+          (r) =>
+            [
+              Number(r.headers["resolay-event-seq"]),
+              Number(r.headers["resolay-prev-seq"]),
+            ] as const,
+        )
+        .sort(([a], [b]) => a - b);
     expect(deliveries()).toEqual([
       [first, 0],
       [last, before ? first : movedOut],
@@ -258,7 +267,7 @@ test.each(["before fan-out", "after fan-out"] as const)(
   },
 );
 
-test("Inbox actions wait for deletion, skip hidden groups and preserve their state", async () => {
+test("Inbox actions skip hidden groups and preserve their state", async () => {
   const workspace = await setUpWorkspace();
   const { admin, app, pool } = workspace;
   const hidden = await publicTeam(workspace, "HIDE");
@@ -274,34 +283,13 @@ test("Inbox actions wait for deletion, skip hidden groups and preserve their sta
     });
   }
   const deps = dispatcherFor(workspace);
-  const deletion = await heldTransaction(workspace);
-  await deletion.query("SELECT FROM project WHERE id=$1 FOR UPDATE", [
-    hidden.id,
-  ]);
-  await deletion.query(hide, [hidden.id]);
-  const pending = fanOut(deps.db);
-  settledBeforeTeardown(pending);
-  await untilWaitingOnALock(workspace, {
-    waiters: [pending],
-    blockedBy: deletion.pid,
-  });
-  await deletion.end("ROLLBACK");
-  await pending;
+  await fanOut(deps.db);
   const [shown, old] = await inboxOf(workspace, as);
   if (!shown || !old) throw new Error("Expected two notifications");
   const base = "/api/v1/notifications";
   const path = `${base}/${old.id}`;
-  const later = await heldTransaction(workspace);
-  await later.query("SELECT FROM project WHERE id=$1 FOR UPDATE", [hidden.id]);
-  await later.query(hide, [hidden.id]);
-  const archive = send(app, "POST", `${path}/archive`, { as });
-  settledBeforeTeardown(archive);
-  await untilWaitingOnALock(workspace, {
-    waiters: [archive],
-    blockedBy: later.pid,
-  });
-  await later.end("COMMIT");
-  expect((await archive).status).toBe(404);
+  await pool.query(hide, [hidden.id]);
+  expect((await send(app, "POST", `${path}/archive`, { as })).status).toBe(404);
   for (const body of [
     { read: true },
     { snoozedUntilAt: new Date(Date.now() + 60000).toISOString() },
@@ -430,4 +418,95 @@ test("a claimed replay checks the team again before the request starts", async (
   gate.resume();
   expect(await sending).toBe(1);
   expect(receiver.received).toEqual([]);
+});
+
+test.each(["replay", "fan-out"])(
+  "%s skips a moved task after its removal",
+  async (phase) => {
+    const workspace = await setUpWorkspace();
+    const { admin, app, pool } = workspace;
+    const home = await publicTeam(workspace, "HOME");
+    const away = await publicTeam(workspace, "AWAY");
+    const reader = await person(workspace, "reader");
+    for (const team of [home, away])
+      await setMember(workspace, team.key, reader.id);
+    const assigned = (title: string) =>
+      newTask(workspace, admin, {
+        projectId: home.id,
+        title,
+        assigneeId: reader.id,
+      });
+    const task = await assigned("Removed");
+    await commentOn(workspace, admin, task.id, "Update");
+    const seq = await lastSeq(workspace);
+    written(await patchTask(workspace, admin, task.id, { projectId: away.id }));
+    for (const table of ["comment", "task_change"])
+      await pool.query(`DELETE FROM ${table} WHERE task_id = $1`, [task.id]);
+    await pool.query("DELETE FROM task WHERE id = $1", [task.id]);
+    for (const table of ["task_alias", "project_member", "status"])
+      await pool.query(`DELETE FROM ${table} WHERE project_id = $1`, [away.id]);
+    await pool.query("DELETE FROM project WHERE id = $1", [away.id]);
+    const deps = dispatcherFor(workspace);
+    if (phase === "replay") {
+      const receiver = await startReceiver();
+      const id = await hook(workspace, receiver.url, home.id);
+      const replay = await send(app, "POST", `/api/v1/webhooks/${id}/replay`, {
+        as: admin,
+        body: { fromSeq: seq, toSeq: seq },
+      });
+      await sendDue(deps);
+      expect(receiver.received).toEqual([]);
+      expect(replay.body).toEqual({ queued: 0 });
+    } else {
+      await assigned("Next");
+      await fanOut(deps.db);
+      expect(await inboxOf(workspace, reader.credentials)).toMatchObject([
+        { task: { title: "Next" } },
+      ]);
+      expect((await fanOut(deps.db)).queued).toBe(0);
+    }
+  },
+);
+
+test("a team deletion leaves another team's Inbox and webhook running", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin } = workspace;
+  const busy = await publicTeam(workspace, "BUSY");
+  const open = await publicTeam(workspace, "OPEN");
+  const reader = await person(workspace, "reader");
+  for (const team of [busy, open])
+    await setMember(workspace, team.key, reader.id);
+  const receiver = await startReceiver();
+  await hook(workspace, receiver.url, open.id);
+  const task = await newTask(workspace, admin, {
+    projectId: open.id,
+    title: "Report",
+    assigneeId: reader.id,
+  });
+  await commentOn(workspace, admin, task.id, "Update");
+  const deps = dispatcherFor(workspace);
+  await fanOut(deps.db);
+  const [notice] = await inboxOf(workspace, reader.credentials);
+  await newTask(workspace, admin, {
+    projectId: busy.id,
+    title: "Pending",
+    assigneeId: reader.id,
+  });
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT pg_advisory_xact_lock(1, 0)");
+  await gate.query("SELECT FROM project WHERE id = $1 FOR UPDATE", [busy.id]);
+  await gate.query(hide, [busy.id]);
+  await act(
+    workspace,
+    reader.credentials,
+    "PATCH",
+    `/api/v1/notifications/${notice?.id}`,
+    { read: true },
+  );
+  await dispatchOnce(deps);
+  expect(receiver.received).toHaveLength(1);
+  await gate.end("COMMIT");
+  expect(await inboxOf(workspace, reader.credentials)).toMatchObject([
+    { task: { id: task.id }, readAt: expect.any(String) },
+  ]);
 });

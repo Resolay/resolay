@@ -1,1 +1,0 @@
-ALTER TABLE "chat_ping" ADD COLUMN "team_cutoff" bigint DEFAULT 0 NOT NULL;

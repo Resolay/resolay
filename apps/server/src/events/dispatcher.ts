@@ -559,8 +559,7 @@ async function renewClaimForSend(
       : queue === chatPingQueue
         ? sql<boolean>`NOT EXISTS (
       SELECT 1 FROM ${chatIntegration} i JOIN ${project} p ON p.id = i.project_id
-      WHERE i.id = ${delivery.owner_id} AND
-        (p.deleted_at IS NOT NULL OR p.skip_delivery_through_seq <> ${chatPing.teamCutoff}))`
+      WHERE i.id = ${delivery.owner_id} AND p.deleted_at IS NOT NULL)`
         : deliverableAt(Number(delivery.key));
   const [renewed] = await withDeliveryLock(db, queue, delivery, (tx) =>
     tx

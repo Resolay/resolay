@@ -38,15 +38,9 @@ import {
   mergedSettings,
 } from "../domain/notification-settings.ts";
 import { addressOf } from "../domain/pull-requests.ts";
-import type { Database, Queryable, Transaction } from "./client.ts";
+import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
-import { holdMembership } from "./held-teams.ts";
-import {
-  holdCallerRole,
-  lockEmailOfPerson,
-  lockNotificationFanOut,
-  lockTaskGraph,
-} from "./locks.ts";
+import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
 import {
   actor,
   comment,
@@ -391,34 +385,6 @@ export async function shownNotifications(
   });
 }
 
-export async function changeInbox<Result>(
-  db: Database,
-  reader: Reader,
-  id: NotificationId | undefined,
-  change: (tx: Transaction, caller: Reader) => Promise<Result>,
-) {
-  return db.transaction(async (tx) => {
-    const caller = await holdCallerRole(tx, reader);
-    await lockTaskGraph(tx);
-    const teams = await tx
-      .selectDistinct({ id: task.projectId })
-      .from(notification)
-      .innerJoin(task, eq(task.id, notification.taskId))
-      .where(
-        and(
-          eq(notification.userId, reader.actor.id as ActorId),
-          id && eq(notification.id, id),
-        ),
-      );
-    await holdMembership(
-      tx,
-      teams.map((row) => row.id),
-      caller.actor.id,
-    );
-    return change(tx, caller);
-  });
-}
-
 export type NamedNotification = { taskId: TaskId; eventSeq: number };
 
 export async function namedNotification(
@@ -634,9 +600,9 @@ export async function archiveReadUpTo(
   eventSeq: number,
   tab: InboxTab | undefined,
 ): Promise<{ id: NotificationId }[]> {
-  return changeInbox(db, reader, undefined, async (tx, caller) => {
+  return db.transaction(async (tx) => {
     const eligible = and(
-      shownUpTo(caller, eventSeq, tab),
+      shownUpTo(reader, eventSeq, tab),
       sql`NOT EXISTS (
           SELECT 1 FROM ${notification} other
           WHERE other.user_id = ${notification.userId}

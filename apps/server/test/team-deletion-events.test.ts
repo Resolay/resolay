@@ -10,6 +10,7 @@ import {
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
+import { projectAccessChanged } from "../src/events/actor-events.ts";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
 import {
   newEvent,
@@ -70,6 +71,7 @@ async function transition(
   team: Project,
   type: (typeof lifecycle)[number],
   by: string,
+  agent?: { id: string; kind: "agent" },
 ) {
   const db = database(workspace.pool);
   const actor =
@@ -96,7 +98,14 @@ async function transition(
             team.id,
           )
         : newEvent(type, actor, subject, data, team.id);
-    return { result: undefined, events: [event] };
+    const access = agent
+      ? projectAccessChanged(
+          actor,
+          agent,
+          type === restored ? { added: team.id } : { removed: team.id },
+        )
+      : [];
+    return { result: undefined, events: [event, ...access] };
   });
   return result.seqs[0] as number;
 }
@@ -496,6 +505,7 @@ test("team lifecycle events stay off webhooks and channels while agent access st
   expect(
     (await changeVisibility(workspace, admin, team.key, "public")).status,
   ).toBe(200);
+  const reader = await person(workspace, "reader");
   const agent = await addAgent(workspace, "agent");
   const agentHook = await startReceiver();
   await act(workspace, admin, "PUT", `/api/v1/agents/${agent.id}/webhook`, {
@@ -531,21 +541,44 @@ test("team lifecycle events stay off webhooks and channels while agent access st
     ).body,
   );
   await setMember(workspace, team.key, agent.id);
-  await transition(workspace, team, deleted, ownerId);
-  await transition(workspace, team, restored, ownerId);
-  await transition(workspace, team, deleted, ownerId);
-  await transition(workspace, team, purged, ownerId);
-  await pool.query(
-    "UPDATE event SET involved_actor_ids = ARRAY[$1]::uuid[], notified_actor_ids = ARRAY[$2]::uuid[], notifies_channel = true WHERE type = ANY($3::text[])",
-    [agent.id, ownerId, lifecycle],
-  );
-  await dispatchOnce(dispatcherFor(workspace));
+  const deps = dispatcherFor(workspace);
+  await dispatchOnce(deps);
+  await setMember(workspace, team.key, reader.id);
+  for (const type of [deleted, restored, deleted, purged] as const) {
+    const seq = await transition(
+      workspace,
+      team,
+      type,
+      ownerId,
+      type === purged ? undefined : agent,
+    );
+    if (type === restored)
+      await pool.query(
+        "UPDATE project SET skip_delivery_through_seq = $1 WHERE id = $2",
+        [seq, team.id],
+      );
+    await pool.query(
+      "UPDATE event SET involved_actor_ids = ARRAY[$1]::uuid[], notified_actor_ids = ARRAY[$2]::uuid[], notifies_channel = true WHERE seq = $3",
+      [agent.id, ownerId, seq],
+    );
+    await dispatchOnce(deps);
+  }
   const typesAfter = (posted: typeof agentHook) =>
     posted.received
       .map(({ body }) => Event.parse(JSON.parse(body)))
       .filter(({ seq }) => seq > start)
       .map(({ type }) => type);
-  expect(typesAfter(agentHook)).toEqual(["agent.project_access_changed"]);
+  expect(typesAfter(agentHook)).toEqual(
+    Array(4).fill("agent.project_access_changed"),
+  );
+  expect(
+    agentHook.received.map(({ body }) => JSON.parse(body).data),
+  ).toMatchObject([
+    { addedProjectIds: [team.id] },
+    { removedProjectIds: [team.id] },
+    { addedProjectIds: [team.id] },
+    { removedProjectIds: [team.id] },
+  ]);
   expect(hooks.map(typesAfter)).toEqual([
     ["project.member_added"],
     [],

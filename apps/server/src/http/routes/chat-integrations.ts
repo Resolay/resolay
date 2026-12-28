@@ -365,8 +365,8 @@ export function registerChatIntegrationRoutes(
     const { id } = c.req.valid("param");
     const unsent = await db.transaction(async (tx) => {
       const caller = await holdCallerRole(tx, auth.caller);
-      const channel = await holdChatChannel(tx, caller, id);
-      if (!channel) return problem(c, "not-found");
+      if (!(await holdChatChannel(tx, caller, id)))
+        return problem(c, "not-found");
       const [locked] = await tx
         .select({ disabledReason: chatIntegration.disabledReason })
         .from(chatIntegration)
@@ -380,12 +380,7 @@ export function registerChatIntegrationRoutes(
         c.header("retry-after", String(spend.retryAfterSeconds));
         return problem(c, "rate-limited");
       }
-      await tx.insert(chatPing).values({
-        integrationId: id,
-        teamCutoff: channel.projectId
-          ? sql`(SELECT skip_delivery_through_seq FROM ${project} WHERE id = ${channel.projectId})`
-          : 0,
-      });
+      await tx.insert(chatPing).values({ integrationId: id });
       return null;
     });
     if (unsent) return unsent;

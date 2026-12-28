@@ -977,7 +977,6 @@ export const chatPing = pgTable(
   "chat_ping",
   {
     id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
-    teamCutoff: seq().notNull().default(0),
     integrationId: uuid()
       .notNull()
       .references(() => chatIntegration.id, { onDelete: "cascade" }),
