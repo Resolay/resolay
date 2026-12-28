@@ -438,8 +438,10 @@ export const inventory = {
       "restoreTeam",
       "removeTeam",
       "finishRead",
+      "queueOldEvent",
+      "startSend",
     ],
-    invariants: ["pageUsesOneSnapshot"],
+    invariants: ["pageUsesOneSnapshot", "oldSendStartedBeforeDeletion"],
   },
   subscribers: {
     actions: [
@@ -1958,6 +1960,12 @@ export const checks = {
     "holdMembership joinAsAdmin decide lockMembershipForRemoval commitMembership commitChange",
     valueIs("role", "none"),
     valueIs("writtenAs", "none"),
+  ),
+  "formal/mutants/team-event-read-ignore-cutoff.tla.ts": mutant(
+    "team-event-read",
+    "oldSendStartedBeforeDeletion",
+    "queueOldEvent deleteTeam restoreTeam startSend",
+    valueIs("startedAt", "restored"),
   ),
   "formal/mutants/team-event-read-changing-head.tla.ts": mutant(
     "team-event-read",

@@ -4,6 +4,7 @@ import { pullsRead } from "../db/github.ts";
 import {
   claimPullRequest,
   claimRepository,
+  hasActiveLink,
   noDetails,
   type ReadValues,
   storeRead,
@@ -213,12 +214,15 @@ export async function readDuePullRequest(
   const { githubId: repositoryId, owner, name } = repository;
   const etags: Record<string, string> = {};
   const refused: GitHubAnswer[] = [];
+  let linked = true;
   const ask = async <Schema extends z.ZodType>(
     at: string,
     schema: Schema,
     key: string | null = at,
   ) => {
-    if (refused.length > 0) return null;
+    if (refused.length > 0 || !linked) return null;
+    linked = await hasActiveLink(db, row.id);
+    if (!linked) return null;
     const etag = key === null ? null : (row.etags[key] ?? null);
     const answer = await github({ path: `/repos/${owner}/${name}${at}`, etag });
     const code = answer.kind === "answered" ? answer.status : 0;
@@ -284,6 +288,7 @@ export async function readDuePullRequest(
   const usual = failed || state === "open";
   const wait = usual ? "5 minutes" : over ? null : "1 day";
   const by = await systemActor(db);
+  if (!linked) return storeRead(db, row, null, "0 seconds", by);
   return storeRead(db, row, failed ? null : read, wait, by);
 }
 

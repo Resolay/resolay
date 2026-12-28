@@ -58,6 +58,7 @@ import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
 import { fanOutEventsAfter, newestEventSeq } from "../events/inbox.ts";
+import { deliverableAt, deliverableSeqs } from "../events/matching.ts";
 import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
@@ -160,6 +161,12 @@ const emailable = and(
     WHERE preferences.user_id = ${notification.userId}), true)`,
 );
 
+const queueable = and(
+  neverEmailedNorSkipped,
+  emailable,
+  deliverableAt(notification.eventSeq),
+);
+
 function oldestUnemailedPastDelay(
   db: Queryable,
   userId: SQLWrapper,
@@ -172,8 +179,7 @@ function oldestUnemailedPastDelay(
       .where(
         and(
           eq(notification.userId, userId),
-          neverEmailedNorSkipped,
-          emailable,
+          queueable,
           lte(
             notification.createdAt,
             sql`now() - make_interval(secs => ${digestDelaySeconds})`,
@@ -230,8 +236,7 @@ async function queueDigestOf(
       tx,
       and(
         eq(notification.userId, userId),
-        neverEmailedNorSkipped,
-        emailable,
+        queueable,
         oldestUnemailedPastDelay(tx, sql`${userId}`, digestDelaySeconds),
       ),
       { emailedAt: sql`now()` },
@@ -293,8 +298,13 @@ async function unreadGroups(
     .orderBy(asc(notification.eventSeq));
   if (rows.length === 0) return [];
   const render = await notificationRenderer(db, publicUrl, rows, reader);
+  const current = await deliverableSeqs(
+    db,
+    rows.map((row) => row.eventSeq),
+  );
   const groups = new Map<TaskId, DigestGroup & { newestSeq: number }>();
   for (const row of rows) {
+    if (!current.has(row.eventSeq)) continue;
     const rendered = render(row);
     if (rendered.kind === "unrendered") continue;
     const group = groups.get(row.taskId) ?? {

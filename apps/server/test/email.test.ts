@@ -1884,7 +1884,7 @@ describe("the instance gains email", () => {
       atLeast: 2,
     });
     await holder.end("COMMIT");
-    expect(await concurrent).toBe(1);
+    expect(await concurrent).toEqual({ queued: 1, more: false });
     await starting;
     expect(await emailMarksOf(workspace, bob)).toEqual([
       { emailed: false, skipped: true },
@@ -2938,3 +2938,68 @@ function emailOf(deps: DispatcherDependencies): EmailDelivery {
   if (!deps.email) throw new Error("The dispatcher has no email delivery");
   return deps.email;
 }
+
+test.each([
+  "before fan-out",
+  "before queue",
+  "before send",
+  "before retry",
+  "restored",
+  "mixed",
+  "mixed restored",
+])("a team deletion %s filters the digest", async (phase) => {
+  const team = await emailTeam();
+  const { workspace, project, ada, bob, dispatcher, receiver } = team;
+  const deps = dispatcher();
+  await assignToBob(team, "Hidden");
+  const mixed = phase.startsWith("mixed");
+  const other = await createProject(workspace, ada.credentials, "SHOW");
+  await setMember(workspace, other.key, bob.id);
+  if (mixed) {
+    await newTask(workspace, ada.credentials, {
+      projectId: other.id,
+      title: "Visible",
+      assigneeId: bob.id,
+    });
+  }
+  written(
+    await patchTask(workspace, ada.credentials, "ENG-1", {
+      projectId: other.id,
+    }),
+  );
+  if (phase !== "before fan-out") await fanOut(deps.db);
+  const queued = phase !== "before fan-out" && phase !== "before queue";
+  if (queued) expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+  const retry = phase === "before retry";
+  if (retry) {
+    receiver.refuseNext(451, "Try again");
+    await sendDue(deps);
+    expect(receiver.dataAttempts()).toBe(1);
+    await makeDigestsDue(workspace);
+  }
+  await workspace.pool.query(
+    "UPDATE project SET deleted_at=now(), deletion_deadline=now()+interval '30 days' WHERE id=$1",
+    [phase === "before fan-out" ? other.id : project.id],
+  );
+  if (phase.endsWith("restored"))
+    await workspace.pool.query(
+      "UPDATE project SET deleted_at=NULL,deletion_deadline=NULL,skip_delivery_through_seq=(SELECT max(seq) FROM event) WHERE id=$1",
+      [project.id],
+    );
+  await dispatchOnce(deps);
+  if (phase === "before fan-out")
+    expect(
+      (await workspace.pool.query("SELECT * FROM notification")).rows,
+    ).toEqual([]);
+  if (!queued) expect(await digestRows(workspace)).toEqual([]);
+  if (mixed) {
+    const mail = onlyMail(receiver);
+    expect(notificationLines(mail)).toEqual([
+      "ada assigned SHOW-1 Visible to you",
+    ]);
+    expect(mail.html).not.toContain("Hidden");
+  } else {
+    expect(receiver.dataAttempts()).toBe(retry ? 1 : 0);
+    expect(receiver.received).toEqual([]);
+  }
+});

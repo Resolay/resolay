@@ -122,7 +122,7 @@ export function registerNotificationRoutes(
     if (!named) return problem(c, "not-found");
     const together = c.req.valid("query").archivedTogether === "true";
     const taskId = together ? undefined : named.taskId;
-    await restoreGroup(db, auth.user, id, taskId);
+    await restoreGroup(db, auth.caller, id, taskId);
     return c.body(null, 204);
   });
 

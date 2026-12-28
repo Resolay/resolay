@@ -17,7 +17,12 @@ import { lockTaskRows } from "../db/tasks.ts";
 import { addressOf } from "../domain/pull-requests.ts";
 import { emailDigestDelaySeconds } from "../email/digest.ts";
 import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
-import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
+import {
+  deliverableSeqs,
+  type Viewer,
+  visibleColumns,
+  visibleTo,
+} from "./matching.ts";
 import { publicTeamIds, viewerOf } from "./viewer.ts";
 
 export const inboxCap = 2000;
@@ -63,14 +68,14 @@ async function checksFailureState(
   return { skip: rows[0]?.skip ?? false, headSha: rows[0]?.head_sha ?? null };
 }
 
-export async function fanOutNotifications(db: Database): Promise<number> {
+export async function fanOutNotifications(db: Database) {
   return db.transaction(async (tx) => {
     const [cursor] = await tx
       .select({ fanoutSeq: notificationFanout.fanoutSeq })
       .from(notificationFanout)
       .for("update", { skipLocked: true });
-    if (!cursor) return 0;
-    return (await fanOutEventsAfter(tx, cursor.fanoutSeq)) ?? 0;
+    const batch = cursor && (await fanOutEventsAfter(tx, cursor.fanoutSeq));
+    return batch ?? { queued: 0, more: false };
   });
 }
 
@@ -84,8 +89,8 @@ export async function fanOutEventsAfter(
   fanoutSeq: number,
   batchSize: number = fanOutBatch,
   through?: number,
-): Promise<number | null> {
-  const events = await tx
+) {
+  const batch = await tx
     .select(inboxColumns)
     .from(event)
     .where(
@@ -96,8 +101,20 @@ export async function fanOutEventsAfter(
     )
     .orderBy(asc(event.seq))
     .limit(batchSize);
-  const lastRead = events.at(-1);
+  const lastRead = batch.at(-1);
   if (!lastRead) return null;
+  const candidates = batch.filter(
+    (row) =>
+      row.taskId !== null &&
+      (row.notifications.length ||
+        row.type === "comment.created" ||
+        row.resolver),
+  );
+  const current = await deliverableSeqs(
+    tx,
+    candidates.map((row) => row.seq),
+  );
+  const events = candidates.filter((row) => current.has(row.seq));
   const publicTeams = events.some(
     (row) =>
       row.taskId !== null && row.notifications.length > 0 && row.teamPublic,
@@ -196,7 +213,7 @@ export async function fanOutEventsAfter(
   );
   await queuePushDeliveries(tx, inserted);
   await tx.update(notificationFanout).set({ fanoutSeq: lastRead.seq });
-  return rows.length;
+  return { queued: rows.length, more: batch.length === batchSize };
 }
 
 async function archivePastCap(

@@ -1674,3 +1674,34 @@ test.each([false, true])(
     ).toEqual([200, 304]);
   },
 );
+
+test("the reader asks only about pull requests with an active team link", async () => {
+  const setup = await readerWithGitHub();
+  const { workspace, team, link, list, read, served } = setup;
+  await link();
+  await list();
+  await workspace.pool.query(
+    "UPDATE project SET deleted_at=now(),deletion_deadline=now()+interval '30 days' WHERE id=$1",
+    [team.id],
+  );
+  expect(await read()).toBe(false);
+  expect(served).toEqual([]);
+  const other = await createProject(workspace, workspace.admin, "SHOW");
+  await link(other.id);
+  const held = holdFirstPull(setup);
+  const reading = read();
+  settledBeforeTeardown(reading);
+  try {
+    await held.arrived;
+    await workspace.pool.query(
+      "UPDATE project SET deleted_at=now(),deletion_deadline=now()+interval '30 days' WHERE id=$1",
+      [other.id],
+    );
+  } finally {
+    held.release();
+  }
+  await reading;
+  expect(served.map((request) => request.path)).toEqual([
+    "/repos/acme/web/pulls/7",
+  ]);
+});

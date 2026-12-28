@@ -509,15 +509,17 @@ export async function archiveGroup(
 
 export async function restoreGroup(
   db: Queryable,
-  reader: Actor,
+  reader: Reader,
   id: NotificationId,
   taskId: TaskId | undefined,
 ): Promise<void> {
   await updateInIdOrder(
     db,
     and(
-      eq(notification.userId, reader.id as ActorId),
-      taskId && eq(notification.taskId, taskId),
+      eq(notification.userId, reader.actor.id as ActorId),
+      taskId
+        ? eq(notification.taskId, taskId)
+        : sql`EXISTS (SELECT 1 FROM ${task} WHERE ${task.id} = ${notification.taskId} AND ${readableBy(reader)})`,
       sql`${notification.archivedAt} = (SELECT named.archived_at FROM ${notification} named WHERE named.id = ${id})`,
     ),
     { archivedAt: null },
