@@ -11,6 +11,7 @@ import {
   updateTaskRoute,
   updateWebhookRoute,
 } from "@resolay/schema";
+import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
@@ -294,6 +295,102 @@ test("enter on the project lead keeps the current lead, even when they are absen
   await page.keyboard.press("Enter");
   await expect(menu).toBeFocused();
   expect(await storedLead()).toBe(lead.user.id);
+});
+
+test("the current lead gets focus when the people arrive while the menu is open", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const lead = await newReader(api, project);
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: "Plant the garden",
+      leadTeamId: project.id,
+      leadId: lead.user.id,
+    },
+  });
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === `/api/v1/projects/${project.key}/members`,
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const trigger = page.getByRole("button", {
+    name: `Lead: ${lead.user.displayName}`,
+  });
+  const menu = page.getByRole("menu", { name: /^Lead:/ });
+  await expect(trigger).toBeEnabled();
+  await held.promise;
+  await trigger.press("Enter");
+  await expect(menu).toBeFocused();
+  await expect(
+    menu.getByRole("menuitem", { name: lead.user.displayName }),
+  ).toHaveCount(0);
+  release.resolve();
+  await expect(
+    menu.getByRole("menuitem", { name: lead.user.displayName }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await expect(
+    menu.getByRole("menuitem", { name: lead.user.displayName }),
+  ).toBeFocused();
+  const saved = answered(page, "PATCH", new RegExp(`/outcomes/${outcome.id}$`));
+  await page.keyboard.press("Enter");
+  expect((await saved).status()).toBe(200);
+  await expect(menu).toHaveCount(0);
+  const stored = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  expect(stored.leadId).toBe(lead.user.id);
+});
+
+test("an arrow key in the project lead menu keeps focus when the people arrive", async ({
+  page,
+}) => {
+  const { api, project } = await newTeam();
+  const lead = await newReader(api, project);
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: "Plant the garden",
+      leadTeamId: project.id,
+      leadId: lead.user.id,
+    },
+  });
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === `/api/v1/projects/${project.key}/members`,
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const trigger = page.getByRole("button", {
+    name: `Lead: ${lead.user.displayName}`,
+  });
+  const menu = page.getByRole("menu", { name: /^Lead:/ });
+  await expect(trigger).toBeEnabled();
+  await held.promise;
+  await trigger.press("Enter");
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  const noLead = menu.getByRole("menuitem", { name: "No lead", exact: true });
+  await expect(noLead).toBeFocused();
+  release.resolve();
+  await expect(
+    menu.getByRole("menuitem", { name: lead.user.displayName }),
+  ).toBeVisible();
+  await expect(noLead).toBeFocused();
 });
 
 test("a pending create holds the title and description in place and a refusal makes them editable again", async ({

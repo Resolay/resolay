@@ -144,6 +144,10 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
+  "lead-focus": {
+    actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
+    invariants: ["currentLeadFocus"],
+  },
   "compose-holder": {
     actions: [
       "chooseAssignee",
@@ -830,6 +834,11 @@ export const checks = {
     minimumStates: 4,
     singleWorker: true,
   },
+  "formal/lead-focus.tla.ts": {
+    inventory: inventory["lead-focus"],
+    minimumStates: 6,
+    singleWorker: true,
+  },
   "formal/compose-holder.tla.ts": {
     inventory: inventory["compose-holder"],
     minimumStates: 12,
@@ -1499,6 +1508,18 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
+  ),
+  "formal/mutants/lead-focus-late-arrival.tla.ts": mutant(
+    "lead-focus",
+    "currentLeadFocus",
+    "openMenu arrivePeople",
+    valueIs("focus", "menu"),
+  ),
+  "formal/mutants/lead-focus-moved-arrival.tla.ts": mutant(
+    "lead-focus",
+    "currentLeadFocus",
+    "openMenu pressArrow arrivePeople",
+    valueIs("focus", "lead"),
   ),
   "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
     "compose-holder",
