@@ -5,11 +5,16 @@ import {
   type MoveFavorite,
   maxFavorites,
 } from "@resolay/schema";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
-import { holdCallerRole, lockUserAccount } from "./locks.ts";
+import {
+  holdCallerRole,
+  lockTaskGraph,
+  lockTeams,
+  lockUserAccount,
+} from "./locks.ts";
 import { callerInSnapshot } from "./outcomes.ts";
 import { readsTeam } from "./projects.ts";
 import {
@@ -66,6 +71,21 @@ async function holdList(tx: Transaction, authenticated: Reader) {
   return holdCallerRole(tx, authenticated);
 }
 
+async function holdFavoriteTeams(tx: Transaction, where: SQL) {
+  await lockTaskGraph(tx);
+  return lockTeams(
+    tx,
+    sql`project.id IN (
+    SELECT coalesce(f.team_id, saved_view.project_id, task.project_id, outcome_team.team_id)
+    FROM favorite f
+    LEFT JOIN saved_view ON saved_view.id = f.view_id
+    LEFT JOIN task ON task.id = f.task_id
+    LEFT JOIN outcome_team ON outcome_team.outcome_id = f.outcome_id
+    WHERE ${where}
+  )`,
+  );
+}
+
 export async function addFavorite(
   tx: Transaction,
   authenticated: Reader,
@@ -74,10 +94,20 @@ export async function addFavorite(
   const caller = await holdList(tx, authenticated);
   const userId = caller.actor.id;
   const { table, column } = targets[type];
-  const held = await tx.execute(
-    sql`SELECT FROM ${table} WHERE id = ${id} FOR KEY SHARE`,
-  );
-  if (!held.rowCount) return notFound;
+  if (type === "task" || type === "outcome") await lockTaskGraph(tx);
+  const team = {
+    team: sql`project.id = ${id}`,
+    view: sql`project.id IN (SELECT project_id FROM saved_view WHERE id = ${id})`,
+    task: sql`project.id IN (SELECT project_id FROM task WHERE id = ${id})`,
+    outcome: sql`project.id IN (SELECT team_id FROM outcome_team WHERE outcome_id = ${id})`,
+  };
+  if (!(await lockTeams(tx, team[type])).size) return notFound;
+  if (type !== "team") {
+    const held = await tx.execute(
+      sql`SELECT FROM ${table} WHERE id = ${id} FOR KEY SHARE`,
+    );
+    if (!held.rowCount) return notFound;
+  }
   const position = sql`(SELECT coalesce(max(position), 0) + 1 FROM favorite WHERE user_id = ${userId})`;
   const { rowCount } = await tx
     .insert(favorite)
@@ -99,21 +129,32 @@ export async function moveFavorite(
   to: MoveFavorite,
 ) {
   const caller = await holdList(tx, authenticated);
+  await holdFavoriteTeams(tx, sql`f.user_id = ${caller.actor.id}`);
   const list = await favoritesOf(tx, caller);
   const [beside, side] = "before" in to ? [to.before, -0.5] : [to.after, 0.5];
   const moved = list.find((at) => at.id === id);
   if (!moved || !list.some((at) => at.id === beside)) return notFound;
   await tx.execute(sql`
-    UPDATE favorite SET position = next.position FROM (
-      SELECT own.id, row_number() OVER (ORDER BY CASE WHEN own.id = ${id} THEN beside.position + ${side}::numeric ELSE own.position END) AS position
+    UPDATE favorite SET position = slots.position FROM (
+      SELECT own.id, row_number() OVER (ORDER BY CASE WHEN own.id = ${id} THEN beside.position + ${side}::numeric ELSE own.position END) AS place
       FROM favorite AS own JOIN favorite AS beside ON beside.id = ${beside} AND beside.user_id = own.user_id
-    ) AS next WHERE next.id = favorite.id`);
+      WHERE own.id IN ${list.map((at) => at.id)}
+    ) AS next JOIN (
+      SELECT position, row_number() OVER (ORDER BY position) AS place FROM favorite WHERE id IN ${list.map((at) => at.id)}
+    ) AS slots USING (place) WHERE next.id = favorite.id`);
   return { result: moved, events: [] };
 }
 
 export function removeFavorite(db: Database, me: string, id: FavoriteId) {
   return db.transaction(async (tx) => {
     await lockUserAccount(tx, me, "change");
-    await tx.delete(favorite).where(sql`user_id = ${me} AND id = ${id}`);
+    const teams = await holdFavoriteTeams(
+      tx,
+      sql`f.user_id = ${me} AND f.id = ${id}`,
+    );
+    const where = sql`user_id = ${me} AND id = ${id}`;
+    if (!teams.size) return (await tx.$count(favorite, where)) === 0;
+    await tx.delete(favorite).where(where);
+    return true;
   });
 }

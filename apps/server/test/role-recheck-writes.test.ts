@@ -37,6 +37,7 @@ import {
   refused,
   statusIdOf,
 } from "./task-fixtures.ts";
+import { raceDeletion } from "./team-deletion-race.ts";
 
 const writtenTables = [
   "project",
@@ -421,6 +422,91 @@ function requestOf(
       ...(body ? { body: body(fixtures) } : {}),
     });
 }
+
+const teamWrites: Write[] = [
+  ...writes.filter(
+    ([name, status]) =>
+      status === 404 &&
+      name !== "moving a favorite" &&
+      name !== "subscribing to a task",
+  ),
+  [
+    "adding a subscriber",
+    404,
+    "PUT",
+    ({ spare, owner }) => `tasks/${spare}/subscribers/${owner}`,
+  ],
+  [
+    "making a template",
+    404,
+    "POST",
+    () => "templates",
+    ({ team }) => ({ teamId: team, name: "Feature" }),
+  ],
+  [
+    "assigning a label",
+    404,
+    "PATCH",
+    ({ spare }) => `tasks/${spare}`,
+    ({ teamLabel }) => ({ labelIds: [teamLabel] }),
+  ],
+  [
+    "making a sub-task",
+    404,
+    "POST",
+    () => "tasks",
+    ({ team, spare }) => ({ teamId: team, parentId: spare, title: "Part" }),
+  ],
+  [
+    "linking a pull request",
+    404,
+    "PATCH",
+    ({ spare }) => `tasks/${spare}`,
+    () => ({ pullRequests: [{ url: "https://github.com/acme/web/pull/1" }] }),
+  ],
+  [
+    "removing a favorite",
+    404,
+    "DELETE",
+    ({ favorite }) => `favorites/${favorite}`,
+  ],
+  [
+    "saving personal preferences",
+    404,
+    "POST",
+    () => "view-preferences",
+    () => ({
+      type: "user",
+      team: "LEAD",
+      viewType: "allTasks",
+      preferences: { layout: "board" },
+    }),
+  ],
+  [
+    "creating a Project",
+    404,
+    "POST",
+    () => "outcomes",
+    ({ team }) => ({ name: "Release", leadTeamId: team }),
+  ],
+];
+
+test.each(teamWrites)(
+  "%s and deleting the team commit in lock order",
+  async (...write) => {
+    const context = await setup();
+    await raceDeletion(
+      context.workspace,
+      context.fixtures.team,
+      requestOf(context, write),
+      (answer, deleted) => {
+        if (deleted) refused(answer, "not-found");
+        else expect(answer.status, answer.text).toBeLessThan(300);
+      },
+    );
+  },
+  30000,
+);
 
 test("a workspace admin outside the Team may make each write", async () => {
   const context = await setup();

@@ -26,6 +26,7 @@ import {
   readTask,
   statusIdOf,
 } from "./task-fixtures.ts";
+import { raceDeletion } from "./team-deletion-race.ts";
 
 type Item = {
   identifier: string;
@@ -686,3 +687,21 @@ test.each(transports)(
     );
   },
 );
+
+test("a bulk status write and deleting its team commit in lock order", async () => {
+  const { workspace, tasks, token } = await crew();
+  const [item] = await tasks(1);
+  if (!item) throw new Error("Missing task");
+  const mcp = await overStdio(workspace.app, token.secret);
+  const { identifier, projectId } = item.task;
+  await raceDeletion(
+    workspace,
+    projectId,
+    () => update(mcp, "bulk", [{ identifier, statusId: item.done }]),
+    (answer, deleted) => {
+      expect(answer[0]?.status).toMatchObject(
+        deleted ? { result: "refused", code: "not-found" } : { result: "done" },
+      );
+    },
+  );
+}, 30000);

@@ -108,6 +108,7 @@ export const deleteFavoriteRoute = createRoute({
   request,
   responses: {
     204: { description: "The caller has no such favorite any more." },
+    404: problemResponse("The team of this favorite is unavailable."),
     ...errors,
   },
 });

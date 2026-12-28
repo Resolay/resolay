@@ -412,7 +412,12 @@ async function lockOutcomeWrite(
       inArray(projectMember.projectId, [...teams]),
     ),
   });
-  if (!held) return null;
+  if (
+    !held ||
+    (leadTeamId && !held.teams.has(leadTeamId)) ||
+    (original && [...original].some((team) => !held.teams.has(team)))
+  )
+    return null;
   const current = held.reached.intersection(new Set(linked.map((at) => at.id)));
   if (id && !current.size) return null;
   const canNameRequested = wanted.isSubsetOf(held.reached);

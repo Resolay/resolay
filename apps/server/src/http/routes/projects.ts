@@ -32,9 +32,8 @@ import {
   holdManagedTeam,
   holdMembership,
   holdTeamForVisibility,
-  lockTeams,
 } from "../../db/held-teams.ts";
-import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
+import { holdCallerRole, lockTaskGraph, lockTeams } from "../../db/locks.ts";
 import {
   actorSummaries,
   createProject,
@@ -55,12 +54,7 @@ import {
   toProjectMember,
   toProjectSnapshot,
 } from "../../db/projects.ts";
-import {
-  activeProject,
-  actor,
-  project,
-  projectMember,
-} from "../../db/schema.ts";
+import { actor, project, projectMember } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
@@ -346,10 +340,11 @@ export function registerProjectRoutes(
         const seen = await find();
         if ("problem" in seen) return { result: seen, events: [] };
         await lockTaskGraph(tx);
-        const held =
-          actorId === me.id
-            ? undefined
-            : await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+        const held = await holdMembership(
+          tx,
+          [seen.found.row.id],
+          caller.actor.id,
+        );
         const lookup = await find(held);
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
@@ -432,10 +427,11 @@ export function registerProjectRoutes(
           const seen = await find();
           if ("problem" in seen) return { result: seen, events: [] };
           await lockTaskGraph(tx);
-          const held =
-            actorId === me.id
-              ? undefined
-              : await holdMembership(tx, [seen.found.row.id], caller.actor.id);
+          const held = await holdMembership(
+            tx,
+            [seen.found.row.id],
+            caller.actor.id,
+          );
           const lookup = await find(held);
           if ("problem" in lookup) return { result: lookup, events: [] };
           const projectId = lookup.found.row.id;
@@ -520,7 +516,8 @@ export function registerProjectRoutes(
       db,
       async (tx) => {
         await holdCallerRole(tx, auth.caller);
-        await lockTeams(tx, projectKeyIs(key));
+        const [id] = (await lockTeams(tx, projectKeyIs(key))).keys();
+        if (!id) return { result: { problem: "not-found" }, events: [] };
         const [team] = await tx
           .select({
             id: project.id,
@@ -535,7 +532,7 @@ export function registerProjectRoutes(
               eq(projectMember.actorId, user.id),
             ),
           )
-          .where(and(projectKeyIs(key), activeProject()));
+          .where(eq(project.id, id));
         if (!team || !(team.joined || team.mayJoin)) {
           return { result: { problem: "not-found" }, events: [] };
         }

@@ -31426,6 +31426,16 @@
               }
             }
           },
+          "404": {
+            "description": "The team of this favorite is unavailable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }

@@ -51,7 +51,11 @@ export function registerFavoriteRoutes(
   app.openapi(deleteFavoriteRoute, async (c) => {
     const auth = visiting(authorizeHuman(c, "tasks:write"));
     if ("denied" in auth) return auth.denied;
-    await removeFavorite(db, auth.caller.actor.id, c.req.valid("param").id);
-    return c.body(null, 204);
+    const removed = await removeFavorite(
+      db,
+      auth.caller.actor.id,
+      c.req.valid("param").id,
+    );
+    return removed ? c.body(null, 204) : problem(c, "not-found");
   });
 }
