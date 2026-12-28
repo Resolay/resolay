@@ -263,8 +263,34 @@ test("the open assignments note follows the suspended person and goes away when 
     await expect(statusOf(row)).toHaveText("Active");
   };
 
-  await suspend(firstRow, first.user.displayName);
+  const holdsUsers = (url: URL) => url.pathname === "/api/v1/users";
+  let releaseUsers = () => {};
+  const usersHeld = new Promise<void>((resolve) => {
+    releaseUsers = resolve;
+  });
+  await page.route(holdsUsers, async (route) => {
+    await usersHeld;
+    await route.continue();
+  });
+  const firstReread = page.waitForRequest(
+    (request) =>
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/api/v1/users",
+  );
+  await chooseAction(page, firstRow, first.user.displayName, "Suspend user…");
+  const firstDialog = page.getByRole("dialog", { name: "Suspend user" });
+  await firstDialog
+    .getByRole("button", { name: "Suspend", exact: true })
+    .click();
+  await firstReread;
+  await expect(firstDialog).toBeVisible();
+  await expect(
+    page.locator("tbody tr", { hasText: first.user.email }),
+  ).toContainText("Suspended");
   await expect(note(first.user.displayName)).toBeVisible();
+  releaseUsers();
+  await expect(firstDialog).toHaveCount(0);
+  await page.unroute(holdsUsers);
 
   await suspend(secondRow, second.user.displayName);
   await expect(note(second.user.displayName)).toBeVisible();

@@ -361,6 +361,14 @@ function updateUser(user: User, body: UpdateUser) {
   return api.request(updateUserRoute, { params: { id: user.id }, body });
 }
 
+async function save(client: QueryClient, user: User, deactivated: boolean) {
+  const updated = await updateUser(user, { deactivated });
+  client.setQueryData(usersQuery.queryKey, (users) =>
+    users?.map((u) => (u.id === updated.id ? { ...u, ...updated } : u)),
+  );
+  return updated;
+}
+
 function RowActions({ row, onSuspend }: { row: MemberRow } & OnSuspend) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [acting, setActing] = useState<MemberAction | null>(null);
@@ -441,9 +449,7 @@ function dialogOf(
           <Confirm
             confirm="Suspend"
             stale={shownPeople}
-            write={() =>
-              updateUser(action.user, { deactivated: true }).then(onSuspend)
-            }
+            write={(client) => save(client, action.user, true).then(onSuspend)}
             answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
@@ -457,7 +463,7 @@ function dialogOf(
           <Confirm
             confirm="Unsuspend"
             stale={shownPeople}
-            write={() => updateUser(action.user, { deactivated: false })}
+            write={(client) => save(client, action.user, false)}
             answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
