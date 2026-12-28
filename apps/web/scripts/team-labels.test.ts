@@ -18,7 +18,12 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Added to a project",
   ],
   "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
-  "/screens/delete-team.tsx": ["Projects led", "Shared projects"],
+  "/screens/delete-team.tsx": [
+    "Projects to delete with this team",
+    "Shared projects",
+    "Restore the other teams from Recently deleted and remove them from this project first.",
+    "You can restore the team and its projects for 30 days in Teams > Recently deleted. After that, its projects, tasks, comments and settings will be permanently removed.",
+  ],
   "/screens/team.tsx": ["Projects"],
   "/screens/teams.tsx": [
     "Previous members, including agents, will regain access. The team will take part in its projects again. Webhooks and channels will stay paused until someone turns them on.",

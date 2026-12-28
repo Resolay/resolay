@@ -19,6 +19,11 @@ import {
 import { IdempotencyKey, TaskId, TaskIdentifier } from "./tasks.ts";
 
 const count = z.int().nonnegative();
+const ledProject = z.object({
+  id: OutcomeId,
+  name: z.string(),
+  archived: z.boolean(),
+});
 const linkedTask = z.object({
   id: TaskId,
   identifier: TaskIdentifier,
@@ -56,6 +61,7 @@ export const TeamDeletionPreview = z
       description: "Personal views and favorites for the team's work go too.",
     }),
     reasons: z.array(TeamDeletionBlocker).optional(),
+    projectsToDelete: z.array(ledProject).optional(),
     blockers: z.object({
       taskLinks: z
         .array(
@@ -76,7 +82,7 @@ export const TeamDeletionPreview = z
           "A workspace owner must review links hidden from the caller.",
       }),
       ledProjects: z.array(
-        z.object({ id: OutcomeId, name: z.string(), archived: z.boolean() }),
+        ledProject.extend({ otherTeamsDeleted: z.boolean().optional() }),
       ),
     }),
     token: z.string().openapi({
@@ -112,6 +118,7 @@ export const DeletedTeam = TeamDeletionPreview.shape.team
     deletedAt: z.iso.datetime(),
     deletionDeadline: z.iso.datetime(),
     generation: count,
+    ledProjects: count.optional(),
   })
   .openapi("DeletedTeam");
 export type DeletedTeam = z.infer<typeof DeletedTeam>;

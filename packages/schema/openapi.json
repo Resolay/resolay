@@ -15999,6 +15999,28 @@
               "$ref": "#/components/schemas/TeamDeletionBlocker"
             }
           },
+          "projectsToDelete": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/OutcomeId"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "archived": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "archived"
+              ]
+            }
+          },
           "blockers": {
             "type": "object",
             "properties": {
@@ -16082,6 +16104,9 @@
                       "type": "string"
                     },
                     "archived": {
+                      "type": "boolean"
+                    },
+                    "otherTeamsDeleted": {
                       "type": "boolean"
                     }
                   },
@@ -16200,6 +16225,10 @@
             "format": "date-time"
           },
           "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ledProjects": {
             "type": "integer",
             "minimum": 0
           }

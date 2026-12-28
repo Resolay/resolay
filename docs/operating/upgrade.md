@@ -118,6 +118,8 @@ The restore rewinds more than the data. [What a restore rewinds](backup-and-rest
 
 ### Never go back with the image alone
 
+If you switch only the image back to 0.15.0, you can still restore a team and its projects within 30 days of deletion, but only the newer version finishes permanent removal when it runs again.
+
 The backup goes back together with the image. Version 0.7.0 starts on a database that 0.8.0 has updated, and `/readyz` answers `200`, but demoting an owner, setup, or transferring break-glass to a non-owner fails, `GET /api/v1/events` and webhook deliveries fail on `pull_request.updated`, Inbox, email, and push fail on pull request notifications, and saving notification settings drops `pullRequests`. Earlier versions fail on additional changes too:
 
 - **Connections that act as an agent.** Version 0.5.0 or earlier reads one as a connection of the admin who approved it, and can then connect the same client as that admin without showing the consent page.
