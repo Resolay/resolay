@@ -70,7 +70,7 @@ test("a dependency holds the blocker's team", async () => {
 }, 30000);
 
 test("converting labels holds every team whose tasks change", async () => {
-  const { workspace, admin, source, target, post, race } = await pair();
+  const { workspace, admin, source, target, post } = await pair();
   const body = { name: "Work", color: "#eb5757" };
   for (const team of [source, target]) {
     const label = Label.parse(
@@ -82,8 +82,14 @@ test("converting labels holds every team whose tasks change", async () => {
       labelIds: [label.id],
     });
   }
-  await race(target.id, () =>
-    post("labels", { ...body, replaceProjectLabels: true }),
+  await raceDeletion(
+    workspace,
+    target.id,
+    () => post("labels", { ...body, replaceProjectLabels: true }),
+    (answer, deleted) => {
+      if (deleted) refused(answer, "name-taken");
+      else expect(answer.status, answer.text).toBe(201);
+    },
   );
   expect(
     (await workspace.pool.query("SELECT DISTINCT label_id FROM task_label"))

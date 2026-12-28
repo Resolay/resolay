@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   createTeamRoute,
+  deleteTeamRoute,
+  getTeamDeletionPreviewRoute,
+  listDeletedTeamsRoute,
   type Project,
+  restoreTeamRoute,
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
@@ -130,6 +134,56 @@ test("an admin sees six fractional digits and a visible muted time alongside ent
 
 test.describe("without the service worker", () => {
   test.use({ serviceWorkers: "block" });
+
+  test("deletion and restoration name a deleted team only when it is available to restore", async ({
+    page,
+  }) => {
+    const { api, project } = await workspace();
+    const owner = await newAdmin(api, project);
+    const reader = await newReader(api, project);
+    const key = `D${randomUUID().slice(0, 8).toUpperCase()}`;
+    const name = `Dock ${key}`;
+    const { id } = await owner.api.request(createTeamRoute, {
+      body: { key, name, visibility: "private" },
+    });
+    const remove = async () => {
+      const { token } = await owner.api.request(getTeamDeletionPreviewRoute, {
+        params: { key },
+      });
+      return owner.api.request(deleteTeamRoute, {
+        params: { key },
+        body: { key, token },
+        headers: { "idempotency-key": randomUUID() },
+      });
+    };
+    const { generation } = await remove();
+    await owner.api.request(restoreTeamRoute, {
+      params: { id },
+      body: { generation },
+      headers: { "idempotency-key": randomUUID() },
+    });
+    await remove();
+    const restorable = await reader.api.requestAll(listDeletedTeamsRoute);
+    expect(restorable).toEqual([]);
+    await signIn(page, admin);
+    const search = `?type=teamDelete%2CteamRestore&actor=${owner.user.id}`;
+    const team = (table: Locator) =>
+      cellOf(entriesIn(table), "Metadata").locator("span.wrap-anywhere", {
+        hasText: "teamId:",
+      });
+    const table = await openAuditLog(page, search);
+    const named = `teamId: ${key} · ${name} (${id})`;
+    await expect(team(table)).toHaveText([named, named, named]);
+
+    const deletedTeams = `**${listDeletedTeamsRoute.path}?*`;
+    await page.route(deletedTeams, (route) =>
+      route.fulfill({ json: { data: restorable, nextCursor: null } }),
+    );
+    const restricted = page.waitForResponse(deletedTeams);
+    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+    expect((await restricted).ok()).toBe(true);
+    await expect(team(table)).toHaveText(Array(3).fill(`teamId: ${id}`));
+  });
 
   test("a visibility change names the team by key and name beside its ID when the reader can see it, and shows the ID alone when not", async ({
     page,

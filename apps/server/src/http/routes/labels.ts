@@ -79,6 +79,8 @@ import { problem } from "../problem.ts";
 
 type LabelGroupRow = typeof labelGroup.$inferSelect;
 type LabelRow = typeof label.$inferSelect;
+type NameTaken = { problem: "name-taken"; detail?: string };
+type ScopeRefusal = ProjectRefusal | NameTaken;
 
 function toLabelGroup(row: LabelGroupRow): LabelGroup {
   return withTeamId(LabelGroup.parse(row));
@@ -93,7 +95,7 @@ async function refusalFor(
   caller: Caller,
   projectId: ProjectId | null,
   converting?: string,
-): Promise<ProjectRefusal | null> {
+): Promise<ScopeRefusal | null> {
   if (projectId) {
     const lookup = await holdManagedTeam(
       tx,
@@ -111,7 +113,12 @@ async function refusalFor(
     .where(namedInOtherScope(label, converting, null));
   const ids = new Set(rows.flatMap(({ id }) => id ?? []));
   const teams = await lockTeams(tx, inArray(project.id, [...ids]));
-  if (teams.size !== ids.size) return { problem: "not-found" };
+  if (teams.size !== ids.size)
+    return {
+      problem: "name-taken",
+      detail:
+        "A team that is hidden from you has a label with this name. Rename this label first.",
+    };
   const held = await holdStoredMembership(tx, [...ids], caller.actor.id);
   for (const id of ids) {
     const lookup = await projectFor(
@@ -132,7 +139,7 @@ async function checkScope(
   table: typeof label | typeof labelGroup,
   at: SQL,
   converting?: string,
-): Promise<ProjectRefusal | { projectId: ProjectId | null }> {
+): Promise<ScopeRefusal | { projectId: ProjectId | null }> {
   const [row] = await tx
     .select({ projectId: table.projectId })
     .from(table)
@@ -210,8 +217,6 @@ async function tasksCrowdingGroup(
     hiddenTaskCount: crowded.length - readable.length,
   };
 }
-
-type NameTaken = { problem: "name-taken" };
 
 const projectLabelsHoldName = {
   problem: "name-taken",
@@ -678,7 +683,7 @@ export function registerLabelRoutes(
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
     const { id } = c.req.valid("param");
-    const { result } = await transactWithEvents<ProjectRefusal | null>(
+    const { result } = await transactWithEvents<ScopeRefusal | null>(
       db,
       async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);

@@ -4,7 +4,7 @@ import {
   useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { type ReactNode, type Ref, Suspense, useState } from "react";
+import { type ReactNode, type Ref, Suspense, useEffect, useState } from "react";
 import {
   everyActorQuery,
   membersQuery,
@@ -131,6 +131,21 @@ const Plain = ({ source }: { source: string }) => (
   <span className="whitespace-pre-wrap">{source}</span>
 );
 
+const viewNotices = new Set<(first: boolean) => void>();
+
+function ViewUnavailable({ retry }: { retry: () => void }) {
+  const [first, setFirst] = useState(false);
+  useEffect(() => {
+    viewNotices.add(setFirst);
+    setFirst(viewNotices.size === 1);
+    return () => {
+      viewNotices.delete(setFirst);
+      viewNotices.values().next().value?.(true);
+    };
+  }, []);
+  return first ? <PartUnavailable part="formatted text" retry={retry} /> : null;
+}
+
 export function LoadedView({ source }: { source: string }) {
   const { data, refetch } = useSuspenseQuery(markdownViewQuery);
   return data ? (
@@ -138,7 +153,7 @@ export function LoadedView({ source }: { source: string }) {
   ) : (
     <>
       <Plain source={source} />
-      <PartUnavailable part="formatted text" retry={() => void refetch()} />
+      <ViewUnavailable retry={() => void refetch()} />
     </>
   );
 }
