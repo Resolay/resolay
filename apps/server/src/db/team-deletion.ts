@@ -2,7 +2,7 @@ import {
   type ActorId,
   type ProjectId,
   ProjectKey,
-  TeamDeletionBlocker,
+  type TeamDeletionBlocker,
   type TeamDeletionPreview,
   type TeamDeletionReceipt,
 } from "@resolay/schema";
@@ -17,13 +17,10 @@ import { openedOrNull, type SecretKey, seal } from "../secret-box.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { holdCallerRole, lockTaskGraph } from "./locks.ts";
 import {
-  defaultStatuses,
   managesTeam,
   type ProjectRefusal,
-  type ProjectRow,
   projectFor,
   readsTeam,
-  statusesOf,
   type TeamReader,
 } from "./projects.ts";
 import {
@@ -33,8 +30,6 @@ import {
   comment,
   dependency,
   eventLogHead,
-  label,
-  labelGroup,
   outcome,
   outcomeTeam,
   project,
@@ -42,18 +37,15 @@ import {
   savedView,
   status,
   task,
-  taskAlias,
   taskPullRequest,
-  teamPullRequestStatus,
   template,
-  viewPreferences,
   webhookSubscription,
 } from "./schema.ts";
 import { findUserRow, toUser } from "./users.ts";
 
 type Counts = TeamDeletionPreview["counts"];
 type Blockers = TeamDeletionPreview["blockers"];
-type Preview = Omit<TeamDeletionPreview, "token"> & {
+type Preview = Omit<TeamDeletionPreview, "token" | "counts"> & {
   reasons: TeamDeletionBlocker[];
 };
 
@@ -171,7 +163,6 @@ async function previewState(
   if ("problem" in lookup) return lookup;
   const { id, name, key, visibility, deletionGeneration } = lookup.found.row;
   const team = { id, name, key: ProjectKey.parse(key), visibility };
-  const counts = await countRemoval(tx, id);
   const { fingerprint, ...links } = await crossTeamLinks(tx, id, caller);
   const ledProjects = await tx
     .select({
@@ -183,12 +174,15 @@ async function previewState(
     .innerJoin(outcome, eq(outcomeTeam.outcomeId, outcome.id))
     .where(sql`${outcomeTeam.teamId} = ${id} and ${outcome.leadTeamId} = ${id}`)
     .orderBy(outcome.id);
+  const reasons: TeamDeletionBlocker[] = [];
+  if (ledProjects.length) reasons.push("ledProjects");
+  if (links.readableTaskLinkCount || links.requiresWorkspaceOwnerReview)
+    reasons.push("taskLinks");
   const preview: Preview = {
     team,
-    counts,
     removesPersonalViewsAndFavorites: true,
     blockers: { ...links, ledProjects },
-    reasons: await deletionBlockers(tx, lookup.found.row),
+    reasons,
   };
   const digest = sha256(
     JSON.stringify([
@@ -210,15 +204,17 @@ export async function teamDeletionPreview(
 ): Promise<ProjectRefusal | TeamDeletionPreview> {
   const state = await previewState(tx, callerId, where);
   if ("problem" in state) return state;
-  return confirmedPreview(state, secretKey);
+  return confirmedPreview(tx, state, secretKey);
 }
 
-function confirmedPreview(
+async function confirmedPreview(
+  tx: Transaction,
   state: { preview: Preview; digest: string },
   secretKey: SecretKey,
 ) {
   return {
     ...state.preview,
+    counts: await countRemoval(tx, state.preview.team.id),
     token: seal(secretKey, state.digest).toString("base64url"),
   };
 }
@@ -279,41 +275,6 @@ export async function storedTeamRefusal(
   )
     return { problem: "not-found" };
   return access.manages ? null : { problem: "forbidden" };
-}
-
-async function deletionBlockers(tx: Transaction, team: ProjectRow) {
-  const { id } = team;
-  const { rows: results } = await tx.execute<Record<string, boolean>>(sql`
-    select
-      (select count(*) <> 1 or not bool_and(kind = 'human' and role = 'admin')
-       from ${projectMember} join ${actor} on actor_id = actor.id where project_id = ${id}) as members,
-      exists(select from ${task} where project_id = ${id}) as tasks,
-      exists(select from ${taskAlias} where project_id = ${id}) as "taskAliases",
-      exists(select from ${outcomeTeam} where team_id = ${id}) as projects,
-      exists(select from ${savedView} where project_id = ${id} and shared) as views,
-      exists(select from ${template} where team_id = ${id}) as templates,
-      exists(select from ${webhookSubscription} where team_id = ${id}) as webhooks,
-      exists(select from ${chatIntegration} where project_id = ${id}) as channels,
-      exists(select from ${label} where project_id = ${id}) as labels,
-      exists(select from ${labelGroup} where project_id = ${id}) as groups,
-      exists(select from ${teamPullRequestStatus} where project_id = ${id}) as "pullRequestRules",
-      exists(select from ${viewPreferences} where project_id = ${id} and type = 'workspace' and preferences <> '{}'::jsonb) as settings
-  `);
-  const checks = one(results);
-  const rows = await statusesOf(tx, id);
-  checks.statuses =
-    rows.length !== defaultStatuses.length ||
-    rows.some(({ position, name, type, color }, i) => {
-      const expected = defaultStatuses[i];
-      return (
-        i !== position ||
-        name !== expected?.name ||
-        type !== expected.type ||
-        color !== expected.color
-      );
-    });
-  checks.settings ||= team.agentGuidance !== null || team.mergedDefaultOnly;
-  return TeamDeletionBlocker.options.filter((key) => checks[key]);
 }
 
 type Refusal =
@@ -380,7 +341,7 @@ export async function changeTeamDeletion(
       return {
         refusal: {
           problem: stale ? "team-changed" : "team-not-empty",
-          preview: confirmedPreview(state, secretKey),
+          preview: await confirmedPreview(tx, state, secretKey),
           blockers,
         },
       };

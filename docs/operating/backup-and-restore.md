@@ -9,6 +9,12 @@ Keep the key apart from the dumps, in your secret store. A dump without the key 
 
 The commands on this page use the names of [`docker/compose.yaml`](https://github.com/Resolay/resolay/blob/main/docker/compose.yaml): the services `resolay` and `db`, the database user `resolay`, and the database `resolay`. Run them from the `docker` directory, with `POSTGRES_PASSWORD` and `RESOLAY_SECRET_KEY` set as for `docker compose up`.
 
+## Deleted teams
+
+A backup taken before you delete a team still contains it. Restoring that backup brings the team back. In the live database, Resolay keeps the team for 30 days and then removes its data in the background.
+
+Once anyone has deleted a team, going back to a version before 0.14.0 requires a compatible backup from before the first deletion. Earlier versions cannot read the deletion events and audit entries. Restoring the team in Resolay leaves those entries in place.
+
 ## Back up
 
 A dump holds every task, comment, and email address. Keep dumps outside the checkout, in a directory that only you can read. `umask 077` makes the directory and the files private to your user.

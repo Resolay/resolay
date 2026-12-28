@@ -380,10 +380,12 @@ WHEN EXISTS (
   WHERE (p.deleted_at IS NOT NULL OR p.skip_delivery_through_seq >= ${event.seq})
     AND p.id IN (
       ${event.projectId},
-      (SELECT t.project_id FROM ${task} t WHERE t.id = ${event.taskId}),
       CASE WHEN ${event.type} = 'webhook.ping' THEN
         (SELECT s.team_id FROM ${webhookSubscription} s WHERE s.id = ${event.subjectId})
       END)
+    OR p.deleted_at IS NOT NULL AND p.id = (
+      SELECT t.project_id FROM ${task} t WHERE t.id = ${event.taskId}
+    )
 ) ELSE true END`;
 
 export function deliverableAt(seq: PgColumn | number) {

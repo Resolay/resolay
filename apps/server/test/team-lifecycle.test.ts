@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import {
   ChatTarget,
   DeletedTeam,
+  Label,
   page,
   SavedView,
   TeamDeletionPreview,
@@ -56,14 +57,20 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
 import {
   act,
+  commentOn,
+  inboxOf,
   lastSeq,
+  link,
+  listTasks,
   newTask,
   patchTask,
   person,
   postTask,
+  readTask,
   refused,
   written,
 } from "./task-fixtures.ts";
@@ -329,9 +336,6 @@ test("resetting shared view settings to defaults allows deletion and cleanup", a
   });
   expect(saved.status, saved.text).toBe(201);
   const path = `/api/v1/view-preferences/${ViewPreferences.parse(saved.body).id}`;
-  expect(
-    refused(await remove((await preview()).token), "team-not-empty").blockers,
-  ).toEqual(["settings"]);
   const reset = await send(app, "PATCH", path, {
     as: admin,
     body: { preferences: {} },
@@ -396,9 +400,8 @@ test("a former member's personal view survives restore and is removed at the dea
   expect(await count()).toBe(0);
 });
 
-test("shared views, settings, statuses, labels, groups, rules and moved tasks block deletion by kind", async () => {
-  const { id, key, workspace, app, admin, pool, preview, remove } =
-    await setup();
+test("shared views, settings, statuses, labels, groups, rules and moved tasks allow deletion", async () => {
+  const { id, workspace, app, admin, pool, preview, remove } = await setup();
   expect((await preview()).reasons).toEqual([]);
   const other = await createProject(workspace, admin, "OPS");
   const task = await newTask(workspace, admin, { teamId: id, title: "Moved" });
@@ -447,25 +450,58 @@ test("shared views, settings, statuses, labels, groups, rules and moved tasks bl
     ).status,
   ).toBe(201);
   const current = await preview();
-  expect(current.reasons).toEqual([
-    "taskAliases",
-    "projects",
-    "views",
-    "templates",
-    "channels",
-    "labels",
-    "groups",
-    "pullRequestRules",
-    "settings",
-    "statuses",
-  ]);
-  const answer = await remove(current.token);
+  expect(current.reasons).toEqual([]);
+  receipt(await remove(current.token));
+});
+
+test.each([
+  "lead",
+  "archived lead",
+  "parent",
+  "dependency",
+  "hidden dependency",
+])("%s alone prevents deletion", async (kind) => {
+  const { workspace, admin, id, key, preview, remove } = await setup();
+  const manager = await person(workspace, "manager");
+  await setMember(workspace, key, manager.id, "admin");
+  const lead = kind.endsWith("lead");
+  if (lead) {
+    const api = outcomes(workspace, admin);
+    const item = result(
+      await api.create({ name: "Launch", leadTeamId: id }),
+      201,
+    );
+    if (kind === "archived lead") result(await api.archive(item.id));
+  } else {
+    const other = await createProject(workspace, admin, "OPS");
+    const inside = await newTask(workspace, admin, {
+      teamId: id,
+      title: "Inside",
+    });
+    const outside = await newTask(workspace, admin, {
+      teamId: other.id,
+      title: "Outside",
+    });
+    if (kind === "parent")
+      written(
+        await patchTask(workspace, admin, outside.id, { parentId: inside.id }),
+      );
+    else
+      expect((await link(workspace, admin, outside.id, inside.id)).status).toBe(
+        201,
+      );
+  }
+  const as = kind === "hidden dependency" ? manager.credentials : admin;
+  const current = await preview(as);
+  const reasons = [lead ? "ledProjects" : "taskLinks"];
+  expect(current.reasons).toEqual(reasons);
+  const answer = await remove(current.token, as);
   expect(refused(answer, "team-not-empty")).toMatchObject({
-    blockers: current.reasons,
-    preview: { reasons: current.reasons },
+    blockers: reasons,
+    preview: { reasons },
   });
-  expect(answer.text).not.toContain("Shared view");
-  expect((await preview()).team.key).toBe(key);
+  if (kind === "hidden dependency")
+    expect(answer.text).not.toContain("Outside");
 });
 
 async function ordered(
@@ -479,18 +515,43 @@ async function ordered(
   return runInLockOrder(workspace, gate, first, second);
 }
 
-test.each(["task", "join", "project", "webhook", "view", "move", "delete"])(
+test.each([
+  "task",
+  "join",
+  "project",
+  "webhook",
+  "view",
+  "move",
+  "out",
+  "parent",
+  "dependency",
+  "comment",
+  "delete",
+])(
   "deletion serializes both ways with a concurrent %s",
   async (kind) => {
     stubAccessDns();
     for (const first of [true, false]) {
-      const { workspace, app, id, admin, key, preview, remove, pool } =
+      const { workspace, app, id, admin, key, preview, remove, restore, pool } =
         await setup();
       const source = await createProject(workspace, admin, "SRC");
       const task = await newTask(workspace, admin, {
         teamId: source.id,
         title: "Moved",
       });
+      const inside = await newTask(workspace, admin, {
+        teamId: id,
+        title: "Inside",
+      });
+      const api = outcomes(workspace, admin);
+      const shared = result(
+        await api.create({
+          name: "Shared",
+          leadTeamId: source.id,
+          teamIds: [id],
+        }),
+        201,
+      );
       const guest = await person(workspace, "guest");
       await changeVisibility(workspace, admin, key, "public");
       const { token } = await preview();
@@ -504,9 +565,21 @@ test.each(["task", "join", "project", "webhook", "view", "move", "delete"])(
               as: guest.credentials,
             });
           case "project":
-            return send(app, "POST", "/api/v1/outcomes", {
+            return api.edit(shared.id, { leadTeamId: id });
+          case "out":
+            return patchTask(workspace, admin, inside.id, {
+              teamId: source.id,
+            });
+          case "parent":
+            return patchTask(workspace, admin, task.id, {
+              parentId: inside.id,
+            });
+          case "dependency":
+            return link(workspace, admin, task.id, inside.id);
+          case "comment":
+            return send(app, "POST", `/api/v1/tasks/${inside.id}/comments`, {
               as: admin,
-              body: { name: "Launch", leadTeamId: id },
+              body: { body: "Note" },
             });
           case "webhook":
             return send(app, "POST", "/api/v1/webhooks", {
@@ -545,23 +618,32 @@ test.each(["task", "join", "project", "webhook", "view", "move", "delete"])(
             )
           ).rowCount,
         ).toBe(1);
-      } else {
-        expect(loser.status, loser.text).toBe(409);
-        const reasons =
-          kind === "task" || kind === "move"
-            ? ["tasks", "taskAliases"]
-            : [kind === "join" ? "members" : `${kind}s`];
-        expect(loser.body).toMatchObject({
+      } else if (["project", "parent", "dependency"].includes(kind)) {
+        const reasons = [kind === "project" ? "ledProjects" : "taskLinks"];
+        expect(refused(loser, "team-changed")).toMatchObject({
           blockers: reasons,
-          preview: { team: { id }, reasons },
+          preview: { reasons },
         });
-        const fresh = await preview();
-        expect(fresh.team.id).toBe(id);
-        expect(fresh.reasons).toEqual(reasons);
-        expect(
-          refused(await remove(fresh.token), "team-not-empty").blockers,
-        ).toEqual(fresh.reasons);
-      }
+        expect((await preview()).reasons).toEqual(reasons);
+        continue;
+      } else receipt(loser);
+      receipt(await restore());
+      const { counts, reasons } = await preview();
+      expect(reasons).toEqual([]);
+      const stored = (operation: string) =>
+        Number(!first && kind === operation);
+      expect(counts).toMatchObject({
+        openTasks: 1 + stored("task") + stored("move") - stored("out"),
+        people: 1 + stored("join"),
+        comments: stored("comment"),
+        webhooks: stored("webhook"),
+        sharedViews: stored("view"),
+        sharedProjects: 1,
+      });
+      expect(
+        (await pool.query("select project_id from task where id=$1", [task.id]))
+          .rows,
+      ).toEqual([{ project_id: stored("move") ? id : source.id }]);
     }
   },
   30000,
@@ -989,3 +1071,244 @@ test("the released client keeps listing teams and reading events across deletion
     (await readEvents(client, { after: deleted.lastSeq })).data,
   ).toMatchObject([{ known: false, event: { type: "project.restored" } }]);
 }, 30000);
+
+async function snapshot(
+  pool: Workspace["pool"],
+  team: string,
+  phase: "all" | "survivors" | "purged",
+) {
+  const { rows } = await pool.query<{ tablename: string }>(
+    "select tablename from pg_tables where schemaname='public'",
+  );
+  const ignored: Record<string, string[]> = {
+    project: ["deletion_generation", "skip_delivery_through_seq"],
+    webhook_subscription: ["disabled_reason"],
+    chat_integration: ["disabled_reason"],
+    event_log_head: ["last_seq"],
+    api_token: ["last_used_at"],
+    rate_limit_bucket: ["level", "updated_at"],
+  };
+  const keep: Record<string, string> = {};
+  if (phase !== "all") keep.project = "id <> $2";
+  if (phase === "survivors") {
+    for (const name of [
+      "project_member",
+      "status",
+      "label",
+      "saved_view",
+      "chat_integration",
+      "task",
+    ])
+      keep[name] = "project_id <> $2";
+    for (const name of ["webhook_subscription", "outcome_team"])
+      keep[name] = "team_id <> $2";
+    for (const name of [
+      "task_alias",
+      "task_change",
+      "task_subscriber",
+      "comment",
+      "task_label",
+      "notification",
+    ])
+      keep[name] = "task_id not in (select id from task where project_id=$2)";
+  }
+  const tables: Record<string, string[]> = {};
+  for (const { tablename: name } of rows) {
+    const filter = keep[name];
+    const args = [ignored[name] ?? []];
+    tables[name] = (
+      await pool.query(
+        `select encode(sha256(convert_to((to_jsonb(t)-$1::text[])::text,'UTF8')),'hex') as bytes from "${name}" t where ${filter ?? "true"} order by bytes`,
+        filter ? [...args, team] : args,
+      )
+    ).rows.map((row) => row.bytes);
+  }
+  return tables;
+}
+
+function expectPreserved(
+  before: Record<string, string[]>,
+  after: Record<string, string[]>,
+) {
+  for (const [table, rows] of Object.entries(before)) {
+    const appended = ["event", "auth_audit", "idempotency_key"].includes(table);
+    expect(after[table], table).toEqual(
+      appended ? expect.arrayContaining(rows) : rows,
+    );
+  }
+}
+
+test.each(["public", "private"] as const)(
+  "a %s team's work survives restore and only its own rows are removed",
+  async (visibility) => {
+    const {
+      workspace,
+      app,
+      admin,
+      id,
+      key,
+      pool,
+      preview,
+      remove,
+      restore,
+      due,
+      purge,
+    } = await setup();
+    if (visibility === "public")
+      await changeVisibility(workspace, admin, key, visibility);
+    const other = await createProject(workspace, admin, "OPS");
+    const agent = await addAgent(workspace, "helper");
+    const robot = await agentToken(workspace, agent);
+    const member = await person(workspace, "gardener");
+    await setMember(workspace, key, agent.id);
+    await setMember(workspace, key, member.id);
+    const moved = await newTask(workspace, admin, {
+      teamId: id,
+      title: "Leaving",
+    });
+    await commentOn(workspace, admin, moved.id, "Keep");
+    written(await patchTask(workspace, admin, moved.id, { teamId: other.id }));
+    const incoming = await newTask(workspace, admin, {
+      teamId: other.id,
+      title: "Arriving",
+    });
+    written(await patchTask(workspace, admin, incoming.id, { teamId: id }));
+    const shared = result(
+      await outcomes(workspace, admin).create({
+        name: "Planting",
+        leadTeamId: other.id,
+        teamIds: [id],
+      }),
+      201,
+    );
+    const label = await send(app, "POST", "/api/v1/labels", {
+      as: admin,
+      body: { projectId: id, name: "Seeds", color: "#123456" },
+    });
+    expect(label.status, label.text).toBe(201);
+    const held = await newTask(workspace, admin, {
+      teamId: id,
+      title: "Sow",
+      outcomeId: shared.id,
+      labelIds: [Label.parse(label.body).id],
+      assigneeId: member.id,
+      delegateId: agent.id,
+    });
+    const root = await commentOn(workspace, admin, held.id, "Thread");
+    const post = (path: string, body: object) =>
+      act(workspace, admin, "POST", `/api/v1/${path}`, body);
+    await post(`tasks/${held.id}/comments`, {
+      body: "Reply",
+      parentId: root.id,
+    });
+    await fanOut(database(pool));
+    const [notice] = await inboxOf(workspace, member.credentials);
+    if (!notice) throw Error("Expected an assignment notification");
+    await act(
+      workspace,
+      member.credentials,
+      "PATCH",
+      `/api/v1/notifications/${notice.id}`,
+      { snoozedUntilAt: new Date(Date.now() + 86400000).toISOString() },
+    );
+    for (let n = 2; n < 300; n++)
+      await newTask(workspace, admin, { teamId: id, title: `Bed ${n}` });
+    await post("views", { name: "Garden", teamId: id, shared: true });
+    const { url } = await startReceiver();
+    await post("webhooks", { resource: "team", teamId: id, url });
+    await post(`teams/${key}/chat-integrations`, {
+      target: ChatTarget.options[0],
+      url,
+    });
+    const current = await preview();
+    expect(current.counts).toMatchObject({
+      openTasks: 300,
+      webhooks: 1,
+      channels: 1,
+      sharedViews: 1,
+      agents: 1,
+      people: 2,
+      sharedProjects: 1,
+    });
+    expect((await readTask(workspace, robot, held.id)).holderId).toBe(agent.id);
+    const head = await lastSeq(workspace);
+    const before = await snapshot(pool, id, "all");
+    const survivors = await snapshot(pool, id, "survivors");
+    receipt(await remove(current.token));
+    refused(
+      await send(app, "GET", `/api/v1/tasks/${held.id}`, { as: robot }),
+      "not-found",
+    );
+    expect((await listTasks(workspace, robot)).data).toEqual([]);
+    expect(await inboxOf(workspace, member.credentials)).toEqual([]);
+    receipt(await restore());
+    expectPreserved(before, await snapshot(pool, id, "all"));
+    expect(
+      (
+        await pool.query(
+          "select data from event where seq>$1 and type='agent.project_access_changed' and subject_id=$2 order by seq",
+          [head, agent.id],
+        )
+      ).rows,
+    ).toEqual([
+      { data: { addedProjectIds: [], removedProjectIds: [id] } },
+      { data: { addedProjectIds: [id], removedProjectIds: [] } },
+    ]);
+    expect(await readTask(workspace, robot, held.id)).toEqual(held);
+    expect(await inboxOf(workspace, member.credentials)).toContainEqual(
+      expect.objectContaining({
+        id: notice.id,
+        snoozedUntilAt: expect.any(String),
+      }),
+    );
+    expect(
+      (
+        await pool.query(
+          "select disabled_reason from webhook_subscription union all select disabled_reason from chat_integration",
+        )
+      ).rows,
+    ).toEqual(Array(2).fill({ disabled_reason: "paused" }));
+    receipt(await remove((await preview()).token));
+    await due();
+    await Promise.all([purge(), purge()]);
+    expectPreserved(survivors, await snapshot(pool, id, "purged"));
+    expect((await pool.query("select id from task")).rows).toEqual([
+      { id: moved.id },
+    ]);
+    expect(
+      (await pool.query("select from event where type='project.purged'"))
+        .rowCount,
+    ).toBe(1);
+  },
+  120000,
+);
+
+test("suspension returns hidden work without notifying the team", async () => {
+  const { workspace, admin, id, key, preview, remove, restore, pool } =
+    await setup();
+  const agent = await addAgent(workspace, "worker");
+  await setMember(workspace, key, agent.id);
+  const owner = await adminId(workspace);
+  const held = await newTask(workspace, admin, {
+    teamId: id,
+    title: "Work",
+    assigneeId: owner,
+    delegateId: agent.id,
+  });
+  receipt(await remove((await preview()).token));
+  const head = await lastSeq(workspace);
+  await act(workspace, admin, "PATCH", `/api/v1/agents/${agent.id}`, {
+    deactivated: true,
+  });
+  expect(
+    (await pool.query("select delegate_id from task where id=$1", [held.id]))
+      .rows,
+  ).toEqual([{ delegate_id: null }]);
+  await fanOut(database(pool));
+  expect(
+    (await pool.query("select from notification where event_seq>$1", [head]))
+      .rowCount,
+  ).toBe(0);
+  receipt(await restore());
+  expect((await readTask(workspace, admin, held.id)).holderId).toBe(owner);
+});

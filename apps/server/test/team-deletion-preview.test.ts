@@ -334,7 +334,7 @@ test("a concurrent write leaves counts and task links in the same snapshot", asy
   const outside = await addTask(other, "Outside");
   const barrier = holdQuery(
     workspace,
-    (query) => query.includes("edges(kind, edge_id"),
+    (query) => query.includes("project_counts as"),
     pg.Client.prototype,
   );
   const inFlight = preview(workspace, team.key, admin);
@@ -468,13 +468,6 @@ const tokenCases: TokenCase[] = [
         "update project set deletion_generation = deletion_generation + 1 where id = $1",
         [team.id],
       );
-      return undefined;
-    },
-  },
-  {
-    field: "counts",
-    async change({ addTask, team }) {
-      await addTask(team, "New task");
       return undefined;
     },
   },

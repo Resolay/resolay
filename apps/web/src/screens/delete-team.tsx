@@ -2,13 +2,12 @@ import {
   deleteTeamRoute,
   getTeamDeletionPreviewRoute,
   type Project,
-  type TeamDeletionBlocker,
   TeamDeletionPreview,
   type TeamDeletionReceipt,
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
   api,
@@ -35,21 +34,48 @@ import { TextField } from "../ui/text-field.tsx";
 const summary =
   "Everyone will lose access now, and you can restore this team for 30 days.";
 
-const reasons: Record<TeamDeletionBlocker, string> = {
-  members: "The team must have one owner and no other members.",
-  tasks: "The team has tasks.",
-  taskAliases: "Task identifiers still use this team's key.",
-  projects: "The team takes part in projects.",
-  views: "The team has shared views.",
-  templates: "The team has task templates.",
-  webhooks: "The team has webhooks.",
-  channels: "The team has chat channels.",
-  labels: "The team has labels.",
-  groups: "The team has label groups.",
-  pullRequestRules: "The team has custom pull request rules.",
-  settings: "The team has custom settings.",
-  statuses: "The team has custom statuses.",
-};
+function Blockers({ blockers }: { blockers: TeamDeletionPreview["blockers"] }) {
+  const {
+    ledProjects,
+    taskLinks,
+    readableTaskLinkCount,
+    requiresWorkspaceOwnerReview,
+  } = blockers;
+  const more = readableTaskLinkCount - taskLinks.length;
+  function taskLink({ identifier, title }: (typeof taskLinks)[number]["from"]) {
+    return (
+      <Link
+        className="underline"
+        to="/tasks/$identifier"
+        params={{ identifier }}
+      >
+        {identifier} {title}
+      </Link>
+    );
+  }
+  return (
+    <ul className="grid gap-2 wrap-anywhere">
+      {ledProjects.map(({ id, name }) => (
+        <li key={id}>
+          <Link className="underline" to="/project/$id" params={{ id }}>
+            {name}
+          </Link>
+          : choose another lead team first.
+        </li>
+      ))}
+      {taskLinks.map(({ kind, from, to }) => (
+        <li key={`${kind}-${from.id}-${to.id}`}>
+          {taskLink(from)} {kind === "parent" ? "is a sub-task of" : "blocks"}{" "}
+          {taskLink(to)}
+        </li>
+      ))}
+      {more > 0 && <li>and {more} more</li>}
+      {requiresWorkspaceOwnerReview && (
+        <li>A workspace owner must review hidden links.</li>
+      )}
+    </ul>
+  );
+}
 
 const labels = {
   openTasks: "Open tasks",
@@ -214,6 +240,9 @@ export function DeleteTeam({ project }: { project: Project }) {
                 )}
               </dl>
               <p>Personal views and favorites for this team go too.</p>
+              <p>
+                Webhooks and channels stop now and stay paused after a restore.
+              </p>
               <TextField
                 label={`Type ${key} to confirm.`}
                 autoComplete="off"
@@ -223,11 +252,7 @@ export function DeleteTeam({ project }: { project: Project }) {
               />
             </>
           ) : preview?.reasons?.length ? (
-            <ul className="grid gap-2">
-              {preview.reasons.map((reason) => (
-                <li key={reason}>{reasons[reason]}</li>
-              ))}
-            </ul>
+            <Blockers blockers={preview.blockers} />
           ) : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <DialogClose asChild>
