@@ -12,13 +12,17 @@ import {
   CreateLabel,
   CreateLabelRequest,
   CreateOutcome,
+  CreateOutcomeUpdate,
   CreateTask,
   CreateTaskRequest,
   createCommentRoute,
   createLabelRoute,
   createOutcomeRoute,
+  createOutcomeUpdateRoute,
   createTaskRoute,
   deleteCommentRoute,
+  EditOutcomeUpdate,
+  editOutcomeUpdateRoute,
   getActorRoute,
   getOutcomeRoute,
   getProjectRoute,
@@ -34,6 +38,7 @@ import {
   listLabelsRoute,
   listNotificationsRoute,
   listOutcomesRoute,
+  listOutcomeUpdatesRoute,
   listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
@@ -109,6 +114,7 @@ const strictReadTools = new Set<ToolName>([
   "get_task_report",
   "list_outcomes",
   "get_outcome",
+  "list_outcome_updates",
   "list_templates",
   "list_views",
 ]);
@@ -230,6 +236,8 @@ const toolScopes = {
   list_outcomes: "read",
   get_outcome: "read",
   save_outcome: "tasks:write",
+  list_outcome_updates: "read",
+  save_outcome_update: "tasks:write",
   list_templates: "read",
   list_views: "read",
   list_task_statuses: "read",
@@ -672,7 +680,7 @@ export function createMcpServer(
     "list_outcomes",
     {
       description:
-        "Projects (named outcomes in API version 1): an outcome that several teams share. List the projects you can see.",
+        "Projects (named outcomes in API version 1): an outcome that several teams share. List the projects you can see, with their latest update summaries in `latestUpdate`.",
       inputSchema: OutcomeListQuery.extend({
         state: z.union([OutcomeState, z.array(OutcomeState).min(1)]).optional(),
         archived: z.boolean().optional(),
@@ -690,7 +698,7 @@ export function createMcpServer(
     "get_outcome",
     {
       description:
-        "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID.",
+        "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID, with its latest update summary in `latestUpdate`.",
       inputSchema: getOutcomeRoute.request.params.strict(),
     },
     (params) => answer(() => client.request(getOutcomeRoute, { params })),
@@ -742,6 +750,73 @@ export function createMcpServer(
         client.request(updateOutcomeRoute, {
           params: { id },
           headers: { "if-match": `"${checked.data.version}"` },
+          body: body.data,
+        }),
+      );
+    },
+  );
+
+  register(
+    "list_outcome_updates",
+    {
+      description: "List a project's updates, newest first.",
+      inputSchema: z.strictObject({
+        outcomeId: listOutcomeUpdatesRoute.request.params.shape.id,
+        ...listOutcomeUpdatesRoute.request.query.shape,
+      }),
+    },
+    ({ outcomeId, ...query }) =>
+      answer(() =>
+        list(listOutcomeUpdatesRoute, { params: { id: outcomeId }, query }),
+      ),
+  );
+
+  register(
+    "save_outcome_update",
+    {
+      description:
+        "Everyone who can open the project can read its updates, including people from other teams and people who join later. Post only when asked and to report a real change, a change in health, or a concrete request. Leave out names, counts, and facts from private teams.",
+      inputSchema: z.strictObject({
+        outcomeId: createOutcomeUpdateRoute.request.params.shape.id,
+        updateId: editOutcomeUpdateRoute.request.params.shape.updateId
+          .optional()
+          .describe("Omit to post, or pass the ID of your own update to edit."),
+        version: z
+          .int()
+          .positive()
+          .optional()
+          .describe("Required to edit: the version last read. Omit to post."),
+        health: EditOutcomeUpdate.shape.health.describe("Required to post."),
+        body: EditOutcomeUpdate.shape.body.describe(
+          "Markdown. Required to post.",
+        ),
+        idempotencyKey: IdempotencyKey.optional().describe(
+          "For a new update, reuse the key when retrying the same call.",
+        ),
+      }),
+    },
+    ({ outcomeId: id, updateId, version, idempotencyKey, ...fields }) => {
+      if (updateId === undefined) {
+        if (version !== undefined) return invalid("Omit version to post.");
+        const body = CreateOutcomeUpdate.safeParse(fields);
+        if (!body.success) return invalid(body.error);
+        return answer(() =>
+          client.request(createOutcomeUpdateRoute, {
+            params: { id },
+            headers: { "idempotency-key": idempotencyKey },
+            body: body.data,
+          }),
+        );
+      }
+      if (version === undefined) return invalid("Pass version to edit.");
+      if (idempotencyKey !== undefined)
+        return invalid("Omit idempotencyKey to edit.");
+      const body = EditOutcomeUpdate.safeParse(fields);
+      if (!body.success) return invalid(body.error);
+      return answer(() =>
+        client.request(editOutcomeUpdateRoute, {
+          params: { id, updateId },
+          headers: { "if-match": `"${version}"` },
           body: body.data,
         }),
       );

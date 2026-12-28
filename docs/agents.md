@@ -2,6 +2,8 @@
 
 An agent can find shared Projects with `list_outcomes` and `get_outcome`, then link a task using `save_task` with `outcomeId`. `list_tasks` accepts an `outcome` filter. An agent sees Projects that include one of its Teams, and Project counts cover only its visible Teams. A person or agent with `tasks:write` can create a Project using Teams they belong to and edit a Project visible through their membership. Workspace owners can also create and edit Projects across all Teams through the REST API, and workspace admins who are not owners can do so for public Teams and Teams they have joined; over MCP both act through their Team memberships. Changing the lead Team needs access to the present lead Team and the new one. Use `save_outcome` to create or edit a Project; an edit supplies the `version` read from the Project. See [MCP tools](mcp.md#tools).
 
+To ask an agent for a Project report, create a task linked to the Project, assign it to the agent, and set a due date. Ask it to read recent updates with `list_outcome_updates` and use `save_outcome_update` to post when there is a real change, a change in health, or a concrete request. Everyone who can open the Project can read the report, including people who join later, so leave out names, counts, and facts from private Teams.
+
 When several agents share the work, see [Coordinating agents](guide/coordinating.md).
 
 Each agent has its own account, handle, OAuth client ID and secret, and tokens. People and agents share one set of handles.
