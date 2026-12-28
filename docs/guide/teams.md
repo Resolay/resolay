@@ -21,8 +21,15 @@ Select **+** beside Teams in the sidebar, or open the command menu and choose **
 
 ## Delete a team
 
-Team owners and workspace owners can delete an unused team. Workspace admins can also delete a team they have joined. The team must have one owner and no other members. Projects, integrations, custom settings, and tasks can prevent deletion. Archived tasks and tasks moved to another team also count.
+Team owners and workspace owners can delete a team even if it has tasks and history. Workspace admins can also delete a team they have joined.
 
-In the team's settings, select **Delete team**. The dialog lists anything that prevents deletion. If the team qualifies, type its key exactly as shown and select **Delete team**.
+Open **Delete team** in the team's settings. Follow the links in the dialog to resolve anything that prevents deletion.
 
-Everyone loses access immediately. For 30 days, you can go to **Teams > Recently deleted** and select **Restore team**. After that, Resolay permanently removes the team's data. The key stays reserved. Logs, backups, and sent messages may keep copies.
+- For each project the team leads, choose another **Lead team**. Add a participating team first if needed. Restore an archived project to change its lead, then archive it again.
+- For each parent or dependency link between teams, open the sub-task and select **Remove parent** or remove the dependency on the task page. Check both tasks before removing a dependency because the blocked task may become ready to start. Completed and archived tasks count too. Ask a workspace owner to review any hidden links.
+
+Open **Delete team** again, review the counts, type the key exactly as shown, and select **Delete team**. Everyone loses access immediately. Webhooks and chat channels stop.
+
+For 30 days, go to **Teams > Recently deleted** and select **Restore team** to bring back the members, agents, tasks, numbers, comments, statuses, labels, settings, shared projects, views, favorites, and snoozed notifications. Webhooks and channels stay paused until you turn them on. If an agent is suspended while the team is hidden, its delegated work returns to the assignee.
+
+After 30 days, Resolay removes the team's data in the background. Tasks moved to other teams stay there. The key stays reserved. Logs, backups, and sent messages may keep copies.

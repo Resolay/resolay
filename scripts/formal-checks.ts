@@ -429,8 +429,8 @@ export const inventory = {
     invariants: ["noLateWrite", "noDeadlock", "removalIsFinal"],
   },
   "team-confirmation": {
-    actions: ["preview", "addRecord", "confirm"],
-    invariants: ["deletedTeamWasEmpty"],
+    actions: ["preview", "linkTasks", "assignLead", "confirm"],
+    invariants: ["deletedTeamHasNoBlockers"],
   },
   "team-deletion-preview": {
     actions: ["beginPreview", "readCounts", "changeTeam", "readLinks"],
@@ -2060,9 +2060,9 @@ export const checks = {
   ),
   "formal/mutants/team-confirmation-trust-preview.tla.ts": mutant(
     "team-confirmation",
-    "deletedTeamWasEmpty",
-    "preview addRecord confirm",
-    valueIs("occupied", true),
+    "deletedTeamHasNoBlockers",
+    "preview linkTasks confirm",
+    valueIs("crossingLink", true),
     valueIs("deleted", true),
   ),
   "formal/mutants/team-deletion-preview-read-committed.tla.ts": mutant(

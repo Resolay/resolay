@@ -2,6 +2,7 @@ import { ChatIntegration, WebhookWithSecret } from "@resolay/schema";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { dispatchOnce, fanOut, sendDue } from "../src/events/dispatcher.ts";
+import { inboxCap } from "../src/events/inbox.ts";
 import { dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
@@ -206,7 +207,7 @@ test.each(["deleted", "restored", "retried"] as const)(
 );
 
 test.each(["before fan-out", "after fan-out"] as const)(
-  "a move checks both teams %s and replay respects each cutoff",
+  "a move checks both teams %s and only the event team sets the replay cutoff",
   async (phase) => {
     const workspace = await setUpWorkspace();
     const { admin, app, pool } = workspace;
@@ -255,17 +256,130 @@ test.each(["before fan-out", "after fan-out"] as const)(
         .sort(([a], [b]) => a - b);
     expect(deliveries()).toEqual([
       [first, 0],
+      ...(before ? [] : [[movedIn, first]]),
       [last, before ? first : movedOut],
     ]);
     const replay = await send(app, "POST", `/api/v1/webhooks/${id}/replay`, {
       as: admin,
       body: { fromSeq: movedIn, toSeq: tail },
     });
-    expect(replay.body).toEqual({ queued: 1 });
+    expect(replay.body).toEqual({ queued: 2 });
     await dispatchOnce(deps);
-    expect(deliveries().map(([seq]) => seq)).toEqual([first, last, last]);
+    expect(deliveries().map(([seq]) => seq)).toEqual([
+      first,
+      ...(before ? [] : [movedIn]),
+      movedIn,
+      last,
+      last,
+    ]);
   },
 );
+
+test("a move into a restored team preserves the original team's notices and replay", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin, app, pool } = workspace;
+  const source = await publicTeam(workspace, "HOME");
+  const destination = await publicTeam(workspace, "AWAY");
+  const reader = await person(workspace, "reader");
+  for (const team of [source, destination])
+    await setMember(workspace, team.key, reader.id);
+  const receiver = await startReceiver();
+  const hookId = await hook(workspace, receiver.url, source.id);
+  const mention = async (title: string) => {
+    const task = await newTask(workspace, admin, {
+      projectId: source.id,
+      title,
+    });
+    const comment = await commentOn(
+      workspace,
+      admin,
+      task.id,
+      "@reader Update",
+    );
+    return { task, comment, seq: await lastSeq(workspace) };
+  };
+  const moved = await mention("Moved");
+  const stayed = await mention("Stayed");
+  await pool.query(hide, [destination.id]);
+  await pool.query(restore, [destination.id]);
+  written(
+    await patchTask(workspace, admin, moved.task.id, {
+      projectId: destination.id,
+    }),
+  );
+  const deps = dispatcherFor(workspace);
+  await dispatchOnce(deps);
+  expect
+    .soft(
+      (await inboxOf(workspace, reader.credentials)).map(
+        (row) => row.comment?.id,
+      ),
+    )
+    .toEqual([stayed.comment.id, moved.comment.id]);
+  const received = () =>
+    receiver.received
+      .splice(0)
+      .map((r) => Number(r.headers["resolay-event-seq"]))
+      .sort((a, b) => a - b);
+  expect.soft(received()).toEqual([moved.seq, stayed.seq]);
+  const replay = await send(app, "POST", `/api/v1/webhooks/${hookId}/replay`, {
+    as: admin,
+    body: { fromSeq: moved.seq, toSeq: stayed.seq },
+  });
+  expect.soft(replay.body).toEqual({ queued: 2 });
+  await dispatchOnce(deps);
+  expect(received()).toEqual([moved.seq, stayed.seq]);
+});
+
+test("hidden reminders survive restore without counting toward the Inbox cap", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin, pool } = workspace;
+  const hidden = await publicTeam(workspace, "HIDE");
+  const visible = await publicTeam(workspace, "SHOW");
+  const reader = await person(workspace, "reader");
+  for (const team of [hidden, visible])
+    await setMember(workspace, team.key, reader.id);
+  const reminder = await newTask(workspace, admin, {
+    projectId: hidden.id,
+    title: "Reminder",
+  });
+  const recent = await newTask(workspace, admin, {
+    projectId: hidden.id,
+    title: "Recent",
+  });
+  const task = await newTask(workspace, admin, {
+    projectId: visible.id,
+    title: "Active",
+  });
+  const until = new Date(Date.now() + 86400000).toISOString();
+  await pool.query(
+    `INSERT INTO notification (user_id, event_seq, type, task_id, created_at, snoozed_until_at)
+     SELECT $1, -seq, 'taskNewComment', CASE WHEN seq = $2 THEN $3::uuid WHEN seq = 1 THEN $6::uuid ELSE $4::uuid END,
+       now(), CASE WHEN seq = $2 THEN $5::timestamptz END
+     FROM generate_series(1, $2::int) seq`,
+    [reader.id, inboxCap, reminder.id, task.id, until, recent.id],
+  );
+  await pool.query(hide, [hidden.id]);
+  for (const body of ["@reader First", "@reader Second", "@reader Third"])
+    await commentOn(workspace, admin, task.id, body);
+  await fanOut(dispatcherFor(workspace).db);
+  expect
+    .soft(
+      (
+        await pool.query(
+          "SELECT event_seq::int FROM notification WHERE archived_at IS NOT NULL ORDER BY event_seq",
+        )
+      ).rows,
+    )
+    .toEqual([{ event_seq: 1 - inboxCap }]);
+  await pool.query(restore, [hidden.id]);
+  expect(await inboxOf(workspace, reader.credentials)).toContainEqual(
+    expect.objectContaining({
+      task: expect.objectContaining({ id: reminder.id }),
+      snoozedUntilAt: until,
+    }),
+  );
+});
 
 test("Inbox actions skip hidden groups and preserve their state", async () => {
   const workspace = await setUpWorkspace();

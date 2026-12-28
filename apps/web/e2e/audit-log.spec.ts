@@ -1120,9 +1120,12 @@ for (const resource of ["audit-entries", "audit-entry-types"] as const) {
   }) => {
     await aRoleChange();
     await signIn(page, admin);
-    await openAuditLog(page);
-    await page.getByRole("switch", { name: "Hide sign-ins" }).click();
+    const table = await openAuditLog(page);
+    const hideSignIns = page.getByRole("switch", { name: "Hide sign-ins" });
+    await hideSignIns.click();
     await expect(page).toHaveURL(/hideSignIns=true/);
+    await expect(hideSignIns).toBeChecked();
+    await expect(entriesIn(table).first()).toBeVisible();
     await page.route(`**/api/v1/${resource}**`, (route) =>
       route.fulfill({
         status: 403,

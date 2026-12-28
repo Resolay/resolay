@@ -25,21 +25,7 @@ const linkedTask = z.object({
   title: z.string(),
 });
 export const TeamDeletionBlocker = z
-  .enum([
-    "members",
-    "tasks",
-    "taskAliases",
-    "projects",
-    "views",
-    "templates",
-    "webhooks",
-    "channels",
-    "labels",
-    "groups",
-    "pullRequestRules",
-    "settings",
-    "statuses",
-  ])
+  .enum(["ledProjects", "taskLinks"])
   .openapi("TeamDeletionBlocker");
 export type TeamDeletionBlocker = z.infer<typeof TeamDeletionBlocker>;
 

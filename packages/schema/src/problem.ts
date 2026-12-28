@@ -117,7 +117,10 @@ export const problemCatalog = {
     status: 409,
     title: "Check the current team before continuing",
   },
-  "team-not-empty": { status: 409, title: "Only an empty team can be deleted" },
+  "team-not-empty": {
+    status: 409,
+    title: "Resolve project leads and cross-team task links first",
+  },
   "project-key-taken": { status: 409, title: "Project key already in use" },
   "name-taken": { status: 409, title: "Name already in use here" },
   "idempotency-key-in-use": {
