@@ -18,7 +18,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   api,
   captureSession,
@@ -121,6 +121,9 @@ type Edit = {
   finish?: (error: Error | null) => void;
 };
 
+type PickerMenu = "state" | "lead" | "leadTeam" | "addTeam";
+type RemovedTeam = { id: ProjectId; index: number };
+
 function useOutcomeText(
   outcome: Outcome,
   field: "name" | "description",
@@ -204,6 +207,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       )?.id ?? null,
   );
   const [expanded, setExpanded] = useState(false);
+  const [openPicker, setOpenPicker] = useState<PickerMenu | null>(null);
+  const [removed, setRemoved] = useState<RemovedTeam | null>(null);
   const visibleIds = outcome.teams.map((team) => team.id);
   const teamChoices =
     teams.isError || teams.isFetching
@@ -292,8 +297,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         });
     },
   });
-  const update = (body: UpdateOutcome) =>
+  const update = (body: UpdateOutcome) => {
+    if (disabled) return;
     edit.mutate({ body, version: outcome.version });
+  };
   const archive = useMutation({
     onMutate: () => ({ session: captureSession(queryClient) }),
     mutationFn: () =>
@@ -313,9 +320,32 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         );
     },
   });
-  const disabled =
-    edit.isPending || archive.isPending || outcome.archivedAt !== null;
+  const locked = archive.isPending || outcome.archivedAt !== null;
+  const disabled = edit.isPending || locked;
   const teamsDisabled = disabled || outcome.teamsUnread;
+  const menu = (name: PickerMenu) => ({
+    open: openPicker === name,
+    onOpenChange: (open: boolean) => {
+      if (open && edit.isPending) return;
+      setOpenPicker((current) =>
+        open ? name : current === name ? null : current,
+      );
+    },
+  });
+  const menuTrigger = {
+    "aria-busy": edit.isPending,
+    "aria-disabled": edit.isPending,
+    className: `${pickerTrigger} aria-busy:cursor-progress! aria-busy:transition-opacity aria-busy:delay-300 aria-busy:opacity-50`,
+  };
+  const pick = (body: UpdateOutcome) => {
+    setOpenPicker(null);
+    if (
+      Object.entries(body).some(
+        ([field, value]) => value !== outcome[field as keyof Outcome],
+      )
+    )
+      update(body);
+  };
   const favorite = useFavorite("outcome", outcome.id);
   const name = useOutcomeText(outcome, "name", edit.mutate, disabled);
   const description = useOutcomeText(
@@ -328,6 +358,29 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   useLayoutEffect(() => {
     if (!description.dirty) editor.current?.setMarkdown(outcome.description);
   }, [outcome.description, description.dirty]);
+  useEffect(() => {
+    if (!removed || teamsDisabled) return;
+    const own = document.querySelector<HTMLButtonElement>(
+      `[data-remove-team="${removed.id}"]`,
+    );
+    const removes = [
+      ...document.querySelectorAll<HTMLButtonElement>("[data-remove-team]"),
+    ];
+    const next =
+      (own && !own.disabled ? own : undefined) ??
+      removes.slice(removed.index).find((button) => !button.disabled) ??
+      removes.findLast((button) => !button.disabled);
+    if (!next && teams.isFetching) return;
+    const add = document.querySelector<HTMLButtonElement>("[data-add-team]");
+    const fallback = [
+      ...(add
+        ?.closest<HTMLElement>('[aria-label="Properties"]')
+        ?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []),
+    ].findLast((button) => button !== add);
+    const target = next ?? (add && !add.disabled ? add : fallback);
+    setRemoved(null);
+    target?.focus();
+  }, [removed, teams.isFetching, teamsDisabled]);
   const taskError = tasks.error ?? (taskTeam ? archivedTasks.error : null);
   const haveTasks = tasks.data && (!taskTeam || archivedTasks.data);
   const visibleTasks = [
@@ -510,10 +563,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           onToggle={() => setExpanded((value) => !value)}
         >
           <Property label="State">
-            <Menu>
+            <Menu {...menu("state")}>
               <MenuTrigger
-                className={pickerTrigger}
-                disabled={disabled}
+                {...menuTrigger}
+                disabled={locked}
                 aria-label={`State: ${stateLabels[outcome.state]}`}
               >
                 <span
@@ -526,7 +579,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 {Object.entries(stateLabels).map(([value, label]) => (
                   <MenuItem
                     key={value}
-                    onSelect={() => update({ state: value as OutcomeState })}
+                    onSelect={() => pick({ state: value as OutcomeState })}
                   >
                     {label}
                   </MenuItem>
@@ -535,10 +588,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </Menu>
           </Property>
           <Property label="Lead">
-            <Menu>
+            <Menu {...menu("lead")}>
               <MenuTrigger
-                className={pickerTrigger}
-                disabled={disabled}
+                {...menuTrigger}
+                disabled={locked}
                 aria-label={`Lead: ${outcome.leadId ? actorName(outcome.leadId) : "No lead"}`}
               >
                 <span className="truncate">
@@ -554,7 +607,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   menu.querySelector<HTMLElement>("[aria-current]")?.focus();
                 }}
               >
-                <MenuItem onSelect={() => update({ leadId: null })}>
+                <MenuItem onSelect={() => pick({ leadId: null })}>
                   No lead
                 </MenuItem>
                 {actors.map((actor) => (
@@ -564,7 +617,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                       actor.id === outcome.leadId ? focusMenuCurrent : undefined
                     }
                     current={actor.id === outcome.leadId}
-                    onSelect={() => update({ leadId: actor.id as ActorId })}
+                    onSelect={() => pick({ leadId: actor.id as ActorId })}
                   >
                     <span className="truncate">{actor.displayName}</span>
                   </MenuItem>
@@ -574,10 +627,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </Property>
           {outcome.leadTeamId === null ? null : (
             <Property label="Lead team">
-              <Menu>
+              <Menu {...menu("leadTeam")}>
                 <MenuTrigger
-                  className={pickerTrigger}
-                  disabled={disabled}
+                  {...menuTrigger}
+                  disabled={locked}
                   aria-label={`Lead team: ${outcome.teams.find((team) => team.id === outcome.leadTeamId)?.name ?? "Unknown"}`}
                 >
                   <span className="truncate">
@@ -592,7 +645,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   {outcome.teams.map((team) => (
                     <MenuItem
                       key={team.id}
-                      onSelect={() => update({ leadTeamId: team.id })}
+                      onSelect={() => pick({ leadTeamId: team.id })}
                     >
                       {team.name} ({team.key})
                     </MenuItem>
@@ -631,13 +684,18 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   <button
                     type="button"
                     aria-label={`Remove ${team.name}`}
+                    data-remove-team={team.id}
                     disabled={teamsDisabled || team.id === outcome.leadTeamId}
                     className="hit-area shrink-0 disabled:opacity-40"
-                    onClick={() =>
+                    onClick={() => {
+                      setRemoved({
+                        id: team.id,
+                        index: visibleIds.indexOf(team.id),
+                      });
                       update({
                         teamIds: visibleIds.filter((id) => id !== team.id),
-                      })
-                    }
+                      });
+                    }}
                   >
                     ×
                   </button>
@@ -646,11 +704,16 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </div>
           </Property>
           <Property label="">
-            <Menu>
+            <Menu {...menu("addTeam")}>
               <MenuTrigger
-                className={pickerTrigger}
-                disabled={teamsDisabled || teamChoices.length === 0}
+                {...menuTrigger}
+                disabled={
+                  locked ||
+                  (outcome.teamsUnread && !edit.isPending) ||
+                  teamChoices.length === 0
+                }
                 aria-label="Add team"
+                data-add-team
               >
                 + Add team
               </MenuTrigger>
@@ -659,7 +722,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                   <MenuItem
                     key={team.id}
                     onSelect={() =>
-                      update({
+                      pick({
                         teamIds: [...visibleIds, team.id as ProjectId],
                       })
                     }

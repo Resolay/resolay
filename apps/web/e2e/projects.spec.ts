@@ -1,4 +1,5 @@
 import {
+  archiveOutcomeRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
@@ -21,6 +22,48 @@ async function tabTo(page: Page, target: Locator) {
     await page.keyboard.press("Tab");
   }
   throw new Error("Could not reach the control with the keyboard");
+}
+
+async function projectMenus() {
+  const { api, project: lead } = await workspace();
+  const suffix = uniqueSuffix().toUpperCase();
+  const second = await api.request(createProjectRoute, {
+    body: { key: `A${suffix}`, name: `Harbor ${suffix}` },
+  });
+  const third = await api.request(createProjectRoute, {
+    body: { key: `B${suffix}`, name: `Meadow ${suffix}` },
+  });
+  await api.request(createProjectRoute, {
+    body: { key: `C${suffix}`, name: `Spare ${suffix}` },
+  });
+  const me = await api.request(meRoute);
+  const outcome = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Garden ${suffix}`,
+      leadTeamId: lead.id,
+      teamIds: [lead.id, second.id],
+      leadId: me.id,
+    },
+  });
+  return { api, lead, second, third, me, outcome };
+}
+
+async function holdPatch(page: Page) {
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let first = true;
+  await page.route(
+    (url) => /\/api\/v1\/outcomes\/[^/]+$/.test(url.pathname),
+    async (route) => {
+      if (first && route.request().method() === "PATCH") {
+        first = false;
+        arrived.resolve();
+        await release.promise;
+      }
+      await route.fallback();
+    },
+  );
+  return { arrived: arrived.promise, release: release.resolve };
 }
 
 test("create, filter, edit, remove a team with tasks, archive and restore", async ({
@@ -197,6 +240,292 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   await filter(() => state.selectOption("backlog"));
   await expect(excluded).toBeVisible();
   await expect(revised).toHaveCount(0);
+});
+
+test("keyboard choices in the project menus keep focus and block the menu while saving", async ({
+  page,
+}) => {
+  const { api, lead, second, third, me, outcome } = await projectMenus();
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const cases = [
+    {
+      trigger: "State: Backlog",
+      item: "Planned",
+      after: "State: Planned",
+    },
+    {
+      trigger: `Lead: ${me.displayName}`,
+      item: "No lead",
+      after: "Lead: No lead",
+    },
+    {
+      trigger: `Lead team: ${lead.name}`,
+      item: `${second.name} (${second.key})`,
+      after: `Lead team: ${second.name}`,
+    },
+    {
+      trigger: "Add team",
+      item: `${third.name} (${third.key})`,
+      after: "Add team",
+    },
+  ];
+  for (const each of cases) {
+    const held = await holdPatch(page);
+    const saved = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    const trigger = page.getByRole("button", {
+      name: each.trigger,
+      exact: true,
+    });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await page
+      .getByRole("menuitem", { name: each.item, exact: true })
+      .press("Enter");
+    await held.arrived;
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-busy", "true");
+    await expect(trigger).toHaveAttribute("aria-disabled", "true");
+    await expect(trigger).toHaveJSProperty("disabled", false);
+    await expect(trigger).toHaveCSS("opacity", "0.5");
+    for (const key of ["Enter", "Space", "ArrowDown"]) {
+      await page.keyboard.press(key);
+      await expect(page.getByRole("menu"), key).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+    await trigger.click({ force: true });
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    held.release();
+    expect((await saved).status()).toBe(200);
+    const after = page.getByRole("button", { name: each.after, exact: true });
+    await expect(after).toHaveAttribute("aria-busy", "false");
+    await expect(after).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(after).toBeFocused();
+  }
+});
+
+test("a refused project menu save shows the message and keeps focus", async ({
+  page,
+}) => {
+  const { api, outcome } = await projectMenus();
+  await page.route(
+    (url) => /\/api\/v1\/outcomes\/[^/]+$/.test(url.pathname),
+    (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({
+            status: 403,
+            contentType: "application/problem+json",
+            json: {
+              type: "urn:resolay:problem:forbidden",
+              title: "Not allowed here",
+              status: 403,
+              detail: "This change was refused.",
+            },
+          })
+        : route.fallback(),
+  );
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const trigger = page.getByRole("button", { name: "State: Backlog" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Planned" }).press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "This change was refused.",
+  );
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-busy", "false");
+  await expect(trigger).toHaveJSProperty("disabled", false);
+});
+
+test("a second project save waits for the first one to finish", async ({
+  page,
+}) => {
+  const { api, me, outcome } = await projectMenus();
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === `/api/v1/outcomes/${outcome.id}`
+    )
+      patches.push(request.postDataJSON());
+  });
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const held = await holdPatch(page);
+  const first = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  const state = page.getByRole("button", { name: "State: Backlog" });
+  await state.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Planned" }).press("Enter");
+  await held.arrived;
+  const lead = page.getByRole("button", { name: `Lead: ${me.displayName}` });
+  await expect(lead).toHaveAttribute("aria-disabled", "true");
+  await lead.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu");
+  if (await menu.isVisible()) {
+    await menu
+      .getByRole("menuitem", { name: "No lead", exact: true })
+      .press("Enter");
+  }
+  await expect(page.getByLabel("Start date")).toBeDisabled();
+  held.release();
+  expect((await first).status()).toBe(200);
+  const next = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  const planned = page.getByRole("button", { name: "State: Planned" });
+  await planned.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "In Progress" }).press("Enter");
+  expect((await next).status()).toBe(200);
+  expect(patches).toEqual([{ state: "planned" }, { state: "started" }]);
+});
+
+test("choosing the value a project already has sends no PATCH", async ({
+  page,
+}) => {
+  const { api, lead, me, outcome } = await projectMenus();
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === `/api/v1/outcomes/${outcome.id}`
+    )
+      patches.push(request.postDataJSON());
+  });
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const choose = async (
+    triggerName: string,
+    itemName: string,
+    focusedName = triggerName,
+  ) => {
+    const trigger = page.getByRole("button", {
+      name: triggerName,
+      exact: true,
+    });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await page
+      .getByRole("menuitem", { name: itemName, exact: true })
+      .press("Enter");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: focusedName, exact: true }),
+    ).toBeFocused();
+  };
+  await choose("State: Backlog", "Backlog");
+  await choose(`Lead: ${me.displayName}`, me.displayName);
+  await choose(`Lead team: ${lead.name}`, `${lead.name} (${lead.key})`);
+  const changed = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await choose(`Lead: ${me.displayName}`, "No lead", "Lead: No lead");
+  expect((await changed).status()).toBe(200);
+  await choose("Lead: No lead", "No lead");
+  const finished = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await choose("State: Backlog", "Planned", "State: Planned");
+  expect((await finished).status()).toBe(200);
+  expect(patches).toEqual([{ leadId: null }, { state: "planned" }]);
+});
+
+test("removing a team moves focus to the next remove button and then Add team", async ({
+  page,
+}) => {
+  const { api, lead, second, third, outcome } = await projectMenus();
+  await api.request(updateOutcomeRoute, {
+    params: { id: outcome.id },
+    body: { teamIds: [lead.id, second.id, third.id] },
+  });
+  const created = await api.request(getOutcomeRoute, {
+    params: { id: outcome.id },
+  });
+  const removable = created.teams.filter((team) => team.id !== lead.id);
+  const next = removable[1];
+  if (!removable[0] || !next) throw new Error("Expected two removable teams");
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const firstSave = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await page
+    .getByRole("button", { name: `Remove ${removable[0].name}` })
+    .click();
+  expect((await firstSave).status()).toBe(200);
+  const nextRemove = page.getByRole("button", {
+    name: `Remove ${next.name}`,
+  });
+  await expect(nextRemove).toBeFocused();
+  const secondSave = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+  await nextRemove.click();
+  expect((await secondSave).status()).toBe(200);
+  await expect(page.getByRole("button", { name: "Add team" })).toBeFocused();
+});
+
+test.describe("with the service worker blocked", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("removing a team with no team to add focuses the nearest working button", async ({
+    page,
+  }) => {
+    const { api, lead, second, outcome } = await projectMenus();
+    await page.route(
+      (url) => url.pathname === "/api/v1/projects",
+      (route) => route.fulfill({ json: { data: [lead], nextCursor: null } }),
+    );
+    await openSignedIn(page, api, `/project/${outcome.id}`);
+    const save = answered(page, "PATCH", /\/api\/v1\/outcomes\//);
+    await page.getByRole("button", { name: `Remove ${second.name}` }).click();
+    expect((await save).status()).toBe(200);
+    await expect(page.getByRole("button", { name: "Add team" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", {
+        name: `Lead team: ${lead.name}`,
+        exact: true,
+      }),
+    ).toBeFocused();
+  });
+});
+
+test("archived and archiving projects keep their real disabled menu buttons", async ({
+  page,
+}) => {
+  const { api, lead, me, outcome } = await projectMenus();
+  await api.request(archiveOutcomeRoute, { params: { id: outcome.id } });
+  await openSignedIn(page, api, `/project/${outcome.id}`);
+  const names = [
+    "State: Backlog",
+    `Lead: ${me.displayName}`,
+    `Lead team: ${lead.name}`,
+    "Add team",
+  ];
+  for (const name of names)
+    await expect(
+      page.getByRole("button", { name, exact: true }),
+    ).toBeDisabled();
+
+  const other = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Archive ${uniqueSuffix()}`,
+      leadTeamId: lead.id,
+      leadId: me.id,
+    },
+  });
+  await openSignedIn(page, api, `/project/${other.id}`);
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => /\/archive$/.test(url.pathname),
+    async (route) => {
+      arrived.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  const archived = answered(page, "POST", /\/archive$/);
+  await page.getByRole("button", { name: "Project actions" }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await arrived.promise;
+  for (const name of names)
+    await expect(
+      page.getByRole("button", { name, exact: true }),
+    ).toBeDisabled();
+  release.resolve();
+  expect((await archived).status()).toBe(200);
 });
 
 test("the Enter that confirms a conversion neither saves the name of a project nor leaves the field", async ({
