@@ -63,7 +63,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   await expect(page).toHaveURL(`/projects?team=${first.key}`);
   const row = page.getByRole("row").filter({ hasText: `Shared ${suffix}` });
   await expect(
-    row.getByRole("progressbar", { name: "Progress" }),
+    row.getByRole("progressbar", { name: `Shared ${suffix} progress` }),
   ).toHaveAttribute("value", "0");
   await expect(row).toContainText("0%");
   await row.getByRole("link", { name: `Shared ${suffix}` }).click();
@@ -277,7 +277,7 @@ test("narrow navigation and creation work with a keyboard", async ({
   const project = page.getByRole("listitem").filter({ hasText: name });
   await expect(project.getByRole("link", { name })).toBeVisible();
   await expect(
-    project.getByRole("progressbar", { name: "Progress" }),
+    project.getByRole("progressbar", { name: `${name} progress` }),
   ).toHaveAttribute("value", "0");
   await expect(project).toContainText("0%");
   await expectNoHorizontalScroll(page);

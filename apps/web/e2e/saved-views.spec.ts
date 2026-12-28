@@ -23,7 +23,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
-import { stopFollowingChanges } from "./api.ts";
+import { answered, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -2752,11 +2752,40 @@ test("personal choices stay out of filter drafts, links, resets and saves", asyn
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "By priority");
   const path = `/teams/${key}/views/${id}`;
+  await stopFollowingChanges(page);
+  await page.clock.install();
   await openSignedIn(page, ben.api, path);
   const mine = async () => (await storedView(ben, id)).personalDisplay;
   const board = button(page, "Board");
+  await expect(board).toBeVisible();
+  const older = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    oneView,
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      expect((await response.json()).personalDisplay).toEqual({});
+      older.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.clock.fastForward(30_000);
+  await older.promise;
+  const isViewRead = (request: { method(): string; url(): string }) =>
+    request.method() === "GET" && oneView.test(request.url());
+  const readSettled = Promise.race([
+    page.waitForEvent("requestfinished", isViewRead),
+    page.waitForEvent("requestfailed", isViewRead),
+  ]);
+  const written = answered(page, "PATCH", oneView);
   await board.click();
+  expect((await (await written).json()).personalDisplay.layout).toBe("board");
   await expect.poll(mine).toMatchObject({ layout: "board" });
+  release.resolve();
+  await readSettled;
   await expect(button(page, "Save")).toHaveCount(0);
   const urgent = () => filterBy(page, "Priority", "Urgent");
   await urgent();

@@ -6,6 +6,8 @@ Projects bring work from several teams together. Each Project has a lead team, a
 
 Choose **Projects** in the sidebar to see Projects available to you. Filter by team or state, or choose **Show archived** to see archived Projects. A team page also links to its Projects. The team filter is part of the page address, so you can share that view with another person.
 
+Press **Ctrl+K** or **⌘K** and type a Project name to open it directly. Project results appear alongside matching tasks.
+
 ## Create and edit
 
 Choose **Create project**, enter a name, and choose a lead team. Add other participating teams and optionally choose a lead, state, dates, and description. The lead must be a member of a participating team, or any active person when a participating team is public. Open the Project to edit its properties or add and remove teams.
@@ -14,8 +16,16 @@ After you save a change, you can add and remove teams again when the page has re
 
 A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Members of the lead team can archive or restore a Project. In the web app or with an `admin` key, so can everyone when the lead team is public, and workspace owners always.
 
+## Work on a Project
+
+Use **Display** to change how the Project's tasks are shown. Those choices survive a reload or a return with your browser's **Back** button. Opening the address in a new tab uses the default display.
+
+With single-key shortcuts on, press **C** on the Project page to start a task in the Project. The form keeps your usual team if it participates or selects another of your participating teams. You can clear **Project**. The form leaves it empty if none of your teams participate. A resumed draft keeps its own choices.
+
 ## Progress and visibility
 
 The Project page shows linked tasks and progress for the teams you can see. Completed tasks count as complete and tasks in progress count as one quarter complete. Backlog and unstarted tasks count toward the total. Archived, triage, and canceled tasks do not count. When no tasks count, progress shows 0%.
+
+The task rows and progress refresh as teammates change tasks. While offline, the current tab can show the rows and progress it already loaded.
 
 You can see a Project when you belong to at least one participating team, when one participating team is public and you use the web app or an `admin` key, or when you are a workspace owner in the web app or with an `admin` key. You can edit every Project that you can see, unless it is archived. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.

@@ -25,12 +25,18 @@ const allowedLabels: Record<string, readonly string[]> = {
     "This team takes part in no project.",
   ],
   "/screens/task.tsx": ["Project", "Project:", "No project"],
-  "/ui/task-compose-dialog.tsx": ["Project", "No project"],
+  "/ui/task-compose-dialog.tsx": [
+    "Project",
+    "No project",
+    "Project unavailable",
+  ],
+  "/ui/command-palette.tsx": ["Find a project"],
   "/shell/app-shell.tsx": ["Projects"],
   "/shell/command-host.tsx": [
     "Create project",
     "projects",
     "Go to Projects",
+    "Go to project:",
     "Projects",
   ],
 };

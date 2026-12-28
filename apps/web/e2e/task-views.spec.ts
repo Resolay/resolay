@@ -420,7 +420,7 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
   await expectNoHorizontalScroll(page);
 });
 
-test("My tasks saves the label choice and the project page resets it on reload", async ({
+test("label choices survive reload, and a new project visit starts with labels shown", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -474,12 +474,18 @@ test("My tasks saves the label choice and the project page resets it on reload",
     await expect(
       main(page).getByText("Order wood supplies", { exact: true }),
     ).toBeVisible();
-    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(
-      saves ? 0 : 1,
-    );
+    await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(0);
     await expect(
       option(await openDisplay(page), "Display properties", "Labels"),
-    ).toHaveAttribute("aria-checked", String(!saves));
+    ).toHaveAttribute("aria-checked", "false");
+    if (!saves) {
+      const fresh = await page.context().newPage();
+      await fresh.goto(path);
+      await expect(
+        main(fresh).getByTitle("Wood", { exact: true }),
+      ).toBeVisible();
+      await fresh.close();
+    }
   }
 });
 
