@@ -44,6 +44,7 @@ import {
   taskAction,
   written,
 } from "./task-fixtures.ts";
+import { raceDeletion } from "./team-deletion-race.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -599,4 +600,37 @@ test("a notification names the status and the pull request that moved the task, 
     status: null,
     pullRequest: null,
   });
+});
+
+test("automatic links hold the task's team during deletion", async () => {
+  const { workspace, project, task, link } = await team();
+  const item = await task("Todo", []);
+  await raceDeletion(
+    workspace,
+    project.id,
+    () => link(item, 1, "closes"),
+    (answer, deleted) => {
+      expect(answer.seqs.length > 0).toBe(!deleted);
+    },
+  );
+});
+
+test("pull request events and automatic status changes hold the team during deletion", async () => {
+  const { workspace, project, task, read, statusOf } = await team();
+  const item = await task();
+  await read(1, draft);
+  const seq = await lastSeq(workspace);
+  await raceDeletion(
+    workspace,
+    project.id,
+    (deleted) => read(1, deleted ? open : { ...open, checkRuns: "failing" }),
+    (stored) => {
+      expect(stored).toBe(true);
+    },
+  );
+  expect(
+    await eventsAfter(workspace, seq, "pull_request.updated"),
+  ).toHaveLength(1);
+  expect(await statusOf(item)).toBe("In Progress");
+  expect(await eventsAfter(workspace, seq, "task.updated")).toHaveLength(1);
 });

@@ -27,7 +27,7 @@ import {
   type Queryable,
   type Transaction,
 } from "./client.ts";
-import { holdMembership } from "./held-teams.ts";
+import { holdStoredMembership } from "./held-teams.ts";
 import { lockAccountForChange } from "./locks.ts";
 import {
   accountOf,
@@ -168,7 +168,11 @@ export async function managesCredentials<Mode extends "read" | "lock">(
       .for("key share", { of: project });
     const closed = teams.filter((team) => team.visibility === "private");
     const ids = closed.map(({ id }) => id);
-    held = await holdMembership(db as Transaction, ids, accountOf(reader));
+    held = await holdStoredMembership(
+      db as Transaction,
+      ids,
+      accountOf(reader),
+    );
   }
   const { rows } = await db.execute<{ held: boolean }>(
     sql`select ${credentialsOpenTo(reader, agentId, held)} as held`,

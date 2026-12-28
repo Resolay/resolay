@@ -101,7 +101,8 @@ export function registerViewPreferencesRoutes(
     const row = await namedViewPreferences(db, id);
     if (!row) return c.body(null, 204);
     if (row.type === "user" && row.userId === auth.user.id) {
-      await deleteViewPreferences(db, id);
+      if (!(await deleteViewPreferences(db, auth.caller, row)))
+        return problem(c, "not-found");
       return c.body(null, 204);
     }
     if (await visibleTo(db, auth.caller, row)) return problem(c, "forbidden");

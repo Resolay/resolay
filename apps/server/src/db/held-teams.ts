@@ -1,28 +1,28 @@
 import type {
   ActorId,
   ProjectId,
+  TaskId,
   TaskRef,
   TeamVisibility,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
-import type { Transaction } from "./client.ts";
-import { holdCallerRole, lockTaskGraph } from "./locks.ts";
+import type { Queryable, Transaction } from "./client.ts";
+import { holdCallerRole, lockTaskGraph, lockTeams } from "./locks.ts";
 import { type ProjectLookup, projectFor } from "./projects.ts";
 import { actor, project, projectMember } from "./schema.ts";
 import { delegatesNotJoined, locateTask, lockTaskRows } from "./tasks.ts";
 
-export async function lockTeams(tx: Transaction, ...where: SQL[]) {
-  const rows = await tx
-    .select({ id: project.id })
-    .from(project)
-    .where(and(...where))
-    .orderBy(asc(project.id))
-    .for("key share");
-  return new Set(rows.map(({ id }) => id));
+export async function holdMembership(
+  tx: Transaction,
+  teamIds: readonly ProjectId[],
+  actorId: string,
+) {
+  const teams = await lockTeams(tx, inArray(project.id, [...teamIds]));
+  return holdStoredMembership(tx, [...teams.keys()], actorId);
 }
 
-export async function holdMembership(
+export async function holdStoredMembership(
   tx: Transaction,
   teamIds: readonly ProjectId[],
   actorId: string | SQL,
@@ -45,15 +45,11 @@ export async function holdManagedTeam(
   tx: Transaction,
   caller: Reader,
   team: SQL,
-  strength: "no key update" | "update",
+  strength: "key share" | "no key update" | "update",
 ): Promise<ProjectLookup> {
-  const rows = await tx
-    .select({ id: project.id })
-    .from(project)
-    .where(team)
-    .for(strength);
-  const ids = rows.map(({ id }) => id);
-  const held = await holdMembership(tx, ids, caller.actor.id);
+  const teams = await lockTeams(tx, team, strength);
+  const ids = [...teams.keys()];
+  const held = await holdStoredMembership(tx, ids, caller.actor.id);
   return projectFor(tx, caller, inArray(project.id, ids), "manage", held);
 }
 
@@ -96,18 +92,16 @@ export async function holdTeams(
   named: { actorIds: ActorId[]; memberships?: SQL | undefined } = nobody,
 ) {
   const me = caller.actor.id;
-  const inTeams = inArray(project.id, [...teamIds]);
-  const open = await lockTeams(tx, inTeams, eq(project.visibility, "public"));
+  const teams = await lockTeams(tx, inArray(project.id, [...teamIds]));
+  const activeIds = [...teams.keys()];
+  const open = new Set(activeIds.filter((id) => teams.get(id) === "public"));
   const joined = await tx
     .select({ teamId: projectMember.projectId, actorId: projectMember.actorId })
     .from(projectMember)
     .where(
-      or(
-        and(
-          eq(projectMember.actorId, me),
-          inArray(projectMember.projectId, [...teamIds]),
-        ),
-        named.memberships,
+      and(
+        inArray(projectMember.projectId, activeIds),
+        or(eq(projectMember.actorId, me), named.memberships),
       ),
     )
     .orderBy(asc(projectMember.projectId), asc(projectMember.actorId))
@@ -119,14 +113,13 @@ export async function holdTeams(
     .where(and(inArray(actor.id, ids), isNull(actor.deactivatedAt)));
   const active = new Map(actors.map(({ id, kind }) => [id, kind]));
   if (!active.has(me)) return null;
-  const every = actsAsWorkspaceOwner(caller)
-    ? await tx.select({ id: project.id }).from(project).where(inTeams)
-    : [];
+  const every = actsAsWorkspaceOwner(caller) ? activeIds : [];
   const mine = joined.filter((row) => row.actorId === me);
   return {
+    teams,
     open,
     reached: new Set([
-      ...every.map(({ id }) => id),
+      ...every,
       ...mine.map(({ teamId }) => teamId),
       ...(caller.visits ? open : []),
     ]),
@@ -152,7 +145,30 @@ export async function holdEachTeam(
   return held && teamIds.every((id) => held.reached.has(id)) ? held : null;
 }
 
-class TaskMoved extends Error {}
+export class TaskMoved extends Error {}
+
+export async function confirmTaskTeam(
+  tx: Transaction,
+  reader: Reader,
+  located: { id: TaskId; projectId: ProjectId },
+) {
+  const task = await locateTask(tx, reader, located.id);
+  if (task && task.projectId !== located.projectId) throw new TaskMoved();
+  return task;
+}
+
+export async function retryTaskMove<T>(
+  tx: Queryable,
+  work: (attempt: Transaction) => Promise<T>,
+) {
+  for (;;) {
+    try {
+      return await tx.transaction(work);
+    } catch (error) {
+      if (!(error instanceof TaskMoved)) throw error;
+    }
+  }
+}
 
 export async function holdTask(
   tx: Transaction,
@@ -160,33 +176,26 @@ export async function holdTask(
   ref: TaskRef,
   people: readonly ActorId[] = [],
 ) {
-  for (;;) {
-    const located = await locateTask(tx, reader, ref);
+  return retryTaskMove(tx, async (attempt) => {
+    const located = await locateTask(attempt, reader, ref);
     if (!located) return null;
     const { id, projectId: team } = located;
-    try {
-      return await tx.transaction(async (attempt) => {
-        const caller = await holdCallerRole(attempt, reader, people);
-        const named =
-          people.length > 0
-            ? {
-                actorIds: [...people],
-                memberships: and(
-                  eq(projectMember.projectId, team),
-                  inArray(projectMember.actorId, [...people]),
-                ),
-              }
-            : undefined;
-        const held = await holdEachTeam(attempt, caller, [team], named);
-        if (!held) return null;
-        await lockTaskRows(attempt, [id], "share");
-        const task = await locateTask(attempt, caller, id);
-        if (task && task.projectId !== team) throw new TaskMoved();
-        const members = held.membersOf(team);
-        return task && { ...task, members, teamIsOpen: held.open.has(team) };
-      });
-    } catch (error) {
-      if (!(error instanceof TaskMoved)) throw error;
-    }
-  }
+    const caller = await holdCallerRole(attempt, reader, people);
+    const named =
+      people.length > 0
+        ? {
+            actorIds: [...people],
+            memberships: and(
+              eq(projectMember.projectId, team),
+              inArray(projectMember.actorId, [...people]),
+            ),
+          }
+        : undefined;
+    const held = await holdEachTeam(attempt, caller, [team], named);
+    if (held) await lockTaskRows(attempt, [id], "share");
+    const task = await confirmTaskTeam(attempt, caller, located);
+    if (!held) return null;
+    const members = held.membersOf(team);
+    return task && { ...task, members, teamIsOpen: held.open.has(team) };
+  });
 }
