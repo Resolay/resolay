@@ -95,8 +95,12 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
         type: outcome === "open" ? "started" : outcome,
       },
       holder:
-        i === 25 ? { ...people[0], name: "Waiting Person" } : people[i % 3],
-      isWaiting: i === 25,
+        i === 25
+          ? { ...people[0], name: "Waiting Person" }
+          : i === 26
+            ? null
+            : people[i % 3],
+      isWaiting: i === 25 || i === 26,
       isBlocked: i === 27,
       finishedAt: outcome === "open" ? null : at,
       closer: outcome !== "open" && i % 7 !== 6 ? people[i % 3] : null,
@@ -182,7 +186,15 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   await expect(page.locator("[data-row]").nth(6)).not.toContainText(
     "By unknown",
   );
-  await expect(page.getByText("Waiting Person")).toHaveCount(0);
+  const waiting = page.getByRole("link", { name: /^PRINT-26 / });
+  const hiddenHolder = page.getByRole("link", { name: /^PRINT-27 / });
+  await expect(waiting).toHaveAccessibleDescription(
+    /Waiting for Waiting Person/,
+  );
+  await expect(hiddenHolder).toHaveAccessibleDescription(
+    /Waiting for a person/,
+  );
+  await expect(hiddenHolder).not.toHaveAccessibleDescription(/Waiting Person/);
   const captures = process.env.RESOLAY_REPORT_CAPTURES;
   if (captures) await mkdir(captures, { recursive: true });
   for (const width of [1280, 390]) {
@@ -230,6 +242,11 @@ test("copy uses the displayed snapshot, refresh updates it, and By day survives 
   const copied = await manual.inputValue();
   expect(copied.match(/^- \[/gm)).toHaveLength(40);
   expect(copied).not.toContain("Waiting Person");
+  for (const identifier of ["PRINT-26", "PRINT-27"]) {
+    expect(
+      copied.split("\n").find((line) => line.startsWith(`- [${identifier}]`)),
+    ).toContain("Waiting for a person");
+  }
   expect(copied).toContain(
     "Open 7 min · With agents 3 min · Waited for a person 1 min",
   );

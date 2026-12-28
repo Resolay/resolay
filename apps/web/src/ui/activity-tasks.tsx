@@ -321,7 +321,10 @@ function ReportList({
                   when={r.time}
                   wrap
                 >
-                  {[r.person, ...r.times.map(([short]) => short)]
+                  {[
+                    r.waitingFor ? `Waiting for ${r.waitingFor}` : r.person,
+                    ...r.times.map(([short]) => short),
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </TaskRow>
