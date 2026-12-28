@@ -9,6 +9,7 @@ FROM --platform=$BUILDPLATFORM node:26-slim AS build
 RUN npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/ patches/
 RUN pnpm fetch
 COPY . .
 RUN pnpm install --offline --frozen-lockfile

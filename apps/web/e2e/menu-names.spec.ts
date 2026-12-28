@@ -31,7 +31,8 @@ test("the command menu finds appearance choices, team views and waiting tasks by
 
   const command = page.getByRole("combobox", { name: "Command menu" });
   const openMenu = () => page.keyboard.press("Control+k");
-  const option = (name: string) => page.getByRole("option", { name });
+  const option = (name: string) =>
+    page.getByRole("option", { name, exact: true });
   const choose = async (query: string, name: string) => {
     await command.fill(query);
     await option(name).click();
