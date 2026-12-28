@@ -211,8 +211,12 @@ function useViewChange(id?: ViewId) {
         ? api.request(updateViewRoute, { params, headers, body })
         : api.request(deleteViewRoute, { params, headers });
     },
-    onSuccess: (view) =>
-      view && queryClient.setQueryData(viewQuery(view.id).queryKey, view),
+    onSuccess: async (view) => {
+      if (!view) return;
+      const { queryKey } = viewQuery(view.id);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData(queryKey, view);
+    },
     onError: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
     onSettled: (_, error, { body }) => {
       if (body?.personalDisplay && !error) return;

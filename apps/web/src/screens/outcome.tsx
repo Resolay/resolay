@@ -17,13 +17,14 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   api,
   captureSession,
   membersQuery,
   meQuery,
+  networkFailures,
   outcomeQuery,
   outcomeTasksQuery,
   projectsQuery,
@@ -44,6 +45,7 @@ import {
   type ShownOutcome,
   showSavedOutcome,
 } from "../outcome-cache.ts";
+import { useComposeProject } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import {
   groupRows,
@@ -71,7 +73,18 @@ import {
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { NotFound } from "./not-found.tsx";
-import { Progress, stateLabels } from "./outcomes.tsx";
+import { Progress, ProgressExplanation, stateLabels } from "./outcomes.tsx";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    outcomeDisplay?: { id: OutcomeId; value: Display };
+  }
+}
+
+const defaultDisplay: Display = {
+  ...resolveDisplay("myTasks", storedDisplay([]), untouched),
+  showCompletedTasks: "all",
+};
 
 export function OutcomeScreen({ id }: { id: string }) {
   const parsed = OutcomeId.safeParse(id);
@@ -82,9 +95,10 @@ function LoadedOutcome({ id }: { id: OutcomeId }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const query = useQuery(outcomeQuery(me.id, id));
   if (outcomeNotFound(query.error)) return <NotFound />;
-  const failure = query.isError ? (
-    <LoadError error={query.error} onRetry={() => void query.refetch()} />
-  ) : null;
+  const failure =
+    query.isError && !(query.data && networkFailures.has(query.error)) ? (
+      <LoadError error={query.error} onRetry={() => void query.refetch()} />
+    ) : null;
   if (isProblem(query.error) && query.error.status < 500) return failure;
   if (!query.data) return failure ?? <LoadingRows />;
   return (
@@ -165,6 +179,12 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const mentions = useWorkspaceMentionSource();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const savedDisplay = useLocation({
+    select: ({ state }) => state.outcomeDisplay,
+  });
+  const display =
+    savedDisplay?.id === outcome.id ? savedDisplay.value : defaultDisplay;
+  useComposeProject(undefined, outcome.archivedAt ? undefined : { outcome });
   const [removalError, setRemovalError] = useState<{
     count: number;
     teamId: string;
@@ -177,10 +197,6 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           new URLSearchParams(window.location.search).get("tasksTeam"),
       )?.id ?? null,
   );
-  const [display, setDisplay] = useState<Display>(() => ({
-    ...resolveDisplay("myTasks", storedDisplay([]), untouched),
-    showCompletedTasks: "all",
-  }));
   const [expanded, setExpanded] = useState(false);
   const visibleIds = outcome.teams.map((team) => team.id);
   const teamChoices =
@@ -307,6 +323,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     if (!description.dirty) editor.current?.setMarkdown(outcome.description);
   }, [outcome.description, description.dirty]);
   const taskError = tasks.error ?? (taskTeam ? archivedTasks.error : null);
+  const haveTasks = tasks.data && (!taskTeam || archivedTasks.data);
   const visibleTasks = [
     ...(tasks.data ?? []),
     ...(taskTeam ? (archivedTasks.data ?? []) : []),
@@ -336,11 +353,18 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     view: { viewType: "myTasks" as const },
     display,
     saved: true,
-    hasPersonal: false,
     change: (changes: Partial<Display>) =>
-      setDisplay((current) => ({ ...current, ...changes })),
-    setAsDefault: () => {},
-    resetToDefault: () => {},
+      void navigate({
+        to: ".",
+        search: true,
+        hash: true,
+        state: (state) => ({
+          ...state,
+          outcomeDisplay: { id: outcome.id, value: { ...display, ...changes } },
+        }),
+        replace: true,
+        resetScroll: false,
+      }),
   };
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:gap-x-10">
@@ -397,8 +421,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         </section>
         <section className="mt-6">
           <h2 className="font-semibold">Progress</h2>
-          <p className="text-ink-muted">Progress of tasks in your teams</p>
-          <Progress value={outcome.progress} />
+          <ProgressExplanation />
+          <Progress name={outcome.name} value={outcome.progress} />
           <p>
             {outcome.taskCounts.completed} of{" "}
             {outcome.taskCounts.backlog +
@@ -415,7 +439,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               <span className="min-w-0 break-words">
                 {team.name} ({team.key})
               </span>
-              <Progress value={team.progress} />
+              <Progress
+                name={`${team.name} (${team.key})`}
+                value={team.progress}
+              />
               <span>
                 {team.taskCounts.completed} of{" "}
                 {team.taskCounts.backlog +
@@ -440,7 +467,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               </a>
             ) : null}
           </div>
-          {taskError ? (
+          {taskError && !(haveTasks && networkFailures.has(taskError)) ? (
             <LoadError
               error={taskError}
               onRetry={() => {
@@ -448,7 +475,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 if (taskTeam) void archivedTasks.refetch();
               }}
             />
-          ) : tasks.data && (!taskTeam || archivedTasks.data) ? (
+          ) : haveTasks ? (
             <TaskView
               groups={groups}
               presentation={{

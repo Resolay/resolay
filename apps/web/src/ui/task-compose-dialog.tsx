@@ -38,6 +38,7 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
+  networkFailures,
   outcomesQuery,
   projectById,
   projectsQuery,
@@ -111,10 +112,20 @@ function openingDraft(
   const isKept = kept !== emptyDraft;
   const last = isKept ? kept.projectId : lastTeam(userId);
   const wanted = isKept ? last : (context?.projectId ?? last);
-  const project =
+  const preferred =
     projects.find(({ id }) => id === wanted) ??
     projects.find((a) => !isKept && a.myRole && a.visibility === "public") ??
     projects.find((a) => !isKept && a.myRole);
+  const outcome = isKept ? undefined : context?.outcome;
+  const participating = outcome
+    ? projects.filter(
+        ({ id, myRole }) =>
+          myRole && outcome.teams.some((team) => team.id === id),
+      )
+    : [];
+  const joined =
+    participating.find(({ id }) => id === preferred?.id) ?? participating[0];
+  const project = joined ?? preferred;
   if (project === undefined) return inProject(kept, null);
   const members =
     queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
@@ -124,7 +135,9 @@ function openingDraft(
     project.visibility === "private" ? activeMemberIds(members) : undefined,
   );
   const start = { ...context?.start, ...context?.column };
-  return isKept ? draft : { ...draft, start };
+  return isKept
+    ? draft
+    : { ...draft, start, outcomeId: (joined && outcome?.id) ?? null };
 }
 
 export function useTemplates(open: boolean, context: ComposeContext | null) {
@@ -167,6 +180,7 @@ export function TaskComposeDialog({
     openingDraft(queryClient, me.id, projects, context),
   );
   const hidden = context?.hidden;
+  const openingOutcome = context?.outcome;
   if (context?.projectId !== ownDraft.projectId) context = null;
   const [column, setColumn] = useState(context?.column);
   const given = Object.entries({ ...ownDraft.start, ...column });
@@ -268,6 +282,18 @@ export function TaskComposeDialog({
     outcomes.isSuccess
       ? outcomes.data
       : undefined;
+  const openingChoice =
+    openingOutcome?.id === draft.outcomeId &&
+    openingOutcome.teams.some(({ id }) => id === project?.id)
+      ? [openingOutcome]
+      : undefined;
+  const shownOutcomes =
+    eligibleOutcomes ??
+    (sessionIsCurrent &&
+    project &&
+    (!outcomes.isError || networkFailures.has(outcomes.error))
+      ? (outcomes.data ?? openingChoice)
+      : undefined);
 
   useEffect(() => {
     if (edited && session?.isCurrent())
@@ -430,7 +456,13 @@ export function TaskComposeDialog({
       const { assigneeId: _, ...start } = context?.start ?? {};
       const { projectId, assigneeId } = task;
       start.delegateId = task.delegateId;
-      setDraft({ ...emptyDraft, projectId, assigneeId, start });
+      setDraft({
+        ...emptyDraft,
+        projectId,
+        assigneeId,
+        start,
+        ...(openingOutcome && { outcomeId: task.outcomeId }),
+      });
       setCreated(task.identifier);
       setCarriedAssignee(task.assigneeId);
       focusField("title");
@@ -464,6 +496,7 @@ export function TaskComposeDialog({
   const submissionPending =
     create.isPending ||
     checkingOutcomes ||
+    (draft.outcomeId !== null && eligibleOutcomes === undefined) ||
     checkingActors ||
     checkingAssignee ||
     actorsFailed ||
@@ -765,8 +798,8 @@ export function TaskComposeDialog({
             <div data-field="outcomeId" className="max-w-56 [&_label]:sr-only">
               <SelectField
                 label="Project"
-                value={eligibleOutcomeId(draft, eligibleOutcomes ?? []) ?? ""}
-                disabled={eligibleOutcomes === undefined}
+                value={eligibleOutcomeId(draft, shownOutcomes ?? []) ?? ""}
+                disabled={shownOutcomes === undefined}
                 error={
                   problems.outcomeId ??
                   (outcomes.isError ? "Couldn't load options." : undefined)
@@ -777,8 +810,12 @@ export function TaskComposeDialog({
                   })
                 }
               >
-                <option value="">No project</option>
-                {eligibleOutcomes?.map((outcome) => (
+                <option value="">
+                  {draft.outcomeId !== null && shownOutcomes === undefined
+                    ? "Project unavailable"
+                    : "No project"}
+                </option>
+                {shownOutcomes?.map((outcome) => (
                   <option key={outcome.id} value={outcome.id}>
                     {outcome.name}
                   </option>

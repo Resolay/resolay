@@ -144,6 +144,10 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
+  "view-display": {
+    actions: ["beginRead", "finishRead", "saveBoard", "confirmSave"],
+    invariants: ["confirmedBoardStays"],
+  },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
@@ -756,6 +760,11 @@ export const checks = {
   "formal/filter-focus.tla.ts": {
     inventory: inventory["filter-focus"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/view-display.tla.ts": {
+    inventory: inventory["view-display"],
+    minimumStates: 6,
     singleWorker: true,
   },
   "formal/inbox-pending-read.tla.ts": {
@@ -1373,6 +1382,12 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
+  ),
+  "formal/mutants/view-display-keeps-old-read.tla.ts": mutant(
+    "view-display",
+    "confirmedBoardStays",
+    "beginRead saveBoard confirmSave finishRead",
+    valueIs("shown", "list"),
   ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
     "inbox-pending-read",
