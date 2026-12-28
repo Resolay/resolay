@@ -50,7 +50,7 @@ import {
   currentSession,
   onSessionChange,
 } from "../session-tabs.ts";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import { focusPageHeading, watchFocus } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { insideKeyOwner, singleKeyShortcutsOn } from "../shell-keys.ts";
 import { type UndoChange, undoOf, type Written } from "../task-undo.ts";
@@ -99,7 +99,11 @@ type Restore = {
 };
 type Notice = ReturnType<typeof useInboxUndo>["context"];
 export const UndoNotice = createContext<Notice | null>(null);
-type Change = { send: () => Promise<unknown>; undo?: Undo };
+type Change = {
+  send: () => Promise<unknown>;
+  undo?: Undo;
+  focusStayed: () => boolean;
+};
 type ArchiveTarget = { id: NotificationId; task: { identifier: string } };
 
 const scope = { id: "notifications" };
@@ -107,19 +111,21 @@ const notifications = { queryKey: [scope.id] };
 const giveBackArchiveFailed =
   "Task given back. The notification could not be archived.";
 
-export function useInboxChanges(onDone?: (undo: Undo) => void) {
+export function useInboxChanges(
+  onDone?: (undo: Undo, focusStayed: () => boolean) => void,
+) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
     onMutate: () => onDone,
-    onSettled: async (answer, error, { undo }, advance) => {
+    onSettled: async (answer, error, { undo, focusStayed }, advance) => {
       const changed = error === null && answer !== null;
       if (undo) undo.waiting = changed ? undefined : "refused";
       await queryClient.invalidateQueries(notifications);
       if (undo && changed && !undo.sent) {
         notice?.show(undo);
-        advance?.(undo);
+        advance?.(undo, focusStayed);
       }
     },
     scope,
@@ -129,7 +135,11 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
       undo.waiting = "pending";
       notice?.steps.push(undo);
     }
-    change.mutate({ send: request, ...(undo && { undo }) });
+    change.mutate({
+      send: request,
+      ...(undo && { undo }),
+      focusStayed: watchFocus(),
+    });
   };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
@@ -155,13 +165,15 @@ export function useInboxChanges(onDone?: (undo: Undo) => void) {
     snooze: (
       { id, task, snoozedUntilAt }: Notification,
       until: string | null,
-    ) =>
-      send(() => update(id, { snoozedUntilAt: until }), {
+    ) => {
+      const undo = {
         done: `${until === null ? "Unsnoozed" : "Snoozed"} ${task.identifier}`,
         task,
         paths: ["/inbox"],
         request: () => update(id, { snoozedUntilAt }),
-      }),
+      };
+      send(() => update(id, { snoozedUntilAt: until }), undo);
+    },
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
         done: `${givenBack ? "Task given back. " : ""}Notification archived · ${task.identifier}`,
@@ -724,6 +736,7 @@ export function useInboxUndo(
       session: currentSession(),
       active: document.activeElement,
       entry: history.state?.__TSR_key,
+      focusStayed: watchFocus(),
     }),
     mutationFn: async (step: Undo) => {
       if (step.waiting !== "refused") await step.request();
@@ -740,7 +753,7 @@ export function useInboxUndo(
           ? next
           : value,
       );
-      if (step.task === undefined) return;
+      if (step.task === undefined || !start.focusStayed()) return;
       const active = document.activeElement ?? document.body;
       if (
         location.pathname !== "/inbox" &&
@@ -748,12 +761,14 @@ export function useInboxUndo(
       ) {
         focusPageHeading();
         start.active = document.activeElement;
+        start.focusStayed = watchFocus();
       }
       setRestored({
         identifier: step.task.identifier,
         ready: () =>
           start.session === currentSession() &&
           start.entry === history.state?.__TSR_key &&
+          start.focusStayed() &&
           [
             start.active,
             start.active?.isConnected ? null : document.body,
@@ -861,7 +876,7 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
   const session = currentSession();
   const here = () =>
     history.state?.__TSR_key === entry && session === currentSession();
-  const go = async (next?: Notification) => {
+  const go = async (next?: Notification, focusStayed = watchFocus()) => {
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     const destination = next && taskHref(next);
     await navigate({
@@ -869,11 +884,15 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
       state: next ? { opened: { ...opened, id: next.id, tab } } : {},
       replace: true,
     });
-    if (!destination?.hash) focusPageHeading();
+    if (
+      !destination?.hash &&
+      (focusStayed() || document.activeElement === document.body)
+    )
+      focusPageHeading();
   };
-  const inbox = useInboxChanges(({ done }) => {
+  const inbox = useInboxChanges(({ done }, focusStayed) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
-    void go(neighbors[1]);
+    void go(neighbors[1], focusStayed);
   });
   useKeyDown((event) => {
     const command =

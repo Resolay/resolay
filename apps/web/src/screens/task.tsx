@@ -42,6 +42,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -93,6 +94,7 @@ import {
   focusPageHeading,
   useComposeProject,
   usePageCommands,
+  watchFocus,
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
@@ -1678,16 +1680,23 @@ function hasLiveComment(items: readonly TimelineItem[], anchor: string) {
   });
 }
 
-function ShowComment({ anchor }: { anchor: string | { id: string } }) {
+function ShowComment({
+  anchor,
+  focusStayed,
+}: {
+  anchor: string | { id: string };
+  focusStayed?: () => boolean;
+}) {
   useEffect(() => {
     const id = typeof anchor === "string" ? anchor : anchor.id;
     const target = document.getElementById(id);
     if (target === null) return;
     const progress = target.closest("details");
     if (progress) progress.open = true;
+    if (focusStayed && !focusStayed()) return;
     target.scrollIntoView({ block: anchor === id ? "center" : "start" });
     target.focus({ preventScroll: true });
-  }, [anchor]);
+  }, [anchor, focusStayed]);
   return null;
 }
 
@@ -1711,15 +1720,17 @@ function Activity({
   const [checked, setChecked] = useState<{
     identifier: string;
     anchor: string;
+    focusStayed: () => boolean;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setChecked(null);
     setJump(null);
     if (anchor === null) return;
+    const focusStayed = watchFocus();
     let current = true;
     void refetch().then(({ isSuccess, data }) => {
       if (current && isSuccess && hasLiveComment(data, anchor)) {
-        setChecked({ identifier, anchor });
+        setChecked({ identifier, anchor, focusStayed });
       }
     });
     return () => {
@@ -1731,7 +1742,7 @@ function Activity({
     checked?.identifier === identifier &&
     checked.anchor === anchor &&
     hasLiveComment(items, anchor)
-      ? anchor
+      ? checked
       : null;
   return (
     <section aria-label="Activity">
@@ -1777,7 +1788,10 @@ function Activity({
       {jump && hasLiveComment(items, jump.id) && <ShowComment anchor={jump} />}
       {commentAnchor && (
         <AfterMarkdown>
-          <ShowComment anchor={commentAnchor} />
+          <ShowComment
+            anchor={commentAnchor.anchor}
+            focusStayed={commentAnchor.focusStayed}
+          />
         </AfterMarkdown>
       )}
     </section>
