@@ -140,6 +140,7 @@ import {
   comment,
   dependency,
   label,
+  labelGroup,
   notification,
   outcome,
   outcomeTeam,
@@ -779,6 +780,16 @@ async function labelPlacements(
     .where(sql`${label.id} = any(${sql.param([...new Set(ids)])}::uuid[])`)
     .orderBy(asc(label.id));
   const rows = lock === "lock" ? await query.for("key share") : await query;
+  if (lock === "lock") {
+    const groups = rows.flatMap(({ groupId }) => groupId ?? []);
+    if (groups.length > 0)
+      await tx
+        .select({ id: labelGroup.id })
+        .from(labelGroup)
+        .where(inArray(labelGroup.id, groups))
+        .orderBy(asc(labelGroup.id))
+        .for("key share");
+  }
   return new Map(
     rows.map((row) => [
       LabelId.parse(row.id),

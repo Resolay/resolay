@@ -334,6 +334,10 @@ export const inventory = {
     actions: ["requestTemplate", "commitTemplate"],
     invariants: ["teamHasRoom"],
   },
+  "label-row-order": {
+    actions: ["advance"],
+    invariants: ["noDeadlock"],
+  },
   "label-writes": {
     actions: ["chooseLabel", "saveLabel"],
     invariants: ["savedLabelsFollowChoices"],
@@ -874,6 +878,10 @@ export const checks = {
   "formal/templates.tla.ts": {
     inventory: inventory.templates,
     minimumStates: 5,
+  },
+  "formal/label-row-order.tla.ts": {
+    inventory: inventory["label-row-order"],
+    minimumStates: 8,
   },
   "formal/label-writes.tla.ts": {
     inventory: inventory["label-writes"],
@@ -1790,6 +1798,12 @@ export const checks = {
     "teamHasRoom",
     "requestTemplate requestTemplate commitTemplate commitTemplate",
     valueIs("count", 51),
+  ),
+  "formal/mutants/label-row-order-reversed.tla.ts": mutant(
+    "label-row-order",
+    "noDeadlock",
+    "advance(*) advance(*)",
+    valueIs("held", ["assign", "convert"]),
   ),
   "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
     "label-writes",
