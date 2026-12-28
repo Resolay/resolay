@@ -2,12 +2,10 @@ import {
   type DeletedTeam,
   type JoinableTeam,
   joinTeamRoute,
-  listDeletedTeamsRoute,
   restoreTeamRoute,
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
-  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -17,6 +15,7 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
   api,
+  deletedTeamsQuery,
   joinableTeamsQuery,
   membersQuery,
   offlineMessage,
@@ -130,17 +129,6 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
     </>
   );
 }
-
-const deletedTeamsQuery = queryOptions({
-  queryKey: ["deleted-teams"],
-  queryFn: ({ signal }) =>
-    api
-      .requestAll(listDeletedTeamsRoute, { query: { limit: 200 }, signal })
-      .catch((error: unknown) => {
-        if (isProblem(error) && [403, 404].includes(error.status)) return [];
-        throw error;
-      }),
-});
 
 function RecentlyDeleted() {
   const client = useQueryClient();
