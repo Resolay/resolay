@@ -136,24 +136,28 @@ export function focusPageHeading() {
   heading.focus();
 }
 
-let focusVersion = 0;
-let lastFocused: EventTarget | null = null;
+let inputVersion = 0;
+let focusInputVersion = 0;
+for (const type of ["pointerdown", "keydown"]) {
+  globalThis.addEventListener?.(
+    type,
+    (event) => {
+      if (event.isTrusted) inputVersion += 1;
+    },
+    { capture: true, passive: true },
+  );
+}
 globalThis.addEventListener?.(
   "focusin",
-  ({ target }) => {
-    focusVersion += 1;
-    lastFocused = target;
+  () => {
+    focusInputVersion = inputVersion;
   },
   { capture: true },
 );
 
-export function watchFocus(returnTo?: HTMLElement | null) {
-  const version = focusVersion;
-  return () =>
-    focusVersion === version ||
-    (returnTo != null &&
-      lastFocused === returnTo &&
-      focusVersion === version + 1);
+export function watchFocus() {
+  const version = inputVersion;
+  return () => focusInputVersion <= version;
 }
 
 export function focusTeam(key: string, fallback?: HTMLElement | null) {

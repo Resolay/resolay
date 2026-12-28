@@ -856,10 +856,11 @@ test.describe(() => {
         await page.getByTitle("Next notification").click();
       }
       await held.promise;
-      const inbox = page
-        .getByRole("navigation", { name: "Main" })
-        .getByRole("link", { name: /^Inbox/ });
-      await inbox.focus();
+      const navigation = page.getByRole("navigation", { name: "Main" });
+      const inbox = navigation.getByRole("link", { name: /^Inbox/ });
+      await navigation
+        .getByRole("link", { name: "My tasks" })
+        .press("Shift+Tab");
       await expect(inbox).toBeFocused();
       release.resolve();
       await expect(
@@ -884,8 +885,7 @@ test.describe(() => {
     const row = await openInbox(page, reader);
     const lamps = row("Order lamps");
     const desks = row("Order desks");
-    await desks.focus();
-    await page.keyboard.press("Backspace");
+    await desks.press("Backspace");
     await expect(desks).toHaveCount(0);
     await expect(lamps).toBeFocused();
     const held = Promise.withResolvers<void>();
@@ -898,8 +898,12 @@ test.describe(() => {
     });
     await page.keyboard.press("Control+z");
     await held.promise;
-    await page.getByRole("button", { name: "Inbox actions" }).focus();
-    await lamps.focus();
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("button", { name: "Actions for Order lamps" }),
+    ).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(lamps).toBeFocused();
     release.resolve();
     await expect(desks).toBeVisible();
     await expect(rowActions(page).undo).toHaveCount(0);
@@ -3166,6 +3170,48 @@ test("Inbox flow offers Give back to an active person outside a public team", as
 
 test.describe("without a service worker", () => {
   test.use({ serviceWorkers: "block" });
+
+  for (const destination of ["the next task", "the Inbox"] as const) {
+    test(`Give back focuses ${destination} after the dialog closes`, async ({
+      page,
+    }) => {
+      const { reader, assign, task, returnTask } = await returnedDraft();
+      const next =
+        destination === "the next task"
+          ? await assign("Review the next draft")
+          : null;
+      await returnTask("Which heading should we use?");
+      await untilInbox(reader, [
+        { title: task.title, type: "taskReturnedToYou" },
+        ...(next
+          ? [{ title: next.title, type: "taskAssignedToYou" as const }]
+          : []),
+      ]);
+      await stopFollowingChanges(page);
+      const row = await openInbox(page, reader);
+      await row(task.title).click();
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route("**/api/v1/notifications/*/archive", async (route) => {
+        const response = await route.fetch();
+        held.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      await answerHandoff(page, "Draft reviewer", "Use the shorter heading.");
+      await held.promise;
+      await expect(
+        page.getByRole("button", { name: "Delegate to…" }),
+      ).toBeFocused();
+      release.resolve();
+      await expect(page).toHaveURL(
+        next ? `/tasks/${next.identifier}` : "/inbox",
+      );
+      await expectFocusOn(
+        page.getByRole("heading", { name: next?.title ?? "Inbox", level: 1 }),
+      );
+    });
+  }
 
   test("Inbox flow Give back archives the opened notification and preserves new unread activity", async ({
     page,

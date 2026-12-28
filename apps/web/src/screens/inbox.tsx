@@ -130,16 +130,16 @@ export function useInboxChanges(
     },
     scope,
   });
-  const send = (
-    request: Change["send"],
-    undo?: Undo,
-    focusStayed = watchFocus(),
-  ) => {
+  const send = (request: Change["send"], undo?: Undo) => {
     if (undo) {
       undo.waiting = "pending";
       notice?.steps.push(undo);
     }
-    change.mutate({ send: request, ...(undo && { undo }), focusStayed });
+    change.mutate({
+      send: request,
+      ...(undo && { undo }),
+      focusStayed: watchFocus(),
+    });
   };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
@@ -165,7 +165,6 @@ export function useInboxChanges(
     snooze: (
       { id, task, snoozedUntilAt }: Notification,
       until: string | null,
-      focusStayed?: () => boolean,
     ) => {
       const undo = {
         done: `${until === null ? "Unsnoozed" : "Snoozed"} ${task.identifier}`,
@@ -173,7 +172,7 @@ export function useInboxChanges(
         paths: ["/inbox"],
         request: () => update(id, { snoozedUntilAt }),
       };
-      send(() => update(id, { snoozedUntilAt: until }), undo, focusStayed);
+      send(() => update(id, { snoozedUntilAt: until }), undo);
     },
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
       send(() => api.request(archiveNotificationRoute, { params: { id } }), {
@@ -885,7 +884,11 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
       state: next ? { opened: { ...opened, id: next.id, tab } } : {},
       replace: true,
     });
-    if (!destination?.hash && focusStayed()) focusPageHeading();
+    if (
+      !destination?.hash &&
+      (focusStayed() || document.activeElement === document.body)
+    )
+      focusPageHeading();
   };
   const inbox = useInboxChanges(({ done }, focusStayed) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
@@ -951,7 +954,7 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
           item={item}
           onChoose={(until) => {
             setSnoozing(false);
-            inbox.snooze({ ...item, id }, until, watchFocus(from.current));
+            inbox.snooze({ ...item, id }, until);
           }}
           onCloseAutoFocus={() => from.current?.focus({ preventScroll: true })}
         />
