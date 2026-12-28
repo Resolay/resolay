@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,24 +156,39 @@ test("a malformed published digest stops the release", () => {
   });
 });
 
+function expectRegistryRetries(error: string) {
+  const directory = mkdtempSync(join(tmpdir(), "resolay-registry-calls-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const calls = join(directory, "calls");
+  const result = run(
+    "published-release-digest.sh",
+    [image, identity],
+    {
+      docker: `echo inspect >> "$CALLS"\n${error}\nexit 1`,
+      cosign: 'echo cosign >> "$CALLS"',
+      sleep: 'echo "sleep $*" >> "$CALLS"',
+    },
+    { CALLS: calls },
+  );
+  expect(result).toEqual({ status: 1, stdout: "" });
+  expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+    "inspect",
+    "sleep 1",
+    "inspect",
+    "sleep 2",
+    "inspect",
+    "sleep 3",
+    "inspect",
+  ]);
+}
+
 test("a registry error is not taken for an unpublished version", () => {
-  expect(
-    publishedReleaseDigest(
-      'echo "ERROR: unexpected status 503" >&2; exit 1',
-      "exit 0",
-    ),
-  ).toEqual({ status: 1, stdout: "" });
+  expectRegistryRetries('echo "ERROR: unexpected status 503" >&2');
 });
 
 test("a registry error before the exact missing-tag message stops the release", () => {
-  expect(
-    publishedReleaseDigest(
-      `echo "ERROR: unexpected status 503" >&2
-      echo "ERROR: ${image}: not found" >&2
-      exit 1`,
-      "exit 0",
-    ),
-  ).toEqual({ status: 1, stdout: "" });
+  expectRegistryRetries(`echo "ERROR: unexpected status 503" >&2
+echo "ERROR: ${image}: not found" >&2`);
 });
 
 const verifySection = "## Verify\n\nVerify the image with cosign.";
