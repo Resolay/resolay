@@ -131,7 +131,7 @@ export function TeamsScreen() {
             {joined.map((team) => (
               <li key={team.id} className={row}>
                 <TeamName team={team} opens />
-                <span className="ml-auto flex items-center gap-2">
+                <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                   <Link
                     to="/teams/$key"
                     params={team}
@@ -139,6 +139,13 @@ export function TeamsScreen() {
                     preload={false}
                   >
                     Open
+                  </Link>
+                  <Link
+                    to="/teams/$key/active"
+                    params={team}
+                    aria-label={`Open active tasks for ${team.name}`}
+                  >
+                    Open active tasks
                   </Link>
                   <LeaveTeam team={team} />
                 </span>

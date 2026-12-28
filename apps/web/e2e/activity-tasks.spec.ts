@@ -298,7 +298,9 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
   await page
     .getByRole("menuitemcheckbox", { name: "All", exact: true })
     .click();
-  await expect(status(page)).toContainText("Last 24 hours");
+  await expect(status(page)).toContainText(
+    "No review saved on this browser. Showing the last 24 hours.",
+  );
   await setWorkerOffline(context, true);
   await expect(page.getByText("Connect to review")).toBeVisible();
   await expect(button(page)).toHaveCount(0);

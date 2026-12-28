@@ -1,6 +1,7 @@
 import {
   createInviteRoute,
   deleteInviteRoute,
+  listTasksRoute,
   resetUserTotpRoute,
   type UpdateUser,
   type User,
@@ -18,6 +19,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   type ComponentProps,
   type ReactNode,
@@ -142,6 +144,7 @@ function Members({ me }: { me: User }) {
   const { data: users } = useSuspenseQuery(usersQuery);
   const { data: invites } = useSuspenseQuery(invitesQuery);
   const [filter, setFilter] = useState(everyMember);
+  const [suspended, onSuspend] = useState<User>();
   const shown = filterMembers(memberRowsOf(users, invites, me), filter);
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
@@ -150,6 +153,7 @@ function Members({ me }: { me: User }) {
       </header>
       <Section title="Members and invites">
         <div className="@container grid gap-3">
+          {suspended && <OpenAssignments user={suspended} />}
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-0 flex-1 basis-full @xl:basis-48">
               <TextField
@@ -181,7 +185,7 @@ function Members({ me }: { me: User }) {
           {shown.length === 0 ? (
             <p className="text-[13px] text-ink-muted">No members match.</p>
           ) : (
-            <MembersTable shown={shown} />
+            <MembersTable shown={shown} onSuspend={onSuspend} />
           )}
         </div>
       </Section>
@@ -202,7 +206,44 @@ function keyOf(row: MemberRow): string {
   return row.kind === "person" ? row.user.id : row.invite.id;
 }
 
-function MembersTable({ shown }: { shown: readonly MemberRow[] }) {
+type OnSuspend = { onSuspend: (user: User) => void };
+
+function OpenAssignments({ user }: { user: User }) {
+  const { data: teams } = useQuery(projectsQuery);
+  const { data, error } = useQuery({
+    queryKey: ["tasks", "open-assignments", user.id, user.deactivatedAt],
+    queryFn: ({ signal }) =>
+      api.requestAll(listTasksRoute, {
+        query: { assignee: user.id, open: "true", limit: 200 },
+        signal,
+      }),
+  });
+  if (error) return <ErrorAlert error={error} />;
+  if (!data) return <p role="status">Checking open assignments…</p>;
+  const byTeam = Map.groupBy(data, (task) => task.projectId);
+  const summary = `Still assigned to ${user.displayName} · ${data.length} open task${data.length === 1 ? "" : "s"} you can read.`;
+  return (
+    <div className="grid justify-items-start gap-1 text-[13px] [&_a]:underline">
+      <p role="status">{summary}</p>
+      {teams?.map((team) => {
+        const tasks = byTeam.get(team.id);
+        if (!tasks) return null;
+        const statuses = new Set(tasks.map((task) => task.statusId));
+        const search = { assignee: user.id, status: [...statuses].join(",") };
+        return (
+          <Link key={team.id} to="/teams/$key" params={team} search={search}>
+            Open tasks in {team.name}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+function MembersTable({
+  shown,
+  onSuspend,
+}: { shown: readonly MemberRow[] } & OnSuspend) {
   return (
     <div className={`${rows} overflow-x-auto`}>
       <table aria-label="Members" className="w-full text-left text-[13px]">
@@ -248,7 +289,7 @@ function MembersTable({ shown }: { shown: readonly MemberRow[] }) {
                 )}
               </td>
               <td className={`${cell} w-px py-1 text-right`}>
-                <RowActions row={row} />
+                <RowActions row={row} onSuspend={onSuspend} />
               </td>
             </tr>
           ))}
@@ -314,7 +355,7 @@ function updateUser(user: User, body: UpdateUser) {
   return api.request(updateUserRoute, { params: { id: user.id }, body });
 }
 
-function RowActions({ row }: { row: MemberRow }) {
+function RowActions({ row, onSuspend }: { row: MemberRow } & OnSuspend) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [acting, setActing] = useState<MemberAction | null>(null);
   const answerOnItsWay = useRef(false);
@@ -326,7 +367,7 @@ function RowActions({ row }: { row: MemberRow }) {
   const dialog =
     acting === null
       ? null
-      : dialogOf(acting, () => setActing(null), answerOnItsWay);
+      : dialogOf(acting, () => setActing(null), answerOnItsWay, onSuspend);
   return (
     <>
       <Menu>
@@ -377,6 +418,7 @@ function dialogOf(
   action: MemberAction,
   onDone: () => void,
   answerOnItsWay: RefObject<boolean>,
+  onSuspend: OnSuspend["onSuspend"],
 ): { title: string; description: string; body: ReactNode } {
   switch (action.kind) {
     case "change-role":
@@ -393,7 +435,9 @@ function dialogOf(
           <Confirm
             confirm="Suspend"
             stale={shownPeople}
-            write={() => updateUser(action.user, { deactivated: true })}
+            write={() =>
+              updateUser(action.user, { deactivated: true }).then(onSuspend)
+            }
             answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />

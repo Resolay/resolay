@@ -140,6 +140,7 @@ describe("the task graph", () => {
       outcomeId: null,
       title: "Center",
       statusType: "backlog",
+      dueOn: null,
       assigneeId: null,
       delegateId: null,
       holderId: null,

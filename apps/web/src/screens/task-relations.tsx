@@ -63,7 +63,7 @@ import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { PropertyChip } from "../ui/task-compose-dialog.tsx";
-import { BlockedSign } from "../ui/task-views.tsx";
+import { BlockedSign, DueDate } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { useTaskWrite } from "./task.tsx";
 
@@ -267,6 +267,13 @@ function RelatedTasks({ task, label }: Listed) {
               {isHiddenTask(node) ? null : (
                 <>
                   {!removal && node.isBlocked && <BlockedSign />}
+                  {label === "Sub-tasks" && node.dueOn && (
+                    <DueDate
+                      dueOn={node.dueOn}
+                      status={{ type: node.statusType }}
+                      timeZone={undefined}
+                    />
+                  )}
                   <TaskHolder node={node} />
                 </>
               )}
@@ -311,7 +318,7 @@ function TaskLink({
     <Link
       to="/tasks/$identifier"
       params={{ identifier }}
-      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover"
+      className="flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover md:gap-2"
     >
       <StatusDot status={status ?? { type, color: "var(--ink-muted)" }} />
       <span

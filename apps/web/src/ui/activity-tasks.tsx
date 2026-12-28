@@ -106,7 +106,7 @@ async function load(
     const data = await live.request(listActivityTasksRoute, { query, signal });
     if ("quietOpen" in data) throw new Error("Expected changes.");
     const scope = { local, storage, me, period, since };
-    return { ...data, ...scope, refused, first: !start && !period };
+    return { ...data, ...scope, refused, first: !start && !period && !refused };
   };
   try {
     return await read(period ? undefined : saved);
@@ -365,7 +365,19 @@ function List(data: Exclude<Snapshot, TaskReport>) {
   return (
     <div ref={ref} className="grid grid-cols-1 gap-3 text-[13px]">
       <p role="status" aria-label="Changes" className="text-ink-muted">
-        {data.first && "Last 24 hours · "}
+        {data.first && !done?.saved && (
+          <span className="mb-2 flex flex-wrap items-center gap-2">
+            No review saved on this browser. Showing the last 24 hours.
+            <Link
+              from="/activity"
+              to="/activity"
+              search={(prev) => ({ ...prev, period: "7d" })}
+              className="underline"
+            >
+              Last 7 days
+            </Link>
+          </span>
+        )}
         {n ? `${n} changed` : "No changes"} · {stamp(since)} to {stamp(asOf)}
         {done?.local && " · This tab only"}
         {data.pruned && " · Event history expired. Showing changes by date."}

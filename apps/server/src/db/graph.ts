@@ -133,6 +133,7 @@ export async function summaries(
       number: task.number,
       title: task.title,
       statusType: status.type,
+      ...(reader && { dueOn: task.dueOn }),
       assigneeId: task.assigneeId,
       delegateId: task.delegateId,
       holderId: task.holderId,
