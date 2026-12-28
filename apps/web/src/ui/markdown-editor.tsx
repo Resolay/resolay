@@ -49,6 +49,8 @@ import { sessionEnded } from "../session-tabs.ts";
 import { composing } from "../shell-keys.ts";
 import type { MarkdownEditorProps } from "./markdown.tsx";
 
+export { TaskDescription } from "../screens/task-description.tsx";
+
 type SelectionBar = { top: number; left: number; active: string[] };
 type LinkEditor = {
   from: number;
