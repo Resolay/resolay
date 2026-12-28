@@ -5,6 +5,7 @@ import {
   removeProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -154,6 +155,7 @@ test("a letter typed and removed while a comment is sent does not bring the comm
 test("a send to a task that has moved out of reach says so and keeps the text", async ({
   page,
 }) => {
+  await stopFollowingChanges(page);
   const text = "Written before the task moved.";
   const { api, task, suffix } = await commentOnAPrivateTask(page, text);
   const other = await api.request(createProjectRoute, {
@@ -173,6 +175,7 @@ test("after removal from the team the not found page keeps the unsent text to co
   page,
   context,
 }) => {
+  await stopFollowingChanges(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 390, height: 844 });
   const text = "Written before access was removed.";

@@ -23,7 +23,7 @@ import {
   updateViewRoute,
 } from "@resolay/schema";
 import { reflowFaults } from "./acceptance/zoom.ts";
-import { answered, stopFollowingChanges } from "./api.ts";
+import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -2646,6 +2646,7 @@ test("Pull request filters a list and its saved view by what the rows show, stay
     params: { ref: none.id },
     body: { priority: 1 },
   });
+  await returnToWindow(page);
   await expectOnly(draft, unknown, none);
 
   await conditions(page).getByRole("button", { name: "Clear filters" }).click();

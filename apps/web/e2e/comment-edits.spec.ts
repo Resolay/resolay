@@ -6,7 +6,7 @@ import {
   removeProjectMemberRoute,
   updateCommentRoute,
 } from "@resolay/schema";
-import { nextChangeCheck } from "./api.ts";
+import { nextChangeCheck, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -416,6 +416,7 @@ test("an unfinished edit stays for the same person and goes away when someone el
 test("after removal from the team the not found page keeps the unfinished edit", async ({
   page,
 }) => {
+  await stopFollowingChanges(page);
   const { api, team, reader } = await ownComment(page);
   await startEdit(page);
   await editor(page).fill(two);

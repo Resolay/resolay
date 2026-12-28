@@ -948,6 +948,9 @@ function DueDateField({
   onChange: (dueOn: string | null, base: string | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const focusDate = useCallback((input: HTMLInputElement | null) => {
+    input?.focus();
+  }, []);
   const [base, setBase] = useState(dueOn);
   const offline = useWriteTrigger();
   const shown =
@@ -955,7 +958,7 @@ function DueDateField({
   if (open) {
     return (
       <input
-        ref={(input) => input?.focus()}
+        ref={focusDate}
         type="date"
         aria-label="Due date"
         className={pickerTrigger}

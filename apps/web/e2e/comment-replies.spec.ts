@@ -8,6 +8,7 @@ import {
   removeProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -231,6 +232,7 @@ test("a reply whose answer was lost is posted once without sending it again", as
 test("after removal from the team the not found page keeps the unsent reply", async ({
   page,
 }) => {
+  await stopFollowingChanges(page);
   const discussion = await newDiscussion();
   const { api, team, reader } = discussion;
   await open(page, discussion);

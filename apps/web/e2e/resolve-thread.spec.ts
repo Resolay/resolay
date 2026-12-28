@@ -20,6 +20,7 @@ import {
   agentApi,
   changeCheckAnswered,
   nextChangeCheck,
+  returnToWindow,
   stopFollowingChanges,
 } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
@@ -411,6 +412,7 @@ test("a direct link and an unread Inbox mention inside a resolved thread open th
         ?.unreadMentionCommentId;
     })
     .toBe(mentionReply.id);
+  await returnToWindow(page);
 
   const inboxItem = page
     .getByRole("list", { name: "Notifications" })

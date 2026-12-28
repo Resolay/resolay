@@ -320,6 +320,10 @@ export const inventory = {
       "everyTextIsAccountedFor",
     ],
   },
+  "text-delivery-result": {
+    actions: ["send", "store", "loseAnswer", "loseAccess", "refuse"],
+    invariants: ["aStoredTextIsNeverCalledUnsent"],
+  },
   "task-updates": {
     actions: [
       "leaveStatusOut",
@@ -897,6 +901,11 @@ export const checks = {
   "formal/unsent-text.tla.ts": {
     inventory: inventory["unsent-text"],
     minimumStates: 6000,
+    singleWorker: true,
+  },
+  "formal/text-delivery-result.tla.ts": {
+    inventory: inventory["text-delivery-result"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/task-updates.tla.ts": {
@@ -1764,6 +1773,14 @@ export const checks = {
     "confirmText sendText(0,0) loseAnswer(0)",
     valueIs("confirmed", 1),
     valueIs("saved", []),
+  ),
+  "formal/mutants/text-delivery-result-denies-delivery.tla.ts": mutant(
+    "text-delivery-result",
+    "aStoredTextIsNeverCalledUnsent",
+    "send store loseAnswer send refuse",
+    valueIs("stored", true),
+    valueIs("accessible", false),
+    valueIs("result", "not sent"),
   ),
   "formal/mutants/unsent-text-any-place.tla.ts": mutant(
     "unsent-text",

@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { shortcuts } from "../src/markdown/shortcuts.ts";
-import { signedInApi } from "./api.ts";
+import { signedInApi, stopFollowingChanges } from "./api.ts";
 import { confirmConversion } from "./input-method.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
@@ -540,6 +540,7 @@ test("replacing a conflicting description closes the link editor", async ({
 }) => {
   const api = await signedInApi(admin);
   const task = await newTask(api, "Replace description", "Original");
+  await stopFollowingChanges(page);
   await openSignedIn(page, api, `/tasks/${task.identifier}`);
   const editor = page.getByRole("textbox", { name: "Description" });
   await expect(editor).toHaveText("Original");
