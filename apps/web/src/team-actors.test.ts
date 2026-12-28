@@ -65,10 +65,10 @@ describe("eligibleActors", () => {
     expect(groups.others).toEqual([bob, clara]);
   });
 
-  test("private team offers active members only", () => {
+  test("a private team offers only active members and uses their current names", () => {
     const groups = eligibleActors(
       "private",
-      [ada],
+      [{ ...ada, displayName: "Earlier display name" }],
       [ada, bob, clara],
       clara.id,
     );

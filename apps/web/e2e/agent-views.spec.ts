@@ -331,7 +331,7 @@ test("the timeline refreshes a stale holding once and can retry missing spans", 
     if (reads === 2) answer.data = [];
     await route.fulfill({ response, json: answer });
   });
-  await page.goto(`/agents?view=${id}&timeline=7`);
+  await page.goto(`/agents?agent=${first.id}&view=${id}&timeline=7`);
   const main = page.getByRole("main");
   const retry = main.getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible();

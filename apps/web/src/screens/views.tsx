@@ -384,18 +384,31 @@ function ViewList({ project }: { project: Project }) {
 function OpenView({ project, id }: { project: Project; id: string }) {
   const { draft } = useSearch({ strict: false });
   const found = useQuery(viewQuery(id));
+  const [local, setLocal] = useState<ViewDisplay>();
   const known = isKnownDraft(draft);
   const query = known ? found : { ...found, error: new ReloadNeeded() };
   return known && found.data?.teamId === project.id && !stops(found.error) ? (
-    <ViewTasks project={project} view={found.data} draft={draft} />
+    <ViewTasks
+      project={project}
+      view={found.data}
+      draft={draft}
+      local={local}
+      setLocal={setLocal}
+    />
   ) : (
     <NotShown project={project} query={query} />
   );
 }
 
-type At = { project: Project; view: SavedView; draft: ViewDraft | undefined };
+type At = {
+  project: Project;
+  view: SavedView;
+  draft: ViewDraft | undefined;
+  local: ViewDisplay | undefined;
+  setLocal: (display?: ViewDisplay) => void;
+};
 
-function ViewTasks({ project, view, draft }: At) {
+function ViewTasks({ project, view, draft, local, setLocal }: At) {
   const navigate = useNavigate();
   const actorName = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
@@ -406,7 +419,6 @@ function ViewTasks({ project, view, draft }: At) {
   const save = useViewChange(view.id);
   const personal = useViewChange(view.id);
   const copyButton = useRef<HTMLButtonElement>(null);
-  const [local, setLocal] = useState<ViewDisplay>();
   const confirmed = () => setLocal(undefined);
   function remember(changes?: Partial<Display>) {
     const next = changes ? { ...local, ...changes } : {};

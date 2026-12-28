@@ -346,27 +346,30 @@ test("a container that exits between inspection and kill needs no second stop", 
   expect(result).toMatchObject({ exitCode: 130, errors: "", ...nothingLeft });
 });
 
-test("only a complete copy of scanned failure files becomes a CI output", async () => {
-  const failed = {
-    ci: true,
-    run: "exit 7",
-    copy: 'touch "$3/.scanned" "$3/trace.zip"',
-  };
-  const result = await runWith(failed);
+const scannedFailure = {
+  ci: true,
+  run: "exit 7",
+  copy: 'touch "$3/.scanned" "$3/trace.zip"',
+};
+
+test("a complete copy of scanned failure files becomes a CI output", async () => {
+  const result = await runWith(scannedFailure);
   expect(result).toMatchObject({
     exitCode: 7,
     files: ["trace.zip"],
     output: `results=test-results/${result.id}\n`,
   });
-  for (const change of [
-    { copy: 'touch "$3/trace.zip"' },
-    { copy: 'touch "$3/.scanned"' },
-    { copy: `${failed.copy}; exit 1` },
-    { run: block, signal: "SIGINT" as const },
-    { run: ":" },
-    { ci: false },
-  ])
-    expect((await runWith({ ...failed, ...change })).output).toBe("");
+});
+
+test.each<[string, Docker]>([
+  ["the scan marker is missing", { copy: 'touch "$3/trace.zip"' }],
+  ["the trace is missing", { copy: 'touch "$3/.scanned"' }],
+  ["the copy fails", { copy: `${scannedFailure.copy}; exit 1` }],
+  ["the run is interrupted", { run: block, signal: "SIGINT" }],
+  ["the run succeeds", { run: ":" }],
+  ["the run is local", { ci: false }],
+])("failure files are not a CI output when %s", async (_reason, change) => {
+  expect((await runWith({ ...scannedFailure, ...change })).output).toBe("");
 });
 
 function shards(count: string, scan = 0, part = "1/1") {

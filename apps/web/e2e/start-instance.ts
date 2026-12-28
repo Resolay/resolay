@@ -1,20 +1,46 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
-import { serverEntry } from "./instance.ts";
+import { serverEntry, serverUrl } from "./instance.ts";
 
 const pushStandIn = new URL("push-stand-in.ts", import.meta.url).href;
+const shardSlots = 128;
+const workerSlots = 16;
+const portsPerWorker = 8;
+let nextPortSlot = 0;
+
+function fixturePort(): number {
+  const [firstEphemeral = 49152, lastEphemeral = 65535] =
+    process.platform === "linux"
+      ? readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8")
+          .trim()
+          .split(/\s+/)
+          .map(Number)
+      : [];
+  const size = shardSlots * workerSlots * portsPerWorker;
+  const below = Math.min(10_000, firstEphemeral - size);
+  const start = below >= 1024 ? below : lastEphemeral + 1;
+  const shard = Number(serverUrl.port) % shardSlots;
+  const worker = Number(process.env.TEST_PARALLEL_INDEX ?? -1) + 1;
+  if (start + size > 65_536 || worker >= workerSlots)
+    throw new Error("No fixture port range for this shard and worker.");
+  return (
+    start +
+    (shard * workerSlots + worker) * portsPerWorker +
+    (nextPortSlot++ % portsPerWorker)
+  );
+}
 
 export function claimPort(wanted: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once("error", reject);
-    probe.listen(wanted, "127.0.0.1", () => {
+    probe.listen(wanted || fixturePort(), "127.0.0.1", () => {
       const { port } = probe.address() as AddressInfo;
       probe.close(() => resolve(port));
     });
@@ -139,30 +165,25 @@ export type Instance = {
 export async function startInstance(
   options: InstanceOptions,
 ): Promise<Instance> {
+  const port = options.port === "any" ? await claimPort(0) : options.port;
   const postgres = await startPostgres();
   const secretKey = randomBytes(32).toString("base64");
-  const attempts = options.port === "any" ? 3 : 1;
-  let failure: unknown;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const port = options.port === "any" ? await claimPort(0) : options.port;
-    const server = startServer(postgres.url, secretKey, { ...options, port });
-    const listenUrl = new URL(`http://127.0.0.1:${port}`);
-    try {
-      await waitUntilReady(server.process, server.output, listenUrl);
-      return {
-        listenUrl,
-        databaseUrl: postgres.url,
-        secretKey,
-        stop: async () => {
-          await stopProcess(server.process);
-          await postgres.stop();
-        },
-      };
-    } catch (error) {
-      failure = error;
-      await stopProcess(server.process);
-    }
+  const server = startServer(postgres.url, secretKey, { ...options, port });
+  const listenUrl = new URL(`http://127.0.0.1:${port}`);
+  try {
+    await waitUntilReady(server.process, server.output, listenUrl);
+    return {
+      listenUrl,
+      databaseUrl: postgres.url,
+      secretKey,
+      stop: async () => {
+        await stopProcess(server.process);
+        await postgres.stop();
+      },
+    };
+  } catch (error) {
+    await stopProcess(server.process);
+    await postgres.stop();
+    throw error;
   }
-  await postgres.stop();
-  throw failure;
 }

@@ -296,7 +296,7 @@ test("the hand-off dialog reports a refusal after access is lost while Task acti
 test("phone row targets are separate and larger text moves titles and timestamps onto available lines", async ({
   page,
 }) => {
-  const { reader, task, team, assign } = await fixture();
+  const { reader, task, team, agent, assign } = await fixture();
   await assign();
   await page.setViewportSize({ width: 390, height: 844 });
   await openSignedIn(page, reader.api);
@@ -346,16 +346,17 @@ test("phone row targets are separate and larger text moves titles and timestamps
   );
   expect(time.x + time.width).toBeLessThan(inboxAction.x);
 
-  for (const path of ["/agents", `/teams/${team.key}`]) {
+  const agentPath = `/agents?agent=${agent.id}`;
+  for (const path of [agentPath, `/teams/${team.key}`]) {
     await page.goto(path);
     const [name, button, stamp] = await visibleBoxes(
       row.getByRole("link", { name: `${task.identifier} ${title}` }),
       status,
-      ...(path === "/agents" ? [] : [since]),
+      ...(path === agentPath ? [] : [since]),
     );
     expect(name.width).toBeGreaterThan(200);
     expect(name.y).toBeGreaterThanOrEqual(button.y + button.height);
-    if (path !== "/agents")
+    if (path !== agentPath)
       expect(stamp?.y).toBeGreaterThanOrEqual(button.y + button.height);
     await expectNoHorizontalScroll(page);
   }

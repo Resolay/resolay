@@ -81,13 +81,12 @@ async function failReads(route: Route) {
   else await route.fallback();
 }
 
-async function nextRead(page: Page, path: string) {
-  const response = await page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname === path,
+function nextRead(page: Page, path: string) {
+  return page.waitForEvent(
+    "requestfinished",
+    (request) =>
+      request.method() === "GET" && new URL(request.url()).pathname === path,
   );
-  await response.finished();
 }
 
 function answerTo(

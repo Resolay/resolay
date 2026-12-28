@@ -32,7 +32,12 @@ export function eligibleActors<A extends EligibleActor>(
   actors: readonly A[],
   meId?: ActorId,
 ) {
-  const activeMembers = members.filter((a) => !a.deactivatedAt);
+  const names = new Map(
+    actors.map(({ id, displayName, handle }) => [id, { displayName, handle }]),
+  );
+  const activeMembers = members
+    .filter((a) => !a.deactivatedAt)
+    .map((actor) => ({ ...actor, ...names.get(actor.id) }));
   const memberIds = new Set(activeMembers.map((a) => a.id));
   const byName = (a: A, b: A) =>
     a.id === meId
@@ -67,6 +72,6 @@ export function useTeamActors(
 ) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: actors = [] } = useQuery(actorsQuery);
-  const team = members.map((m) => m.actor);
+  const team = members.map(({ actor }) => actor);
   return eligibleActors(project?.visibility ?? "private", team, actors, me.id);
 }

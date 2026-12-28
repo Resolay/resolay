@@ -3,6 +3,7 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  type ProjectMember,
   resolveCommentRoute,
   setProjectMemberRoute,
   updateMeRoute,
@@ -12,7 +13,7 @@ import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -42,6 +43,7 @@ async function setUp() {
 const taskUrl = (task: { identifier: string }) => `/tasks/${task.identifier}`;
 test("a person's new name reaches a task that someone else has open", async ({
   page,
+  context,
 }) => {
   const { api, team, reader, newTask } = await setUp();
   const writer = await newReader(api, team, "Workshop Lead");
@@ -65,16 +67,30 @@ test("a person's new name reaches a task that someone else has open", async ({
   await expect(assignee).toHaveAccessibleName("Assignee: Workshop Lead");
   await following;
 
-  await writer.api.request(updateMeRoute, {
-    body: { displayName: "Lighting Lead" },
-  });
-
-  await expect(card).toContainText("Lighting Lead", { timeout: 15_000 });
-  await expect(assignee).toHaveAccessibleName("Assignee: Lighting Lead");
-  await assignee.click();
-  await expect(
-    page.getByRole("menu").getByText("Lighting Lead", { exact: true }),
-  ).toBeVisible();
+  const members = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/v1/projects/${team.key}/members?*`,
+    async (route) => {
+      const response = await fetchFromItsOwnAddress(route, context);
+      const body: { data: ProjectMember[] } = await response.json();
+      if (body.data.some(({ actor }) => actor.displayName === "Lighting Lead"))
+        await members.promise;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  try {
+    await writer.api.request(updateMeRoute, {
+      body: { displayName: "Lighting Lead" },
+    });
+    await expect(card).toContainText("Lighting Lead", { timeout: 15_000 });
+    await expect(assignee).toHaveAccessibleName("Assignee: Lighting Lead");
+    await assignee.click();
+    await expect(
+      page.getByRole("menu").getByText("Lighting Lead", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    members.resolve();
+  }
   await page.keyboard.press("Escape");
   await list.bringToFront();
   await expect(row).toHaveAccessibleDescription(/Lighting Lead/, {
