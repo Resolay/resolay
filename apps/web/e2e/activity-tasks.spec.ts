@@ -255,10 +255,13 @@ test("a partial, failed, dated or offline read cannot mark a review and the day 
   await expect(page.locator("[data-row]").nth(1)).toHaveAccessibleDescription(
     /^(?!.*No note).*Assigned by Oren$/,
   );
+  const reviewHint = page.getByText("Show all 51 tasks to mark them reviewed.");
+  await expect(reviewHint).toBeVisible();
   await expect(button(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Show more" }).click();
   await expect(page.locator("[data-row]").last()).toBeFocused();
   await expect(button(page)).toBeVisible();
+  await expect(reviewHint).toBeHidden();
   await choosePeriod(page, "Last 7 days");
   await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
   await page.getByRole("button", { name: "Show more" }).click();

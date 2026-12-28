@@ -453,6 +453,11 @@ function List(data: Exclude<Snapshot, TaskReport>) {
         </section>
       ))}
       {limit < n && <Button onClick={more}>Show more</Button>}
+      {!period && !done && limit < n && (
+        <p className="text-ink-muted">
+          Show all {n} tasks to mark them reviewed.
+        </p>
+      )}
       {limit >= n && !period && !done && (
         <div className="flex flex-wrap items-center gap-2 text-ink-muted">
           <Button onClick={save} className="text-ink">
