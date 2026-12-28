@@ -132,14 +132,13 @@ async function checkScope(
   table: typeof label | typeof labelGroup,
   at: SQL,
   converting?: string,
-): Promise<ProjectRefusal | null> {
+): Promise<ProjectRefusal | { projectId: ProjectId | null }> {
   const [row] = await tx
     .select({ projectId: table.projectId })
     .from(table)
     .where(at);
-  return row
-    ? refusalFor(tx, caller, row.projectId, converting)
-    : { problem: "not-found" };
+  if (!row) return { problem: "not-found" };
+  return (await refusalFor(tx, caller, row.projectId, converting)) ?? row;
 }
 
 async function groupRefusal(
@@ -392,13 +391,13 @@ export function registerLabelRoutes(
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
         await lockLabelNames(tx, "labelGroup");
-        const refused = await checkScope(
+        const scope = await checkScope(
           tx,
           caller,
           labelGroup,
           eq(labelGroup.id, id),
         );
-        if (refused) return { result: refused, events: [] };
+        if ("problem" in scope) return { result: scope, events: [] };
         const [row] = await tx
           .select()
           .from(labelGroup)
@@ -568,25 +567,32 @@ export function registerLabelRoutes(
       >(db, async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
         if (change.name !== undefined) await lockLabelNames(tx, "label");
-        const refused = await checkScope(
+        const scope = await checkScope(
           tx,
           caller,
           label,
           eq(label.id, id),
           replaceProjectLabels ? change.name : undefined,
         );
-        if (refused) return { result: refused, events: [] };
-        const [row] = await tx
+        if ("problem" in scope) return { result: scope, events: [] };
+        const matching =
+          change.name === undefined
+            ? undefined
+            : namedInOtherScope(label, change.name, scope.projectId);
+        const rows = await tx
           .select()
           .from(label)
-          .where(eq(label.id, id))
-          .for(change.groupId === undefined ? "no key update" : "update");
+          .where(or(eq(label.id, id), matching))
+          .orderBy(asc(label.id))
+          .for(
+            change.groupId === undefined && !replaceProjectLabels
+              ? "no key update"
+              : "update",
+          );
+        const row = rows.find((entry) => entry.id === id);
         if (!row) return { result: { problem: "not-found" }, events: [] };
         const before = toLabel(row);
-        const namesakes =
-          change.name === undefined
-            ? []
-            : await namesakesOf(tx, change.name, before.projectId);
+        const namesakes = rows.filter((entry) => entry !== row).map(toLabel);
         if (
           namesakes.length > 0 &&
           !(replaceProjectLabels && before.projectId === null)
@@ -676,8 +682,8 @@ export function registerLabelRoutes(
       db,
       async (tx) => {
         const caller = await holdCallerRole(tx, auth.caller);
-        const refused = await checkScope(tx, caller, label, eq(label.id, id));
-        if (refused) return { result: refused, events: [] };
+        const scope = await checkScope(tx, caller, label, eq(label.id, id));
+        if ("problem" in scope) return { result: scope, events: [] };
         const [row] = await tx
           .select()
           .from(label)

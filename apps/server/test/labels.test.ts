@@ -21,6 +21,7 @@ import {
 } from "./fixtures.ts";
 import {
   heldTransaction,
+  runInLockOrder,
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
@@ -29,6 +30,7 @@ import {
   eventsOfType,
   lastSeq,
   newTask,
+  patchTask,
   readTask,
   refused,
   storedRows,
@@ -639,6 +641,39 @@ describe("labels on tasks", () => {
     }
   }, 20_000);
 
+  test("assigning labels in bulk locks their groups in group ID order", async () => {
+    const { workspace, project, label, task } = await labelledWorkspace();
+    const create = (name: string) =>
+      createGroup(workspace, workspace.admin, {
+        projectId: project.id,
+        name,
+      });
+    const first = await create("Kind");
+    const second = await create("Area");
+    const a = await label("Navigation", second.id);
+    const b = await label("Bug", first.id);
+    expect(first.id < second.id && a.id < b.id).toBe(true);
+    const item = await task("Work", []);
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM label_group WHERE id = $1 FOR UPDATE", [
+      first.id,
+    ]);
+    const pending = patchTask(workspace, workspace.admin, item.id, {
+      labelIds: [a.id, b.id],
+    });
+    settledBeforeTeardown(pending);
+    await untilWaitingOnALock(workspace, {
+      waiters: [pending],
+      blockedBy: gate.pid,
+    });
+    await gate.query(
+      "SELECT FROM label_group WHERE id = $1 FOR UPDATE NOWAIT",
+      [second.id],
+    );
+    await gate.end("COMMIT");
+    expect((await pending).status).toBe(200);
+  }, 30000);
+
   test("a label moves only into a group of its own scope", async () => {
     const { workspace, label, move } = await labelledWorkspace();
     const workspaceGroup = await createGroup(workspace, workspace.admin, {
@@ -1191,6 +1226,94 @@ describe("converting project labels into a workspace-wide label", () => {
     );
     expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
   });
+
+  test("a conversion and an assignment take the group before the task", async () => {
+    const { workspace, eng, projectLabel, task } = await twoProjects();
+    const { admin, app } = workspace;
+    const local = await projectLabel(eng.id, "Bug");
+    const wide = await createLabel(workspace, admin, { name: "Defect" });
+    const group = await createGroup(workspace, admin, { name: "Kind" });
+    const other = await createLabel(workspace, admin, {
+      name: "Request",
+      groupId: group.id,
+    });
+    const item = await task(eng.id, "Work", [local.id]);
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM label_group WHERE id = $1 FOR UPDATE", [
+      group.id,
+    ]);
+    const [converted, assigned] = await runInLockOrder(
+      workspace,
+      gate,
+      () =>
+        send(app, "PATCH", `/api/v1/labels/${wide.id}`, {
+          as: admin,
+          body: {
+            name: local.name,
+            groupId: group.id,
+            replaceProjectLabels: true,
+          },
+        }),
+      () => patchTask(workspace, admin, item.id, { labelIds: [other.id] }),
+    );
+    expect([converted.status, assigned.status]).toEqual([200, 200]);
+    expect((await readTask(workspace, admin, item.id)).labelIds).toEqual([
+      other.id,
+    ]);
+  }, 30000);
+
+  test.each(["assignment", "conversion"])(
+    "converting labels while assigning both to a task with %s first",
+    async (first) => {
+      const { workspace, eng, projectLabel, task } = await twoProjects();
+      const { admin, app } = workspace;
+      const local = await projectLabel(eng.id, "Bug");
+      const wide = await createLabel(workspace, admin, { name: "Defect" });
+      expect(local.id < wide.id).toBe(true);
+      const group = await createGroup(workspace, admin, { name: "Kind" });
+      const item = await task(eng.id, "Work", []);
+      const assign = () =>
+        patchTask(workspace, admin, item.id, {
+          labelIds: [wide.id, local.id],
+        });
+      const convert = () =>
+        send(app, "PATCH", `/api/v1/labels/${wide.id}`, {
+          as: admin,
+          body: {
+            name: local.name,
+            groupId: group.id,
+            replaceProjectLabels: true,
+          },
+        });
+      const gate = await heldTransaction(workspace);
+      await gate.query("SELECT FROM label WHERE id = $1 FOR UPDATE", [
+        local.id,
+      ]);
+      const assigning = first === "assignment";
+      const answers = await runInLockOrder(
+        workspace,
+        gate,
+        assigning ? assign : convert,
+        assigning ? convert : assign,
+      );
+      const assigned = answers[assigning ? 0 : 1];
+      const converted = answers[assigning ? 1 : 0];
+      expect(converted.status, converted.text).toBe(200);
+      expect(converted.body).toMatchObject({
+        name: local.name,
+        groupId: group.id,
+      });
+      if (assigning) expect(assigned.status, assigned.text).toBe(200);
+      else
+        expect(refused(assigned, "label-not-in-project")).toMatchObject({
+          labelIds: [local.id],
+        });
+      expect((await readTask(workspace, admin, item.id)).labelIds).toEqual(
+        assigning ? [wide.id] : [],
+      );
+    },
+    30000,
+  );
 
   test("tasks gaining a project label while a workspace label is renamed onto its name with replaceProjectLabels end with the workspace label or are refused, and nothing deadlocks", async () => {
     const { workspace, eng, projectLabel, task } = await twoProjects();
