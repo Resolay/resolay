@@ -68,14 +68,10 @@ async function asLatestAnswer(
   order: number,
   save: () => Promise<void>,
 ): Promise<void> {
-  const { pathname } = new URL(request.url);
-  if (pathname === ownerKey || pathname === teamsPath) {
+  if (new URL(request.url).pathname === ownerKey) {
     const body = await readJson(response);
     const valid =
-      pathname === ownerKey
-        ? typeof body?.id === "string" && ["human", "agent"].includes(body.kind)
-        : Array.isArray(body?.data) &&
-          body.data.every((t: { id: string }) => typeof t?.id === "string");
+      typeof body?.id === "string" && ["human", "agent"].includes(body.kind);
     if (!valid || order < (latestChecks.get(request.url) ?? 0)) return;
     latestChecks.set(request.url, order);
   }
@@ -121,6 +117,11 @@ self.addEventListener("activate", (event) => {
       const kept = new Set([precache.name, apiCacheName]);
       const stale = (await caches.keys()).filter((name) => !kept.has(name));
       await Promise.all(stale.map((name) => caches.delete(name)));
+      await afterPendingWrites(async () => {
+        const cache = await caches.open(apiCacheName);
+        const owner = await readSaved(cache, ownerKey);
+        if (owner) await saveOwner(cache, owner);
+      });
       await self.clients.claim();
     })(),
   );
@@ -260,6 +261,7 @@ async function networkFirst(
   const { request } = event;
   const startedIn = session;
   const deletionsAtStart = deletions;
+  const teams = new URL(request.url).pathname === teamsPath;
   const order = ++requestNumber;
   const { response, savable } = await answerNetworkFirst(
     () => fetchAndCheckSession(event),
@@ -281,6 +283,27 @@ async function networkFirst(
         reason,
       }),
   );
+  if (teams) {
+    const body = await readJson(response);
+    if (startedIn === session && order < (latestChecks.get(request.url) ?? 0))
+      return networkFirst(event, rule);
+    if (savable && response.ok && startedIn === session) {
+      if (
+        !Array.isArray(body?.data) ||
+        !body.data.every((t: { id: string }) => typeof t?.id === "string")
+      )
+        return response;
+      latestChecks.set(request.url, order);
+    }
+  } else {
+    const body = await response
+      .clone()
+      .arrayBuffer()
+      .catch(() => null);
+    if (rule.kind !== "public" && deletionsAtStart !== deletions)
+      return networkFirst(event, rule);
+    if (body === null && response.ok) return response;
+  }
   if (savable && startedIn === session) {
     const refused = [403, 404].includes(response.status);
     if (rule.kind === "team") {
@@ -311,12 +334,11 @@ async function save(
   deletionsAtStart: number,
   order: number,
 ): Promise<void> {
-  await response.clone().blob();
   await afterPendingWrites(async () => {
-    const cache = await openSavedAnswers();
+    let cache = await openSavedAnswers();
     if (startedIn !== session || personUnknown) return;
     const teams = new URL(request.url).pathname === teamsPath;
-    if (deletionsAtStart !== deletions && !teams) return;
+    if (!teams && deletionsAtStart !== deletions) return;
     if (latestAnswers.get(request.url) !== response) return;
     if (rule.kind === "task" && order <= (latestChecks.get(rule.ref) ?? 0))
       return;
@@ -325,9 +347,12 @@ async function save(
     if (lost === null) {
       deletions += 1;
       latestChecks.set(teamsPath, Date.now());
-      await forgetWhere(
+      cache = await forgetWhere(
         cache,
         (saved) => saved?.kind !== "owner" && saved?.kind !== "public",
+      ).then(
+        () => cache,
+        () => forgetThePerson(cache),
       );
     }
     if (rule.kind === "task") await recordOpened(cache, rule);
@@ -362,7 +387,7 @@ function saveSignedInUser(
       liveCache = await forgetThePerson(cache);
     }
     const newest = anotherPerson || latestAnswers.get(request.url) === response;
-    if (user.kind === "human" && newest) await liveCache.put(request, response);
+    if (user.kind === "human" && newest) await saveOwner(liveCache, user);
   };
   const saved = asLatestAnswer(request, response, order, () =>
     response
@@ -378,6 +403,17 @@ function saveSignedInUser(
         () => anotherPerson,
       ),
     ),
+  );
+}
+
+function saveOwner(cache: Cache, user: { id: string; kind: string }) {
+  return cache.put(
+    ownerKey,
+    Response.json({
+      ...user,
+      ...("projects" in user ? { projects: [] } : {}),
+      ...("teams" in user ? { teams: [] } : {}),
+    }),
   );
 }
 

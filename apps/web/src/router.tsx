@@ -422,6 +422,7 @@ function teamViewRoute<Path extends string>(
       return (
         <ProjectScreen
           projectId={project?.id ?? null}
+          teamKey={projectRoute.useParams().key}
           viewType={viewType}
           search={search}
         />
