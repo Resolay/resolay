@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, '**/shorter-ci-4']
+    branches: [main]
   pull_request:
 
 permissions:
@@ -175,7 +175,7 @@ jobs:
           load: true
           push: false
           cache-from: type=gha
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
       - name: Build the linux/arm64 image without emulation
         uses: docker/build-push-action@v7
         with:
