@@ -342,7 +342,6 @@ function scope(
   ) {
     if (!search.group && field !== "teams") return null;
     const current = choices.find(([, value]) => value === selected);
-    const resetBy = field === "period" || field === "outcome";
     return filterMenu(
       `${label}: ${current?.[0]}`,
       choices.map(([name, value]) => (
@@ -353,8 +352,11 @@ function scope(
             change({
               ...search,
               [field]: value,
-              ...(field === "period" && { outcome: undefined }),
-              ...(resetBy && { by: undefined }),
+              ...(field === "period" && report && !view && { report: true }),
+              ...(field === "outcome" && {
+                by: undefined,
+                ...(value === undefined && { report: undefined }),
+              }),
             })
           }
         >
@@ -364,7 +366,8 @@ function scope(
     );
   }
   const { period, view, outcome } = search;
-  const changes = period === "day" && !view;
+  const report = isReport(search);
+  const changes = !view && (period === "day" || (search.report && !period));
   return (
     <>
       {view ? (
@@ -387,7 +390,7 @@ function scope(
         ["Last 7 days", "7d"],
         ["This week", "week"],
       ])}
-      {(period === "day" || isReport(search)) &&
+      {(period === "day" || report) &&
         menu(
           "outcome",
           "Outcome",
@@ -398,7 +401,7 @@ function scope(
                 [name, key as ActivitySearch["outcome"]] as const,
             ),
           ],
-          outcome ?? (changes ? undefined : "all"),
+          outcome ?? (report ? "all" : undefined),
         )}
       {actors &&
         (outcome === "completed" || outcome === "canceled") &&

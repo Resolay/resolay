@@ -6,6 +6,7 @@ import {
   createTaskRoute,
   createViewRoute,
   listActivityTasksRoute,
+  listStatusesRoute,
   TaskReport,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
@@ -545,4 +546,59 @@ test("the report counts and copies every row before Show more moves focus", asyn
   await expect(links).toHaveCount(51);
   await expect(links.last()).toBeFocused();
   await expect(more).toHaveCount(0);
+});
+
+test("a period change keeps the report and its selected outcome", async ({
+  page,
+}) => {
+  const { reader, team } = await prepare();
+  const { data: statuses } = await reader.api.request(listStatusesRoute, {
+    params: { key: team.key },
+  });
+  await reader.api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: "Ship the books",
+      statusId: statuses.find(({ type }) => type === "completed")?.id,
+    },
+  });
+  const week = "/activity?group=task&period=week";
+  const choosePeriod = async (name: string) => {
+    await page.getByRole("button", { name: /^Period:/ }).click();
+    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+  };
+  const copy = page.getByRole("button", { name: "Copy 1 task as Markdown" });
+  const outcome = (name: string) =>
+    page.getByRole("button", { name: `Outcome: ${name}` });
+  await openSignedIn(page, reader.api, week);
+  await expect(outcome("All outcomes")).toBeVisible();
+  await choosePeriod("Last 7 days");
+  await expect(outcome("All outcomes")).toBeVisible();
+  await expect(copy).toBeVisible();
+  await page.reload();
+  await expect(copy).toBeVisible();
+  await choosePeriod("This week");
+  await outcome("All outcomes").click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "Completed", exact: true })
+    .click();
+  await choosePeriod("Last 7 days");
+  await expect(outcome("Completed")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Completed 1" }),
+  ).toBeVisible();
+  await expect(copy).toBeVisible();
+  await choosePeriod("Since last review");
+  await expect(outcome("Completed")).toBeVisible();
+  await expect(page.getByText(/Since last review shows changes/)).toBeVisible();
+  await expect(copy).toBeHidden();
+  await page.route(route, (r) => r.fulfill({ status: 503 }));
+  await choosePeriod("Last 24 hours");
+  await expect(page.getByRole("alert")).toContainText("Could not load report.");
+  await expect(outcome("Completed")).toBeVisible();
+  await page.unroute(route);
+  await page.goto("/activity?group=task&period=7d");
+  await expect(page.getByRole("status", { name: "Changes" })).toContainText(
+    "1 changed",
+  );
 });
