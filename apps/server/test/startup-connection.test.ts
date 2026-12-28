@@ -61,7 +61,7 @@ function errorWithCode(code: string, message = `failed with ${code}`) {
 describe("connecting to the database at startup", () => {
   test("startup connects once the database stops refusing connections", async () => {
     const url = inject("postgresAdminUrl");
-    const { port } = new URL(url);
+    const { host } = new URL(url);
     const refusing = poolFor(refusingUrl);
     const database = poolFor(url);
     const lines = capturedStderr();
@@ -75,7 +75,7 @@ describe("connecting to the database at startup", () => {
     expect(lines()).toEqual(
       [1, 2, 3].map(
         (attempt) =>
-          `Database localhost:${port}/postgres not reachable (attempt ${attempt} of 5): ECONNREFUSED, retrying in 0s`,
+          `Database ${host}/postgres not reachable (attempt ${attempt} of 5): ECONNREFUSED, retrying in 0s`,
       ),
     );
   });

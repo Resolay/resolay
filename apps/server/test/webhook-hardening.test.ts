@@ -15,7 +15,6 @@ import {
   maxAttempts,
   maxInFlightPerQueue,
   maxInFlightPerReceiver,
-  pollIntervalMs,
   pruneExpired,
   retryDelaysSeconds,
   sendDue,
@@ -45,6 +44,7 @@ import {
 } from "./client.ts";
 import { closePool } from "./database.ts";
 import { databaseTime, expectRetryScheduled } from "./delivery-claims.ts";
+import { holdDispatcherPoll } from "./dispatcher-poll.ts";
 import { stubLookup } from "./dns.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
@@ -512,8 +512,7 @@ describe("webhook hardening", () => {
     const halfAnswer = createServer((socket) => {
       sockets.push(socket);
       socket.on("error", () => {});
-      socket.write("HTTP/1.1 200 OK\r\ncontent-length: 20\r\n\r\nhalf");
-      setTimeout(() => socket.destroy(), 20);
+      socket.end("HTTP/1.1 200 OK\r\ncontent-length: 20\r\n\r\nhalf");
     });
     await new Promise<void>((resolve) =>
       halfAnswer.listen(0, "127.0.0.1", resolve),
@@ -623,34 +622,40 @@ describe("webhook hardening", () => {
     const workspace = await setUpWorkspace();
     const behind = await startReceiver();
     const hook = await subscribe(workspace, behind.url, ["actor.created"]);
-    await appendEvents(workspace, batches * 500);
+    await workspace.pool.query(
+      `WITH head AS (
+         UPDATE event_log_head SET last_seq = last_seq + $1::integer RETURNING last_seq
+       ), subjects AS (
+         SELECT uuidv7() AS id, last_seq - n AS seq FROM head, generate_series(0, $1::integer - 1) n
+       )
+       INSERT INTO event (seq, type, actor_id, actor_kind, subject_type, subject_id, data)
+       SELECT subjects.seq, 'webhook.disabled', actor.id, actor.kind, 'webhook', subjects.id,
+         jsonb_build_object('object', jsonb_build_object('id', subjects.id, 'ownerId', actor.id, 'disabledReason', 'paused'))
+       FROM subjects, actor WHERE actor.kind = 'system'`,
+      [batches * 500],
+    );
     return { workspace, behind, hook };
   }
 
   test("the running dispatcher reads a backlog without matches to its end before it waits for the next poll", async () => {
     const { workspace, behind } = await backlogWithoutMatches(3);
     await addUser(workspace, "mia");
-    const pollWait = Promise.withResolvers<void>();
-    const startTimer = globalThis.setTimeout;
-    const timers = vi.spyOn(globalThis, "setTimeout");
-    timers.mockImplementation(((run: () => void, delay?: number) => {
-      if (delay !== pollIntervalMs) return startTimer(run, delay);
-      pollWait.resolve();
-      return startTimer(() => undefined, 0);
-    }) as typeof setTimeout);
-    onTestFinished(() => timers.mockRestore());
+    using poll = holdDispatcherPoll();
     const stop = await startDispatcher(
       workspace.pool,
       dispatcherFor(workspace),
     );
-    onTestFinished(stop);
-    await pollWait.promise;
-    const { rows } = await workspace.pool.query(
-      `SELECT fanout_seq = (SELECT max(seq) FROM event) AS "atTheEnd" FROM webhook_subscription`,
-    );
-    expect(rows).toEqual([{ atTheEnd: true }]);
-    await behind.waitFor(1);
-    expect(behind.received).toHaveLength(1);
+    try {
+      await poll.waiting;
+      const { rows } = await workspace.pool.query(
+        `SELECT fanout_seq = (SELECT max(seq) FROM event) AS "atTheEnd" FROM webhook_subscription`,
+      );
+      expect(rows).toEqual([{ atTheEnd: true }]);
+      await behind.waitFor(1);
+      expect(behind.received).toHaveLength(1);
+    } finally {
+      await stop();
+    }
   });
 
   test("a webhook with a long backlog without matches does not hold back another webhook's delivery", async () => {

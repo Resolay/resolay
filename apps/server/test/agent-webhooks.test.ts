@@ -588,7 +588,7 @@ describe("involvesOwner under concurrency", () => {
           }
         },
       ),
-      { numRuns: 15, seed: 2026 },
+      { numRuns: 15 },
     );
   });
 });

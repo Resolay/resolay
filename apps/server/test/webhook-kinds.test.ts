@@ -406,7 +406,7 @@ describe("the creator of a team or workspace webhook", () => {
           }
         },
       ),
-      { numRuns: 15, seed: 2026 },
+      { numRuns: 15 },
     );
   });
 });
