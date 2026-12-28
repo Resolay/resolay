@@ -38,6 +38,7 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
+import { fieldErrors } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import {
   outcomeNotFound,
@@ -55,6 +56,7 @@ import {
   withoutEmptyGroups,
 } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
+import { DateField } from "../ui/date-field.tsx";
 import {
   DetailDisclosure,
   Property,
@@ -118,12 +120,19 @@ function LoadedOutcome({ id }: { id: OutcomeId }) {
 type FocusAfter = { id: ProjectId; index: number; added: boolean };
 type Edit = {
   body: UpdateOutcome;
-  version?: number;
+  version?: number | undefined;
   focus?: FocusAfter | undefined;
+  refocus?: "startOn" | "targetOn" | undefined;
   finish?: (error: Error | null) => void;
 };
 
-type PickerMenu = "state" | "lead" | "leadTeam" | "addTeam";
+type Picker =
+  | "state"
+  | "lead"
+  | "leadTeam"
+  | "addTeam"
+  | "startOn"
+  | "targetOn";
 
 function useOutcomeText(
   outcome: Outcome,
@@ -208,7 +217,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       )?.id ?? null,
   );
   const [expanded, setExpanded] = useState(false);
-  const [openPicker, setOpenPicker] = useState<PickerMenu | null>(null);
+  const [openPicker, setOpenPicker] = useState<Picker | null>(null);
+  const [dateVersion, setDateVersion] = useState<number | null>(null);
   const [focusAfter, setFocusAfter] = useState<FocusAfter | null>(null);
   const properties = useRef<HTMLDivElement>(null);
   const addTeam = useRef<HTMLButtonElement>(null);
@@ -273,13 +283,25 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       }),
     onSuccess: async (next, { finish, focus }, { session }) => {
       if (focus && session?.isCurrent()) setFocusAfter(focus);
+      if (
+        next &&
+        session?.isCurrent() &&
+        (openPicker === "startOn" || openPicker === "targetOn")
+      )
+        setDateVersion(next.version);
       await showSavedOutcome(queryClient, session, outcome.id, next, leave);
       if (session?.isCurrent()) finish?.(null);
     },
-    onError: async (error, { finish }, context) => {
+    onError: async (error, { finish, refocus }, context) => {
       const session = context?.session;
       if (!session?.isCurrent()) return;
       finish?.(error);
+      if (refocus && document.activeElement?.matches("body, :disabled")) {
+        const name = refocus === "startOn" ? "Start date" : "Target date";
+        properties.current
+          ?.querySelector<HTMLButtonElement>(`button[aria-label^="${name}: "]`)
+          ?.focus();
+      }
       if (outcomeNotFound(error)) {
         void queryClient.invalidateQueries({
           queryKey: projectsQuery.queryKey,
@@ -305,11 +327,16 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         });
     },
   });
-  const update = (body: UpdateOutcome, focus?: FocusAfter) =>
+  const update = (
+    body: UpdateOutcome,
+    focus?: FocusAfter,
+    version?: number,
+    refocus?: "startOn" | "targetOn",
+  ) =>
     Object.entries(body).some(
       ([field, value]) => value !== outcome[field as keyof Outcome],
     )
-      ? edit.mutate({ body, focus })
+      ? edit.mutate({ body, focus, version, refocus })
       : undefined;
   const archive = useMutation({
     onMutate: () => ({ session: captureSession(queryClient) }),
@@ -335,12 +362,18 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
     locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
-  if (locked && openPicker) setOpenPicker(null);
-  const menu = (name: PickerMenu) => ({
+  if (locked && openPicker) {
+    setOpenPicker(null);
+    setDateVersion(null);
+  }
+  const picker = (name: Picker) => ({
     open: !locked && openPicker === name,
-    onOpenChange: (open: boolean) =>
-      (open ? !edit.isPending && !locked : openPicker === name) &&
-      setOpenPicker(open ? name : null),
+    onOpenChange: (open: boolean) => {
+      if (!(open ? !edit.isPending && !locked : openPicker === name)) return;
+      if (open) (document.activeElement as HTMLElement).blur();
+      setOpenPicker(open ? name : null);
+      setDateVersion(open ? outcome.version : null);
+    },
   });
   const menuTrigger = {
     "aria-busy": edit.isPending,
@@ -401,6 +434,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   });
   const groups =
     display.layout === "board" ? allGroups : withoutEmptyGroups(allGroups);
+  const validation = [...fieldErrors(edit.error).values()][0];
   const TaskView = display.layout === "board" ? TaskBoard : TaskList;
   const options = {
     view: { viewType: "myTasks" as const },
@@ -557,7 +591,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           onToggle={() => setExpanded((value) => !value)}
         >
           <Property label="State">
-            <Menu {...menu("state")}>
+            <Menu {...picker("state")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -582,7 +616,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </Menu>
           </Property>
           <Property label="Lead">
-            <Menu {...menu("lead")}>
+            <Menu {...picker("lead")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -621,7 +655,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </Property>
           {outcome.leadTeamId === null ? null : (
             <Property label="Lead team">
-              <Menu {...menu("leadTeam")}>
+              <Menu {...picker("leadTeam")}>
                 <MenuTrigger
                   {...menuTrigger}
                   ref={leadTeam}
@@ -649,23 +683,30 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               </Menu>
             </Property>
           )}
-          {(["startOn", "targetOn"] as const).map((field) => (
-            <Property
-              key={field}
-              label={field === "startOn" ? "Start date" : "Target date"}
-            >
-              <input
-                aria-label={field === "startOn" ? "Start date" : "Target date"}
-                className={`${pickerTrigger} min-w-0`}
-                type="date"
-                value={outcome[field] ?? ""}
-                disabled={disabled}
-                onChange={(event) =>
-                  update({ [field]: event.target.value || null })
-                }
-              />
-            </Property>
-          ))}
+          {(["startOn", "targetOn"] as const).map((field) => {
+            const name = field === "startOn" ? "Start date" : "Target date";
+            return (
+              <Property key={field} label={name}>
+                <DateField
+                  name={name}
+                  date={outcome[field]}
+                  {...picker(field)}
+                  busy={edit.isPending}
+                  disabled={locked}
+                  onChange={(date) =>
+                    update(
+                      { [field]: date },
+                      undefined,
+                      openPicker === field
+                        ? (dateVersion ?? outcome.version)
+                        : undefined,
+                      field,
+                    )
+                  }
+                />
+              </Property>
+            );
+          })}
           <Property label="Teams">
             <div className="flex flex-wrap gap-1 py-1">
               {outcome.teams.map((team) => (
@@ -700,7 +741,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </div>
           </Property>
           <Property label="">
-            <Menu {...menu("addTeam")}>
+            <Menu {...picker("addTeam")}>
               <MenuTrigger
                 {...menuTrigger}
                 ref={addTeam}
@@ -739,7 +780,11 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </FormAlert>
           ) : !edit.variables?.finish &&
             !isProblem(edit.error, "outcome-team-has-tasks") ? (
-            <ErrorAlert error={edit.error} />
+            validation ? (
+              <FormAlert>{validation}</FormAlert>
+            ) : (
+              <ErrorAlert error={edit.error} />
+            )
           ) : null}
         </DetailDisclosure>
       </div>
