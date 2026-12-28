@@ -3,7 +3,6 @@ import {
   ConnectionEvent,
   listConnectionEventsRoute,
   listEventsRoute,
-  TaskIdentifier,
 } from "@resolay/schema";
 import {
   and,
@@ -30,7 +29,6 @@ import {
   eventLogHead,
   notificationFanout,
   oauthGrant,
-  project,
   task,
 } from "../../db/schema.ts";
 import { readableBy } from "../../db/tasks.ts";
@@ -63,7 +61,9 @@ export function registerEventRoutes(
   app.openapi(listEventsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { after, types, limit, involves, changesOnly } = c.req.valid("query");
+    const { after, since, types, limit, involves, changesOnly } =
+      c.req.valid("query");
+    const hasAfter = c.req.query("after") !== undefined;
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
@@ -93,6 +93,9 @@ export function registerEventRoutes(
             : undefined;
         const asked = and(
           gt(event.seq, after),
+          since === undefined
+            ? undefined
+            : gte(event.occurredAt, new Date(since)),
           visibleCondition(viewer, refresh),
           typePatternCondition(event.type, types),
           involvesMe,
@@ -127,17 +130,8 @@ export function registerEventRoutes(
           return { data: [], lastSeq, changed };
         }
         const rows = await tx
-          .select({
-            event,
-            taskKey: project.key,
-            taskNumber: task.number,
-            taskProjectId: task.projectId,
-            taskTeamPublic: sql<boolean>`${project.visibility} = 'public'`,
-            taskTeamDeleted: isNotNull(project.deletedAt),
-          })
+          .select()
           .from(event)
-          .leftJoin(task, eq(task.id, event.taskId))
-          .leftJoin(project, eq(project.id, task.projectId))
           .where(asked)
           .orderBy(asc(event.seq))
           .limit(limit);
@@ -145,32 +139,13 @@ export function registerEventRoutes(
           ...auth.caller,
           visits: viewer.publicProjectIds.size > 0,
         });
-        const events = rows.map((row) => {
-          const entry = toEvent(row.event);
-          const canReadTask =
-            row.taskKey !== null &&
-            row.taskNumber !== null &&
-            row.taskProjectId !== null &&
-            !row.taskTeamDeleted &&
-            (viewer.isOwner ||
-              viewer.projectIds.has(row.taskProjectId) ||
-              (row.taskTeamPublic &&
-                viewer.publicProjectIds.has(row.taskProjectId)));
-          return canReadTask
-            ? {
-                ...entry,
-                taskIdentifier: TaskIdentifier.parse(
-                  `${row.taskKey}-${row.taskNumber}`,
-                ),
-              }
-            : entry;
-        });
+        const events = rows.map(toEvent);
         const data = await shownWithNeighbours(tx, (locate) =>
           events.map((entry) => shownTo(viewer, entry, visibleOutcome, locate)),
         );
         return {
           data,
-          lastRow: rows.at(-1)?.event,
+          lastRow: rows.at(-1),
           headSeq,
           oldestSeq,
         };
@@ -178,7 +153,10 @@ export function registerEventRoutes(
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
     if (page.changed !== undefined) return c.json(page, 200);
-    if (prunedPast(after, page.oldestSeq, page.headSeq)) {
+    if (
+      (since === undefined || hasAfter) &&
+      prunedPast(after, page.oldestSeq, page.headSeq)
+    ) {
       return problem(c, "events-pruned", { oldestSeq: page.oldestSeq });
     }
     const lastRow = page.lastRow;

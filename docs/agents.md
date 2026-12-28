@@ -34,11 +34,21 @@ To finish, take the `id` of the status whose `type` is `completed`, and pass the
 
 ### Find an answer without a webhook
 
-A comment changes neither the task's `version` nor its `updatedAt`, and agents have no Inbox. An agent that uses the [MCP tools](mcp.md#tools) and has no webhook polls `list_events`:
+A comment changes neither the task's `version` nor its `updatedAt`, and agents have no Inbox. An agent that uses the [MCP tools](mcp.md#tools) and has no webhook looks for answers in these steps:
 
-1. Call `list_events` with `{}` on the first run. It returns `startedFrom`, compact `items` for comments that mention you, comments by others on tasks you hold, and tasks handed to you, plus `nextAfter` and `hasMore`.
-2. Pass `{"after": <nextAfter>}` on each later check. Follow `hasMore` when true. A pruned `after` returns the API's `410 events-pruned` error with `oldestSeq`.
-3. Open a task with `get_task` to read its `currentHandoff` note without extra `include` flags, or call `list_comments` when you need the full thread. No reply is not a yes.
+1. Ask with `save_comment`, and keep the task's identifier and the `id` in the answer. If the answer is lost, send the same call with the same `idempotencyKey`, here and for every other write.
+
+   ```json
+   {
+     "taskId": "ENG-42",
+     "body": "@mia Should the export include archived tasks?",
+     "idempotencyKey": "eng-42-question-1"
+   }
+   ```
+
+2. Poll `list_events` with `{}` on the first run. Without `after`, it covers the last 24 hours and reports that start time in `since`; pass an ISO date-time with offset in `since` to cover from another point (cannot be combined with `after`). It returns compact `items` for comments that mention you, comments by others on tasks you hold, and tasks handed to you, plus `nextAfter` and `hasMore`.
+3. Pass `{"after": <nextAfter>}` on each later check, following `hasMore` when true. A pruned `after` returns the API's `410 events-pruned` error with `oldestSeq`.
+4. Open a task with `get_task` (which accepts either the identifier or `taskId`) to read its `currentHandoff` note without extra `include` flags, or call `list_comments` when you need the full thread. No reply is not a yes.
 
 ## Coordinate work with MCP
 

@@ -7,6 +7,7 @@ import {
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
 import { CommentResolution } from "./comments.ts";
+import { Instant } from "./dates.ts";
 import { Label, LabelGroup } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -32,7 +33,6 @@ import {
   Task,
   TaskChange,
   TaskId,
-  TaskIdentifier,
 } from "./tasks.ts";
 import { adminOnlyResponse } from "./users.ts";
 
@@ -64,10 +64,6 @@ const envelopeFields = {
   actor: z.object({ id: ActorId, kind: ActorKind }),
   subject: z.object({ type: SubjectType, id: z.uuid() }),
   taskId: z.nullable(TaskId),
-  taskIdentifier: TaskIdentifier.optional().openapi({
-    description:
-      "Current identifier of the task named by `taskId` when it is visible to the caller.",
-  }),
   projectId: z.nullable(ProjectId),
   schemaVersion: z.literal(1),
 };
@@ -639,6 +635,10 @@ export const EventTypePattern = z
 
 export const EventsQuery = z.object({
   after: z.coerce.number().int().min(0).default(0),
+  since: Instant.optional().openapi({
+    description:
+      "Keeps events that occurred at or after this time, given with `Z` or a UTC offset such as `+09:00`. A request with `since` and without `after` is not refused when older events were pruned.",
+  }),
   types: z
     .string()
     .optional()

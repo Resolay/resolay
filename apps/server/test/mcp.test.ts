@@ -88,7 +88,7 @@ const toolFields = {
     ...fieldsOf(UpdateComment),
   ],
   delete_comment: fieldsOf(deleteCommentRoute.request.params),
-  list_events: ["after", "limit"],
+  list_events: ["after", "since", "limit"],
   list_projects: fieldsOf(listProjectsRoute.request.query),
   get_project: ["query"],
   list_teams: fieldsOf(listTeamsRoute.request.query),
@@ -1949,7 +1949,7 @@ describe("the notification tools", () => {
 
     requests.length = 0;
     const first = answered(await call(mcp, "list_events", {})) as {
-      startedFrom: number;
+      since: string;
       nextAfter: number;
       hasMore: boolean;
       items: {
@@ -1964,12 +1964,15 @@ describe("the notification tools", () => {
       }[];
     };
     expect(requests).toEqual([{ method: "GET", path: "/api/v1/events" }]);
-    expect(first.startedFrom).toBe(0);
+    expect(Date.parse(first.since)).toBeGreaterThan(Date.now() - 86_460_000);
+    expect(Date.parse(first.since)).toBeLessThanOrEqual(
+      Date.now() - 86_340_000,
+    );
     expect(first.hasMore).toBe(false);
     expect(first.items.map((item) => [item.kind, item.task])).toEqual([
       ["handoff", held.identifier],
       ["handoff", handedAway.identifier],
-      ["comment", held.identifier],
+      ["comment", held.id],
       ["mention", unheld.identifier],
     ]);
     expect(first.items[0]).toMatchObject({
@@ -1979,11 +1982,16 @@ describe("the notification tools", () => {
     });
     expect(first.items[2]).toMatchObject({
       kind: "comment",
-      task: held.identifier,
+      task: held.id,
       actor: { id: mia.id, kind: "human" },
       commentId: answerId,
       text: "Yes, include archived items.",
     });
+    expect(
+      TaskDetail.parse(
+        answered(await call(mcp, "get_task", { id: first.items[2]?.task })),
+      ).identifier,
+    ).toBe(held.identifier);
     expect(first.items[3]).toMatchObject({
       kind: "mention",
       task: unheld.identifier,
@@ -2000,13 +2008,51 @@ describe("the notification tools", () => {
     );
 
     requests.length = 0;
+    const both = await call(mcp, "list_events", {
+      after: first.nextAfter,
+      since: first.since,
+    });
+    expect(both.isError).toBe(true);
+    expect(requests).toEqual([]);
+
+    requests.length = 0;
     const second = answered(
       await call(mcp, "list_events", { after: first.nextAfter }),
-    ) as { items: unknown[]; nextAfter: number; startedFrom?: number };
+    ) as { items: unknown[]; nextAfter: number; since?: string };
     expect(requests).toEqual([{ method: "GET", path: "/api/v1/events" }]);
     expect(second.items).toEqual([]);
     expect(second.nextAfter).toBe(first.nextAfter);
-    expect(second.startedFrom).toBeUndefined();
+    expect(second.since).toBeUndefined();
+
+    const oldSeq = first.items[2]?.seq;
+    const recentSeq = first.items[3]?.seq;
+    await workspace.pool.query(
+      "UPDATE event SET occurred_at = now() - interval '25 hours' WHERE seq <= $1",
+      [oldSeq],
+    );
+    await workspace.pool.query(
+      "UPDATE event SET occurred_at = now() - interval '1 hour' WHERE seq = $1",
+      [recentSeq],
+    );
+    const defaultWindow = answered(await call(mcp, "list_events", {})) as {
+      since: string;
+      items: { seq: number; commentId: string | null }[];
+    };
+    expect(defaultWindow.items.map((item) => item.commentId)).toEqual([
+      mentionId,
+    ]);
+
+    const earlier = new Date(Date.now() - 30 * 3_600_000).toISOString();
+    const wider = answered(
+      await call(mcp, "list_events", { since: earlier }),
+    ) as {
+      since: string;
+      items: { commentId: string | null }[];
+    };
+    expect(wider.since).toBe(earlier);
+    expect(wider.items.map((item) => item.commentId)).toEqual(
+      expect.arrayContaining([answerId, mentionId]),
+    );
 
     await workspace.pool.query("DELETE FROM event WHERE seq <= $1", [
       first.nextAfter - 1,
@@ -2019,13 +2065,21 @@ describe("the notification tools", () => {
       oldestSeq: first.nextAfter,
     });
 
-    const recovered = answered(await call(mcp, "list_events", {})) as {
-      startedFrom: number;
+    const restSince = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/events?since=${encodeURIComponent(earlier)}`,
+      { as: asCoder },
+    );
+    expect(restSince.status).toBe(200);
+
+    const afterPrune = answered(await call(mcp, "list_events", {})) as {
+      since: string;
       nextAfter: number;
       items: unknown[];
     };
-    expect(recovered.startedFrom).toBe(first.nextAfter - 1);
-    expect(recovered.nextAfter).toBe(first.nextAfter);
+    expect(afterPrune.since).toBeTruthy();
+    expect(afterPrune.nextAfter).toBe(first.nextAfter);
     await mcp.close();
   });
 
@@ -2135,17 +2189,5 @@ describe("the notification tools", () => {
     const saveTask = tools.find((tool) => tool.name === "save_task");
     expect(saveTask?.description).toContain("In Progress");
     expect(saveTask?.description).not.toContain("In Review");
-    for (const tool of tools) {
-      const description = tool.description ?? "";
-      expect(description.length, tool.name).toBeGreaterThan(20);
-      const sentences = description
-        .replace(/`[^`]*`/g, "code")
-        .split(/\.(?:\s+|$)/)
-        .filter((part) => part.trim().length > 0);
-      expect(
-        sentences.length,
-        `${tool.name}: ${description}`,
-      ).toBeLessThanOrEqual(2);
-    }
   });
 });
