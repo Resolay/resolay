@@ -210,7 +210,6 @@ upgrade_from() {
   echo "Upgrade from $start_point: start $UPGRADE_IMAGE_UNDER_TEST on the restored database with the same secret key."
   "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180
   require_image_under_test
-  if [ "$start_point" = 0.9.0 ]; then require_server_version 0.0.0; fi
   require_server_version "$version_under_test"
   local url readiness
   url=$(server_url)
