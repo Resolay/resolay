@@ -15,7 +15,7 @@ import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
-import { dependency, project, status, task } from "./schema.ts";
+import { activeProject, dependency, project, status, task } from "./schema.ts";
 import {
   isBlockedColumn,
   isWaitingColumn,
@@ -144,7 +144,12 @@ export async function summaries(
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .innerJoin(status, eq(status.id, task.statusId))
-    .where(and(inArray(task.id, [...ids]), reader && visibleTo(reader)));
+    .where(
+      and(
+        inArray(task.id, [...ids]),
+        reader ? visibleTo(reader) : activeProject(),
+      ),
+    );
   return new Map(
     rows.map(({ key, number, ...row }) => [
       row.id,

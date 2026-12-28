@@ -8,12 +8,10 @@ const checked = new WeakMap<object, Map<ActorId, Promise<unknown> | null>>();
 export function useActorLookup() {
   const {
     data: actors,
+    isError,
     isFetching,
     refetch,
-  } = useQuery({
-    ...everyActorQuery,
-    throwOnError: (_, query) => query.state.data === undefined,
-  });
+  } = useQuery(everyActorQuery);
   const byId = useMemo(() => new Map(actors?.map((a) => [a.id, a])), [actors]);
   const query = useQueryClient().getQueryCache().find(everyActorQuery);
   const missing = new Set<ActorId>();
@@ -34,7 +32,10 @@ export function useActorLookup() {
     if (id && read === undefined) missing.add(id);
     return {
       actor: undefined,
-      name: id && (read === undefined || read === pending) ? "…" : fallback,
+      name:
+        id && (isError || read === undefined || read === pending)
+          ? "…"
+          : fallback,
     };
   };
 }

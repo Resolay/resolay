@@ -7,7 +7,13 @@ import {
   type QueryPersister,
   queryOptions,
 } from "@tanstack/react-query";
-import { api, myTasksQueryKey, networkFailures, savedReads } from "./api.ts";
+import {
+  api,
+  holderMentionsQuery,
+  myTasksQueryKey,
+  networkFailures,
+  savedReads,
+} from "./api.ts";
 import { connectivity } from "./connectivity.ts";
 import { taskWritesUnderWay } from "./task-writes.ts";
 
@@ -110,5 +116,17 @@ export const changesQuery = queryOptions({
 
 export const readAfterReconnect = (client: QueryClient) =>
   connectivity.subscribe(() => {
-    if (connectivity.current() === "online") reconnected.add(client);
+    if (connectivity.current() !== "online") return;
+    reconnected.add(client);
+    void client.refetchQueries(
+      {
+        queryKey: holderMentionsQuery.queryKey,
+        type: "active",
+        predicate: ({ state }) =>
+          state.data === undefined &&
+          state.error !== null &&
+          networkFailures.has(state.error),
+      },
+      { cancelRefetch: false },
+    );
   });

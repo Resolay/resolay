@@ -115,6 +115,7 @@ import { readUndoneHandoffs } from "./notifications.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, participatingTeams } from "./outcomes.ts";
 import {
+  activeTeam,
   projectFor,
   projectKeyIs,
   pullRequestRulesOf,
@@ -384,8 +385,16 @@ export async function findTask(
   db: Queryable,
   caller: Caller,
   ref: TaskRef,
+  storedTeam?: ProjectId,
 ): Promise<Task | null> {
-  const [found] = await readTasks(db, caller, refCondition(ref));
+  const condition = refCondition(ref);
+  const [found] = await readTasks(
+    db,
+    caller,
+    storedTeam
+      ? and(condition, activeTeam(sql`${storedTeam}::uuid`))
+      : condition,
+  );
   return found ?? null;
 }
 
@@ -1519,6 +1528,7 @@ export async function tasksNamed(
     .innerJoin(task, eq(task.id, taskAlias.taskId))
     .where(
       and(
+        activeTeam(task.projectId),
         isNull(task.archivedAt),
         inArray(
           sql`(${projectKey.key}, ${taskAlias.number})`,
@@ -1530,9 +1540,11 @@ export async function tasksNamed(
   const links = await db
     .select({ id: taskPullRequest.taskId, kind: taskPullRequest.kind })
     .from(taskPullRequest)
+    .innerJoin(task, eq(task.id, taskPullRequest.taskId))
     .innerJoin(pullRequest, eq(pullRequest.id, taskPullRequest.pullRequestId))
     .where(
       and(
+        activeTeam(task.projectId),
         eq(pullRequest.githubRepositoryId, repositoryId),
         eq(pullRequest.number, number),
       ),

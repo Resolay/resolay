@@ -4,11 +4,17 @@ import {
   type GraphNode,
   type TaskId,
 } from "@resolay/schema";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { NewEvent } from "../events/log.ts";
-import { one, type Transaction } from "./client.ts";
+import type { Transaction } from "./client.ts";
 import { summaries } from "./graph.ts";
-import { dependency, project, task, workspace } from "./schema.ts";
+import {
+  activeProject,
+  dependency,
+  project,
+  task,
+  workspace,
+} from "./schema.ts";
 import { taskById } from "./tasks.ts";
 import { changeItemsOf, latestDiscussion } from "./timeline.ts";
 
@@ -96,7 +102,16 @@ function withinCap(bundle: ContextBundle): ContextBundle {
 export async function contextBundle(
   tx: Transaction,
   taskId: TaskId,
-): Promise<ContextBundle> {
+): Promise<ContextBundle | undefined> {
+  const [guidance] = await tx
+    .select({
+      workspace: workspace.agentGuidance,
+      project: project.agentGuidance,
+    })
+    .from(workspace)
+    .innerJoin(task, eq(task.id, taskId))
+    .innerJoin(project, and(eq(project.id, task.projectId), activeProject()));
+  if (!guidance) return undefined;
   const current = await taskById(tx, taskId);
   const children = await tx
     .select({ id: task.id })
@@ -117,25 +132,15 @@ export async function contextBundle(
     ...(current.parentId ? [current.parentId] : []),
     ...[...children, ...blockers, ...blocking].map((row) => row.id),
   ]);
+  const node = (id: TaskId): GraphNode =>
+    neighbors.get(id) ?? { id, hidden: true };
   const nodes = (rows: readonly { id: TaskId }[]) =>
-    rows.flatMap((row): GraphNode[] => {
-      const node = neighbors.get(row.id);
-      return node ? [node] : [];
-    });
-  const guidance = one(
-    await tx
-      .select({
-        workspace: workspace.agentGuidance,
-        project: project.agentGuidance,
-      })
-      .from(workspace)
-      .innerJoin(project, eq(project.id, current.projectId)),
-  );
+    rows.map(({ id }) => node(id));
   return withinCap({
     task: current,
     relayTrail: await changeItemsOf(tx, taskId, true),
     graph: {
-      parent: (current.parentId && neighbors.get(current.parentId)) ?? null,
+      parent: current.parentId && node(current.parentId),
       children: nodes(children),
       blockers: nodes(blockers),
       blocking: nodes(blocking),
@@ -155,7 +160,7 @@ export async function withContexts(
   tx: Transaction,
   events: readonly NewEvent[],
 ): Promise<NewEvent[]> {
-  const bundles = new Map<TaskId, Promise<ContextBundle>>();
+  const bundles = new Map<TaskId, Promise<ContextBundle | undefined>>();
   const contextOf = (taskId: TaskId) => {
     const known = bundles.get(taskId);
     if (known) return known;

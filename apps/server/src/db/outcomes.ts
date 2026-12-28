@@ -24,7 +24,7 @@ import {
   lt,
   sql,
 } from "drizzle-orm";
-import { actsAsWorkspaceOwner, narrowed, type Reader } from "../auth/scopes.ts";
+import { narrowed, type Reader } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -334,7 +334,6 @@ export async function canReplayOutcome(
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller) return false;
-    if (actsAsWorkspaceOwner(caller)) return true;
     const visible = await participatingTeams(tx, caller, created.id);
     if (!visible.size) return false;
     return canNameTeams(

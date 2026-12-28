@@ -48,13 +48,12 @@ export function shownTaskOutcome(db: Queryable, reader: TeamReader) {
 export async function outcomeVisibility(db: Queryable, reader: TeamReader) {
   const [access] = await db
     .select({
-      all: sql<boolean>`${reachesEveryTeam(reader) ?? sql`false`}`,
       ids: sql<OutcomeId[]>`array(${outcomeMemberships(db, reader)})`,
     })
     .from(actor)
     .where(and(eq(actor.id, accountOf(reader)), isNull(actor.deactivatedAt)));
   const visible = new Set(access?.ids);
-  return (id: OutcomeId) => access?.all === true || visible.has(id);
+  return (id: OutcomeId) => visible.has(id);
 }
 
 export type OutcomeVisibility = (id: OutcomeId) => boolean;
