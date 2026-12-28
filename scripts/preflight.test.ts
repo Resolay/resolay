@@ -633,7 +633,7 @@ test("the parts of check run every share of the unit tests", () => {
   };
   const { part } = strategy.matrix;
   expect(steps.map(({ run }) => run)).toContain(
-    `pnpm test --maxWorkers=3 --shard=\${{ matrix.part }}/${part.length}`,
+    `pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/${part.length}`,
   );
 });
 
@@ -733,7 +733,7 @@ test("every script file that a run step of those workflows names is an input of 
     ),
   ];
   expect(scripts).toEqual(
-    expect.arrayContaining(["scripts/compose-smoke.sh", "scripts/e2e.sh"]),
+    expect.arrayContaining(["scripts/ci-image-checks.sh", "scripts/e2e.sh"]),
   );
   expect(scripts.filter((path) => !existsSync(join(root, path)))).toEqual([]);
   expect(

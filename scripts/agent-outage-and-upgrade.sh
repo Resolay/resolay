@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-env -u GITHUB_TOKEN bash scripts/agent-outage.sh > "$RUNNER_TEMP/outage.log" 2>&1 &
+env -u GITHUB_TOKEN AGENT_E2E_PORT=3001 AGENT_E2E_RECEIVER_PORT=4410 \
+  bash scripts/agent-outage.sh > "$RUNNER_TEMP/outage.log" 2>&1 &
 outage=$!
 status=0
 echo "::group::Upgrade test"
