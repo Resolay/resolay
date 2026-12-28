@@ -1779,12 +1779,30 @@ for (const layout of ["list", "board"] as const) {
     const statusId = await statusesOf(api, project);
     await newTask(api, project, `Mend the ladder ${suffix()}`);
     const apple = await newTask(api, project, `Pick the apples ${suffix()}`);
+    let now = Date.now();
+    await page.clock.setFixedTime(now);
+    await stopFollowingChanges(page);
+    const earlierReads = new Set<Promise<unknown>>();
+    await page.context().route(
+      (url) =>
+        url.pathname === listTasksRoute.path &&
+        url.searchParams.get("project") === project.key,
+      async (route) => {
+        const read = route
+          .request()
+          .response()
+          .then((response) => response?.finished());
+        earlierReads.add(read);
+        const settled = () => earlierReads.delete(read);
+        void read.then(settled, settled);
+        await route.fallback();
+      },
+    );
     await openSignedIn(
       page,
       reader.api,
       `/teams/${project.key}?view=${layout}`,
     );
-    let now = Date.now();
     for (const [picker, menu, status] of [
       ["Status: Backlog", "Status", "In Progress"],
       ["Priority: No priority", "Priority", "Todo"],
@@ -1793,6 +1811,7 @@ for (const layout of ["list", "board"] as const) {
         .getByRole("button", { name: picker })
         .press("Enter");
       await expect(page.getByRole("menu", { name: menu })).toBeVisible();
+      await Promise.all(earlierReads);
       await api.request(updateTaskRoute, {
         params: { ref: apple.identifier },
         body: { statusId: statusId(status) } as never,

@@ -23,7 +23,12 @@ import {
   outcomes,
   thisWeek,
 } from "../activity.ts";
-import { activityQuery, actorsQuery, meQuery } from "../api.ts";
+import {
+  activityQuery,
+  actorsQuery,
+  meQuery,
+  networkFailures,
+} from "../api.ts";
 import { serverName } from "../inbox.ts";
 import { useLoadedActorNames } from "../names.ts";
 import type { groupReport } from "../task-report.ts";
@@ -220,7 +225,7 @@ function Days({ search }: Props) {
           )}
         </>
       )}
-      {feed.isRefetchError && (
+      {feed.isRefetchError && !networkFailures.has(feed.error) && (
         <div role="alert" className="mt-4 flex flex-wrap items-center gap-3">
           <p>Activity could not refresh.</p>
           <Button aria-disabled={feed.isFetching} onClick={refresh}>
@@ -262,7 +267,7 @@ function ActorFilter({
   const {
     data: actors = [],
     isPending,
-    isError,
+    error,
     refetch,
   } = useQuery(actorsQuery);
   const label = search.actor
@@ -278,7 +283,7 @@ function ActorFilter({
         onChoose={(actor) => change({ ...search, actor: actor ?? undefined })}
       />
       {isPending && <p className="px-2 py-1 text-ink-muted">Loading actors…</p>}
-      {isError && (
+      {error && !networkFailures.has(error) && (
         <MenuItem onSelect={() => void refetch()}>
           Retry loading actors
         </MenuItem>
