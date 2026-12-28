@@ -802,6 +802,7 @@ export const TaskSummary = z
     outcomeId: taskFields.outcomeId,
     title: z.string(),
     statusType: StatusType,
+    dueOn: taskFields.dueOn.optional(),
     assigneeId: z.nullable(ActorId),
     delegateId: z.nullable(ActorId),
     holderId: z.nullable(ActorId),
@@ -929,6 +930,10 @@ export const TaskDetail = Task.extend({
       description:
         "With `include=comments`: who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here.",
     }),
+  sentHandoffId: CommentId.optional().openapi({
+    description:
+      "With `include=comments`: the ID of the caller's live note from the hand-off to the current holder.",
+  }),
   pullRequests: z.array(PullRequestLink).optional().openapi({
     description:
       "With `include=pullRequests`: the linked pull requests, in the order they were linked. Links added in one write are ordered by address.",

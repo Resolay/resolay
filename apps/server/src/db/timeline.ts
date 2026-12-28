@@ -9,7 +9,7 @@ import {
   type TaskId,
   type TimelineItem,
 } from "@resolay/schema";
-import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
@@ -119,10 +119,16 @@ export async function currentHandoffOf(
   db: Queryable,
   taskId: TaskId,
   reader: Reader,
-): Promise<Pick<TaskDetail, "currentHandoff">> {
+): Promise<Pick<TaskDetail, "currentHandoff" | "sentHandoffId">> {
   const me = reader.actor.id;
+  const sent = and(ne(task.holderId, me), eq(taskChange.actorId, me));
   const rows = await db
-    .select({ change: taskChange, body: comment.body })
+    .select({
+      change: taskChange,
+      body: comment.body,
+      noteId: comment.id,
+      holderId: task.holderId,
+    })
     .from(task)
     .innerJoin(status, eq(status.id, task.statusId))
     .innerJoin(
@@ -137,13 +143,17 @@ export async function currentHandoffOf(
       comment,
       and(eq(comment.changeId, taskChange.id), isNull(comment.deletedAt)),
     )
-    .where(and(eq(task.id, taskId), holdsHandoff(me), visibleTo(reader)));
-  const [handoff, ...others] = rows.filter(({ change: { changes } }) => {
-    const { assigneeId, delegateId } = changes;
+    .where(
+      and(eq(task.id, taskId), or(holdsHandoff(me), sent), visibleTo(reader)),
+    );
+  const [handoff, ...others] = rows.filter(({ holderId, change }) => {
+    if (holderId !== me) return true;
+    const { assigneeId, delegateId } = change.changes;
     const before = delegateId?.from ?? assigneeId?.from;
     return before !== me && (delegateId || assigneeId?.to === me);
   });
-  if (!handoff?.body || others.length > 0) return {};
+  if (!handoff?.body || !handoff.noteId || others.length > 0) return {};
+  if (handoff.holderId !== me) return { sentHandoffId: handoff.noteId };
   const { actorId, createdAt } = handoff.change;
   const at = createdAt.toISOString();
   return { currentHandoff: { actorId, at, body: handoff.body } };

@@ -88,7 +88,10 @@ export function PeekButton({
   );
 }
 
-function CurrentHandoff({ task }: Pick<TaskRowData, "task">) {
+function HandoffPreview({
+  task,
+  onOpen,
+}: Pick<TaskRowData, "task"> & { onOpen: ReturnType<typeof useReturnFocus> }) {
   const { data, error } = useQuery(peekQuery(task.identifier));
   const names = useActorNames();
   const note = error ? undefined : data?.currentHandoff;
@@ -96,6 +99,20 @@ function CurrentHandoff({ task }: Pick<TaskRowData, "task">) {
     ...taskQuery(task.identifier),
     enabled: task.isBlocked && !!note,
   });
+  if (!error && data?.sentHandoffId)
+    return (
+      <DialogClose asChild>
+        <Link
+          to="/tasks/$identifier"
+          params={{ identifier: task.identifier }}
+          hash={`comment-${data.sentHandoffId}`}
+          onClick={(click) => onOpen(task.identifier, click)}
+          className="justify-self-start text-[13px] underline"
+        >
+          View your hand-off
+        </Link>
+      </DialogClose>
+    );
   return (
     <div
       aria-live="polite"
@@ -247,7 +264,7 @@ export function TaskPeek({
             </>
           )}
         </dl>
-        {!saved && <CurrentHandoff task={task} />}
+        {!saved && <HandoffPreview task={task} onOpen={onOpen} />}
         <p className="whitespace-pre-wrap wrap-anywhere">
           {characters.slice(0, 1000).join("") || "No description"}
         </p>
