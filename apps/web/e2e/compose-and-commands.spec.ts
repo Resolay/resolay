@@ -2266,8 +2266,7 @@ test("going back in the browser closes the open command menu so it does not keep
   const garden = await newProject(api, "Garden");
   const reader = await newReader(api, garden);
   const task = await newTask(api, garden, `Prune the hedge ${suffix()}`);
-  await openSignedIn(page, reader.api);
-  await page.goto(`/teams/${garden.key}`);
+  await openSignedIn(page, reader.api, `/teams/${garden.key}`);
   await page.getByRole("link", { name: task.title }).click();
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
 

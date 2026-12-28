@@ -88,8 +88,7 @@ test("a team can retain hand-off lines in lists and saved views", async ({
   const annotation = link.locator("[id$=handoff]");
   const preview = annotation.locator(":scope > [aria-hidden=true]");
   await page.clock.install({ time: Date.now() + 2 * 60 * 60_000 });
-  await openSignedIn(page, holder.api);
-  await page.goto(teamPath);
+  await openSignedIn(page, holder.api, teamPath);
   await expect(link).toBeVisible();
   await expect(link).not.toHaveAccessibleDescription(/Last hand-off/);
   const selected = page.getByRole("checkbox", {

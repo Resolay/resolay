@@ -99,7 +99,7 @@ test("a priority change by key puts the focused task first as soon as it saves",
   const { project, me, newTask } = await team();
   await newTask("Stack the plates");
   await newTask("Stack the bowls");
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/teams/${project.key}`);
   const links = page.locator("main a[data-row]");
   const path = await links.nth(1).getAttribute("href");
@@ -122,7 +122,7 @@ test("a quick Enter in the assignee menu keeps the assignee, and without one the
   const taken = await newTask("Mend the net");
   const free = await newTask("Paint the hull");
   await assign(taken, other.user.id);
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
 
   await open(page, `/tasks/${taken.identifier}`);
   await property(page, "Assignee").focus();
@@ -177,7 +177,7 @@ test("at 200% zoom the assignee menu shows a present assignee from far down the 
     await route.fulfill({ response, json: { ...body, assigneeId: last } });
   });
   await page.setViewportSize({ width: 640, height: 400 });
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/tasks/${task.identifier}`);
   await expect(page.getByRole("button", { name: "Properties" })).toBeVisible();
   await expect(page.getByText("Three long blasts.").last()).toBeAttached();
@@ -233,7 +233,7 @@ test("Escape in a menu opened by a command focuses its button when the next fram
 }) => {
   const { me, newTask } = await team();
   const { identifier } = await newTask("Check the winch");
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/tasks/${identifier}`);
   await property(page, "Priority").focus();
   await page.evaluate(() => {
@@ -265,7 +265,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
   await team("public");
   const task = await newTask("Check the anchor");
   const { identifier } = task;
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/tasks/${identifier}`);
   const before = await commandsOf(page, identifier);
   expect(before[0]).toBe("Rename task");
@@ -373,7 +373,7 @@ test("on a task page S, P, A and L open their menus and I assigns the task, but 
 }) => {
   const { me, newTask, stored } = await team();
   const task = await newTask("Trim the sail");
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/tasks/${task.identifier}`);
   const menu = page.getByRole("menu");
   for (const [key, name] of [
@@ -430,7 +430,7 @@ for (const layout of ["list", "board"] as const)
         preferences: { fieldPriority: false },
       },
     });
-    await openSignedIn(page, me.api);
+    await installApiSession(page, me.api);
     await open(page, `/teams/${project.key}?view=${layout}`);
     const link = page.getByRole("link", { name: task.identifier });
     await expect(link).toBeVisible();
@@ -499,7 +499,7 @@ for (const layout of ["list", "board"] as const)
       params: { ref: task.id },
       body: { labelIds: [rust.id] },
     });
-    await openSignedIn(page, me.api);
+    await installApiSession(page, me.api);
     await open(page, `/teams/${project.key}?view=${layout}`);
     const link = page.getByRole("link", { name: task.identifier });
     await link.focus();
@@ -625,7 +625,7 @@ test("offline the keys of a task page do nothing and the command menu leaves out
     body: { name: "Rust", color: "#aa5500", projectId: project.id },
   });
   const task = await newTask("Raise the flag");
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/tasks/${task.identifier}`);
   const changes = [
     "Change status…",
@@ -694,7 +694,7 @@ test.describe("at 390 pixels", () => {
   }) => {
     const { me, newTask, stored } = await team();
     const task = await newTask("Tar the planks");
-    await openSignedIn(page, me.api);
+    await installApiSession(page, me.api);
     await open(page, `/tasks/${task.identifier}`);
     await expectUnderTitle(page);
 
@@ -755,7 +755,7 @@ test.describe("at 390 pixels", () => {
     const { api, me, newTask, stored } = await team();
     const task = await newTask("Sell the old mast");
     await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-    await openSignedIn(page, me.api);
+    await installApiSession(page, me.api);
     await open(page, `/tasks/${task.identifier}`);
     await expect(page.getByText("This task is archived.")).toBeVisible();
     await expectUnderTitle(page);
@@ -789,7 +789,7 @@ test.describe("at 390 pixels", () => {
       params: { ref: task.id },
       body: { description: "Heat the pitch.\n\n".repeat(30) },
     });
-    await openSignedIn(page, me.api);
+    await installApiSession(page, me.api);
     await open(page, `/tasks/${task.identifier}`);
     await toggle(page).click();
     const due = page.getByLabel(/^Due date/);
@@ -858,7 +858,7 @@ test("opening a row with J, K and Enter focuses the task heading", async ({
   const { project, me, newTask } = await team();
   await newTask("Set the sail");
   await newTask("Check the ropes");
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   await open(page, `/teams/${project.key}`);
   const rows = page.locator("a[data-row]");
   await expect(rows).toHaveCount(2);

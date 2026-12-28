@@ -1025,8 +1025,7 @@ test("returning to a task hides the cached project until access is confirmed", a
       outcomeId: shared.id,
     },
   });
-  await openSignedIn(page, reader.api);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
   const link = page.locator(`a[href="/project/${shared.id}"]`);
   await expect(link).toHaveText(shared.name);
   await page

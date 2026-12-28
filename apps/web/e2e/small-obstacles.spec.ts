@@ -14,6 +14,7 @@ import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import {
+  installApiSession,
   openSignedIn,
   openWithoutChanges,
   signInElsewhere,
@@ -329,8 +330,7 @@ test("Back uses the archive result before the team list is read again", async ({
   const { project, me, newTask } = await team();
   const task = await newTask("Archive the press");
   const other = await newTask("Keep the press");
-  await openSignedIn(page, me.api);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   const taskLink = linkOf(page, task);
   await taskLink.click();
   const archive = async () => {
@@ -587,7 +587,7 @@ test("lists, boards and project pages say who a task is delegated to", async ({
   const own = { assigneeId: me.user.id, outcomeId: outcome.id };
   const handed = await newTask("Pick", { ...own, delegateId: other.user.id });
   const kept = await newTask("Sort", own);
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   for (const path of [
     `/teams/${project.key}?assignee=${me.user.id}`,
     `/teams/${project.key}?view=board&assignee=${me.user.id}`,
@@ -809,7 +809,7 @@ test("a long delegate is cut on the task page and named in full by its tooltip, 
   const { api, project, me, newTask } = await team();
   const long = await newReader(api, project, "Bartholomew ".repeat(6).trim());
   const short = await newReader(api, project, "Bo");
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   for (const person of [long, short]) {
     const task = await newTask("Mend the press", {
       assigneeId: me.user.id,

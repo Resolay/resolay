@@ -228,7 +228,7 @@ test("Back restores the whole list immediately during a pointer hold", async ({
   page,
 }) => {
   const { project, reader } = await seedTeam();
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}?priority=1,2`);
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("menuitem", { name: "Priority" }).hover();
@@ -248,7 +248,7 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
   page,
 }) => {
   const { project, reader, colleague } = await seedTeam();
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
 
   await page.getByRole("button", { name: "Filter", exact: true }).click();
@@ -276,7 +276,7 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
 
   const other = await browser.newContext();
   const colleaguePage = await other.newPage();
-  await openSignedIn(colleaguePage, colleague.api);
+  await installApiSession(colleaguePage, colleague.api);
   await open(colleaguePage, sharedUrl);
   await expect(rowsOf(colleaguePage)).toHaveCount(1);
   await expect(activeFilters(colleaguePage)).toContainText(
@@ -724,7 +724,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
   page,
 }) => {
   const { project, reader, colleague } = await seedTeam();
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   await open(page, `/teams/${project.key}`);
   await expect(page.locator("main header span[role=status]")).toHaveCount(0);
   await expect(activeFilters(page)).toHaveCount(0);
@@ -785,7 +785,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
 
   const other = await browser.newContext();
   const colleaguePage = await other.newPage();
-  await openSignedIn(colleaguePage, colleague.api);
+  await installApiSession(colleaguePage, colleague.api);
   await open(colleaguePage, sharedUrl);
   await expect(activeFilters(colleaguePage)).toContainText(
     "Priority is not Urgent",

@@ -39,8 +39,11 @@ test("text works with a Team filter, follows history, and clears offline", async
     body: { key },
   });
 
-  await openSignedIn(page, reader.api);
-  await page.goto(`/teams/${project.key}?priority=1&q=Lantern%20OR%20Valve`);
+  await openSignedIn(
+    page,
+    reader.api,
+    `/teams/${project.key}?priority=1&q=Lantern%20OR%20Valve`,
+  );
   const main = page.getByRole("main");
   const active = main.getByRole("region", { name: "Active filters" });
   const remove = active.getByRole("button", { name: "Remove Text filter" });

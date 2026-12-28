@@ -249,7 +249,7 @@ test("the 51st favorite is refused with the reason below the header, and the nam
   });
   const task = await newTask("One too many");
   await page.setViewportSize({ width: 390, height: 844 });
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   const main = page.getByRole("main");
   for (const path of [
     `/teams/${key}`,
@@ -421,7 +421,7 @@ test("at 390 px the star of every header stands beside the title, the buttons st
     body: { projectId: team.id, title: `Count the spare buffers ${key}` },
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   const main = page.getByRole("main");
   for (const path of [
     `/teams/${key}`,

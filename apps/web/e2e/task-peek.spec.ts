@@ -19,7 +19,7 @@ import {
 import { agentApi, stopFollowingChanges } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -627,7 +627,7 @@ test("at 390 pixels there is no button, and Space opens a dialog that fits", asy
   const { project, me, newTask } = await team();
   const task = await newTask("W".repeat(120));
   await page.setViewportSize({ width: 390, height: 844 });
-  await openSignedIn(page, me.api);
+  await installApiSession(page, me.api);
   for (const layout of ["list", "board"]) {
     await page.goto(`/teams/${project.key}?view=${layout}`);
     await linkOf(page, task).focus();
@@ -653,8 +653,7 @@ test.describe("at 768 pixels by touch", () => {
       const task = await newTask("W".repeat(120), {
         description: "Stack the shelves.\n".repeat(50),
       });
-      await openSignedIn(page, me.api);
-      await page.goto(`/teams/${project.key}?view=${layout}`);
+      await openSignedIn(page, me.api, `/teams/${project.key}?view=${layout}`);
       await expect(buttonOf(page, task)).toHaveCSS("opacity", "1");
       await buttonOf(page, task).tap();
       const peek = peekAt(page, task);
@@ -950,8 +949,7 @@ test("a comment deleted after its task page was read does not come back in Peek"
   for (let index = 1; index < latestCommentsShown; index += 1)
     await retract(await say(`Taken back ${index}`));
   await stopFollowingChanges(page);
-  await openSignedIn(page, me.api);
-  await page.goto(`/teams/${project.key}`);
+  await openSignedIn(page, me.api, `/teams/${project.key}`);
   await linkOf(page, task).click();
   await expect(page.getByText("Soon gone")).toBeVisible();
   await retract(gone);

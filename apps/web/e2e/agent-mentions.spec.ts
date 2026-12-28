@@ -255,7 +255,7 @@ test("at 390 px a mention that was read in another tab leaves Assigned within 30
   await openSignedIn(page, reader.api);
   await expect(mentionGroup(page)).toBeVisible();
   const readOnceMore = page.waitForResponse(mentionsRequest);
-  await nextChangeCheck(page);
+  await page.clock.fastForward(30_000);
   await readOnceMore;
   const { data } = await reader.api.request(listNotificationsRoute, {
     query: { holderMentionOnly: "true" },

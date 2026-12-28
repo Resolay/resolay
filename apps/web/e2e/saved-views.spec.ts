@@ -29,7 +29,12 @@ import { resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { openSignedIn, openWithoutChanges, signIn } from "./sign-in.ts";
+import {
+  installApiSession,
+  openSignedIn,
+  openWithoutChanges,
+  signIn,
+} from "./sign-in.ts";
 import {
   type Browser,
   expect,
@@ -208,8 +213,7 @@ for (const width of widths)
     });
     const page = await context.newPage();
     await stopFollowingChanges(page);
-    await openSignedIn(page, ben.api);
-    await page.goto(`/teams/${key}`);
+    await openSignedIn(page, ben.api, `/teams/${key}`);
     await tab(page).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(`/teams/${key}/views`);
@@ -823,7 +827,7 @@ test("an absent view, a personal view of someone else, a view of another team an
     params: { key: elsewhere.key, actorId: ada.user.id },
     body: { role: "member" },
   });
-  await openSignedIn(page, ada.api);
+  await installApiSession(page, ada.api);
   for (const id of [randomUUID(), hidden.id, otherTeam.id, "nothing"]) {
     await page.goto(`/teams/${key}/views/${id}`);
     await expect(page.getByText(notFound)).toBeVisible();
@@ -1538,8 +1542,7 @@ test("the answer to a save opens nothing once the person has left the list", asy
   page,
 }) => {
   const { key, ada } = await seed();
-  await openSignedIn(page, ada.api);
-  await page.goto(`/teams/${key}?priority=1`);
+  await openSignedIn(page, ada.api, `/teams/${key}?priority=1`);
   await main(page)
     .getByRole("button", { name: "Clear filters" })
     .first()
@@ -2130,7 +2133,7 @@ test("a change with a part that the page does not know shows no task and asks fo
   const path = `/teams/${key}/views/${id}`;
   const known = { version, filter: [], display };
   const urgent = { field: "priority", operator: "is", values: ["1"] };
-  await openSignedIn(page, ada.api);
+  await installApiSession(page, ada.api);
   for (const draft of [
     "nothing",
     { ...known, version: undefined },
@@ -2357,8 +2360,7 @@ test("with an older server a finished save leaves the change that Back opened, a
   const { id } = await view(ada, "Everything");
   await rereading(page);
   await answering(page, oneView, ({ personalDisplay: _, ...view }) => view);
-  await openSignedIn(page, ben.api);
-  await page.goto(`/teams/${key}/views/${id}`);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
   await filterBy(page, "Priority", "Low");
   await expect(bar(page)).toBeVisible();
   const first = page.url();
@@ -2399,8 +2401,7 @@ test("a saved change leaves the address when its answer is lost, and when someon
   const { id } = await view(ada, "Everything");
   const path = `/teams/${key}/views/${id}`;
   await rereading(page);
-  await openSignedIn(page, ben.api);
-  await page.goto(path);
+  await openSignedIn(page, ben.api, path);
   const saveWith = async (answer: (route: Route) => Promise<void>) => {
     await page.route(oneView, async (route) => {
       if (route.request().method() !== "PATCH") return route.fallback();

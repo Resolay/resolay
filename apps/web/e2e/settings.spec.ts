@@ -10,7 +10,7 @@ import {
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -126,7 +126,7 @@ test("a member sees only account pages and administered projects, hides Administ
   const adminContext = await browser.newContext({ baseURL: serverUrl.origin });
   try {
     const adminPage = await adminContext.newPage();
-    await openSignedIn(adminPage, api);
+    await installApiSession(adminPage, api);
     for (const detail of realAdministrationDetails) {
       await adminPage.goto(detail.url);
       await expect(adminPage).toHaveURL(detail.url);
@@ -413,8 +413,7 @@ test("the Team settings link to their sections in page order, and with the keybo
 }) => {
   const { api, project } = await workspace();
   await page.setViewportSize({ width: 1280, height: 400 });
-  await openSignedIn(page, api);
-  await page.goto(`/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings`);
   const links = sectionLinks(page);
   await expect(links).toHaveText(teamSections);
   await expect(
@@ -471,8 +470,7 @@ test("at 390 pixels the Team settings open at the section in the fragment, below
 }) => {
   const { api, project } = await workspace();
   await page.setViewportSize({ width: 390, height: 500 });
-  await openSignedIn(page, api);
-  await page.goto(`/teams/${project.key}/settings#statuses`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings#statuses`);
   const heading = sectionHeading(page, "Statuses");
   await expect(heading).toBeFocused();
   await expect(heading).toBeInViewport();
@@ -541,8 +539,7 @@ test("/settings opens the first visible settings page, and Settings in the works
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   const [firstHeading, firstPath] = accountPages[0];
-  await openSignedIn(page, reader.api);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
 
   await page.goto("/settings");

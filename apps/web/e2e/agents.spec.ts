@@ -674,8 +674,7 @@ test("an agent's page lists the app connections that act as the agent with their
     params: { key: project.key, actorId: agent.id },
     body: { role: "member" },
   });
-  await openSignedIn(page, reader.api);
-  await page.goto(`/settings/admin/agents/${agent.id}`);
+  await openSignedIn(page, reader.api, `/settings/admin/agents/${agent.id}`);
   const connections = page.getByRole("region", { name: "App connections" });
   await expect(connections.getByText("No app connections.")).toBeVisible();
 

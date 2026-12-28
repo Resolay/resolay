@@ -13,7 +13,7 @@ import {
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -53,7 +53,7 @@ test("status and priority menus keep the current value on a second Enter", async
       priority: 4,
     },
   });
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   const menu = page.getByRole("menu");
   for (const path of [
     `/tasks/${task.identifier}`,
@@ -398,7 +398,7 @@ test("due date edits and a clear queue behind a save, even with a priority chang
 }) => {
   const { api, project } = await newTeam();
   const reader = await newReader(api, project);
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   for (const [dueOn, changePriority] of [
     ["2028-03-03", false],
     [null, false],

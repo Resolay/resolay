@@ -38,8 +38,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
     body: { name: `Coast only ${suffix}`, leadTeamId: first.id },
   });
   const me = await api.request(meRoute);
-  await openSignedIn(page, api);
-  await page.goto(`/projects?team=${first.key}`);
+  await openSignedIn(page, api, `/projects?team=${first.key}`);
   const excluded = page.getByRole("link", { name: onlyFirst.name });
   await expect(excluded).toBeVisible();
   await page.getByRole("button", { name: "Create project" }).first().click();
@@ -417,8 +416,7 @@ test("status changes refresh progress on the project, its board, its list and af
       title: "Measure progress",
     },
   });
-  await openSignedIn(page, api);
-  await page.goto("/projects");
+  await openSignedIn(page, api, "/projects");
   const row = page.getByRole("row").filter({ hasText: outcome.name });
   await row.getByRole("link").click();
   const path = new RegExp(`/outcomes/${outcome.id}$`);

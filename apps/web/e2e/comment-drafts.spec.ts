@@ -149,8 +149,7 @@ test("sending on a slow connection clears the draft before the answer so returni
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Slow comment ${suffix()}`);
 
-  await openSignedIn(page, reader.api);
-  await page.goto(`/tasks/${task.identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   let release = () => {};
   const held = new Promise<void>((resolve) => {

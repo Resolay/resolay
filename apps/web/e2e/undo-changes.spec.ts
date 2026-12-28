@@ -470,8 +470,7 @@ for (const second of ["on that page", "back in the Inbox"] as const)
     const inbox = async () =>
       (await me.api.requestAll(listNotificationsRoute, { query: {} })).length;
     await expect.poll(inbox).toBe(2);
-    await openSignedIn(page, me.api);
-    await page.goto("/inbox");
+    await openSignedIn(page, me.api, "/inbox");
     await linkOf(page, archived).focus();
     await page.keyboard.press("Backspace");
     await expect(message(page)).toContainText(

@@ -16,7 +16,7 @@ import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page } from "./test.ts";
 
 function suffix() {
@@ -250,7 +250,7 @@ test("the member list of a private team names the workspace owners and admins in
     });
   }
 
-  await openSignedIn(page, lead.api);
+  await installApiSession(page, lead.api);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/teams/${team.key}/settings`);

@@ -15,7 +15,7 @@ import { reflowFaults } from "./acceptance/zoom.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US" });
@@ -83,7 +83,7 @@ for (const width of [1280, 768, 390])
     });
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
-    await openSignedIn(page, reader.api);
+    await installApiSession(page, reader.api);
     for (const view of ["list", "board"]) {
       await page.goto(`/teams/${key}?view=${view}`);
       const described = (task: Task, status: string, holder: string) =>

@@ -24,7 +24,11 @@ import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
-import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
+import {
+  installApiSession,
+  openSignedIn,
+  openWithoutChanges,
+} from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -448,7 +452,7 @@ test("My tasks saves the label choice and the project page resets it on reload",
       },
     });
   }
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   for (const path of ["/my-tasks/assigned", `/project/${outcome.id}`]) {
     await page.goto(path);
     for (const name of ["Sound", "Wood"])
@@ -1404,7 +1408,7 @@ test("at 390 pixels the longest team name without a break wraps in an empty view
   });
   const reader = await newReader(api, project);
   await page.setViewportSize({ width: 390, height: 844 });
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   for (const view of ["", "/active", "/backlog"]) {
     await page.goto(`/teams/${project.key}${view}`);
     await expect(

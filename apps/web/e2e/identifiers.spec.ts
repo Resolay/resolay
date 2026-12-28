@@ -20,8 +20,7 @@ test("a project admin changes the key, and the old task and project URLs open un
   });
   expect(task.identifier).toBe("BEFORE-1");
 
-  await openSignedIn(page, api);
-  await page.goto("/teams/BEFORE/settings");
+  await openSignedIn(page, api, "/teams/BEFORE/settings");
   const nameAndKey = page.getByRole("region", { name: "Name and key" });
   await expect(nameAndKey).toContainText(
     "Changing the key changes the identifier of every task in this team",

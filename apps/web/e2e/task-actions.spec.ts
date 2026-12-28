@@ -14,7 +14,7 @@ import { agentApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
@@ -95,7 +95,7 @@ for (const width of [390, 1280]) {
       last = comment.id;
     }
     await page.setViewportSize({ width, height: 844 });
-    await openSignedIn(page, reader.api);
+    await installApiSession(page, reader.api);
     await open(page, task.identifier);
     await expect(actions(page)).toBeVisible();
     const dialog = page.getByRole("dialog", { name: "Delegate to…" });
@@ -157,7 +157,7 @@ test("the keyboard and Properties share the hand-back note and Activity keeps bo
 }) => {
   const { api, reader, task, agent, params, assign } = await fixture(true);
   await assign();
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   await open(page, task.identifier);
   await page
     .getByRole("link", { name: "Harbor Maintenance and Inspection" })
@@ -262,7 +262,7 @@ test("the hand-off dialog reports a refusal after access is lost while Task acti
   page,
 }) => {
   const { api, team, reader, agent, task, stored } = await fixture();
-  await openSignedIn(page, reader.api);
+  await installApiSession(page, reader.api);
   await open(page, task.identifier);
   await actions(page).click();
   const entry = page.getByRole("menuitem", { name: "Delegate to…" });

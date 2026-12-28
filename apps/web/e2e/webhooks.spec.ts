@@ -95,11 +95,11 @@ test("an admin creates a team webhook to a local receiver and sees its signing s
 }) => {
   const receiver = await startReceiver();
   try {
-    const { project } = await workspace();
+    const { api, project } = await workspace();
     const suffix = uniqueSuffix();
     const label = `Deploys ${suffix}`;
     const url = `${receiver.origin}/hooks/${suffix}`;
-    await signIn(page, admin);
+    await openSignedIn(page, api);
     const nav = await openSettings(page);
     await nav.getByRole("link", { name: "Webhooks", exact: true }).click();
     await expect(page).toHaveURL("/settings/admin/webhooks");

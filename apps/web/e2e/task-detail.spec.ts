@@ -101,8 +101,7 @@ test("a direct link and a previous identifier open the task under its project, i
   });
   expect(identifier).not.toBe(original.identifier);
 
-  await openSignedIn(page, reader.api);
-  await page.goto(`/tasks/${identifier}`);
+  await openSignedIn(page, reader.api, `/tasks/${identifier}`);
   await expect(
     page.getByRole("heading", { name: title, level: 1 }),
   ).toBeVisible();
@@ -220,8 +219,7 @@ test("a notification opens its task from the Inbox with the comment in Activity,
     )
     .toEqual(["taskNewComment"]);
 
-  await openSignedIn(page, reader.api);
-  await page.goto("/inbox");
+  await openSignedIn(page, reader.api, "/inbox");
   const notification = page
     .getByRole("list", { name: "Notifications" })
     .getByRole("link", { name: title });
