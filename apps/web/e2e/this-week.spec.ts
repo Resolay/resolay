@@ -676,9 +676,11 @@ test("report ordering, By counts, Since last review, and 390 px width work toget
       waitMs: 3 * 3_600_000,
     }),
   ];
-  await page.route(route, (r) => {
+  let holdReport: PromiseWithResolvers<void> | undefined;
+  await page.route(route, async (r) => {
     const mode = new URL(r.request().url()).searchParams.get("mode");
     if (mode !== "report") return r.continue();
+    if (holdReport) await holdReport.promise;
     return r.fulfill({
       json: { asOf, lastSeq: 1, pruned: false, quietOpen: 0, rows },
     });
@@ -699,7 +701,7 @@ test("report ordering, By counts, Since last review, and 390 px width work toget
         els.map((el) => el.getAttribute("aria-label")?.split(" ")[0] ?? ""),
       );
   await expect(page.locator("main [data-row]")).toHaveCount(3);
-  expect(await rowKeys()).toEqual(["ORD-1", "ORD-2", "ORD-3"]);
+  await expect.poll(rowKeys).toEqual(["ORD-1", "ORD-2", "ORD-3"]);
   await expect(
     page.getByRole("link", { name: /^ORD-2 / }),
   ).toHaveAccessibleDescription(
@@ -721,34 +723,47 @@ test("report ordering, By counts, Since last review, and 390 px width work toget
   };
   await chooseOrder("Longest open");
   await expect(page).toHaveURL(/sort=open/);
-  expect(await rowKeys()).toEqual(["ORD-2", "ORD-3", "ORD-1"]);
+  await expect.poll(rowKeys).toEqual(["ORD-2", "ORD-3", "ORD-1"]);
 
   await chooseOrder("Longest wait");
   await expect(page).toHaveURL(/sort=wait/);
-  expect(await rowKeys()).toEqual(["ORD-3", "ORD-1", "ORD-2"]);
+  await expect.poll(rowKeys).toEqual(["ORD-3", "ORD-1", "ORD-2"]);
 
+  holdReport = Promise.withResolvers<void>();
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Order: Longest wait" }),
   ).toBeVisible();
-  expect(await rowKeys()).toEqual(["ORD-3", "ORD-1", "ORD-2"]);
+  await expect
+    .poll(async () => {
+      const keys = await rowKeys();
+      if (holdReport) {
+        holdReport.resolve();
+        holdReport = undefined;
+      }
+      return keys;
+    })
+    .toEqual(["ORD-3", "ORD-1", "ORD-2"]);
 
   await page.getByRole("button", { name: "Copy 3 tasks as Markdown" }).click();
   const manual = page.getByRole("textbox", { name: "Report Markdown" });
+  await expect(manual).toBeVisible();
+  await expect
+    .poll(async () =>
+      [...(await manual.inputValue()).matchAll(/^- \[(.*?)\]/gm)].map(
+        (m) => m[1],
+      ),
+    )
+    .toEqual(["ORD-3", "ORD-1", "ORD-2"]);
   const copied = await manual.inputValue();
-  expect([...copied.matchAll(/^- \[(.*?)\]/gm)].map((m) => m[1])).toEqual([
-    "ORD-3",
-    "ORD-1",
-    "ORD-2",
-  ]);
   expect(copied).toContain("db-replica-2");
   expect(copied).toContain("signing-key");
   expect(copied).toContain("Open total 20 days");
 
   await resizeApp(page, { width: 390, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    390,
-  );
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(390);
 
   await page.getByRole("button", { name: /^Period:/ }).click();
   await page
