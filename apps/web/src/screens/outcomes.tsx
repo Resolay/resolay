@@ -359,10 +359,12 @@ function LatestUpdate({ outcome }: { outcome: Outcome }) {
           className="z-50 grid w-[min(24rem,calc(100vw-2rem))] gap-2 rounded-lg border border-line bg-surface p-3 text-[13px] text-ink shadow-lg"
           onCloseAutoFocus={preserveOverlayFocus}
         >
-          {!online && !shown ? (
+          {!online ? (
             <p className="text-ink-muted">
               Connect to the internet to see this update.
             </p>
+          ) : query.isFetching ? (
+            <p className="text-ink-muted">Loading update…</p>
           ) : query.isError ? (
             <div className="grid gap-2">
               <p className="text-danger">Could not load this update.</p>

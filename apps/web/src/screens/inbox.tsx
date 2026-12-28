@@ -674,11 +674,20 @@ function SnoozeForm({
   onChoose: (until: string | null) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
-  const [now] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState<string | undefined>();
   const min = localDateTimeInput(
     new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000),
   );
+  function chooseAt(until: Date) {
+    if (Number.isNaN(until.getTime()) || until.getTime() <= Date.now()) {
+      setNow(new Date());
+      setError("Choose a future date and time.");
+      return;
+    }
+    setError(undefined);
+    onChoose(until.toISOString());
+  }
   return (
     <DialogContent title="Snooze until" onCloseAutoFocus={onCloseAutoFocus}>
       <div className="grid grid-cols-2 gap-2 sm:grid-flow-col sm:auto-cols-fr">
@@ -686,7 +695,7 @@ function SnoozeForm({
           <Button
             key={choice.label}
             className="h-auto min-h-9 flex-col gap-0 py-1.5 any-pointer-coarse:min-h-11"
-            onClick={() => onChoose(choice.until.toISOString())}
+            onClick={() => chooseAt(choice.until)}
           >
             <span>{choice.label}</span>
             <time
@@ -703,16 +712,7 @@ function SnoozeForm({
         onSubmit={(event) => {
           event.preventDefault();
           const until = textOf(new FormData(event.currentTarget), "until");
-          const parsed = new Date(until);
-          if (
-            Number.isNaN(parsed.getTime()) ||
-            parsed.getTime() <= Date.now()
-          ) {
-            setError("Choose a future date and time.");
-            return;
-          }
-          setError(undefined);
-          onChoose(parsed.toISOString());
+          chooseAt(new Date(until));
         }}
       >
         <TextField
@@ -912,31 +912,23 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
   const session = currentSession();
   const here = () =>
     history.state?.__TSR_key === entry && session === currentSession();
-  const go = async (
-    next?: Notification,
-    focusStayed = watchFocus(),
-    keepTop = false,
-  ) => {
+  const go = async (next?: Notification, focusStayed = watchFocus()) => {
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     const destination = next && taskHref(next);
-    const href =
-      next && keepTop
-        ? `/tasks/${next.task.identifier}`
-        : (destination?.href ?? inboxHref);
     await navigate({
-      href,
+      href: destination?.href ?? inboxHref,
       state: next ? { opened: { ...opened, id: next.id, tab } } : {},
       replace: true,
     });
     if (
-      (keepTop || !destination?.hash) &&
+      !destination?.hash &&
       (focusStayed() || document.activeElement === document.body)
     )
       focusPageHeading();
   };
   const inbox = useInboxChanges(({ done }, focusStayed) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
-    void go(neighbors[1], focusStayed, done.startsWith("Task given back."));
+    void go(neighbors[1], focusStayed);
   });
   useKeyDown((event) => {
     const command =

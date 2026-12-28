@@ -486,8 +486,16 @@ function TaskDetailView({
         project={project}
         archive={archive}
         actionsRef={setActions}
-        notificationActions={notification.actions}
+        notificationActions={narrow ? null : notification.actions}
       />
+      {narrow && notification.actions && (
+        <div
+          data-notification-bar
+          className="sticky top-20 z-20 -mx-6 -mt-4 border-line border-b bg-surface px-6 py-2 sidebar:top-8"
+        >
+          {notification.actions}
+        </div>
+      )}
       {narrow && (
         <div ref={setUnderTitle} className="-mx-2 -my-4 flex flex-wrap" />
       )}

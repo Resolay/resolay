@@ -6,6 +6,7 @@ import {
   createOutcomeUpdateRoute,
   createProjectRoute,
   createTaskRoute,
+  deleteOutcomeUpdateRoute,
   listNotificationsRoute,
   listStatusesRoute,
   setProjectMemberRoute,
@@ -13,11 +14,12 @@ import {
 } from "@resolay/schema";
 import { agentApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
 
@@ -84,13 +86,42 @@ test("Inbox row question wraps to two lines on a 390 px touch screen without shi
 
   const { context, page } = await openPhoneContext(browser);
   try {
-    await openSignedIn(page, reader.api, "/inbox");
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let intercepted = false;
+    await page.route(
+      /\/api\/v1\/notifications\?includeSnoozed=true/,
+      async (route) => {
+        if (!intercepted) {
+          intercepted = true;
+          const response = await route.fetch();
+          held.resolve();
+          await release.promise;
+          await route.fulfill({ response });
+          return;
+        }
+        await route.continue();
+      },
+    );
+    const opening = openSignedIn(page, reader.api, "/inbox");
+    await held.promise;
+    const header = page.locator("header").first();
+    const main = page.getByRole("main");
+    await expect(main).toBeVisible();
+    const [heldHeader, heldMain] = await boxesOf(header, main);
+
+    release.resolve();
+    await opening;
     const list = page.getByRole("list", { name: "Notifications" });
     const snippet = list.getByText(question);
     await expect(snippet).toBeVisible();
     await expectNoHorizontalScroll(page);
 
-    const beforeTop = (await list.boundingBox())?.y ?? 0;
+    const [loadedHeader, loadedMain] = await boxesOf(header, main);
+    expect(loadedHeader.y).toBe(heldHeader.y);
+    expect(loadedHeader.height).toBe(heldHeader.height);
+    expect(loadedMain.y).toBe(heldMain.y);
+
     const narrowStyle = await snippet.evaluate((el) => {
       const style = getComputedStyle(el);
       const lineHeight = parseFloat(style.lineHeight);
@@ -107,7 +138,6 @@ test("Inbox row question wraps to two lines on a 390 px touch screen without shi
     expect(narrowStyle.height).toBeLessThanOrEqual(
       narrowStyle.lineHeight * 2.4,
     );
-    expect((await list.boundingBox())?.y ?? 0).toBe(beforeTop);
 
     await page.setViewportSize({ width: 1280, height: 844 });
     const wideStyle = await snippet.evaluate((el) => {
@@ -276,6 +306,65 @@ test("Snooze on 390 px touch offers Later today with times, matches keyboard and
     await context.close();
   }
 
+  const { context: staleContext, page: stalePage } = await openPhoneContext(
+    browser,
+    new Date(Date.UTC(year, month, day, 14, 59, 0)),
+  );
+  try {
+    await openSignedIn(stalePage, reader.api, "/inbox");
+    await stalePage.getByRole("button", { name: "Display options" }).tap();
+    await stalePage
+      .getByRole("menuitemcheckbox", { name: "Show snoozed" })
+      .tap();
+    await stalePage.keyboard.press("Escape");
+    const list = stalePage.getByRole("list", { name: "Notifications" });
+    await list.getByRole("button", { name: `Actions for ${task.title}` }).tap();
+    await stalePage.getByRole("menuitem", { name: /Snooze/ }).tap();
+    const dialog = stalePage.getByRole("dialog", { name: "Snooze until" });
+    await dialog.getByRole("button", { name: "Unsnooze" }).tap();
+    await expect(dialog).toBeHidden();
+
+    await list.getByRole("button", { name: `Actions for ${task.title}` }).tap();
+    await stalePage.getByRole("menuitem", { name: /Snooze/ }).tap();
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Later today/ }),
+    ).toContainText("5:59 PM");
+
+    await stalePage.clock.fastForward("03:01:00");
+    await dialog.getByRole("button", { name: /Later today/ }).tap();
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByText("Choose a future date and time."),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Later today/ }),
+    ).toHaveCount(0);
+    const oneHour = dialog.getByRole("button", { name: /1 hour/ });
+    const shownTime = await oneHour.locator("time").getAttribute("datetime");
+    expect(shownTime).toBeTruthy();
+
+    const beforeSend = await reader.api.request(listNotificationsRoute, {
+      query: { includeSnoozed: "true", limit: 200 },
+    });
+    expect(
+      beforeSend.data.find((n) => n.task.id === task.id)?.snoozedUntilAt,
+    ).toBeNull();
+
+    await oneHour.tap();
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(async () => {
+        const res = await reader.api.request(listNotificationsRoute, {
+          query: { includeSnoozed: "true", limit: 200 },
+        });
+        return res.data.find((n) => n.task.id === task.id)?.snoozedUntilAt;
+      })
+      .toBe(shownTime);
+  } finally {
+    await staleContext.close();
+  }
+
   const { context: lateContext, page: latePage } = await openPhoneContext(
     browser,
     new Date(Date.UTC(year, month, day, 16, 0, 0)),
@@ -363,25 +452,35 @@ test("answering from phone Inbox opens the next notification at the top while di
     await dialog.getByLabel("Hand-off note").fill("Thursday 10:00 works.");
     await dialog.getByRole("button", { name: "Give back", exact: true }).tap();
 
-    await expect(page).toHaveURL(`/tasks/${nextTask.identifier}`);
-    const heading = page.getByRole("heading", {
-      name: "TLS certificate renewal",
-      level: 1,
-    });
+    await expect(page).toHaveURL(
+      `/tasks/${nextTask.identifier}#comment-${mention.id}`,
+    );
+    const comment = page.locator(`#comment-${mention.id}`);
+    const bar = page.locator("[data-notification-bar]");
+    const topBar = page.locator("header").first();
     const back = page.getByRole("link", { name: "Back to Inbox" });
     const nextButton = page.getByRole("button", { name: "Next notification" });
-    await expect(heading).toBeInViewport();
+    await expect(comment).toBeFocused();
+    await expect(comment).toBeInViewport();
+    await expect(bar).toBeInViewport();
     await expect(back).toBeInViewport();
     await expect(nextButton).toBeInViewport();
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+    const [topBox, barBox, commentBox] = await boxesOf(topBar, bar, comment);
+    expect(barBox.y).toBeGreaterThanOrEqual(topBox.y + topBox.height - 1);
+    expect(commentBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 1);
 
     await back.tap();
     await expect(page).toHaveURL("/inbox");
 
-    await page.goto(`/tasks/${nextTask.identifier}#comment-${mention.id}`);
-    const comment = page.locator(`#comment-${mention.id}`);
-    await expect(comment).toBeFocused();
-    await expect(comment).toBeInViewport();
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await list.getByRole("link", { name: /TLS certificate renewal/ }).click();
+    await expect(page).toHaveURL(`/tasks/${nextTask.identifier}`);
+    await expect(page.locator("[data-notification-bar]")).toHaveCount(0);
+    await expect(
+      page.getByRole("group", { name: "Notification actions" }),
+    ).toBeVisible();
   } finally {
     await context.close();
   }
@@ -459,7 +558,7 @@ test("Projects list reads the latest update on demand via click or Enter and ret
   const outcome = await api.request(createOutcomeRoute, {
     body: { name: `Audit ${suffix}`, leadTeamId: team.id, teamIds: [] },
   });
-  await api.request(createOutcomeUpdateRoute, {
+  const firstUpdate = await api.request(createOutcomeUpdateRoute, {
     params: { id: outcome.id },
     body: {
       health: "atRisk",
@@ -496,12 +595,52 @@ test("Projects list reads the latest update on demand via click or Enter and ret
   await expect(popover).toBeHidden();
   await expect(healthButton).toBeFocused();
 
+  await api.request(deleteOutcomeUpdateRoute, {
+    params: { id: outcome.id, updateId: firstUpdate.id },
+    headers: { "if-match": `"${firstUpdate.version}"` },
+  });
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/v1/outcomes/${outcome.id}/updates*`,
+    async (route) => {
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    },
+  );
+
   await page.keyboard.press("Enter");
+  await held.promise;
   await expect(popover).toBeVisible();
-  await expect(popover).toContainText(
+  await expect(popover).toContainText("Loading update…");
+  await expect(popover).not.toContainText(
     "Waiting on hardware sign-off before rollout.",
   );
+  release.resolve();
+  await expect(popover).toContainText("No updates yet.");
+  await page.unroute(`**/api/v1/outcomes/${outcome.id}/updates*`);
+
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
   await expect(healthButton).toBeFocused();
+
+  await api.request(createOutcomeUpdateRoute, {
+    params: { id: outcome.id },
+    body: { health: "onTrack", body: "Hardware arrived today." },
+  });
+  await page.keyboard.press("Enter");
+  await expect(popover).toContainText("Hardware arrived today.");
+  await page.keyboard.press("Escape");
+  await expect(popover).toBeHidden();
+
+  await setWorkerOffline(page.context(), true);
+  await page.keyboard.press("Enter");
+  await expect(popover).toContainText(
+    "Connect to the internet to see this update.",
+  );
+  await expect(popover).not.toContainText("Hardware arrived today.");
+  await page.keyboard.press("Escape");
+  await setWorkerOffline(page.context(), false);
 });
