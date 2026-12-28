@@ -83,8 +83,8 @@ export async function clickAfterSessionEnds(target: Locator) {
     };
   });
   try {
-    await page.context().clearCookies();
     await target.click();
+    await page.context().clearCookies();
   } finally {
     await release.evaluate((resume) => resume());
     await release.dispose();
