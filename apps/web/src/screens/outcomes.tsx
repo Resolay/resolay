@@ -14,6 +14,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { healthLabels, useProjectReadOnFocus } from "./outcome-updates.tsx";
 
 export const stateLabels: Record<OutcomeState, string> = {
   backlog: "Backlog",
@@ -75,6 +76,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   const query = useQuery(
     outcomesQuery(me.id, search.team, search.state, search.archived),
   );
+  useProjectReadOnFocus(query.refetch);
   const navigate = useNavigate();
   const { openOutcomeCreate } = useCommandHost();
   const change = (next: OutcomeSearch) =>
@@ -157,6 +159,10 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                   <dl className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
                     <dt className="text-ink-muted">State</dt>
                     <dd>{stateLabels[outcome.state]}</dd>
+                    <dt className="text-ink-muted">Latest update</dt>
+                    <dd>
+                      <LatestUpdate outcome={outcome} />
+                    </dd>
                     <dt className="text-ink-muted">Lead</dt>
                     <dd>
                       {outcome.leadId ? <ActorName id={outcome.leadId} /> : "—"}
@@ -182,6 +188,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                     {[
                       "Name",
                       "State",
+                      "Latest update",
                       "Lead",
                       "Target date",
                       "Progress",
@@ -254,6 +261,9 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
         {stateLabels[outcome.state]}
       </td>
       <td className="p-2">
+        <LatestUpdate outcome={outcome} />
+      </td>
+      <td className="p-2">
         {outcome.leadId ? (
           <span className="inline-flex items-center gap-2">
             <span
@@ -276,5 +286,30 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
         {outcome.teams.map((team) => team.key).join(", ")}
       </td>
     </tr>
+  );
+}
+
+const shortDate = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+});
+const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+
+function LatestUpdate({ outcome }: { outcome: Outcome }) {
+  const update = outcome.latestUpdate;
+  if (!update) return "—";
+  const date = new Date(update.createdAt);
+  const health = healthLabels[update.health];
+  return (
+    <Link
+      to="/project/$id"
+      params={{ id: outcome.id }}
+      hash="project-updates"
+      aria-label={`Latest update for ${outcome.name}, ${health}, ${fullDate.format(date)}`}
+      className="underline"
+    >
+      {health} ·{" "}
+      <time dateTime={update.createdAt}>{shortDate.format(date)}</time>
+    </Link>
   );
 }
