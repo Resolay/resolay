@@ -228,7 +228,9 @@ test("an answer without the field and a refused one show no note", async ({
       peekAt(page, task).getByText("About: Fire the kiln"),
     ).toBeVisible();
   };
+  let mocking = true;
   await page.route(commentsRead, async (route) => {
+    if (!mocking) return route.fallback();
     const response = await fetchFromItsOwnAddress(route, page.context());
     const { currentHandoff, ...json } = await response.json();
     expect(currentHandoff).toBeDefined();
@@ -236,7 +238,7 @@ test("an answer without the field and a refused one show no note", async ({
   });
   await again();
   await expect(noteIn(page, task)).toHaveCount(0);
-  await page.unroute(commentsRead);
+  mocking = false;
   await again();
   await expect(noteIn(page, task)).toBeVisible();
   await page.route(commentsRead, (route) =>

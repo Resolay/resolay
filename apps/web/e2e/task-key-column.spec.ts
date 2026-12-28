@@ -5,7 +5,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
-import { resizeApp } from "./layout.ts";
+import { expectEllipsis, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -321,6 +321,7 @@ test("task identifiers fit across list groups and board widths while narrow rows
   await page.goto(`/projects/${long.key}?view=board`);
   const board = page.getByRole("region", { name: "Board" });
   const card = board
+    .getByRole("region", { name: "No priority", exact: true })
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: longIdentifier }) });
   await expect(card).toBeVisible({ timeout: 15_000 });
@@ -373,6 +374,11 @@ test("task identifiers fit across list groups and board widths while narrow rows
     .getByRole("menuitemradio", { name: "Status" })
     .click();
   const clippedGroup = page.getByRole("region", { name: clippedStatusName });
+  const heading = clippedGroup.getByRole("heading", { level: 2 });
+  const count = heading.locator(":scope > span").last();
+  await expect(count).toHaveText("1");
+  await expect(count).toBeVisible();
+  await expectEllipsis(heading.getByText(clippedStatusName, { exact: true }));
   await expect(async () => {
     const clipped = await clippedGroup.evaluate((group) => {
       const heading = group.querySelector<HTMLElement>("h2");
@@ -385,8 +391,6 @@ test("task identifiers fit across list groups and board widths while narrow rows
       const countBounds = count.getBoundingClientRect();
       return {
         headingFits: heading.scrollWidth <= heading.clientWidth,
-        nameTruncated: name.scrollWidth > name.clientWidth,
-        countVisible: count.getClientRects().length > 0,
         countAfterName: countBounds.left >= nameBounds.right,
         countInsideHeading:
           countBounds.left >= headingBounds.left &&
@@ -398,8 +402,6 @@ test("task identifiers fit across list groups and board widths while narrow rows
     });
     expect(clipped).toEqual({
       headingFits: true,
-      nameTruncated: true,
-      countVisible: true,
       countAfterName: true,
       countInsideHeading: true,
       countInsideWindow: true,
