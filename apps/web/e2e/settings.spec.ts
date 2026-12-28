@@ -49,6 +49,7 @@ const teamSections = [
   "Labels",
   "Chat channels",
   "Webhooks",
+  "Delete team",
 ];
 
 function sectionLinks(page: Page) {

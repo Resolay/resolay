@@ -5,7 +5,7 @@ import {
   listDeletedTeamsRoute,
   restoreTeamRoute,
 } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
+import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
   queryOptions,
   useMutation,
@@ -234,7 +234,7 @@ function RecentlyDeleted() {
                       restored.current = null;
                       trigger.current = event.currentTarget;
                       restore.reset();
-                      setAttempt({ team, key: crypto.randomUUID() });
+                      setAttempt({ team, key: idempotencyKey() });
                     }}
                   >
                     Restore team

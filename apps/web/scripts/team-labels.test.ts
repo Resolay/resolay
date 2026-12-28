@@ -18,6 +18,11 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Added to a project",
   ],
   "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
+  "/screens/delete-team.tsx": [
+    "The team takes part in projects.",
+    "Projects led",
+    "Shared projects",
+  ],
   "/screens/team.tsx": ["Projects"],
   "/screens/teams.tsx": [
     "Previous members, including agents, will regain access. The team will take part in its projects again. Webhooks and channels will stay paused until someone turns them on.",

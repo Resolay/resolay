@@ -6,17 +6,22 @@ import {
   deleteTeamRoute,
   getTeamDeletionPreviewRoute,
   listDeletedTeamsRoute,
+  listProjectsRoute,
   meRoute,
   restoreTeamRoute,
+  setProjectMemberRoute,
+  updateProjectRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { withDatabase } from "./acceptance/world.ts";
 import { changeCheckAnswered, stopFollowingChanges } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
+import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 const listPath = listDeletedTeamsRoute.path;
@@ -494,4 +499,425 @@ test("an offline team stays visible until reconnect, and then stays gone on anot
   await expect(link).toBeVisible({ timeout: 12_000 });
   await expect(missing(page)).toHaveCount(0);
   await expect(page).toHaveURL(path);
+});
+
+const settings = (team: Team) => `/teams/${team.key}/settings`;
+const deletion = (page: Page) => page.getByRole("dialog", { name: /^Delete / });
+const trigger = (page: Page) =>
+  page.getByRole("button", { name: "Delete team" });
+const submit = (page: Page) =>
+  deletion(page).getByRole("button", { name: "Delete team" });
+const teamsHeading = (page: Page) =>
+  page.getByRole("heading", { name: "Teams", exact: true });
+
+async function enterKey(page: Page, team: Team) {
+  await trigger(page).click();
+  await deletion(page)
+    .getByLabel(`Type ${team.key} to confirm.`)
+    .fill(team.key);
+}
+
+test.describe("Delete team", () => {
+  test.use({ serviceWorkers: "block", timezoneId: "UTC" });
+
+  for (const width of [1280, 390]) {
+    test(`the keyboard deletes a team and returns to Teams at ${width} pixels`, async ({
+      page,
+      context,
+    }) => {
+      const { api, team } = await personalTeam();
+      await pin(api, team);
+      await page.setViewportSize({ width, height: 844 });
+      await stopFollowingChanges(page);
+      await openSignedIn(page, api, settings(team));
+      await moveFocusTo(
+        page,
+        "Tab",
+        page.getByRole("link", { name: "Delete team" }),
+      );
+      await page.keyboard.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "Delete team" }),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(trigger(page)).toBeFocused();
+      await setWorkerOffline(context, true);
+      await expect(trigger(page)).toHaveAccessibleDescription("You're offline");
+      await page.keyboard.press("Enter");
+      await expect(deletion(page)).toHaveCount(0);
+      await setWorkerOffline(context, false);
+      await expect(trigger(page)).toBeEnabled();
+      await page.keyboard.press("Enter");
+      const dialog = deletion(page);
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      await expect(dialog).toHaveAccessibleName(
+        `Delete ${team.name} (${team.key})?`,
+      );
+      await expect(dialog).toHaveAccessibleDescription(
+        /Everyone will lose access now.*30 days.*Recently deleted.*permanently removed.*Logs, backups and sent messages.*stays reserved/,
+      );
+      await expect(cancel).toBeFocused();
+      await expect(dialog.getByRole("term")).toHaveText(["People"]);
+      await expect(dialog.getByRole("definition")).toHaveText("1");
+      await expect(
+        dialog.getByText("Personal views and favorites for this team go too."),
+      ).toBeVisible();
+      await expectNoHorizontalScroll(page);
+      if (width === 390) {
+        const [first, second] = await boxesOf(cancel, submit(page));
+        expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+      }
+      await page.keyboard.press("Escape");
+      await expect(trigger(page)).toBeFocused();
+      await page.keyboard.press("Enter");
+      const field = dialog.getByLabel(`Type ${team.key} to confirm.`);
+      await expect(field).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(field).toBeFocused();
+      for (const wrong of ["OTHER", team.key.toLowerCase()]) {
+        await page.keyboard.type(wrong);
+        await expect(submit(page)).toBeDisabled();
+        await page.keyboard.press("Control+a");
+      }
+      await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+      await page.evaluate(
+        (key) => navigator.clipboard.writeText(key),
+        team.key,
+      );
+      await page.keyboard.press("Control+v");
+      await expect(submit(page)).toBeEnabled();
+      await page.keyboard.press("Enter");
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(submit(page)).toBeFocused();
+      const receipt = page.waitForResponse((r) =>
+        r.url().endsWith(`/${team.key}/delete`),
+      );
+      await page.keyboard.press("Enter");
+      const { deletionDeadline } = await (await receipt).json();
+      await expect(teamsHeading(page)).toBeFocused();
+      const until = new Date(deletionDeadline).toLocaleString("en-US", {
+        dateStyle: "medium",
+        timeStyle: "long",
+        timeZone: "UTC",
+      });
+      await expect(
+        notice(page, `${team.name} deleted. Restore before ${until}.`),
+      ).toBeAttached();
+      await expect(reopen(page, team)).toBeVisible();
+      await expect(mine(page).getByText(team.name)).toHaveCount(0);
+      if (width === 1280) {
+        await expect(teamLink(page, team)).toHaveCount(0);
+        await expect(favorite(page, team)).toHaveCount(0);
+        await page.keyboard.press("Control+k");
+        const menu = page.getByRole("dialog", { name: "Command menu" });
+        await expect(menu).toBeVisible();
+        await expect(
+          menu.getByRole("option", { name: `Go to ${team.name}` }),
+        ).toHaveCount(0);
+        await page.keyboard.press("Escape");
+      }
+      await reopen(page, team).click();
+      await confirm(page, team).click();
+      await expect(notice(page, `${team.name} restored`)).toBeAttached();
+      await page.goto(settings(team));
+      await expect(trigger(page)).toBeEnabled();
+    });
+
+    test(`the dialog lists reasons without naming records at ${width} pixels`, async ({
+      page,
+    }) => {
+      const { api, team } = await personalTeam();
+      const name = "Garden".repeat(16);
+      await api.request(updateProjectRoute, {
+        params: { key: team.key },
+        body: { name },
+      });
+      await api.request(createTaskRoute, {
+        body: { projectId: team.id, title: "Secret planting plan" },
+      });
+      await newReader((await workspace()).api, team);
+      await page.setViewportSize({ width, height: 844 });
+      await openSignedIn(page, api, settings(team));
+      await trigger(page).click();
+      const dialog = deletion(page);
+      await expect(dialog).toHaveAccessibleName(
+        `Delete ${name} (${team.key})?`,
+      );
+      await expect(dialog.getByRole("listitem")).toHaveText([
+        "The team must have one owner and no other members.",
+        "The team has tasks.",
+        "Task identifiers still use this team's key.",
+      ]);
+      await expect(dialog).not.toContainText("Secret planting plan");
+      await expect(dialog.getByRole("textbox")).toHaveCount(0);
+      await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+      await expect(dialog.getByRole("button")).toBeFocused();
+      expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(
+        true,
+      );
+      await page.keyboard.press("Escape");
+      await expect(trigger(page)).toBeFocused();
+    });
+  }
+
+  for (const pending of [false, true]) {
+    test(`Back keeps the other team's settings when deletion is ${pending ? "pending" : "armed"}`, async ({
+      page,
+    }) => {
+      const { api, team } = await personalTeam();
+      const other = await makeTeam(api);
+      await openSignedIn(page, api, settings(other));
+      const sidebar = page.getByRole("navigation", { name: "Settings" });
+      const link = sidebar.getByRole("link", { name: team.name });
+      await link.click();
+      await expect(page).toHaveURL(settings(team));
+      await enterKey(page, team);
+      await expect(submit(page)).toBeEnabled();
+      const release = Promise.withResolvers<void>();
+      try {
+        if (pending) {
+          const path = `**/teams/${team.key}/delete`;
+          await page.route(path, async (route) => {
+            await release.promise;
+            await route.fallback();
+          });
+          const sent = page.waitForRequest(path);
+          await submit(page).click();
+          await sent;
+        }
+        await page.goBack();
+        await expect(page).toHaveURL(settings(other));
+        await expect(
+          page.getByText(`${other.key} · ${other.name}`, { exact: true }),
+        ).toBeAttached();
+        if (pending) {
+          const refreshed = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === listProjectsRoute.path,
+          );
+          release.resolve();
+          await refreshed;
+          await expect(link).toHaveCount(0);
+          await expect(page).toHaveURL(settings(other));
+        }
+        await expect(deletion(page)).toHaveCount(0);
+        await trigger(page).click();
+        await expect(
+          deletion(page).getByLabel(`Type ${other.key} to confirm.`),
+        ).toHaveValue("");
+      } finally {
+        release.resolve();
+      }
+    });
+  }
+
+  test("a deleted team leaves Your teams before the next list arrives", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await stopFollowingChanges(page);
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    const release = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === listProjectsRoute.path,
+      async (route) => {
+        held.resolve();
+        await release.promise;
+        await route.fallback();
+      },
+    );
+    try {
+      await submit(page).click();
+      await held.promise;
+      await expect(reopen(page, team)).toBeVisible();
+      await expect(
+        mine(page).getByRole("link", { name: team.name, exact: true }),
+      ).toHaveCount(0);
+      await expect(teamLink(page, team)).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  test("a replay after restoration announces no restore deadline", async ({
+    page,
+    context,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    await page.route(
+      `**/teams/${team.key}/delete`,
+      async (route) => {
+        const receipt = await fetchFromItsOwnAddress(route, context);
+        await restore(api, team, (await receipt.json()).generation);
+        await route.abort("connectionreset");
+      },
+      { times: 1 },
+    );
+    await submit(page).click();
+    await expect(deletion(page).getByRole("alert")).toBeVisible();
+    const replay = page.waitForResponse((response) =>
+      response.url().endsWith("/delete"),
+    );
+    await submit(page).click();
+    expect((await replay).headers()["idempotency-replayed"]).toBe("true");
+    await expect(teamsHeading(page)).toBeFocused();
+    await expect(
+      mine(page).getByRole("link", { name: team.name, exact: true }),
+    ).toBeVisible();
+    await expect(notice(page, "Restore before")).toHaveCount(0);
+  });
+
+  test("a dropped preview can be retried in the dialog or after closing it", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await page.route(
+      "**/deletion-preview",
+      (route) => route.abort("connectionreset"),
+      { times: 2 },
+    );
+    await trigger(page).click();
+    const dialog = deletion(page);
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(trigger(page)).toBeEnabled();
+    await trigger(page).click();
+    const retry = dialog.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(dialog.getByLabel(`Type ${team.key} to confirm.`)).toHaveValue(
+      "",
+    );
+  });
+
+  test("a new preview replaces the old name and key and requires confirmation again", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    const updated = await api.request(updateProjectRoute, {
+      params: { key: team.key },
+      body: { key: `N${uniqueSuffix().toUpperCase()}`, name: "Nursery" },
+    });
+    const conflict = page.waitForResponse(
+      (r) => r.status() === 409 && r.url().endsWith("/delete"),
+    );
+    await submit(page).click();
+    const { preview } = await (await conflict).json();
+    await expect(deletion(page).getByRole("status")).toContainText(
+      "The team changed.",
+    );
+    await expect(deletion(page)).toHaveAccessibleName(
+      `Delete Nursery (${updated.key})?`,
+    );
+    const field = deletion(page).getByLabel(`Type ${updated.key} to confirm.`);
+    await expect(field).toHaveValue("");
+    await expect(submit(page)).toBeDisabled();
+    await field.fill(updated.key);
+    const retried = page.waitForRequest((request) =>
+      request.url().endsWith("/delete"),
+    );
+    await submit(page).click();
+    expect((await retried).postDataJSON()).toEqual({
+      key: updated.key,
+      token: preview.token,
+    });
+    await expect(reopen(page, updated)).toBeVisible();
+  });
+
+  test("a lost answer replays the same receipt with one deletion", async ({
+    page,
+    context,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    const keys: (string | undefined)[] = [];
+    const receipts: unknown[] = [];
+    await page.route(`**/teams/${team.key}/delete`, async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      const response = await fetchFromItsOwnAddress(route, context);
+      receipts.push(await response.json());
+      if (keys.length === 1) await route.abort("connectionreset");
+      else await route.fulfill({ response });
+    });
+    await submit(page).click();
+    await expect(deletion(page).getByRole("alert")).toBeVisible();
+    await expect(submit(page)).toBeEnabled();
+    const retry = page.waitForResponse((r) => r.url().endsWith("/delete"));
+    await submit(page).click();
+    await retry;
+    expect(keys).toEqual([expect.any(String), keys[0]]);
+    expect(receipts).toEqual([
+      expect.objectContaining({ generation: 1 }),
+      receipts[0],
+    ]);
+    await expect(reopen(page, team)).toBeVisible();
+    const activity = await withDatabase((db) =>
+      db.query(
+        "select type from event where project_id = $1 and type = 'project.deleted'",
+        [team.id],
+      ),
+    );
+    expect(activity.rows).toHaveLength(1);
+  });
+
+  test("a manager who loses access to settings sees why deletion was refused", async ({
+    page,
+  }) => {
+    const { api, project } = await workspace();
+    const owner = await newReader(api, project);
+    const team = await makeTeam(owner.api);
+    await openSignedIn(page, owner.api, settings(team));
+    await enterKey(page, team);
+    await api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: (await api.request(meRoute)).id },
+      body: { role: "admin" },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: owner.user.id },
+      body: { role: "member" },
+    });
+    await submit(page).click();
+    await expect(deletion(page).getByRole("alert")).toHaveText(
+      "Only someone who manages this team can delete it.",
+    );
+    await expect(deletion(page).getByRole("textbox")).toHaveCount(0);
+  });
+
+  test("a team deleted elsewhere takes the manager back to Teams", async ({
+    page,
+  }) => {
+    const { api, team } = await personalTeam();
+    await openSignedIn(page, api, settings(team));
+    await enterKey(page, team);
+    await remove(api, team);
+    await submit(page).click();
+    await expect(teamsHeading(page)).toBeFocused();
+    await expect(reopen(page, team)).toBeVisible();
+  });
+
+  test("deleting the last team leaves Create team available", async ({
+    emptyWorkspace: { page, url },
+  }) => {
+    const { api, project } = await workspace(url);
+    await openSignedIn(page, api, settings(project));
+    await enterKey(page, project);
+    await submit(page).click();
+    await expect(reopen(page, project)).toBeVisible();
+    expect(await api.requestAll(listProjectsRoute)).toEqual([]);
+    await page.getByRole("button", { name: "Create team" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Create team" }),
+    ).toBeVisible();
+  });
 });

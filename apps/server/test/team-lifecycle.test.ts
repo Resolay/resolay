@@ -399,6 +399,7 @@ test("a former member's personal view survives restore and is removed at the dea
 test("shared views, settings, statuses, labels, groups, rules and moved tasks block deletion by kind", async () => {
   const { id, key, workspace, app, admin, pool, preview, remove } =
     await setup();
+  expect((await preview()).reasons).toEqual([]);
   const other = await createProject(workspace, admin, "OPS");
   const task = await newTask(workspace, admin, { teamId: id, title: "Moved" });
   written(await patchTask(workspace, admin, task.id, { teamId: other.id }));
@@ -445,8 +446,8 @@ test("shared views, settings, statuses, labels, groups, rules and moved tasks bl
       })
     ).status,
   ).toBe(201);
-  const answer = await remove((await preview()).token);
-  expect(refused(answer, "team-not-empty").blockers).toEqual([
+  const current = await preview();
+  expect(current.reasons).toEqual([
     "taskAliases",
     "projects",
     "views",
@@ -458,6 +459,11 @@ test("shared views, settings, statuses, labels, groups, rules and moved tasks bl
     "settings",
     "statuses",
   ]);
+  const answer = await remove(current.token);
+  expect(refused(answer, "team-not-empty")).toMatchObject({
+    blockers: current.reasons,
+    preview: { reasons: current.reasons },
+  });
   expect(answer.text).not.toContain("Shared view");
   expect((await preview()).team.key).toBe(key);
 });
@@ -473,7 +479,7 @@ async function ordered(
   return runInLockOrder(workspace, gate, first, second);
 }
 
-test.each(["task", "join", "webhook", "view", "move", "delete"])(
+test.each(["task", "join", "project", "webhook", "view", "move", "delete"])(
   "deletion serializes both ways with a concurrent %s",
   async (kind) => {
     stubAccessDns();
@@ -496,6 +502,11 @@ test.each(["task", "join", "webhook", "view", "move", "delete"])(
           case "join":
             return send(app, "POST", "/api/v1/teams/ENG/join", {
               as: guest.credentials,
+            });
+          case "project":
+            return send(app, "POST", "/api/v1/outcomes", {
+              as: admin,
+              body: { name: "Launch", leadTeamId: id },
             });
           case "webhook":
             return send(app, "POST", "/api/v1/webhooks", {
@@ -536,17 +547,20 @@ test.each(["task", "join", "webhook", "view", "move", "delete"])(
         ).toBe(1);
       } else {
         expect(loser.status, loser.text).toBe(409);
+        const reasons =
+          kind === "task" || kind === "move"
+            ? ["tasks", "taskAliases"]
+            : [kind === "join" ? "members" : `${kind}s`];
         expect(loser.body).toMatchObject({
-          blockers: expect.arrayContaining([
-            kind === "join"
-              ? "members"
-              : kind === "move"
-                ? "tasks"
-                : `${kind}s`,
-          ]),
-          preview: { team: { id } },
+          blockers: reasons,
+          preview: { team: { id }, reasons },
         });
-        expect((await preview()).team.id).toBe(id);
+        const fresh = await preview();
+        expect(fresh.team.id).toBe(id);
+        expect(fresh.reasons).toEqual(reasons);
+        expect(
+          refused(await remove(fresh.token), "team-not-empty").blockers,
+        ).toEqual(fresh.reasons);
       }
     }
   },

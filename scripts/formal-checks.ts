@@ -424,6 +424,10 @@ export const inventory = {
     ],
     invariants: ["noLateWrite", "noDeadlock", "removalIsFinal"],
   },
+  "team-confirmation": {
+    actions: ["preview", "addRecord", "confirm"],
+    invariants: ["deletedTeamWasEmpty"],
+  },
   "team-deletion-preview": {
     actions: ["beginPreview", "readCounts", "changeTeam", "readLinks"],
     invariants: ["previewMatchesSnapshot"],
@@ -985,6 +989,11 @@ export const checks = {
   "formal/team-deletion.tla.ts": {
     inventory: inventory["team-deletion"],
     minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/team-confirmation.tla.ts": {
+    inventory: inventory["team-confirmation"],
+    minimumStates: 6,
     singleWorker: true,
   },
   "formal/team-deletion-preview.tla.ts": {
@@ -2027,6 +2036,13 @@ export const checks = {
     "noDeadlock",
     "write(*) write(*)",
     valueIs("held", ["move", "edit"]),
+  ),
+  "formal/mutants/team-confirmation-trust-preview.tla.ts": mutant(
+    "team-confirmation",
+    "deletedTeamWasEmpty",
+    "preview addRecord confirm",
+    valueIs("occupied", true),
+    valueIs("deleted", true),
   ),
   "formal/mutants/team-deletion-preview-read-committed.tla.ts": mutant(
     "team-deletion-preview",
