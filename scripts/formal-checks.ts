@@ -828,7 +828,7 @@ export const checks = {
   },
   "formal/lead-focus.tla.ts": {
     inventory: inventory["lead-focus"],
-    minimumStates: 4,
+    minimumStates: 6,
     singleWorker: true,
   },
   "formal/compose-holder.tla.ts": {
@@ -1496,6 +1496,12 @@ export const checks = {
     "currentLeadFocus",
     "openMenu arrivePeople",
     valueIs("focus", "menu"),
+  ),
+  "formal/mutants/lead-focus-moved-arrival.tla.ts": mutant(
+    "lead-focus",
+    "currentLeadFocus",
+    "openMenu pressArrow arrivePeople",
+    valueIs("focus", "lead"),
   ),
   "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
     "compose-holder",

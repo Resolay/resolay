@@ -11,6 +11,7 @@ import {
   updateTaskRoute,
   updateWebhookRoute,
 } from "@resolay/schema";
+import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
@@ -334,7 +335,16 @@ test("the current lead gets focus when the people arrive while the menu is open"
   await expect(
     menu.getByRole("menuitem", { name: lead.user.displayName }),
   ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await expect(
+    menu.getByRole("menuitem", { name: lead.user.displayName }),
+  ).toBeFocused();
+  const saved = answered(page, "PATCH", new RegExp(`/outcomes/${outcome.id}$`));
   await page.keyboard.press("Enter");
+  expect((await saved).status()).toBe(200);
   await expect(menu).toHaveCount(0);
   const stored = await api.request(getOutcomeRoute, {
     params: { id: outcome.id },
