@@ -88,6 +88,7 @@ const toolFields = {
     ...fieldsOf(UpdateComment),
   ],
   delete_comment: fieldsOf(deleteCommentRoute.request.params),
+  list_events: ["after", "limit"],
   list_projects: fieldsOf(listProjectsRoute.request.query),
   get_project: ["query"],
   list_teams: fieldsOf(listTeamsRoute.request.query),
@@ -203,6 +204,7 @@ describe("the MCP server", () => {
         "list_comments",
         "save_comment",
         "delete_comment",
+        "list_events",
         "list_projects",
         "get_project",
         "list_teams",
@@ -1845,5 +1847,305 @@ describe("the notification tools", () => {
     );
     expect(overCap.comments).toHaveLength(20);
     expect(overCap.hasOlderComments).toBe(true);
+  });
+
+  test("list_events returns plain comments on held tasks, mentions, and hand-offs in one call, advances the cursor, bounds text, hides left teams, and surfaces pruned cursors", {
+    timeout: 20_000,
+  }, async () => {
+    const { workspace, mia, coder, project, asCoder, url } = await team();
+    const ops = await createProject(workspace, workspace.admin, "OPS");
+    await setMember(workspace, ops.key, mia.id);
+    await setMember(workspace, ops.key, coder.id);
+    const other = await addAgentCreatedBy(workspace, mia, "other");
+    await setMember(workspace, project.key, other.id);
+
+    const requests: { method: string; path: string }[] = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const target = new URL(String(input));
+      requests.push({ method: init?.method ?? "GET", path: target.pathname });
+      return fetch(input, init);
+    };
+    const [mine, theirs] = InMemoryTransport.createLinkedPair();
+    await createMcpServer(
+      createClient({ baseUrl: url, token: asCoder.secret, fetch: fetcher }),
+      { actor: { id: coder.id, kind: "agent" } },
+    ).connect(theirs);
+    const mcp = new Client({ name: "agent", version: "0.0.0" });
+    await mcp.connect(mine);
+
+    const held = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Question task",
+      assigneeId: mia.id,
+      delegateId: coder.id,
+      handoffNote: "Start here.",
+    });
+    const unheld = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Other task",
+      assigneeId: mia.id,
+    });
+    const opsTask = await newTask(workspace, workspace.admin, {
+      projectId: ops.id,
+      title: "Ops task",
+      assigneeId: mia.id,
+      delegateId: coder.id,
+    });
+    const handedAway = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Reassigned away",
+      assigneeId: mia.id,
+      delegateId: coder.id,
+    });
+    await send(workspace.app, "PATCH", `/api/v1/tasks/${handedAway.id}`, {
+      as: mia.credentials,
+      body: { delegateId: other.id, handoffNote: "Moving to other" },
+    });
+
+    await send(workspace.app, "POST", `/api/v1/tasks/${held.id}/comments`, {
+      as: asCoder,
+      body: { body: "Should I include archived items?" },
+    });
+    const answerComment = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/tasks/${held.id}/comments`,
+      {
+        as: mia.credentials,
+        body: { body: "Yes, include archived items." },
+      },
+    );
+    expect(answerComment.status).toBe(201);
+    const answerId = (answerComment.body as { id: string }).id;
+
+    const longBody = `@coder ${"x".repeat(600)}`;
+    const mentionComment = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/tasks/${unheld.id}/comments`,
+      {
+        as: mia.credentials,
+        body: { body: longBody },
+      },
+    );
+    expect(mentionComment.status).toBe(201);
+    const mentionId = (mentionComment.body as { id: string }).id;
+
+    await send(workspace.app, "POST", `/api/v1/tasks/${unheld.id}/comments`, {
+      as: mia.credentials,
+      body: { body: "Unrelated comment on unheld task." },
+    });
+    await send(workspace.app, "POST", `/api/v1/tasks/${opsTask.id}/comments`, {
+      as: mia.credentials,
+      body: { body: "Secret ops answer" },
+    });
+
+    await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/teams/${ops.key}/members/${coder.id}`,
+      { as: workspace.admin },
+    );
+
+    requests.length = 0;
+    const first = answered(await call(mcp, "list_events", {})) as {
+      startedFrom: number;
+      nextAfter: number;
+      hasMore: boolean;
+      items: {
+        seq: number;
+        at: string;
+        kind: string;
+        task: string;
+        actor: { id: string; kind: string };
+        commentId: string | null;
+        text: string | null;
+        truncated?: boolean;
+      }[];
+    };
+    expect(requests).toEqual([{ method: "GET", path: "/api/v1/events" }]);
+    expect(first.startedFrom).toBe(0);
+    expect(first.hasMore).toBe(false);
+    expect(first.items.map((item) => [item.kind, item.task])).toEqual([
+      ["handoff", held.identifier],
+      ["handoff", handedAway.identifier],
+      ["comment", held.identifier],
+      ["mention", unheld.identifier],
+    ]);
+    expect(first.items[0]).toMatchObject({
+      kind: "handoff",
+      task: held.identifier,
+      text: "Start here.",
+    });
+    expect(first.items[2]).toMatchObject({
+      kind: "comment",
+      task: held.identifier,
+      actor: { id: mia.id, kind: "human" },
+      commentId: answerId,
+      text: "Yes, include archived items.",
+    });
+    expect(first.items[3]).toMatchObject({
+      kind: "mention",
+      task: unheld.identifier,
+      actor: { id: mia.id, kind: "human" },
+      commentId: mentionId,
+      truncated: true,
+    });
+    expect([...(first.items[3]?.text ?? "")].length).toBe(500);
+    expect(first.items[3]?.text?.endsWith("…")).toBe(true);
+    expect(JSON.stringify(first)).not.toContain("Secret ops answer");
+    expect(JSON.stringify(first)).not.toContain("Moving to other");
+    expect(JSON.stringify(first)).not.toContain(
+      "Should I include archived items?",
+    );
+
+    requests.length = 0;
+    const second = answered(
+      await call(mcp, "list_events", { after: first.nextAfter }),
+    ) as { items: unknown[]; nextAfter: number; startedFrom?: number };
+    expect(requests).toEqual([{ method: "GET", path: "/api/v1/events" }]);
+    expect(second.items).toEqual([]);
+    expect(second.nextAfter).toBe(first.nextAfter);
+    expect(second.startedFrom).toBeUndefined();
+
+    await workspace.pool.query("DELETE FROM event WHERE seq <= $1", [
+      first.nextAfter - 1,
+    ]);
+    const tooOld = await call(mcp, "list_events", { after: 0 });
+    expect(tooOld.isError).toBe(true);
+    expect(jsonOf(tooOld)).toMatchObject({
+      status: 410,
+      type: problemType("events-pruned"),
+      oldestSeq: first.nextAfter,
+    });
+
+    const recovered = answered(await call(mcp, "list_events", {})) as {
+      startedFrom: number;
+      nextAfter: number;
+      items: unknown[];
+    };
+    expect(recovered.startedFrom).toBe(first.nextAfter - 1);
+    expect(recovered.nextAfter).toBe(first.nextAfter);
+    await mcp.close();
+  });
+
+  test("bare get_task includes only the current hand-over note and stays smaller than include=relay", async () => {
+    const { mcp, workspace, mia, coder, project } = await team();
+    const task = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Multi-round task",
+      assigneeId: mia.id,
+      delegateId: coder.id,
+      handoffNote: "Round 1 note.",
+    });
+    await send(workspace.app, "PATCH", `/api/v1/tasks/${task.id}`, {
+      as: mia.credentials,
+      body: { delegateId: null, handoffNote: "Round 2 back to mia." },
+    });
+    await send(workspace.app, "PATCH", `/api/v1/tasks/${task.id}`, {
+      as: mia.credentials,
+      body: { delegateId: coder.id, handoffNote: "Round 3 final instruction." },
+    });
+
+    const bare = TaskDetail.parse(
+      answered(await call(mcp, "get_task", { id: task.identifier })),
+    );
+    expect(bare.currentHandoff).toMatchObject({
+      actorId: mia.id,
+      body: "Round 3 final instruction.",
+    });
+    expect(bare.relay).toBeUndefined();
+    expect(JSON.stringify(bare)).not.toContain("Round 1 note.");
+
+    const withRelay = TaskDetail.parse(
+      answered(
+        await call(mcp, "get_task", { id: task.identifier, include: "relay" }),
+      ),
+    );
+    expect(Buffer.byteLength(JSON.stringify(bare))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(withRelay)),
+    );
+  });
+
+  test("list_tasks accepts several status types, list_users filters by handle or name, save_task example uses a default status, and get_task_status error names team", async () => {
+    const { mcp, workspace, mia, coder, project } = await team();
+    const backlog = await statusIdOf(workspace, project.key, "backlog");
+    const unstarted = await statusIdOf(workspace, project.key, "unstarted");
+    const started = await statusIdOf(workspace, project.key, "started");
+    const tBacklog = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Backlog item",
+      statusId: backlog,
+    });
+    const tTodo = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Todo item",
+      statusId: unstarted,
+    });
+    const tActive = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Active item",
+      statusId: started,
+    });
+
+    const multi = answered(
+      await call(mcp, "list_tasks", {
+        team: project.key,
+        statusType: ["unstarted", "started"],
+      }),
+    ) as { data: { id: string }[] };
+    expect(multi.data.map((row) => row.id).sort()).toEqual(
+      [tTodo.id, tActive.id].sort(),
+    );
+    expect(multi.data.map((row) => row.id)).not.toContain(tBacklog.id);
+
+    const single = answered(
+      await call(mcp, "list_tasks", {
+        team: project.key,
+        statusType: "started",
+      }),
+    ) as { data: { id: string }[] };
+    expect(single.data.map((row) => row.id)).toEqual([tActive.id]);
+
+    const byHandle = answered(
+      await call(mcp, "list_users", { handle: "coder" }),
+    ) as { data: { id: string }[] };
+    expect(byHandle.data.map((u) => u.id)).toEqual([coder.id]);
+
+    const byQuery = answered(await call(mcp, "list_users", { q: "@mia" })) as {
+      data: { id: string }[];
+    };
+    expect(byQuery.data.map((u) => u.id)).toEqual([mia.id]);
+
+    const systemQuery = answered(
+      await call(mcp, "list_users", { q: "system" }),
+    ) as { data: { kind: string }[] };
+    expect(systemQuery.data.every((u) => u.kind !== "system")).toBe(true);
+
+    const unmatched = await call(mcp, "get_task_status", {
+      team: project.key,
+      name: "Nonexistent",
+    });
+    expect(unmatched.isError).toBe(true);
+    expect(unmatched.content).toEqual([
+      { type: "text", text: "No status of the team matches." },
+    ]);
+
+    const { tools } = await mcp.listTools();
+    const saveTask = tools.find((tool) => tool.name === "save_task");
+    expect(saveTask?.description).toContain("In Progress");
+    expect(saveTask?.description).not.toContain("In Review");
+    for (const tool of tools) {
+      const description = tool.description ?? "";
+      expect(description.length, tool.name).toBeGreaterThan(20);
+      const sentences = description
+        .replace(/`[^`]*`/g, "code")
+        .split(/\.(?:\s+|$)/)
+        .filter((part) => part.trim().length > 0);
+      expect(
+        sentences.length,
+        `${tool.name}: ${description}`,
+      ).toBeLessThanOrEqual(2);
+    }
   });
 });

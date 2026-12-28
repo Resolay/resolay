@@ -72,7 +72,7 @@ async function team() {
   };
 }
 
-test("only the holder of a waiting task reads the note, and only with the comments", async () => {
+test("only the holder of a waiting task reads the note, with or without include", async () => {
   const { admin, writer, member, statusOf, add, patch, detail, noteFor } =
     await team();
   const reader = await member("reader");
@@ -86,9 +86,12 @@ test("only the holder of a waiting task reads the note, and only with the commen
   });
   expect(read.comments).toEqual([]);
   expect(await noteFor(task.id, admin)).toBeUndefined();
-  expect(await detail(task.id, reader.credentials, "relay")).not.toHaveProperty(
-    "currentHandoff",
-  );
+  expect(await detail(task.id, reader.credentials, "")).toMatchObject({
+    currentHandoff: { actorId: writer, at: read.holderSince, body },
+  });
+  expect(await detail(task.id, reader.credentials, "relay")).toMatchObject({
+    currentHandoff: { actorId: writer, at: read.holderSince, body },
+  });
   await patch(
     task.id,
     { statusId: await statusOf("started") },

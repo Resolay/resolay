@@ -5396,7 +5396,7 @@
                   "at",
                   "body"
                 ],
-                "description": "With `include=comments`: who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here."
+                "description": "Who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here."
               },
               "sentHandoffId": {
                 "allOf": [
@@ -9088,6 +9088,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -9249,6 +9259,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -9423,6 +9443,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -9537,6 +9567,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -9668,6 +9708,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -9790,6 +9840,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -9931,6 +9991,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -10097,6 +10167,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -10228,6 +10308,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -10356,6 +10446,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -10448,6 +10548,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -10557,6 +10667,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -10674,6 +10794,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -10806,6 +10936,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -10924,6 +11064,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -11038,6 +11188,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -11186,6 +11346,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -11303,6 +11473,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -11417,6 +11597,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -11567,6 +11757,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -11681,6 +11881,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -11847,6 +12057,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -11961,6 +12181,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -12107,6 +12337,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -12400,6 +12640,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -12594,6 +12844,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -12711,6 +12971,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -12825,6 +13095,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -13008,6 +13288,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -13133,6 +13423,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -13250,6 +13550,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -13364,6 +13674,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -13656,6 +13976,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -13812,6 +14142,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -13944,6 +14284,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -14092,6 +14442,16 @@
               }
             ]
           },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
+              }
+            ]
+          },
           "projectId": {
             "allOf": [
               {
@@ -14214,6 +14574,16 @@
                   "string",
                   "null"
                 ]
+              }
+            ]
+          },
+          "taskIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "description": "Current identifier of the task named by `taskId` when it is visible to the caller."
               }
             ]
           },
@@ -22820,6 +23190,34 @@
             "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
             "name": "includeDeactivated",
             "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Handle"
+                },
+                {
+                  "description": "Keeps only the person or agent with this exact handle."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps only the person or agent with this exact handle.",
+            "name": "handle",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Keeps people and agents whose handle or display name contains this text, without regard to case."
+            },
+            "required": false,
+            "description": "Keeps people and agents whose handle or display name contains this text, without regard to case.",
+            "name": "q",
+            "in": "query"
           }
         ],
         "responses": {
@@ -26439,9 +26837,22 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/StatusType"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatusType"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusType"
+                  },
+                  "minItems": 1
+                }
+              ],
+              "description": "Keeps tasks with this status type, or repeat to match any of several status types."
             },
             "required": false,
+            "description": "Keeps tasks with this status type, or repeat to match any of several status types.",
             "name": "statusType",
             "in": "query"
           },
@@ -27180,9 +27591,22 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/StatusType"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatusType"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusType"
+                  },
+                  "minItems": 1
+                }
+              ],
+              "description": "Keeps tasks with this status type, or repeat to match any of several status types."
             },
             "required": false,
+            "description": "Keeps tasks with this status type, or repeat to match any of several status types.",
             "name": "statusType",
             "in": "query"
           },
@@ -32790,6 +33214,19 @@
             },
             "required": false,
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ],
+              "description": "With `me`, keeps only events that involve the caller: mentions, comments by others on tasks the caller holds, hand-offs involving the caller, and status, unblock, child-resolution, pull-request, and team-access events on the caller's tasks."
+            },
+            "required": false,
+            "description": "With `me`, keeps only events that involve the caller: mentions, comments by others on tasks the caller holds, hand-offs involving the caller, and status, unblock, child-resolution, pull-request, and team-access events on the caller's tasks.",
+            "name": "involves",
             "in": "query"
           },
           {

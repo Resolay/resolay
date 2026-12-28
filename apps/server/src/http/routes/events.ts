@@ -3,9 +3,11 @@ import {
   ConnectionEvent,
   listConnectionEventsRoute,
   listEventsRoute,
+  TaskIdentifier,
 } from "@resolay/schema";
 import {
   and,
+  arrayContains,
   asc,
   desc,
   eq,
@@ -28,6 +30,7 @@ import {
   eventLogHead,
   notificationFanout,
   oauthGrant,
+  project,
   task,
 } from "../../db/schema.ts";
 import { readableBy } from "../../db/tasks.ts";
@@ -60,7 +63,7 @@ export function registerEventRoutes(
   app.openapi(listEventsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { after, types, limit, changesOnly } = c.req.valid("query");
+    const { after, types, limit, involves, changesOnly } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
         const viewer = await viewerOfCaller(tx, auth.caller);
@@ -81,10 +84,18 @@ export function registerEventRoutes(
                   : undefined,
               )
             : undefined;
+        const involvesMe =
+          involves === "me"
+            ? or(
+                arrayContains(event.involvedActorIds, [viewer.id]),
+                arrayContains(event.notifiedActorIds, [viewer.id]),
+              )
+            : undefined;
         const asked = and(
           gt(event.seq, after),
           visibleCondition(viewer, refresh),
           typePatternCondition(event.type, types),
+          involvesMe,
         );
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
@@ -116,8 +127,17 @@ export function registerEventRoutes(
           return { data: [], lastSeq, changed };
         }
         const rows = await tx
-          .select()
+          .select({
+            event,
+            taskKey: project.key,
+            taskNumber: task.number,
+            taskProjectId: task.projectId,
+            taskTeamPublic: sql<boolean>`${project.visibility} = 'public'`,
+            taskTeamDeleted: isNotNull(project.deletedAt),
+          })
           .from(event)
+          .leftJoin(task, eq(task.id, event.taskId))
+          .leftJoin(project, eq(project.id, task.projectId))
           .where(asked)
           .orderBy(asc(event.seq))
           .limit(limit);
@@ -125,13 +145,32 @@ export function registerEventRoutes(
           ...auth.caller,
           visits: viewer.publicProjectIds.size > 0,
         });
-        const events = rows.map(toEvent);
+        const events = rows.map((row) => {
+          const entry = toEvent(row.event);
+          const canReadTask =
+            row.taskKey !== null &&
+            row.taskNumber !== null &&
+            row.taskProjectId !== null &&
+            !row.taskTeamDeleted &&
+            (viewer.isOwner ||
+              viewer.projectIds.has(row.taskProjectId) ||
+              (row.taskTeamPublic &&
+                viewer.publicProjectIds.has(row.taskProjectId)));
+          return canReadTask
+            ? {
+                ...entry,
+                taskIdentifier: TaskIdentifier.parse(
+                  `${row.taskKey}-${row.taskNumber}`,
+                ),
+              }
+            : entry;
+        });
         const data = await shownWithNeighbours(tx, (locate) =>
           events.map((entry) => shownTo(viewer, entry, visibleOutcome, locate)),
         );
         return {
           data,
-          lastRow: rows.at(-1),
+          lastRow: rows.at(-1)?.event,
           headSeq,
           oldestSeq,
         };

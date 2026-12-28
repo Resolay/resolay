@@ -199,8 +199,20 @@ export function registerTaskRoutes(
       ? await latestDiscussion(db, found.id, auth.caller)
       : undefined;
     if (discussion === null) return problem(c, "not-found");
+    const readsHandoff =
+      discussion !== undefined ||
+      (found.holderId === auth.caller.actor.id &&
+        found.archivedAt === null &&
+        found.completedAt === null &&
+        found.canceledAt === null);
+    const handoff = readsHandoff
+      ? await currentHandoffOf(db, found.id, auth.caller)
+      : {};
     const detail: TaskDetail = {
       ...withTeamId(found),
+      ...(handoff.currentHandoff
+        ? { currentHandoff: handoff.currentHandoff }
+        : {}),
       ...(relay !== undefined ? { relay } : {}),
       ...(include.has("graph")
         ? {
@@ -216,7 +228,9 @@ export function registerTaskRoutes(
       ...(discussion !== undefined
         ? {
             ...discussion,
-            ...(await currentHandoffOf(db, found.id, auth.caller)),
+            ...(handoff.sentHandoffId
+              ? { sentHandoffId: handoff.sentHandoffId }
+              : {}),
           }
         : {}),
       ...(include.has("pullRequests")

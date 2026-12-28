@@ -35,9 +35,11 @@ import {
   asc,
   eq,
   gt,
+  ilike,
   isNull,
   ne,
   notInArray,
+  or,
   type SQL,
 } from "drizzle-orm";
 import type { Context } from "hono";
@@ -118,14 +120,28 @@ export function registerProjectRoutes(
   app.openapi(listActorsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { limit, cursor, includeDeactivated } = c.req.valid("query");
+    const { limit, cursor, includeDeactivated, handle, q } =
+      c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const escaped = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+    const withoutAt = q?.startsWith("@") ? q.slice(1) : q;
+    const match =
+      q === undefined
+        ? undefined
+        : withoutAt
+          ? or(
+              ilike(actor.handle, `%${escaped(withoutAt)}%`),
+              ilike(actor.displayName, `%${escaped(q)}%`),
+            )
+          : ilike(actor.displayName, `%${escaped(q)}%`);
     const rows = await actorSummaries(db)
       .where(
         and(
           ne(actor.kind, "system"),
           includeDeactivated ? undefined : isNull(actor.deactivatedAt),
+          handle === undefined ? undefined : eq(actor.handle, handle),
+          match,
           start.after ? gt(actor.id, start.after) : undefined,
         ),
       )

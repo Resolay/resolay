@@ -62,6 +62,7 @@ const legacyReadTools = [
 const readTools = [
   ...legacyReadTools,
   "get_task_report",
+  "list_events",
   "list_teams",
   "get_team",
   "list_outcomes",
@@ -646,7 +647,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(29);
+    expect(tools).toHaveLength(30);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
@@ -1917,54 +1918,111 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(await lastUsedAt()).toBeInstanceOf(Date);
   });
 
-  test("get_notifications checks the read scope before the humans-only rule", async () => {
-    const { workspace, coder, asCoder } = await team();
+  test("an agent's tool list omits get_notifications and mark_notification over HTTP and stdio, while a person's keeps them, and calling them as an agent gets a clear refusal", async () => {
+    const { workspace, coder, asMia, asCoder } = await team();
     const url = await listen(workspace.app);
-    const withScope = await call(
-      await overHttp(url, asCoder.secret),
-      "get_notifications",
-    );
-    expect(withScope).toMatchObject({
-      isError: true,
-      structuredContent: { type: problemType("humans-only"), status: 403 },
-    });
-    const limited = await agentToken(workspace, coder, ["tasks:write"]);
-    const withoutScope = await call(
-      await overHttp(url, limited.secret),
-      "get_notifications",
-    );
-    expect(withoutScope).toMatchObject({
-      isError: true,
-      structuredContent: { type: problemType("forbidden"), status: 403 },
-    });
-  });
 
-  test("mark_notification checks the tasks:write scope its API call needs before the humans-only rule, so an agent without it, even holding comments:write, gets 403 with an insufficient_scope challenge before the tool runs", async () => {
-    const { workspace, coder, asCoder } = await team();
-    const args = { id: missingId, read: true };
-    const withScope = await call(
-      await overHttp(await listen(workspace.app), asCoder.secret),
-      "mark_notification",
-      args,
+    const personHttp = await overHttp(url, asMia.secret);
+    const personReadOnly = await overHttp(url, asMia.secret, "/mcp/readonly");
+    const agentHttp = await overHttp(url, asCoder.secret);
+    const agentReadOnly = await overHttp(url, asCoder.secret, "/mcp/readonly");
+    const agentStdio = await connected(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        env: {
+          RESOLAY_URL: url,
+          RESOLAY_CLIENT_ID: coder.clientId,
+          RESOLAY_CLIENT_SECRET: coder.clientSecret,
+        },
+        stderr: "pipe",
+      }),
     );
-    expect(withScope).toMatchObject({
-      isError: true,
-      structuredContent: { type: problemType("humans-only"), status: 403 },
-    });
+
+    const namesOf = async (client: Client) =>
+      (await client.listTools()).tools.map((tool) => tool.name);
+
+    expect(await namesOf(personHttp)).toEqual(
+      expect.arrayContaining([
+        "get_notifications",
+        "mark_notification",
+        "list_events",
+      ]),
+    );
+    expect(await namesOf(personReadOnly)).toContain("get_notifications");
+    expect(await namesOf(personReadOnly)).toContain("list_events");
+
+    for (const agentClient of [agentHttp, agentReadOnly, agentStdio]) {
+      const names = await namesOf(agentClient);
+      expect(names).toContain("list_events");
+      expect(names).not.toContain("get_notifications");
+      expect(names).not.toContain("mark_notification");
+    }
+
+    for (const [name, args] of [
+      ["get_notifications", {}],
+      ["mark_notification", { id: missingId, read: true }],
+    ] as const) {
+      const refused = await call(agentHttp, name, args);
+      expect(refused.isError, name).toBe(true);
+      expect(refused.content).toEqual([
+        {
+          type: "text",
+          text: expect.stringContaining(`Tool ${name} not found`),
+        },
+      ]);
+    }
+
     const limited = await agentToken(workspace, coder, [
       "read",
       "comments:write",
     ]);
-    const withoutScope = await post(
-      workspace.app,
-      "/mcp",
-      bearer(limited.secret),
-      { ...callWhoami, params: { name: "mark_notification", arguments: args } },
-    );
-    expect(withoutScope.status).toBe(403);
-    expect(withoutScope.headers.get("www-authenticate")).toBe(
-      insufficientScopeChallenge,
-    );
+    const limitedClient = await overHttp(url, limited.secret);
+    const refusedLimited = await call(limitedClient, "mark_notification", {
+      id: missingId,
+      read: true,
+    });
+    expect(refusedLimited.isError).toBe(true);
+    expect(refusedLimited.content).toEqual([
+      {
+        type: "text",
+        text: expect.stringContaining("Tool mark_notification not found"),
+      },
+    ]);
+  });
+
+  test("list_events, get_task, list_tasks, and list_users each send one API request over HTTP", async () => {
+    const { workspace, mia, coder, project, asCoder } = await team();
+    const task = await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Single-call check",
+      assigneeId: mia.id,
+      delegateId: coder.id,
+      handoffNote: "Check this.",
+    });
+    const observed = vi.spyOn(workspace.app, "fetch");
+    const url = await listen(workspace.app);
+    const agentHttp = await overHttp(url, asCoder.secret);
+
+    const apiPathsOf = async (name: string, args: Record<string, unknown>) => {
+      observed.mockClear();
+      const res = await call(agentHttp, name, args);
+      expect(res.isError, JSON.stringify(res.content)).toBeFalsy();
+      return observed.mock.calls
+        .map(([req]) => new URL((req as Request).url).pathname)
+        .filter((path) => path.startsWith("/api/v1/"));
+    };
+
+    expect(await apiPathsOf("list_events", {})).toEqual(["/api/v1/events"]);
+    expect(await apiPathsOf("get_task", { id: task.identifier })).toEqual([
+      `/api/v1/tasks/${task.identifier}`,
+    ]);
+    expect(
+      await apiPathsOf("list_tasks", { statusType: ["unstarted", "started"] }),
+    ).toEqual(["/api/v1/tasks"]);
+    expect(await apiPathsOf("list_users", { handle: "coder" })).toEqual([
+      "/api/v1/actors",
+    ]);
   });
 
   test("a task created over /mcp is in the task's history as a change by the token's person", async () => {

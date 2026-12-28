@@ -32,6 +32,7 @@ import {
   Task,
   TaskChange,
   TaskId,
+  TaskIdentifier,
 } from "./tasks.ts";
 import { adminOnlyResponse } from "./users.ts";
 
@@ -63,6 +64,10 @@ const envelopeFields = {
   actor: z.object({ id: ActorId, kind: ActorKind }),
   subject: z.object({ type: SubjectType, id: z.uuid() }),
   taskId: z.nullable(TaskId),
+  taskIdentifier: TaskIdentifier.optional().openapi({
+    description:
+      "Current identifier of the task named by `taskId` when it is visible to the caller.",
+  }),
   projectId: z.nullable(ProjectId),
   schemaVersion: z.literal(1),
 };
@@ -645,6 +650,10 @@ export const EventsQuery = z.object({
       example: "actor.*,webhook.disabled",
     }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  involves: z.literal("me").optional().openapi({
+    description:
+      "With `me`, keeps only events that involve the caller: mentions, comments by others on tasks the caller holds, hand-offs involving the caller, and status, unblock, child-resolution, pull-request, and team-access events on the caller's tasks.",
+  }),
   changesOnly: z.enum(["true", "false"]).default("false").openapi({
     description:
       "With `true`, `data` is empty, `lastSeq` is the log head capped before the first event from the past minute awaiting notification fan-out and floored at `after` when `after` is at or below the head, and `changed` says whether to read again.",

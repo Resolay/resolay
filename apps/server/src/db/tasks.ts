@@ -2348,7 +2348,7 @@ export async function taskPage(
           : eq(task.statusId, query.status),
         query.statusType === undefined
           ? undefined
-          : eq(status.type, query.statusType),
+          : inArray(status.type, query.statusType),
         query.open === undefined
           ? undefined
           : query.open

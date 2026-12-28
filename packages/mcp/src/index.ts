@@ -22,6 +22,7 @@ import {
   createTaskRoute,
   deleteCommentRoute,
   EditOutcomeUpdate,
+  type Event,
   editOutcomeUpdateRoute,
   getActorRoute,
   getOutcomeRoute,
@@ -35,6 +36,7 @@ import {
   listActivityTasksRoute,
   listActorsRoute,
   listCommentsRoute,
+  listEventsRoute,
   listLabelsRoute,
   listNotificationsRoute,
   listOutcomesRoute,
@@ -48,6 +50,7 @@ import {
   meRoute,
   OutcomeListQuery,
   OutcomeState,
+  problemType,
   reopenCommentRoute,
   resolveCommentRoute,
   type Scope,
@@ -112,12 +115,89 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
 
 const strictReadTools = new Set<ToolName>([
   "get_task_report",
+  "list_events",
   "list_outcomes",
   "get_outcome",
   "list_outcome_updates",
   "list_templates",
   "list_views",
 ]);
+
+const humanOnlyTools = new Set<ToolName>([
+  "get_notifications",
+  "mark_notification",
+]);
+
+const eventTypesForMe = "comment.created,task.assigned,task.delegated";
+const eventTextLimit = 500;
+
+function boundText(body: string): { text: string; truncated?: true } {
+  const chars = [...body];
+  if (chars.length <= eventTextLimit) return { text: body };
+  return {
+    text: `${chars.slice(0, eventTextLimit - 1).join("")}…`,
+    truncated: true,
+  };
+}
+
+function handedTo(
+  event: Extract<Event, { type: "task.assigned" | "task.delegated" }>,
+  me: ActorId,
+): boolean {
+  if (event.actor.id === me) return false;
+  const { object, change } = event.data;
+  const { assigneeId, delegateId } = change.changes;
+  if (event.type === "task.assigned" && delegateId?.to) return false;
+  const holderBefore =
+    (delegateId ? delegateId.from : object.delegateId) ??
+    (assigneeId ? assigneeId.from : object.assigneeId);
+  return object.holderId === me && holderBefore !== me;
+}
+
+function summarizeEvents(events: readonly Event[], me: ActorId) {
+  const handoffChanges = new Set<string>();
+  const items: Record<string, unknown>[] = [];
+  for (const event of events) {
+    if (event.type === "task.assigned" || event.type === "task.delegated") {
+      if (!handedTo(event, me)) continue;
+      handoffChanges.add(event.data.change.id);
+      const note = event.data.handoff;
+      const text = note ? boundText(note.body) : { text: null };
+      items.push({
+        seq: event.seq,
+        at: event.occurredAt,
+        kind: "handoff",
+        task: event.taskIdentifier ?? event.data.object.identifier,
+        actor: event.actor,
+        commentId: note?.id ?? null,
+        ...text,
+      });
+      continue;
+    }
+    if (event.type !== "comment.created" || event.actor.id === me) continue;
+    const mentioned = event.data.mentions.includes(me);
+    const comment = event.data.object;
+    if (
+      comment.type === "handoff" &&
+      (!mentioned || handoffChanges.has(comment.changeId))
+    ) {
+      continue;
+    }
+    items.push({
+      seq: event.seq,
+      at: event.occurredAt,
+      kind: mentioned ? "mention" : "comment",
+      task:
+        event.taskIdentifier ??
+        event.data.context?.task.identifier ??
+        event.taskId,
+      actor: event.actor,
+      commentId: comment.id,
+      ...boundText(comment.body),
+    });
+  }
+  return items;
+}
 
 const fieldNotes = new Map(
   Object.entries({
@@ -195,14 +275,14 @@ const McpBoolean = z.union([z.boolean(), BooleanQuery]);
 const handOverExample = JSON.stringify({
   id: "ENG-41",
   ifMatch: 7,
-  statusId: "<ID of In Review>",
+  statusId: "<ID of In Progress>",
   delegateId: "<ID of the reviewer>",
   handoffNote: "Round 1. The export is built at a12. Check empty files.",
   idempotencyKey: "<new key>",
 });
 
 const noMatchingStatus: CallToolResult = {
-  content: [{ type: "text", text: "No status of the project matches." }],
+  content: [{ type: "text", text: "No status of the team matches." }],
   isError: true,
 };
 
@@ -229,6 +309,7 @@ const toolScopes = {
   list_comments: "read",
   save_comment: "comments:write",
   delete_comment: "comments:write",
+  list_events: "read",
   list_projects: "read",
   get_project: "read",
   list_teams: "read",
@@ -261,7 +342,12 @@ const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
   Object.entries(toolScopes).filter(([, scope]) => scope !== "read"),
 );
 
-export function writeScopesOf(tool: string, input: unknown): Scope[] {
+export function writeScopesOf(
+  tool: string,
+  input: unknown,
+  { agent = false }: { agent?: boolean } = {},
+): Scope[] {
+  if (agent && humanOnlyTools.has(tool as ToolName)) return [];
   if (tool === "update_tasks") return scopesOfTaskUpdates(input);
   const scope = writeToolScopes.get(tool);
   return scope ? [scope] : [];
@@ -276,10 +362,32 @@ export function createMcpServer(
   client: Client,
   {
     readOnly = false,
+    agent = false,
+    actor,
     signal = AbortSignal.any([]),
-  }: { readOnly?: boolean; signal?: AbortSignal } = {},
+  }: {
+    readOnly?: boolean;
+    agent?: boolean;
+    actor?: { id: ActorId; kind: "human" | "agent" };
+    signal?: AbortSignal;
+  } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
+  const isAgent = agent || actor?.kind === "agent";
+  let resolvedActorId: Promise<ActorId> | undefined = actor
+    ? Promise.resolve(actor.id)
+    : undefined;
+
+  function callerId(): Promise<ActorId> {
+    resolvedActorId ??= client.request(meRoute, { signal }).then(
+      (me) => me.id,
+      (error) => {
+        resolvedActorId = undefined;
+        throw error;
+      },
+    );
+    return resolvedActorId;
+  }
 
   async function list<R extends ContractRoute>(r: R, opts: RequestOptions<R>) {
     let count = 0;
@@ -294,6 +402,7 @@ export function createMcpServer(
     callback: ToolCallback<Input>,
   ): void {
     if (readOnly && writeToolScopes.has(name)) return;
+    if (isAgent && humanOnlyTools.has(name)) return;
     const described = describeFields(name, definition.inputSchema);
     const loose = !writeToolScopes.has(name) && !strictReadTools.has(name);
     const inputSchema = loose
@@ -313,7 +422,7 @@ export function createMcpServer(
     "get_task",
     {
       description:
-        "Get a task by its identifier or ID, with `include` naming any of relay, graph, comments, and pullRequests.",
+        "Get a task by ID or identifier, including the note of the current hand-over to you when one is active. Pass `include` with any of `relay`, `graph`, `comments`, or `pullRequests` when you need full hand-off history, linked neighbors, discussion comments, or pull requests.",
       inputSchema: z.object({
         id: getTaskRoute.request.params.shape.ref,
         ...getTaskRoute.request.query.shape,
@@ -362,7 +471,7 @@ export function createMcpServer(
     "get_task_report",
     {
       description:
-        "Report tasks still open or closed since an instant in the last 90 days. Only teams you joined are included, even with joined=false. Use joined=false with a view. quietOpen counts open tasks without a row unless includeQuiet includes them as rows. rows[].closer names who closed each task when known. Filter by closing actor ID with completed or canceled.",
+        "Summarize tasks open or closed since an instant in the last 90 days across your joined teams or a saved `view` with `joined: false`. Use this for period counts, open/agent/wait durations, and filtering closed tasks by closing actor (`by`).",
       inputSchema: z.strictObject({
         since: ActivityTasksQuery.shape.since,
         joined: z.boolean().default(true),
@@ -414,7 +523,7 @@ export function createMcpServer(
     "list_tasks",
     {
       description:
-        "List tasks that match the filters. Your own work, including tasks given back to you, is `holder` me with `open` true.",
+        'List tasks matching the filters, supporting one or several `statusType` values and optional `compact` or `handoffLine` fields. Use `holder: "me"` with `open: true` to find tasks currently with you, including returned work.',
       inputSchema: TaskListInput.extend({
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
@@ -486,9 +595,9 @@ export function createMcpServer(
     "save_task",
     {
       description:
-        "Create a task, or update the task named by `id`. Pass `ifMatch` with `id` to require the task `version` you last read. Pass `idempotencyKey` when retrying a write whose answer may have been lost. `pullRequests` adds links and `removePullRequests` removes them, while `labelIds` replaces the task's labels. When you stop to ask, have failed, or want your work checked, hand the task to a person: set `delegateId` to null if they are the assignee, otherwise to them, and start `handoffNote` with the reason and what you need. To pass work on, for example to a reviewer, set the status and the next holder in one call: `" +
+        "Create a task, or update the task named by `id` with `ifMatch` and `idempotencyKey`, including handing off work (`delegateId` and `handoffNote`) in one call such as `" +
         handOverExample +
-        "`.",
+        "`. Use this when creating work, changing task fields or links, or handing a task to a person or another agent when you stop, fail, or need review.",
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
@@ -538,7 +647,7 @@ export function createMcpServer(
     "update_tasks",
     {
       description:
-        'Set the status of up to 50 tasks, post a short comment on them, or both, also across teams: `{"idempotencyKey":"<new key>","items":[{"identifier":"ENG-41","statusId":"<ID of Done>","ifMatch":7,"comment":"Export checked in web 42."}]}`. Each item is saved on its own, so one refusal stops no other. The answer gives a `result` for each `status` and `comment`, in the order of the items: done, unchanged, refused, skipped or unknown. A comment is sent only once the status of its item is saved. Send only the steps that are skipped or unknown again, with the same `idempotencyKey` and `identifier`: nothing is written twice within 24 hours. A comment may go alone once its status is done or unchanged. For a refused status, read the task, decide again, and send it with the new version as `ifMatch`. `ifMatch` is optional.',
+        "Set the status of up to 50 tasks, post a short comment on each, or both in one call, even across teams. Use this for batch updates instead of repeated `save_task` calls, retrying only `skipped` or `unknown` steps with the same `idempotencyKey`.",
       inputSchema: TaskUpdates,
     },
     (updates, call) =>
@@ -551,7 +660,7 @@ export function createMcpServer(
     "list_comments",
     {
       description:
-        "List a task's comments, oldest first. A reply to your question has its ID as `parentId`. No reply is not a yes.",
+        "List a task's comments oldest first, where a reply carries the question's ID as `parentId`. Use this to read the full comment thread when `get_task` with `include: \"comments\"` is not enough.",
       inputSchema: z.object({
         taskId: listCommentsRoute.request.params.shape.ref,
         ...listCommentsRoute.request.query.shape,
@@ -565,7 +674,7 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, edit the comment named by `id`, or set `resolved` with `id` to resolve or reopen a root comment thread. Pass `ifMatch` with `id` and `body` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost. To ask while you keep working, mention the person in a `comment`, which may stay unanswered. Report progress as `agent_progress` without a mention.",
+        "Post a comment (`comment` or `agent_progress`), edit one by `id` with `ifMatch`, or resolve or reopen a root thread with `id` and `resolved`. Use this to ask while you keep working (`@handle` in `comment`), log progress (`agent_progress` without mentions), or resolve review threads.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
@@ -627,7 +736,8 @@ export function createMcpServer(
   register(
     "delete_comment",
     {
-      description: "Delete a comment you wrote.",
+      description:
+        "Delete a comment you wrote by its ID. Use this when removing your own mistaken or obsolete comment.",
       inputSchema: deleteCommentRoute.request.params,
     },
     ({ id }) =>
@@ -635,10 +745,91 @@ export function createMcpServer(
   );
 
   register(
+    "list_events",
+    {
+      description:
+        "Poll new comments that mention you, comments by others on tasks you hold, and tasks handed to you since `after`, returning compact items and the next `nextAfter` cursor. Use this when you have no webhook and want to check for answers or newly handed-off work.",
+      inputSchema: z.strictObject({
+        after: z
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "Event position from a previous call's `nextAfter`. Omit on the first call to start from the oldest kept event.",
+          ),
+        limit: z
+          .int()
+          .min(1)
+          .max(100)
+          .default(50)
+          .describe("Maximum events to scan from the log."),
+      }),
+    },
+    ({ after, limit }) =>
+      answer(async () => {
+        const me = await callerId();
+        const fetchPage = (from: number) =>
+          list(listEventsRoute, {
+            query: {
+              after: from,
+              types: eventTypesForMe,
+              involves: "me",
+              limit,
+            },
+            signal,
+          });
+        let startedFrom: number | undefined;
+        let page: Awaited<ReturnType<typeof fetchPage>>;
+        if (after !== undefined) {
+          page = await fetchPage(after);
+        } else {
+          try {
+            startedFrom = 0;
+            page = await fetchPage(0);
+          } catch (error) {
+            if (
+              !(error instanceof ProblemError) ||
+              error.problem.type !== problemType("events-pruned")
+            ) {
+              throw error;
+            }
+            const oldest = error.problem.oldestSeq;
+            if (typeof oldest === "number" && oldest > 0) {
+              startedFrom = oldest - 1;
+              page = await fetchPage(startedFrom);
+            } else {
+              const head = await client.request(listEventsRoute, {
+                query: { after: 0, changesOnly: "true" },
+                signal,
+              });
+              return {
+                items: [],
+                nextAfter: head.lastSeq,
+                hasMore: false,
+                startedFrom: head.lastSeq,
+              };
+            }
+          }
+        }
+        const unreadableCount =
+          "unreadableCount" in page && typeof page.unreadableCount === "number"
+            ? page.unreadableCount
+            : undefined;
+        return {
+          items: summarizeEvents(page.data, me),
+          nextAfter: page.lastSeq,
+          hasMore: page.data.length + (unreadableCount ?? 0) === limit,
+          ...(startedFrom !== undefined ? { startedFrom } : {}),
+          ...(unreadableCount !== undefined ? { unreadableCount } : {}),
+        };
+      }),
+  );
+
+  register(
     "list_projects",
     {
       description:
-        "Teams (named projects in API version 1). List the teams you can see.",
+        "Teams (named projects in API version 1): list the teams you can see. Use `list_teams` instead unless keeping compatibility with older callers.",
       inputSchema: listProjectsRoute.request.query,
     },
     (query) => answer(() => list(listProjectsRoute, { query })),
@@ -648,7 +839,7 @@ export function createMcpServer(
     "get_project",
     {
       description:
-        "Teams (named projects in API version 1). Get a team by its key.",
+        "Teams (named projects in API version 1): get a team by its key. Use `get_team` instead unless keeping compatibility with older callers.",
       inputSchema: z.object({
         query: getProjectRoute.request.params.shape.key,
       }),
@@ -660,7 +851,8 @@ export function createMcpServer(
   register(
     "list_teams",
     {
-      description: "List the teams you can see.",
+      description:
+        "List the teams you can see with their IDs, keys, and guidance. Use this to find a `teamId` or team key before listing or creating tasks.",
       inputSchema: listTeamsRoute.request.query,
     },
     (query) => answer(() => list(listTeamsRoute, { query })),
@@ -669,7 +861,8 @@ export function createMcpServer(
   register(
     "get_team",
     {
-      description: "Get a team by its key.",
+      description:
+        "Get a team by its key, including its `agentGuidance` and pull request status rules. Use this when you need one team's settings or guidance.",
       inputSchema: z.object({ query: getTeamRoute.request.params.shape.key }),
     },
     ({ query }) =>
@@ -680,7 +873,7 @@ export function createMcpServer(
     "list_outcomes",
     {
       description:
-        "Projects (named outcomes in API version 1): an outcome that several teams share. List the projects you can see, with their latest update summaries in `latestUpdate`.",
+        "Projects (named outcomes in API version 1): list visible multi-team projects with their latest update summaries. Use this to find a project ID or check project health across your teams.",
       inputSchema: OutcomeListQuery.extend({
         state: z.union([OutcomeState, z.array(OutcomeState).min(1)]).optional(),
         archived: z.boolean().optional(),
@@ -698,7 +891,7 @@ export function createMcpServer(
     "get_outcome",
     {
       description:
-        "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID, with its latest update summary in `latestUpdate`.",
+        "Projects (named outcomes in API version 1): get one multi-team project by ID with its latest update summary. Use this to inspect a project's details, teams, and task counts.",
       inputSchema: getOutcomeRoute.request.params.strict(),
     },
     (params) => answer(() => client.request(getOutcomeRoute, { params })),
@@ -708,7 +901,7 @@ export function createMcpServer(
     "save_outcome",
     {
       description:
-        "Projects (named outcomes in API version 1): an outcome that several teams share. To create, omit `id` and `version` and supply `name` and `leadTeamId`. To edit, supply `id` and its previously read `version` along with the fields to update.",
+        "Projects (named outcomes in API version 1): create a project with `name` and `leadTeamId`, or edit one with `id` and `version`. Use this when starting or updating a shared project.",
       inputSchema: z
         .strictObject({
           id: getOutcomeRoute.request.params.shape.id.describe(
@@ -759,7 +952,8 @@ export function createMcpServer(
   register(
     "list_outcome_updates",
     {
-      description: "List a project's updates, newest first.",
+      description:
+        "List a project's health updates, newest first. Use this to read prior status reports before posting a new update.",
       inputSchema: z.strictObject({
         outcomeId: listOutcomeUpdatesRoute.request.params.shape.id,
         ...listOutcomeUpdatesRoute.request.query.shape,
@@ -775,7 +969,7 @@ export function createMcpServer(
     "save_outcome_update",
     {
       description:
-        "Post an update on a project, or edit your own with `updateId` and `version`. Everyone who can open the project can read its updates, including people from other teams and people who join later. Post only when asked and to report a real change, a change in health, or a concrete request. Leave out names, counts, and facts from private teams.",
+        "Post a health update on a project, or edit your own with `updateId` and `version`. Use this only when asked to report a real change, health shift, or concrete request, leaving out private-team details.",
       inputSchema: z.strictObject({
         outcomeId: createOutcomeUpdateRoute.request.params.shape.id,
         updateId: editOutcomeUpdateRoute.request.params.shape.updateId
@@ -827,7 +1021,7 @@ export function createMcpServer(
     "list_templates",
     {
       description:
-        "List a team's task templates by team key. Copy the title and description into save_task and fill in any missing title.",
+        "List a team's task templates by team key. Use this before `save_task` when a team provides a standard task structure to copy.",
       inputSchema: listTemplatesRoute.request.query.strict(),
     },
     (query) => answer(() => list(listTemplatesRoute, { query })),
@@ -837,7 +1031,7 @@ export function createMcpServer(
     "list_views",
     {
       description:
-        "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
+        "List shared and personal saved task views you can see. Use this to find a view ID to pass to `list_tasks` or `get_task_report`.",
       inputSchema: listViewsRoute.request.query.strict(),
     },
     (query) => answer(() => list(listViewsRoute, { query })),
@@ -857,7 +1051,8 @@ export function createMcpServer(
   register(
     "list_task_statuses",
     {
-      description: "List a team's task statuses in order.",
+      description:
+        "List a team's task statuses in order by team key. Use this to find valid `statusId` values before creating or updating tasks.",
       inputSchema: StatusScopeInput,
     },
     (scope) => {
@@ -875,7 +1070,8 @@ export function createMcpServer(
   register(
     "get_task_status",
     {
-      description: "Get a team's task status by its ID or name.",
+      description:
+        "Get one task status of a team by ID or exact name. Use this when you already know the status name or ID you need.",
       inputSchema: StatusScopeInput.extend({
         id: StatusId.optional(),
         name: z.string().optional(),
@@ -904,7 +1100,7 @@ export function createMcpServer(
     "list_task_labels",
     {
       description:
-        "List workspace-wide labels, and a team's labels when `team` or `project` is set.",
+        "List workspace-wide labels, plus one team's labels when `team` is set. Use this to look up `labelIds` before creating or editing tasks.",
       inputSchema: LabelScopeInput,
     },
     (query) =>
@@ -917,7 +1113,8 @@ export function createMcpServer(
   register(
     "save_task_label",
     {
-      description: "Create a label, or update the label named by `id`.",
+      description:
+        "Create a label, or update an existing label named by `id`. Use this when a team needs a new label or a renamed label.",
       inputSchema: z
         .strictObject({
           id: updateLabelRoute.request.params.shape.id,
@@ -950,7 +1147,8 @@ export function createMcpServer(
   register(
     "list_users",
     {
-      description: "List active people and agents.",
+      description:
+        "List active people and agents, optionally filtered by exact `handle` or text `q` matching handle or display name. Use this to look up an actor ID before assigning, delegating, or filtering tasks.",
       inputSchema: listActorsRoute.request.query.omit({
         includeDeactivated: true,
       }),
@@ -961,29 +1159,41 @@ export function createMcpServer(
   register(
     "get_user",
     {
-      description: "Get a person or agent by ID.",
+      description:
+        "Get a person or agent by ID, including deactivated accounts. Use this to resolve an actor ID seen on a task, comment, or event.",
       inputSchema: z.object({ query: getActorRoute.request.params.shape.id }),
     },
     ({ query }) =>
       answer(() => client.request(getActorRoute, { params: { id: query } })),
   );
 
-  register("whoami", { description: "Get the calling person or agent." }, () =>
-    answer(async () => {
-      const caller = await client.request(meRoute);
-      return { ...caller, teams: caller.projects };
-    }),
+  register(
+    "whoami",
+    {
+      description:
+        "Get the calling person or agent, its scopes, and its joined teams. Use this at startup to confirm your own actor ID, owner, and accessible teams.",
+    },
+    () =>
+      answer(async () => {
+        const caller = await client.request(meRoute);
+        return { ...caller, teams: caller.projects };
+      }),
   );
 
-  register("get_workspace", { description: "Get the workspace." }, () =>
-    answer(() => client.request(getWorkspaceRoute)),
+  register(
+    "get_workspace",
+    {
+      description:
+        "Get workspace settings and workspace-wide `agentGuidance`. Use this when you need workspace-level rules or naming.",
+    },
+    () => answer(() => client.request(getWorkspaceRoute)),
   );
 
   register(
     "get_notifications",
     {
       description:
-        "Get a page of your inbox notifications, one per task, newest first. Snoozed and archived notifications are left out.",
+        "Get a page of your inbox notifications, newest first, omitting snoozed and archived items. Use this as a person to review unread inbox items.",
       inputSchema: z.object({
         cursor: listNotificationsRoute.request.query.shape.cursor,
         limit: listNotificationsRoute.request.query.shape.limit,
@@ -1009,7 +1219,7 @@ export function createMcpServer(
     "mark_notification",
     {
       description:
-        "Mark an inbox notification as read or unread, or snooze or unsnooze it. A `snoozedUntilAt` of null unsnoozes it.",
+        "Mark an inbox notification as read or unread, or set `snoozedUntilAt` (null unsnoozes). Use this as a person to triage an inbox item.",
       inputSchema: z.object({
         ...updateNotificationRoute.request.params.shape,
         ...UpdateNotification.shape,
