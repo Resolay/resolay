@@ -70,7 +70,13 @@ import {
   type MarkdownEditorHandle,
   useWorkspaceMentionSource,
 } from "../ui/markdown.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import {
+  focusMenuCurrent,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../ui/menu.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { NotFound } from "./not-found.tsx";
 import { Progress, ProgressExplanation, stateLabels } from "./outcomes.tsx";
@@ -554,6 +560,9 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 {actors.map((actor) => (
                   <MenuItem
                     key={actor.id}
+                    ref={
+                      actor.id === outcome.leadId ? focusMenuCurrent : undefined
+                    }
                     current={actor.id === outcome.leadId}
                     onSelect={() => update({ leadId: actor.id as ActorId })}
                   >

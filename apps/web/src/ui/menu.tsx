@@ -92,6 +92,12 @@ export function focusMenuStart(item: HTMLElement | null) {
   return () => observer.disconnect();
 }
 
+export function focusMenuCurrent(item: HTMLElement | null) {
+  if (item && document.activeElement === item.closest('[role="menu"]'))
+    return focusMenuStart(item);
+  return undefined;
+}
+
 export const menuSurface =
   "z-50 max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-1rem)] min-w-48 overflow-x-hidden overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg";
 
