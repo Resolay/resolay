@@ -36,7 +36,6 @@ import {
 } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
-  lazy,
   type ReactNode,
   Suspense,
   useCallback,
@@ -128,6 +127,8 @@ import {
   type MarkdownEditorHandle,
   MarkdownExcerpt,
   type MentionSource,
+  markdownViewQuery,
+  TaskDescription,
   useMentionSource,
 } from "../ui/markdown.tsx";
 import {
@@ -156,11 +157,7 @@ import {
 } from "../unsent.ts";
 import { AgentMentionBox } from "./agent-mention-box.tsx";
 import { CommentThread } from "./comment-thread.tsx";
-import {
-  HandedBackBox,
-  markdownViewQuery,
-  useHandedBack,
-} from "./handed-back.tsx";
+import { HandedBackBox, useHandedBack } from "./handed-back.tsx";
 import { UndoNotice, useOpenedNotification } from "./inbox.tsx";
 import { NotFound } from "./not-found.tsx";
 import {
@@ -171,10 +168,6 @@ import {
   useRelations,
 } from "./task-relations.tsx";
 import { TaskTitle } from "./task-title.tsx";
-
-const TaskDescription = lazy(async () => ({
-  default: (await import("./task-description.tsx")).TaskDescription,
-}));
 
 export async function loadTask(
   queryClient: QueryClient,
@@ -502,9 +495,7 @@ function TaskDetailView({
             {...{ task, mentions, returned, onSent: notification.onGiveBack }}
           />
         </Suspense>
-        <Suspense fallback={<div className="min-h-16" />}>
-          <TaskDescription key={task.id} task={task} mentions={mentions} />
-        </Suspense>
+        <TaskDescription key={task.id} task={task} mentions={mentions} />
         <BlockerOpener value={relations.addBlocker}>
           <TaskRelations task={task} project={project} />
         </BlockerOpener>

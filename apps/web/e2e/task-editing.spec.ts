@@ -19,7 +19,12 @@ import { setWorkerOffline } from "./worker-network.ts";
 
 const narrow = { width: 390, height: 844 };
 
-async function openedTask(page: Page, title: string, comment?: string) {
+async function openedTask(
+  page: Page,
+  title: string,
+  comment?: string,
+  description?: string,
+) {
   const { api } = await workspace();
   const key = `E${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
@@ -27,7 +32,7 @@ async function openedTask(page: Page, title: string, comment?: string) {
   });
   const reader = await newReader(api, project);
   const { task } = await api.request(createTaskRoute, {
-    body: { projectId: project.id, title },
+    body: { projectId: project.id, title, description },
   });
   const params = { ref: task.identifier };
   await api.request(createCommentRoute, {
@@ -359,6 +364,7 @@ test("a title and a description written offline say that they are not saved yet,
   context,
 }) => {
   const { reader, task } = await openedTask(page, "Turn the soil");
+  await expect(descriptionField(page)).toBeVisible();
   await setWorkerOffline(context, true);
   await titleField(page).fill("Turn the wet soil");
   await titleField(page).press("Enter");
@@ -387,6 +393,7 @@ test("a title and a description written offline are saved from another page when
   context,
 }) => {
   const { reader, task } = await openedTask(page, "Net the pond");
+  await expect(descriptionField(page)).toBeVisible();
   await setWorkerOffline(context, true);
   await titleField(page).fill("Net the small pond");
   await titleField(page).press("Enter");
@@ -412,6 +419,7 @@ test("a title and a description written offline wait for a choice when someone e
   context,
 }) => {
   const { api, reader, task, params } = await openedTask(page, "Dig a ditch");
+  await expect(descriptionField(page)).toBeVisible();
   await setWorkerOffline(context, true);
   await titleField(page).fill("Dig a deep ditch");
   await titleField(page).press("Enter");
@@ -957,6 +965,84 @@ test("a finished comment save leaves the focus in the comment box that the perso
 
 test.describe("without the service worker", () => {
   test.use({ serviceWorkers: "block" });
+
+  for (const recovery of ["reconnect", "Try again"]) {
+    test(`a task keeps its text and place when the description editor cannot load and recovers with ${recovery}`, async ({
+      page,
+      context,
+    }) => {
+      await page.setViewportSize({ ...narrow, height: 465 });
+      const css = "**/assets/markdown-editor-*.css";
+      const script = "**/assets/markdown-editor-*.js";
+      const format = "**/assets/format-*.js";
+      const paths =
+        recovery === "reconnect" ? [css, script] : [css, script, format];
+      const release = Promise.withResolvers<void>();
+      const asked = paths.map((asset) => page.waitForRequest(asset));
+      for (const asset of paths) {
+        await page.route(asset, async (route) => {
+          await release.promise;
+          if (asset !== css || recovery === "reconnect")
+            await route.abort("internetdisconnected");
+          else await route.fallback();
+        });
+      }
+      const { reader, task } = await openedTask(
+        page,
+        "Sort the shelf",
+        undefined,
+        "The **painted** boxes.",
+      );
+      await Promise.all(asked);
+      const title = titleField(page);
+      await title.fill("Sort the top shelf");
+      if (recovery === "reconnect") await setWorkerOffline(context, true);
+      release.resolve();
+      const description = page.getByRole("region", { name: "Description" });
+      const retry = description.getByRole("button", {
+        name: "Try again loading the editor",
+      });
+      await expect(retry).toBeVisible();
+      await expect(title).toHaveValue("Sort the top shelf");
+      if (recovery === "reconnect")
+        await expect(description.locator("strong")).toHaveText("painted");
+      else await expect(description).toContainText("The **painted** boxes.");
+      await expect(articles(page).first()).toContainText(
+        "A comment of someone else.",
+      );
+      const status = page.getByRole("button", { name: /^Status:/ });
+      await expect(status).toBeVisible();
+      await expect(title).toBeFocused();
+
+      for (const asset of paths) await page.unroute(asset);
+      if (recovery === "reconnect") {
+        const comment = articles(page).first();
+        await comment.scrollIntoViewIfNeeded();
+        const commentTop = () =>
+          comment.evaluate((element) => element.getBoundingClientRect().top);
+        const top = await commentTop();
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+        await setWorkerOffline(context, false);
+        await expect(descriptionField(page)).toHaveText("The painted boxes.");
+        await expect
+          .poll(async () => Math.abs((await commentTop()) - top))
+          .toBeLessThanOrEqual(1);
+      } else {
+        await retry.click();
+        await expect(descriptionField(page)).toHaveText("The painted boxes.");
+      }
+      await expect(title).toBeFocused();
+      await expect(title).toHaveValue("Sort the top shelf");
+      expect((await storedTask(reader, task)).title).toBe("Sort the shelf");
+      expect(
+        await page.evaluate(() =>
+          Array.from(document.styleSheets).some(({ href }) =>
+            /\/assets\/markdown-editor-[^/]+\.css$/.test(href ?? ""),
+          ),
+        ),
+      ).toBe(true);
+    });
+  }
 
   test("a comment editor that loads late takes the focus when it appears", async ({
     page,

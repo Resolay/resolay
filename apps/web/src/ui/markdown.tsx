@@ -1,6 +1,10 @@
-import type { Project } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { lazy, type ReactNode, type Ref, Suspense } from "react";
+import type { Project, TaskDetail } from "@resolay/schema";
+import {
+  queryOptions,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { type ReactNode, type Ref, Suspense, useState } from "react";
 import {
   everyActorQuery,
   membersQuery,
@@ -10,6 +14,7 @@ import {
 import type { Person, TaskOption } from "../markdown/suggest.ts";
 import { usePersonNames } from "../names.ts";
 import { useTeamActors } from "../team-actors.ts";
+import { Button } from "./button.tsx";
 
 export type MentionSource = {
   people: readonly Person[];
@@ -82,65 +87,131 @@ export type MarkdownEditorProps = {
   ref?: Ref<MarkdownEditorHandle>;
 };
 
-const LoadedEditor = lazy(async () => ({
-  default: (await import("./markdown-editor.tsx")).MarkdownEditor,
-}));
+function partQuery<T>(name: string, load: () => Promise<T>) {
+  return queryOptions({
+    queryKey: [name],
+    queryFn: () => load().catch(() => null),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    refetchOnReconnect: ({ state }) => state.data === null && "always",
+  });
+}
 
-const EditorLoaded = lazy(async () => {
-  await import("./markdown-editor.tsx");
-  return { default: () => null };
-});
+const editorQuery = partQuery(
+  "markdown-editor",
+  () => import("./markdown-editor.tsx"),
+);
+export const markdownViewQuery = partQuery(
+  "markdown-view",
+  () => import("./markdown-view.tsx"),
+);
+
+function PartUnavailable({
+  part,
+  retry,
+}: {
+  part: "the editor" | "formatted text";
+  retry: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 text-xs text-ink-muted">
+      <span role="status">Could not load {part}.</span>
+      <Button
+        aria-label={`Try again loading ${part}`}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={retry}
+      >
+        Try again
+      </Button>
+    </div>
+  );
+}
 
 const Plain = ({ source }: { source: string }) => (
   <span className="whitespace-pre-wrap">{source}</span>
 );
-export const loadMarkdownView = () =>
-  import("./markdown-view.tsx").catch(() => ({
-    MarkdownView: Plain,
-    MarkdownExcerpt: Plain,
-  }));
 
-export const LoadedView = lazy(async () => ({
-  default: (await loadMarkdownView()).MarkdownView,
-}));
+export function LoadedView({ source }: { source: string }) {
+  const { data, refetch } = useSuspenseQuery(markdownViewQuery);
+  return data ? (
+    <data.MarkdownView source={source} />
+  ) : (
+    <>
+      <Plain source={source} />
+      <PartUnavailable part="formatted text" retry={() => void refetch()} />
+    </>
+  );
+}
 
-export const MarkdownExcerpt = lazy(async () => ({
-  default: (await loadMarkdownView()).MarkdownExcerpt,
-}));
+export function MarkdownExcerpt({ source }: { source: string }) {
+  const { data } = useSuspenseQuery(markdownViewQuery);
+  const Excerpt = data?.MarkdownExcerpt ?? Plain;
+  return <Excerpt source={source} />;
+}
+
+export function TaskDescription({
+  task,
+  mentions,
+}: {
+  task: TaskDetail;
+  mentions: MentionSource;
+}) {
+  const { data, refetch } = useQuery(editorQuery);
+  if (data) return <data.TaskDescription task={task} mentions={mentions} />;
+  return (
+    <section aria-label="Description" className="min-h-16">
+      <Markdown source={task.description} />
+      {data === null && (
+        <PartUnavailable part="the editor" retry={() => void refetch()} />
+      )}
+    </section>
+  );
+}
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
+  const { data, refetch } = useQuery(editorQuery);
+  const [missed, setMissed] = useState(data === null);
+  if (data === null && !missed) setMissed(true);
+  if (data)
+    return (
+      <data.MarkdownEditor
+        {...props}
+        focusOnMount={!missed && props.focusOnMount === true}
+      />
+    );
   return (
-    <Suspense
-      fallback={
-        <div
-          className={
-            props.variant === "bare"
-              ? ""
-              : "rounded-md border border-field-boundary bg-surface text-ink-muted"
-          }
-        >
-          <div
-            className={
-              props.variant === "bare" ? "min-h-16" : "min-h-20 px-2.5 py-2"
-            }
-          >
-            {props.defaultValue || props.placeholder}
-          </div>
-          {props.footer}
-        </div>
+    <div
+      className={
+        props.variant === "bare"
+          ? ""
+          : "rounded-md border border-field-boundary bg-surface text-ink-muted"
       }
     >
-      <LoadedEditor {...props} />
-    </Suspense>
+      <div
+        className={
+          props.variant === "bare" ? "min-h-16" : "min-h-20 px-2.5 py-2"
+        }
+      >
+        {props.defaultValue || props.placeholder}
+        {data === null && (
+          <PartUnavailable part="the editor" retry={() => void refetch()} />
+        )}
+      </div>
+      {props.footer}
+    </div>
   );
+}
+
+function MarkdownReady({ children }: { children: ReactNode }) {
+  useSuspenseQuery(markdownViewQuery);
+  useSuspenseQuery(editorQuery);
+  return children;
 }
 
 export function AfterMarkdown({ children }: { children: ReactNode }) {
   return (
     <Suspense fallback={null}>
-      <LoadedView source="" />
-      <EditorLoaded />
-      {children}
+      <MarkdownReady>{children}</MarkdownReady>
     </Suspense>
   );
 }

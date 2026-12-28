@@ -1,22 +1,20 @@
 import type { Project, TaskDetail, TimelineItem } from "@resolay/schema";
-import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { membersQuery, meQuery } from "../api.ts";
 import { handedBack } from "../hand-back.ts";
 import { usePageCommands } from "../shell/command-host.tsx";
 import { useTeamActors } from "../team-actors.ts";
 import { useActorLookup } from "../ui/actor-name.tsx";
-import { loadMarkdownView, type MentionSource } from "../ui/markdown.tsx";
+import {
+  LoadedView,
+  MarkdownExcerpt,
+  type MentionSource,
+} from "../ui/markdown.tsx";
 import { ShortWhen } from "../ui/when.tsx";
 import { useUnsent } from "../unsent.ts";
 import { Handoff } from "./task.tsx";
 import { BlockingTasks } from "./task-relations.tsx";
-
-export const markdownViewQuery = queryOptions({
-  queryKey: ["markdown-view"],
-  queryFn: loadMarkdownView,
-  staleTime: Number.POSITIVE_INFINITY,
-});
 
 export function useHandedBack(
   task: TaskDetail,
@@ -49,17 +47,16 @@ type Props = {
 };
 
 function Note({ source }: { source: string }) {
-  const { data: view } = useSuspenseQuery(markdownViewQuery);
   if (source.length <= 400 && source.split(/\n+/).length <= 8)
-    return <view.MarkdownView source={source} />;
+    return <LoadedView source={source} />;
   return (
     <details className="group">
       <summary className="cursor-pointer text-ink-muted after:underline after:content-['Show_all'] group-open:after:content-['Show_less']">
         <span className="text-ink group-open:hidden">
-          <view.MarkdownExcerpt source={source} />{" "}
+          <MarkdownExcerpt source={source} />{" "}
         </span>
       </summary>
-      <view.MarkdownView source={source} />
+      <LoadedView source={source} />
     </details>
   );
 }
