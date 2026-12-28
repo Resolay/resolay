@@ -477,6 +477,13 @@
       "when": 1798337993535,
       "tag": "0067_view_display",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798438670694,
+      "tag": "0068_project_deletion",
+      "breakpoints": true
     }
   ]
 }

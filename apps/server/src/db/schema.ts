@@ -50,7 +50,7 @@ import {
   type WebhookFilter,
   WorkspaceRole,
 } from "@resolay/schema";
-import { type SQL, sql } from "drizzle-orm";
+import { isNull, type SQL, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
@@ -1010,6 +1010,12 @@ export const projectKey = pgTable(
   ],
 );
 
+export type ProjectDeletionState =
+  | "active"
+  | "deleted"
+  | "removing"
+  | "removed";
+
 export const project = pgTable(
   "project",
   {
@@ -1021,6 +1027,12 @@ export const project = pgTable(
     agentGuidance: text(),
     createdAt: instant().notNull().defaultNow(),
     visibility: text().notNull().default("private").$type<TeamVisibility>(),
+    deletedAt: instant(),
+    deletionDeadline: instant(),
+    removalStartedAt: instant(),
+    removalFinishedAt: instant(),
+    deletionGeneration: integer().notNull().default(0),
+    skipDeliveryThroughSeq: seq().notNull().default(0),
   },
   (table) => [
     check("project_key_format", matches(table.key, projectKeyPattern)),
@@ -1029,6 +1041,25 @@ export const project = pgTable(
       sql`${table.visibility} IN (${literalList(TeamVisibility.options)})`,
     ),
     check("project_next_number_positive", sql`${table.nextNumber} >= 1`),
+    check(
+      "project_deletion_times",
+      sql`(${table.deletedAt} IS NULL) = (${table.deletionDeadline} IS NULL)
+        AND (${table.deletedAt} IS NULL OR ${table.deletionDeadline} > ${table.deletedAt})
+        AND (${table.removalStartedAt} IS NULL OR ${table.deletedAt} IS NOT NULL)
+        AND (${table.removalFinishedAt} IS NULL OR (
+          ${table.removalStartedAt} IS NOT NULL
+          AND ${table.removalFinishedAt} >= ${table.removalStartedAt}
+        ))`,
+    ),
+    check(
+      "project_deletion_counters",
+      sql`${table.deletionGeneration} >= 0 AND ${table.skipDeliveryThroughSeq} >= 0`,
+    ),
+    index("project_pending_deletion_deadline")
+      .on(table.deletionDeadline)
+      .where(
+        sql`${table.deletionDeadline} IS NOT NULL AND ${table.removalFinishedAt} IS NULL`,
+      ),
     foreignKey({
       name: "project_current_key_reserved",
       columns: [table.key, table.id],
@@ -1036,6 +1067,10 @@ export const project = pgTable(
     }),
   ],
 );
+
+export function activeProject(): SQL {
+  return isNull(project.deletedAt);
+}
 
 export const projectMember = pgTable(
   "project_member",
