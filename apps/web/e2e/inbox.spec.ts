@@ -525,18 +525,40 @@ test("by key the actions open from the row's button, and Undo gives a snoozed ro
     { title: "Paint the lobby", type: "taskNewComment" },
   ]);
 
+  await page.clock.install();
   const row = await openInbox(page, reader);
   const { button, action, oneHour, undo } = rowActions(page);
   const other = page
     .getByRole("navigation", { name: "Inbox" })
     .getByRole("link", { name: /^Other/ });
   await other.click();
-  await toggleShowSnoozed(page, true);
+  const display = page.getByRole("button", { name: "Display options" });
+  await display.click();
+  const choice = page.getByRole("menuitemcheckbox", { name: "Show snoozed" });
+  await expect(choice).toHaveAttribute("aria-checked", "false");
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-checked", "true");
+
   const lobby = row("Paint the lobby");
-  await button("Paint the lobby").press("Enter");
-  await expect(action("Mark as read")).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expectFocusOn(lobby);
+  const markRead = action("Mark as read");
+  const openRowWhileClosing = async (previous: typeof choice) => {
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+    await page.keyboard.press("Escape");
+    await expect(previous).toHaveCount(0);
+    await button("Paint the lobby").press("Enter");
+    await expect(markRead).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(markRead).toHaveCount(0);
+    await page.clock.runFor(1);
+    await page.clock.resume();
+    await expectFocusOn(lobby);
+  };
+  await openRowWhileClosing(choice);
+
+  await display.press("Control+k");
+  const command = page.getByRole("dialog", { name: "Command menu" });
+  await expect(command.getByRole("combobox")).toBeFocused();
+  await openRowWhileClosing(command);
   await page.keyboard.press("h");
   await oneHour.press("Enter");
   await expect(lobby).toContainText("Snoozed until");
