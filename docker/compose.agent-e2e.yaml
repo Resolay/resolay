@@ -1,5 +1,7 @@
 services:
   resolay:
     image: ${AGENT_E2E_IMAGE:-ghcr.io/resolay/resolay:latest}
+    ports: !override
+      - "${AGENT_E2E_PORT:-3000}:3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"

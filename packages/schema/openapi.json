@@ -5316,6 +5316,16 @@
                 ],
                 "description": "With `include=comments`: who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here."
               },
+              "sentHandoffId": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/CommentId"
+                  },
+                  {
+                    "description": "With `include=comments`: the ID of the caller's live note from the hand-off to the current holder."
+                  }
+                ]
+              },
               "pullRequests": {
                 "type": "array",
                 "items": {
@@ -5488,6 +5498,19 @@
           },
           "statusType": {
             "$ref": "#/components/schemas/StatusType"
+          },
+          "dueOn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DueOn"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "assigneeId": {
             "allOf": [

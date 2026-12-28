@@ -37,8 +37,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
         if: matrix.part == 2
-      - run: pnpm typecheck
-      - run: pnpm test --maxWorkers=3 --shard=${{ matrix.part }}/3
+      - run: pnpm typecheck ${{ matrix.part != 2 && 'packages/sdk' || '' }}
+      - run: pnpm test --maxWorkers=4 --shard=${{ matrix.part }}/3
       - name: OpenAPI document matches the schema
         if: matrix.part == 2
         run: |
@@ -185,30 +185,14 @@ jobs:
           tags: resolay:linux-arm64
           load: true
           push: false
-      - name: Both images carry the resolay user, the entrypoint and their own platform's native modules
-        run: scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
       - uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
-      - name: The linux/arm64 image prints the version and hashes a password with its native module
-        run: |
-          arm64=(docker run --rm --platform linux/arm64)
-          version=$("${arm64[@]}" resolay:linux-arm64 version)
-          echo "version: $version"
-          test "$version" = "$(jq --raw-output .version package.json)"
-          hash=$("${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \
-            --eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')
-          echo "$hash"
-          [[ $hash == "arm64 \$argon2id\$"* ]]
-      - name: docker compose up reaches readiness
-        run: scripts/compose-smoke.sh
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - run: npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
-      - name: An agent runs the relay and fan-out examples against the compose stack
-        run: bash scripts/agent-e2e.sh
       - name: Upgrade test, keep the registry sign-in in a directory that only this job uses
         run: |
           job_config=$RUNNER_TEMP/upgrade-docker-config
@@ -241,7 +225,7 @@ jobs:
             echo "::error::docker login did not store the ghcr.io sign-in in $config. A credential helper would hold it outside this job."
             exit 1
           fi
-      - name: Run the outage smoke test and the upgrade test in parallel
+      - name: Check image layout, Compose, agent delivery, outage recovery and upgrades
         env:
           AGENT_OUTAGE_SECONDS: "60"
           AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
@@ -249,7 +233,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           UPGRADE_IMAGE_UNDER_TEST: resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
           UPGRADE_IMAGE_UNDER_TEST_ID: ${{ steps.build.outputs.imageid }} ${{ steps.build.outputs.digest }}
-        run: bash scripts/agent-outage-and-upgrade.sh
+        run: bash scripts/ci-image-checks.sh
       - name: Upgrade test, sign out of ghcr.io in this job's directory only
         if: always() && env.UPGRADE_DOCKER_CONFIG != ''
         run: docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true

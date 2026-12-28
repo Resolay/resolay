@@ -221,7 +221,9 @@ export async function createDatabase(
   try {
     await admin.connect();
     const template = from === "migrated" ? templateDatabase : "template0";
-    await admin.query(`CREATE DATABASE ${name} TEMPLATE ${template}`);
+    await admin.query(
+      `CREATE DATABASE ${name} TEMPLATE ${template} STRATEGY FILE_COPY`,
+    );
   } finally {
     await admin.end();
   }

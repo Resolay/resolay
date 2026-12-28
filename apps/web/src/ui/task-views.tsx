@@ -127,7 +127,7 @@ export type TaskWrite = {
   ) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask) => void;
-  movedByKey: (task: ListedTask) => boolean;
+  revealMoved: (task: ListedTask) => boolean;
   pick?: (k: "status" | "priority", r: TaskRowData, el: HTMLElement) => void;
 };
 
@@ -158,7 +158,7 @@ function focusTheTask(root: HTMLElement, order: string[], reveal = true) {
   if (!target) return;
   if (!path && !tab) target.tabIndex = -1;
   target.focus({ preventScroll: true });
-  if (path === order[0] ? target.dataset.movedByKey : reveal) showRow(target);
+  if (path === order[0] ? target.dataset.revealMoved : reveal) showRow(target);
 }
 
 function focusAfterTheListMoves(
@@ -223,6 +223,7 @@ function useTaskWrite(
   region: Region,
   release: () => void,
   peek?: ListedTask,
+  board = false,
 ): TaskWrite {
   const available = useOnline();
   const offline = useWriteTrigger();
@@ -233,21 +234,23 @@ function useTaskWrite(
   const written = useRef(
     new Map<string, Partial<Task> & { version: number }>(),
   );
-  const pressed = useRef(false);
-  const keyed = useRef(new Map<string, number>());
+  const input = useRef("");
+  const revealed = useRef(new Map<string, number>());
   useEffect(() => {
     const ended = new AbortController();
     const options = { capture: true, passive: true, signal: ended.signal };
     const note = (event: Event) => {
       const key = event instanceof KeyboardEvent ? event.key : "";
-      pressed.current = key !== "";
-      if (/^($|Page|Home|End|Arrow| )/.test(key)) keyed.current = new Map();
+      input.current =
+        event instanceof PointerEvent ? event.pointerType : key && "key";
+      if (/^($|Page|Home|End|Arrow| )/.test(key)) revealed.current = new Map();
     };
     for (const type of ["keydown", "pointerdown", "touchmove", "wheel"])
       document.addEventListener(type, note, options);
     return () => ended.abort();
   }, []);
-  const movedByKey = (t: ListedTask) => keyed.current.get(t.id) === t.version;
+  const revealMoved = (t: ListedTask) =>
+    revealed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
   const restoreFocus = (order: string[], heading = pageHeading()) => {
     followingFocus.current?.disconnect();
@@ -267,7 +270,10 @@ function useTaskWrite(
     const signedIn = currentSession();
     const heading = pageHeading();
     const order = tasks[0] && orderOf(tasks[0]);
-    const byKey = pressed.current ? keyed.current : null;
+    const byTouch = board && tasks.length === 1 && input.current === "touch";
+    const status = typeof body === "object" && "statusId" in body;
+    const reveal =
+      input.current === "key" || (byTouch && status) ? revealed.current : null;
     const changed = new Set<string>();
     const reasons = new Set<string>();
     const done: Written[] = [];
@@ -303,7 +309,7 @@ function useTaskWrite(
         }),
         version,
       });
-      byKey?.set(task.id, saved.version);
+      reveal?.set(task.id, saved.version);
       changed.add(task.id);
       if (answer.changed) done.push({ before, saved });
       release();
@@ -346,10 +352,11 @@ function useTaskWrite(
     const next = rows.find((row) => row === document.activeElement);
     const near = next && order.includes(next.pathname);
     const gone = !rows.some((row) => row.pathname === order[0]);
-    if (near && gone && byKey === keyed.current && done.length) showRow(next);
+    if (near && gone && reveal === revealed.current && done.length)
+      showRow(next);
     return changed;
   };
-  return { available, offline, change, problem, followFocus, movedByKey };
+  return { available, offline, change, problem, followFocus, revealMoved };
 }
 
 const pickerTrigger =
@@ -464,7 +471,7 @@ export function DueDate({
   timeZone,
 }: {
   dueOn: string;
-  status: Status | null;
+  status: Pick<Status, "type"> | null;
   timeZone: string | undefined;
 }) {
   const today = calendarDay(new Date(), timeZone);
@@ -861,7 +868,7 @@ function TaskRow(item: ItemProps) {
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row={item.departed ? undefined : task.id}
-        data-moved-by-key={write.movedByKey(task) || undefined}
+        data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={
           handoff ? `${description} ${ids.handoff}` : description
@@ -1016,7 +1023,7 @@ function TaskCard(
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
         data-row={props.departed ? undefined : task.id}
-        data-moved-by-key={write.movedByKey(task) || undefined}
+        data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(props)}
@@ -1340,7 +1347,7 @@ export function TaskBoard({
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
-  const write = useTaskWrite(boardRef, release, peek.row?.task);
+  const write = useTaskWrite(boardRef, release, peek.row?.task, true);
   useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
