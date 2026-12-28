@@ -357,6 +357,10 @@ export const accessContract = defineAccessContract({
   listTeams: operation("get /api/v1/teams", read),
   createTeam: operation("post /api/v1/teams", peopleWriteTasks),
   getTeam: operation("get /api/v1/teams/{key}", read),
+  getTeamDeletionPreview: operation(
+    "get /api/v1/teams/{key}/deletion-preview",
+    sessionRead,
+  ),
   updateTeam: operation("patch /api/v1/teams/{key}", writeTasks),
   listTeamMembers: operation("get /api/v1/teams/{key}/members", read),
   setTeamMember: operation(
@@ -1673,6 +1677,7 @@ function requestFixtures(
     listTeams: { query: {} },
     createTeam: { body: { name: "New team", key: "NEWT" } },
     getTeam: { params: { key } },
+    getTeamDeletionPreview: { params: { key } },
     updateTeam: { params: { key }, body: { name: "Renamed access team" } },
     listTeamMembers: { params: { key }, query: {} },
     setTeamMember: {

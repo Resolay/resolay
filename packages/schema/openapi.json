@@ -15804,6 +15804,227 @@
         ],
         "additionalProperties": false
       },
+      "TeamDeletionPreview": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              "key": {
+                "$ref": "#/components/schemas/ProjectKey"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "visibility": {
+                "$ref": "#/components/schemas/TeamVisibility"
+              }
+            },
+            "required": [
+              "id",
+              "key",
+              "name",
+              "visibility"
+            ]
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "openTasks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "closedTasks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "archivedTasks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "comments": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ledProjects": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sharedProjects": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "agents": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "webhooks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "channels": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sharedViews": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "templates": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pullRequestLinks": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "openTasks",
+              "closedTasks",
+              "archivedTasks",
+              "comments",
+              "ledProjects",
+              "sharedProjects",
+              "people",
+              "agents",
+              "webhooks",
+              "channels",
+              "sharedViews",
+              "templates",
+              "pullRequestLinks"
+            ]
+          },
+          "removesPersonalViewsAndFavorites": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Personal views and favorites for the team's work go too."
+          },
+          "blockers": {
+            "type": "object",
+            "properties": {
+              "taskLinks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "parent",
+                        "dependency"
+                      ]
+                    },
+                    "from": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/TaskId"
+                        },
+                        "identifier": {
+                          "$ref": "#/components/schemas/TaskIdentifier"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "identifier",
+                        "title"
+                      ]
+                    },
+                    "to": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/TaskId"
+                        },
+                        "identifier": {
+                          "$ref": "#/components/schemas/TaskIdentifier"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "identifier",
+                        "title"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "from",
+                    "to"
+                  ]
+                },
+                "maxItems": 50,
+                "description": "Readable links, directed from child to parent or blocker to blocked task."
+              },
+              "readableTaskLinkCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "requiresWorkspaceOwnerReview": {
+                "type": "boolean",
+                "description": "A workspace owner must review links hidden from the caller."
+              },
+              "ledProjects": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "$ref": "#/components/schemas/OutcomeId"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "archived": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "archived"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "taskLinks",
+              "readableTaskLinkCount",
+              "requiresWorkspaceOwnerReview",
+              "ledProjects"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "description": "Opaque confirmation token for this person and preview."
+          }
+        },
+        "required": [
+          "team",
+          "counts",
+          "removesPersonalViewsAndFavorites",
+          "blockers",
+          "token"
+        ]
+      },
       "ActivityPage": {
         "type": "object",
         "properties": {
@@ -35117,6 +35338,89 @@
           },
           "422": {
             "description": "`status-not-in-project`: `pullRequestStatuses` names a status of another project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/deletion-preview": {
+      "get": {
+        "operationId": "getTeamDeletionPreview",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
+            },
+            "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What team deletion would remove and what must be resolved first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamDeletionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session and permission to manage the team are required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

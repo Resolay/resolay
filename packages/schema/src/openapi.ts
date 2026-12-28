@@ -190,6 +190,7 @@ import {
   setTaskArchiveStateRoute,
   updateTaskRoute,
 } from "./tasks.ts";
+import { getTeamDeletionPreviewRoute } from "./team-deletion.ts";
 import { documentTeamAliases } from "./team-openapi.ts";
 import * as templates from "./templates.ts";
 import {
@@ -503,6 +504,7 @@ export const contractRoutes = [
   listTeamsRoute,
   createTeamRoute,
   getTeamRoute,
+  getTeamDeletionPreviewRoute,
   updateTeamRoute,
   listTeamMembersRoute,
   setTeamMemberRoute,

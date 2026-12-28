@@ -4,6 +4,7 @@ import {
   createTeamRoute,
   getActorRoute,
   getProjectRoute,
+  getTeamDeletionPreviewRoute,
   getTeamRoute,
   JoinableTeam,
   joinProjectRoute,
@@ -27,7 +28,7 @@ import {
 import { and, asc, eq, gt, isNull, ne, notInArray } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { actsAsWorkspaceAdmin } from "../../auth/scopes.ts";
-import { one } from "../../db/client.ts";
+import { one, readSnapshot } from "../../db/client.ts";
 import {
   holdManagedTeam,
   holdMembership,
@@ -61,6 +62,7 @@ import {
   projectMember,
 } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
+import { teamDeletionPreview } from "../../db/team-deletion.ts";
 import { readWorkspace } from "../../db/workspace.ts";
 import { projectAccessChanged } from "../../events/actor-events.ts";
 import {
@@ -84,7 +86,7 @@ import { registerTeamRoute } from "../team-routes.ts";
 
 export function registerProjectRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db }: AppDependencies,
+  { db, secretKey }: AppDependencies,
 ): void {
   app.openapi(listActorsRoute, async (c) => {
     const auth = authorize(c, "read");
@@ -189,6 +191,21 @@ export function registerProjectRoutes(
     const lookup = await projectFor(db, auth.caller, projectKeyIs(key), "read");
     if ("problem" in lookup) return problem(c, lookup.problem);
     return c.json(toProject(lookup.found), 200);
+  });
+
+  app.openapi(getTeamDeletionPreviewRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    if (auth.caller.authority !== "full") return problem(c, "session-required");
+    c.header("cache-control", "no-store");
+    const { key } = c.req.valid("param");
+    const preview = await db.transaction(
+      (tx) =>
+        teamDeletionPreview(tx, auth.user.id, projectKeyIs(key), secretKey),
+      readSnapshot,
+    );
+    if ("problem" in preview) return problem(c, preview.problem);
+    return c.json(preview, 200);
   });
 
   registerTeamRoute(app, [updateProjectRoute, updateTeamRoute], async (c) => {

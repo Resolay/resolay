@@ -28,6 +28,7 @@ export * from "./sso.ts";
 export * from "./status-id.ts";
 export * from "./statuses.ts";
 export * from "./tasks.ts";
+export * from "./team-deletion.ts";
 export * from "./team-input.ts";
 export * from "./team-response.ts";
 export * from "./templates.ts";

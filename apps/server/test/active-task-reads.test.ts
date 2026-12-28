@@ -45,6 +45,7 @@ const decisions = {
   getTask: "task",
   getTaskGraph: "task",
   getTaskTimeline: "task",
+  getTeamDeletionPreview: "team",
   listComments: "task",
   listTaskSubscribers: "task",
   createOutcome: "write",
@@ -116,7 +117,7 @@ function taskRoutes() {
   );
   expect(
     routes.map(({ operationId }) => operationId).sort(),
-    "Decide how each new task route handles a deleted team, or mark it as a write or an event read.",
+    "Decide how each new task route handles a deleted team, or mark it as a team read, a write, or an event read.",
   ).toEqual(Object.keys(decisions).sort());
   return routes;
 }
@@ -205,7 +206,7 @@ test("task reads match missing tasks during deletion and return the original byt
   for (const [role, as] of readers) {
     for (const { operationId, path } of routes) {
       const kind = decisions[operationId];
-      if (kind === "write" || kind === "events") continue;
+      if (kind === "team" || kind === "write" || kind === "events") continue;
       for (const query of queries[operationId] ?? [""]) {
         const url =
           path.replace("{ref}", task.identifier).replace("{id}", project.id) +
