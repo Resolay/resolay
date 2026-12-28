@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import {
   type CommentId,
   createAgentRoute,
@@ -24,10 +24,9 @@ import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
-import { unrecorded } from "./unrecorded.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
-test.use({ ...unrecorded, serviceWorkers: "block" });
+test.use({ serviceWorkers: "block" });
 
 const mentionsRequest = /\/api\/v1\/notifications\?.*holderMentionOnly=true/;
 
@@ -268,6 +267,63 @@ test("at 390 px a mention that was read in another tab leaves Assigned within 30
   await page.clock.fastForward(30_000);
   await expect(mentionGroup(page)).toHaveCount(0);
   await expect(page.locator("main a[data-row]")).toHaveCount(1);
+});
+
+test("the first mention appears after a response restores the connection", async ({
+  page,
+}) => {
+  const { reader, shared, say } = await setUp();
+  const task = await shared("Check the prices");
+  await say(task, "@me Check the list first.");
+  await stopFollowingChanges(page);
+  await page.clock.install();
+  const favorites = "**/api/v1/favorites";
+  const answerFavorites = Promise.withResolvers<void>();
+  await page.route(
+    favorites,
+    async (route) => {
+      await answerFavorites.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const pending = new Set<Request>();
+  page.on("request", (request) => {
+    const url = request.url();
+    if (
+      new URL(url).pathname.startsWith("/api/v1/") &&
+      !url.endsWith("/api/v1/favorites") &&
+      !mentionsRequest.test(url)
+    )
+      pending.add(request);
+  });
+  page.on("requestfinished", (request) => pending.delete(request));
+  page.on("requestfailed", (request) => pending.delete(request));
+  const held = Promise.withResolvers<void>();
+  const fail = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route(mentionsRequest, async (route) => {
+    if (++reads !== 2) return route.fallback();
+    held.resolve();
+    await fail.promise;
+    await route.abort("failed");
+  });
+  const offline = page
+    .getByRole("status")
+    .filter({ hasText: "You're offline" });
+  try {
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+    await held.promise;
+    await expect.poll(() => pending.size).toBe(0);
+    fail.resolve();
+    await expect(offline).toBeVisible();
+    answerFavorites.resolve();
+    await expect(offline).toHaveCount(0);
+    await expect(box(page)).toContainText("Check the list first.");
+  } finally {
+    fail.resolve();
+    answerFavorites.resolve();
+  }
 });
 
 test("an interrupted mentions refresh resumes on reconnect without showing an alert", async ({

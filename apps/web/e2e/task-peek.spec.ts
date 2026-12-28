@@ -16,12 +16,12 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
+import { goOfflineDuringActorRead } from "./actor-pages.ts";
 import { agentApi, stopFollowingChanges } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
-import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -608,15 +608,13 @@ test("closing Peek after an archive focuses the task at the old position", async
   await expect(linkOf(page, next)).toBeFocused();
 });
 
-test("offline the dialog says that it shows a saved copy", async ({
-  page,
-  context,
-}) => {
+test("offline the dialog says that it shows a saved copy", async ({ page }) => {
   const { project, me, newTask } = await team();
   const task = await newTask("Read the pyrometer");
-  await openSignedIn(page, me.api, `/teams/${project.key}`);
-  await linkOf(page, task).focus();
-  await setWorkerOffline(context, true);
+  await goOfflineDuringActorRead(page, async () => {
+    await openSignedIn(page, me.api, `/teams/${project.key}`);
+    await linkOf(page, task).focus();
+  });
   await page.keyboard.press("Space");
   await expect(peekAt(page, task)).toHaveAccessibleDescription("Saved copy");
 });

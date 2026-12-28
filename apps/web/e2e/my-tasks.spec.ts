@@ -410,11 +410,59 @@ async function ownTeam() {
         },
       })
     ).task;
-  return { api, reader, give };
+  return { api, project, reader, give };
 }
 
 const waitingGroup = (page: Page) =>
   page.getByRole("region", { name: "Waiting for you", exact: true });
+
+test("My tasks waits for Holder names and keeps the groups when the directory fails", async ({
+  page,
+  context,
+}) => {
+  const { project, reader, give } = await ownTeam();
+  const task = await give("Paint the hull", "backlog");
+  await reader.api.request(createViewPreferencesRoute, {
+    body: {
+      type: "user",
+      viewType: "myTasks",
+      preferences: { taskGrouping: "holder" },
+    },
+  });
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await context.route("**/api/v1/actors?*", async (route) => {
+    held.resolve();
+    await release.promise;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: { type: "about:blank", title: "Forbidden", status: 403 },
+    });
+  });
+  try {
+    await openSignedIn(page, reader.api, `/teams/${project.key}`);
+    await held.promise;
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "My tasks" })
+      .click();
+    await expect(headingBlock(page)).toBeVisible();
+    await expect(page.getByText("Loading…", { exact: true })).toBeAttached();
+    await expect(rows(page)).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "A former member" }),
+    ).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(
+    page.getByRole("region", { name: "…", exact: true }),
+  ).toContainText(task.title);
+  await expect(
+    page.getByRole("heading", { name: "A former member" }),
+  ).toHaveCount(0);
+});
 
 for (const width of [1280, 390])
   test(`Assigned starts with the tasks that wait for the person, the keys work across its groups, and the group goes with its last task at ${width} px`, async ({
