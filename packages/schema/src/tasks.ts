@@ -554,7 +554,8 @@ export const UpdateTask = z
   .partial()
   .refine(
     (fields) =>
-      fields.duplicateOf === undefined || Object.keys(fields).length === 1,
+      fields.duplicateOf === undefined ||
+      Object.values(fields).filter((value) => value !== undefined).length === 1,
     {
       path: ["duplicateOf"],
       message: "Send duplicateOf on its own.",

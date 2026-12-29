@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { StatusType, TaskDetail, TeamDeletionPreview } from "@resolay/schema";
+import {
+  StatusType,
+  TaskDetail,
+  TeamDeletionPreview,
+  UpdateTask,
+} from "@resolay/schema";
 import pg from "pg";
 import { expect, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -7,7 +12,6 @@ import { purgeDueTeams } from "../src/db/team-purge.ts";
 import { fanOut } from "../src/events/dispatcher.ts";
 import { send } from "./client.ts";
 import {
-  adminId,
   createProject,
   personalToken,
   setMember,
@@ -30,39 +34,59 @@ import {
   written,
 } from "./task-fixtures.ts";
 
-test("a page of duplicates uses one list query", async () => {
-  const w = await setUpWorkspace();
-  const team = await createProject(w, w.admin, "ENG");
+test("a page of duplicates uses one list query at either page size", async () => {
+  const { w, eng, original } = await setup();
   await w.pool.query(
     `with aliases as (
       insert into task_alias (project_id, number, task_id)
-        select $1, n, uuidv7() from generate_series(1, 20000) n returning *
+        select $1, n, uuidv7() from generate_series(1, 300) n returning *
+    ), copies as (
+      insert into task (id, project_id, number, creator_id, title, status_id, canceled_at)
+      select task_id, project_id, number, $2, 'Task ' || number, $3, now() from aliases returning id
     )
-    insert into task (id, project_id, number, creator_id, title, status_id)
-    select task_id, project_id, number, $2, 'Task ' || number, $3 from aliases`,
-    [team.id, await adminId(w), await statusIdOf(w, "ENG", "unstarted")],
+    insert into task_duplicate(source_id,target_id) select id,$4 from copies`,
+    [
+      eng.id,
+      original.creatorId,
+      await statusIdOf(w, "ENG", "canceled"),
+      original.id,
+    ],
   );
-  await w.pool.query("analyze task");
-  const initial = await listTasks(w, w.admin, "limit=100");
-  const original = initial.data.at(-1);
-  if (!original) throw Error("No original");
-  const ids = initial.data.slice(0, 99).map((t) => t.id);
-  await w.pool.query(
-    "update task set canceled_at=now(),status_id=$2 where id=any($1)",
-    [ids, await statusIdOf(w, "ENG", "canceled")],
-  );
-  await w.pool.query(
-    "insert into task_duplicate(source_id,target_id) select unnest($1::uuid[]),$2",
-    [ids, original.id],
-  );
-  using queries = vi.spyOn(pg.Client.prototype, "query");
-  const page = await listTasks(w, w.admin, "limit=100");
-  expect(queries.mock.calls).toHaveLength(3);
-  expect(page.data).toHaveLength(100);
-  expect(page.data.map((t) => t.duplicateOf)).toEqual([
-    ...Array(99).fill(original.identifier),
-    null,
-  ]);
+  const read = async (limit: number) => {
+    using queries = vi.spyOn(pg.Client.prototype, "query");
+    const page = await listTasks(
+      w,
+      w.admin,
+      `statusType=canceled&limit=${limit}`,
+    );
+    expect(page.data.map((t) => t.duplicateOf)).toEqual(
+      Array(limit).fill(original.identifier),
+    );
+    const statements = queries.mock.calls.map(
+      ([query]: [string | { text: string }, ...unknown[]]) =>
+        typeof query === "string" ? query : query.text,
+    );
+    expect(
+      statements.filter((text) => text.includes("task_duplicate")),
+    ).toHaveLength(1);
+    return statements.length;
+  };
+  expect(await read(100)).toBe(await read(1));
+});
+
+test("undefined values do not count as edits beside duplicateOf", () => {
+  for (const duplicateOf of ["ENG-1", null]) {
+    expect(
+      UpdateTask.safeParse({
+        duplicateOf,
+        title: undefined,
+        statusId: undefined,
+      }).success,
+    ).toBe(true);
+    expect(UpdateTask.safeParse({ duplicateOf, priority: 0 }).success).toBe(
+      false,
+    );
+  }
 });
 
 async function setup() {
@@ -122,7 +146,7 @@ test("marking and undoing each status records just the normal status changes", a
     const result = written(mark);
     expect(mark.body).not.toHaveProperty("task.duplicateOf");
     expect(result.task).toMatchObject({
-      version: 2,
+      version: closed ? 1 : 2,
       statusId: closed ? other.id : canceled,
     });
     if (closed) expect(result.task.updatedAt).toBe(copy.updatedAt);
@@ -136,13 +160,15 @@ test("marking and undoing each status records just the normal status changes", a
       duplicates: [copy.identifier],
       version: 1,
     });
-    expect(written(await edit(copy.id, original.id)).task.version).toBe(2);
+    expect(written(await edit(copy.id, original.id)).task.version).toBe(
+      result.task.version,
+    );
     await check(closed ? 0 : 1, closed ? 0 : 1);
     expect(
       written(await edit(copy.id, null, by.credentials)).task,
-    ).toMatchObject({ statusId, version: 3 });
+    ).toMatchObject({ statusId, version: closed ? 1 : 3 });
     expect(written(await edit(copy.id, null))).toMatchObject({
-      task: { version: 3 },
+      task: { version: closed ? 1 : 3 },
       change: null,
     });
     await check(closed ? 0 : 2, closed ? 0 : type === "completed" ? 2 : 1);
@@ -217,6 +243,40 @@ test("opposite marks leave one direct link and no cycle", async () => {
   expect(pair.filter((t) => t.duplicateOf)).toHaveLength(1);
 });
 
+test("a hidden mark and its removal leave the canceled copy, timeline and list byte-identical", async () => {
+  const { w, admin, original, make, detail, edit } = await setup();
+  const copy = await make(undefined, {
+    statusId: await statusIdOf(w, "ENG", "canceled"),
+  });
+  const viewer = await person(w, "viewer");
+  await setMember(w, "ENG", viewer.id);
+  const read = async () => {
+    const path = `/api/v1/tasks/${copy.id}`;
+    return Promise.all(
+      [path, `${path}/timeline`, "/api/v1/tasks"].map(async (url) => {
+        const response = await send(w.app, "GET", url, {
+          as: viewer.credentials,
+        });
+        expect(response.status, response.text).toBe(200);
+        return response.text;
+      }),
+    );
+  };
+  const before = await read();
+  for (const duplicateOf of [original.identifier, null]) {
+    refused(
+      await edit(copy.id, duplicateOf, admin, { "If-Match": '"2"' }),
+      "precondition-failed",
+    );
+    const result = written(
+      await edit(copy.id, duplicateOf, admin, { "If-Match": '"1"' }),
+    );
+    expect((await detail(copy.id)).duplicateOf).toBe(duplicateOf);
+    expect(await read()).toEqual(before);
+    expect(result).toEqual({ task: copy, change: null });
+  }
+});
+
 test("a hidden link behaves like no link for reads, undo, replay and replacement", async () => {
   const { w, admin, original, make, edit, detail } = await setup();
   const copy = await make();
@@ -247,7 +307,7 @@ test("a hidden link behaves like no link for reads, undo, replay and replacement
   written(await edit(copy.id, other.id, as));
   expect((await detail(original.id)).duplicates).toEqual([]);
   expect(written(await edit(copy.id, null, as))).toMatchObject({
-    task: { version: 4, canceledAt: expect.any(String) },
+    task: { version: 2, canceledAt: expect.any(String) },
     change: null,
   });
 });

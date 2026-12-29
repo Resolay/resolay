@@ -1444,10 +1444,7 @@ async function editDuplicate(
   )
     return missing;
   const current = link && held.reached.has(link.team) ? link : null;
-  const ids = [id];
-  if (target) ids.push(target.id);
-  if (current) ids.push(current.targetId);
-  await lockTaskRows(tx, ids, "update");
+  await lockTaskRows(tx, target && !current ? [id, target.id] : [id], "update");
   const before = await loadTask(tx, id);
   const { version, archivedAt, canceledAt, statusId } = before.task;
   if (expected !== null && expected !== version)
@@ -1497,14 +1494,7 @@ async function editDuplicate(
       { handoffMentions: [], newDescriptionMentions: [] },
     );
   }
-  await tx
-    .update(task)
-    .set({ version: version + 1 })
-    .where(eq(task.id, id));
-  return {
-    result: { ...unchanged, task: { ...before.task, version: version + 1 } },
-    events: [],
-  };
+  return { result: unchanged, events: [] };
 }
 
 export function updateTask(

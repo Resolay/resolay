@@ -204,7 +204,7 @@ The response is `{"changed":true}` or `{"changed":false}` if the task was alread
 
 ## Task list relationships
 
-To cancel a copy, send `{"duplicateOf":"ENG-41"}` alone to `PATCH /tasks/ENG-52` with the copy's `If-Match`. Choose an unarchived original that isn't canceled. Send `{"duplicateOf":null}` to restore the prior status, or the team's first unstarted status if the old one is gone. An already canceled copy keeps its status. Reopening the copy removes the link.
+To cancel a copy, send `{"duplicateOf":"ENG-41"}` alone to `PATCH /tasks/ENG-52` with the copy's `If-Match`. Choose an unarchived original that isn't canceled. Send `{"duplicateOf":null}` to restore the prior status, or the team's first unstarted status if the old one is gone. Changing only the link on an already canceled copy leaves its status, version and timestamps unchanged. Reopening the copy removes the link.
 
 Read `GET /tasks/{ref}` for the original (`duplicateOf`) and direct copies (`duplicates`) you can see. List rows include only `duplicateOf`. Both use current identifiers.
 
