@@ -35,6 +35,16 @@ export const inventory = {
       "patchResultMatchesRequest",
     ],
   },
+  "handoff-suspension": {
+    actions: [
+      "requestReturn",
+      "holdReturn",
+      "commitReturn",
+      "holdSuspension",
+      "commitSuspension",
+    ],
+    invariants: ["returnUsesCommittedSuspension"],
+  },
   "event-log": {
     actions: [
       "beginWrite",
@@ -803,6 +813,11 @@ export const checks = {
     inventory: inventory.handoff,
     minimumStates: 5000,
   },
+  "formal/handoff-suspension.tla.ts": {
+    inventory: inventory["handoff-suspension"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
   "formal/event-log.tla.ts": {
     inventory: inventory["event-log"],
     minimumStates: 1000,
@@ -1158,6 +1173,13 @@ export const checks = {
     'commitPatch(*) beginDeparture("deactivated") commitDeparture',
     valueIs("membership", "deactivated"),
     distinctPayloads,
+  ),
+  "formal/mutants/handoff-suspension-read-before-lock.tla.ts": mutant(
+    "handoff-suspension",
+    "returnUsesCommittedSuspension",
+    "requestReturn commitSuspension holdReturn commitReturn",
+    valueIs("firstCommit", "suspension"),
+    valueIs("assigneePresent", true),
   ),
 
   "formal/mutants/event-log-no-head-lock.tla.ts": mutant(
