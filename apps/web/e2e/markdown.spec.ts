@@ -14,7 +14,7 @@ import { confirmConversion } from "./input-method.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { boxesOf } from "./layout.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 async function newTask(api: Client, title: string, description = "") {
   const [project] = await api.requestAll(listProjectsRoute);
@@ -94,6 +94,39 @@ test.describe("without the service worker", () => {
         page.locator("strong").filter({ hasText: word }),
       ).toBeVisible();
     await expect(retry).toHaveCount(0);
+  });
+
+  test("a saved comment leaves the editor ready while its timeline refreshes", async ({
+    page,
+  }) => {
+    const api = await signedInApi(admin);
+    const task = await newTask(api, "Comment again");
+    await stopFollowingChanges(page);
+    await openSignedIn(page, api, `/tasks/${task.identifier}`);
+    await expect(page.getByLabel("Comment", { exact: true })).toBeVisible();
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      `**/api/v1/tasks/${task.identifier}/timeline`,
+      async (route) => {
+        const response = await fetchFromItsOwnAddress(route, page.context());
+        reading.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    try {
+      await sendComment(page, api, task.identifier, "**First**");
+      await reading.promise;
+      await sendComment(page, api, task.identifier, "*Second*");
+    } finally {
+      release.resolve();
+    }
+    expect(await commentBodies(api, task.identifier)).toEqual([
+      "**First**",
+      "*Second*",
+    ]);
   });
 });
 
