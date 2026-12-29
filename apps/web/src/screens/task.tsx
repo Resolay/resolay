@@ -56,6 +56,7 @@ import {
   connectionEventsQuery,
   discardRefusedOutcome,
   everyActorQuery,
+  inboxScope,
   invalidateOutcomeProgress,
   labelsQuery,
   managesProject,
@@ -66,6 +67,7 @@ import {
   outcomesQuery,
   projectById,
   projectsQuery,
+  refreshInbox,
   saveArchived,
   saveChange,
   showSavedTask,
@@ -423,22 +425,24 @@ function useReadTaskNotifications(
   );
   const { mutate, isPending } = useMutation({
     mutationKey: readVisitKey,
-    scope: { id: "notifications" },
+    scope: inboxScope,
     mutationFn: (eventSeq: number) =>
       api.request(readTaskNotificationsRoute, {
         params: { ref: identifier },
         body: { upToEventSeq: eventSeq },
       }),
     onMutate: () => captureSession(queryClient),
-    onSuccess: async (_, seq, session) => {
+    onSuccess: (_, seq) => {
       confirmed.current = seq;
       failed.current = false;
-      if (!session?.isCurrent()) return;
-      await queryClient.cancelQueries({ queryKey: ["notifications"] });
-      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: () => {
       failed.current = true;
+    },
+    onSettled: (_, error, __, session) => {
+      if (!session?.isCurrent()) return;
+      if (!error) void queryClient.cancelQueries({ queryKey: [inboxScope.id] });
+      void refreshInbox(queryClient);
     },
   });
   useEffect(() => {
