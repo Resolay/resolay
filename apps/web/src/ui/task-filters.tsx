@@ -5,7 +5,13 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   everyActorQuery,
   labelsQuery,
@@ -148,6 +154,17 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const projects = useFilterProjects(open ? projectKey : undefined);
   const [editing, edit] = useState(false);
   const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
+  const pointer = useRef<{ x: number; y: number }>(null);
+  const trackPointer = (event: PointerEvent) => {
+    pointer.current = { x: event.clientX, y: event.clientY };
+  };
+  const ignoreStillLeave = (event: PointerEvent) => {
+    if (
+      pointer.current?.x === event.clientX &&
+      pointer.current?.y === event.clientY
+    )
+      event.preventDefault();
+  };
   const narrow =
     open &&
     window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
@@ -255,6 +272,8 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       <MenuContent
         align="end"
         className="w-48"
+        onPointerOverCapture={trackPointer}
+        onPointerMoveCapture={trackPointer}
         onInteractOutside={() => {
           place.current = null;
         }}
@@ -278,7 +297,10 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       >
         {shownFields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
-            <DropdownMenu.SubTrigger className={menuItem}>
+            <DropdownMenu.SubTrigger
+              className={menuItem}
+              onPointerLeave={ignoreStillLeave}
+            >
               {filters.not.includes(k) ? `${label} is not` : label}
               <Chevron className="ml-auto -rotate-90" />
             </DropdownMenu.SubTrigger>
@@ -288,6 +310,8 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
                 sideOffset={narrow ? -152 : 0}
                 collisionPadding={8}
                 className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
+                onPointerOverCapture={trackPointer}
+                onPointerMoveCapture={trackPointer}
               >
                 {k === "holder" && <MenuLabel>Who has the task now</MenuLabel>}
                 {full(k) && (
@@ -305,6 +329,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
                         ? "max-md:h-auto max-md:min-h-8 max-md:py-1"
                         : "data-disabled:opacity-50"
                     }
+                    onPointerLeave={ignoreStillLeave}
                     onCheckedChange={() =>
                       onChange(toggleFilter(filters, k, v))
                     }
@@ -320,7 +345,9 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
             </DropdownMenu.Portal>
           </DropdownMenu.Sub>
         ))}
-        <MenuItem onSelect={() => edit(true)}>Text</MenuItem>
+        <MenuItem onPointerLeave={ignoreStillLeave} onSelect={() => edit(true)}>
+          Text
+        </MenuItem>
       </MenuContent>
     </Menu>
   );
