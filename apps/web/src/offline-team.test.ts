@@ -53,7 +53,7 @@ test("the page hands over its list and what it needs to open under the addresses
   expect(handed.map(([, answer]) => answer)).toEqual(asked.map(() => []));
 });
 
-test("the page hands over a list of 2,000 tasks, and asks the worker to forget a longer one", async () => {
+test("the page hands over a list of 2,000 tasks, and removes only the matching list when it grows longer", async () => {
   const { client, postMessage } = teamPage();
   await client.fetchQuery(list);
   const handOverRows = (length: number) => {
@@ -63,8 +63,9 @@ test("the page hands over a list of 2,000 tasks, and asks the worker to forget a
     return postMessage.mock.lastCall?.[0];
   };
 
-  expect(handOverRows(2000).shown[0][1]).toHaveLength(2000);
-  expect(handOverRows(2001)).toEqual({ forget: "GAR" });
+  const [url, rows] = handOverRows(2000).shown[0];
+  expect(rows).toHaveLength(2000);
+  expect(handOverRows(2001).shown[0]).toEqual([url, null]);
 });
 
 test("the page keeps a list to itself that it has not read, or read in an earlier session", async () => {

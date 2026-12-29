@@ -1,6 +1,6 @@
 import type { TaskSort } from "@resolay/schema";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect } from "react";
 import { handOverTeam } from "../api.ts";
 
 export function useOfflineTeam(
@@ -9,9 +9,10 @@ export function useOfflineTeam(
   whole: boolean,
 ): void {
   const client = useQueryClient();
-  const handOver = useEffectEvent(() => handOverTeam(client, view, sort));
+  const { project, viewType } = view;
   useEffect(() => {
     if (!whole) return;
+    const handOver = () => handOverTeam(client, { project, viewType }, sort);
     const onHide = () => document.hidden && handOver();
     handOver();
     document.addEventListener("visibilitychange", onHide);
@@ -19,5 +20,5 @@ export function useOfflineTeam(
       document.removeEventListener("visibilitychange", onHide);
       handOver();
     };
-  }, [whole]);
+  }, [client, project, viewType, sort, whole]);
 }

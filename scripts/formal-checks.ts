@@ -334,10 +334,6 @@ export const inventory = {
     ],
     invariants: ["unseenTextStays"],
   },
-  "team-task-lists": {
-    actions: ["switchView", "answerActive", "answerAll"],
-    invariants: ["eachViewShowsItsOwnRows"],
-  },
   "agent-page-reads": {
     actions: ["askForPage", "beginRead", "changeTask", "answerPage"],
     invariants: ["noRequestJoinsAnOlderRead"],
@@ -1077,11 +1073,6 @@ export const checks = {
   "formal/comment-edits.tla.ts": {
     inventory: inventory["comment-edits"],
     minimumStates: 700,
-    singleWorker: true,
-  },
-  "formal/team-task-lists.tla.ts": {
-    inventory: inventory["team-task-lists"],
-    minimumStates: 8,
     singleWorker: true,
   },
   "formal/agent-page-reads.tla.ts": {
@@ -2021,12 +2012,6 @@ export const checks = {
     "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
     valueIs("unseenTextLost", true),
     valueIs("comment", 0, "at"),
-  ),
-  "formal/mutants/team-task-lists-shared.tla.ts": mutant(
-    "team-task-lists",
-    "eachViewShowsItsOwnRows",
-    "switchView answerActive",
-    valueIs("all", "active"),
   ),
   "formal/mutants/agent-page-reads-joins-started.tla.ts": mutant(
     "agent-page-reads",

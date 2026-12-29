@@ -473,6 +473,21 @@ const manualReads = {
 
 const listReadings = new Map<string, { began: number; session: object }>();
 
+function teamListParams(
+  project: ProjectKey,
+  sort: TaskSort,
+  viewType: TeamViewType,
+) {
+  const types = teamViews[viewType].types;
+  return {
+    project,
+    sort,
+    limit: 200,
+    rowContext,
+    ...(types && { statusType: [...types] }),
+  } as const;
+}
+
 export function projectTasksQuery(
   key: ProjectKey,
   sort: TaskSort,
@@ -480,8 +495,6 @@ export function projectTasksQuery(
   q?: string,
   viewType: TeamViewType = "allTasks",
 ) {
-  const types = teamViews[viewType].types;
-  const statusType = types ? [...types] : undefined;
   const handoffLine = withHandoff ? "true" : undefined;
   const scope = [key, sort, viewType, q];
   return queryOptions({
@@ -493,11 +506,7 @@ export function projectTasksQuery(
       const rows = uniqueById(
         await api.requestAll(listTasksRoute, {
           query: {
-            project: key,
-            sort,
-            limit: 200,
-            rowContext,
-            statusType,
+            ...teamListParams(key, sort, viewType),
             handoffLine,
             q,
           },
@@ -531,21 +540,18 @@ export function handOverTeam(
   const read = (query: { queryKey: QueryKey }): unknown =>
     client.getQueryData(query.queryKey);
   const ofTeam = `project=${team}`;
-  const list = new URLSearchParams({
-    project: team,
-    sort,
-    limit: "200",
-    rowContext,
-  });
-  for (const type of teamViews[viewType].types ?? [])
-    list.append("statusType", type);
+  const list = new URLSearchParams();
+  for (const [name, value] of Object.entries(
+    teamListParams(team, sort, viewType),
+  ))
+    for (const item of [value].flat()) list.append(name, String(item));
   const display = `/api/v1/view-preferences?viewType=${viewType}&${ofTeam}`;
   const message: TeamHandover = {
     team,
     person,
     began: reading.began,
     shown: [
-      [`/api/v1/tasks?${list}`, rows],
+      [`/api/v1/tasks?${list}`, rows.length > 2000 ? null : rows],
       [display, read(viewPreferencesQuery(view))],
     ],
     needed: [
@@ -555,8 +561,7 @@ export function handOverTeam(
       [`/api/v1/labels?${ofTeam}&limit=200`, read(labelsQuery(team))],
     ],
   };
-  const tooLong = rows.length > 2000;
-  controllingWorker()?.postMessage(tooLong ? { forget: team } : message);
+  controllingWorker()?.postMessage(message);
 }
 
 export function subTasksQuery(parent: TaskDetail["identifier"]) {

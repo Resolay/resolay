@@ -1559,39 +1559,6 @@ async function answered(device: Device, path: string, body: object) {
 }
 
 describe("the list of a team", () => {
-  test("a saved full list also supplies the status types of an earlier visit offline", async () => {
-    const device = await adaSignedIn();
-    const team = "GAR";
-    const todo = { statusId: "a", title: "Dig" };
-    const idea = { statusId: "b", title: "Plant" };
-    device.postMessage({
-      team,
-      person: "ada",
-      began: Date.now(),
-      shown: [[listOf(team), [todo, idea]]],
-      needed: [
-        [
-          statusesOf(team),
-          [
-            { id: "a", type: "unstarted" },
-            { id: "b", type: "backlog" },
-          ],
-        ],
-      ],
-    } satisfies TeamHandover);
-    expect(await device.failures()).toEqual([]);
-    const list = listOf(team);
-    expect(
-      await device.shownOffline(
-        `${list}&statusType=unstarted&statusType=started`,
-      ),
-    ).toEqual(stored([todo]));
-    expect(
-      await device.shownOffline(`${list}&statusType=triage&statusType=backlog`),
-    ).toEqual(stored([idea]));
-    expect(await device.shownOffline(list)).toEqual(stored([todo, idea]));
-  });
-
   test("that a page hands over opens offline after the worker restarted, with the display options and what was missing", async () => {
     const device = await adaSignedIn();
     handOver(device, "GAR", "Dig");

@@ -130,7 +130,7 @@ export async function loadProject(
           viewType,
         );
         if (q) return void queryClient.prefetchQuery(tasks);
-        return queryClient.fetchQuery(tasks).catch(() => {});
+        return queryClient.ensureQueryData(tasks).catch(() => {});
       }),
     loadTeam(queryClient, project),
   ]);
