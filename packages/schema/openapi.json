@@ -26783,6 +26783,20 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With `true` and `q`, also search live discussion comments and hand-off notes. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter."
+            },
+            "required": false,
+            "description": "With `true` and `q`, also search live discussion comments and hand-off notes. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
+            "name": "comments",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
@@ -26872,6 +26886,22 @@
                                 ],
                                 "format": "date-time",
                                 "description": "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not."
+                              },
+                              "matchedComment": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "$ref": "#/components/schemas/CommentId"
+                                  },
+                                  "excerpt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "excerpt"
+                                ],
+                                "description": "Present when `comments=true` matched the task only in a comment or hand-off note. Holds the comment ID and a plain-text excerpt around the match."
                               }
                             }
                           }

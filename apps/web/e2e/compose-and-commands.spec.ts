@@ -2342,7 +2342,9 @@ test("command menu shows a plain marked excerpt once for a description match, wi
   await expect(titleOption).toBeVisible();
   await expect(titleOption.locator("mark")).toHaveText([word]);
 
-  expect(taskRequests).toEqual([`/api/v1/tasks?q=${word}&limit=10`]);
+  expect(taskRequests).toEqual([
+    `/api/v1/tasks?q=${word}&comments=true&limit=10`,
+  ]);
   const overflows = await page.evaluate(
     () =>
       document.documentElement.scrollWidth > window.innerWidth ||

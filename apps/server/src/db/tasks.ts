@@ -9,6 +9,7 @@ import {
   LabelGroupId,
   LabelId,
   ListedTask,
+  matchExcerpt,
   type OutcomeId,
   type ProjectId,
   PullRequestUrl,
@@ -1826,12 +1827,14 @@ function myActivity(db: Queryable, viewer: ActorId) {
 type MyActivity = ReturnType<typeof myActivity>;
 
 type HandoffLine = { at: string; actorId: ActorId; body: string | null };
+type MatchedComment = { id: CommentId; body: string };
 
 type ListedRow = ReadTaskRow & {
   myActivityAt: Date | null;
   parentIdentifier?: string | null;
   holderActivity?: { at: string | null } | null;
   lastHandoff?: HandoffLine | null;
+  matchedComment?: MatchedComment | null;
   statusName?: string;
 };
 
@@ -1906,14 +1909,17 @@ const TaskCursor = z.object({
   sort: z.string(),
   key: z.union([z.string(), z.number()]),
   id: TaskId,
+  rank: z.int().min(0).max(2).optional(),
   view: TaskListPage.shape.view
     .unwrap()
     .extend({ day: z.string().optional() })
     .optional(),
 });
 
+type CursorPoint = { key: string | number; id: TaskId; rank?: number };
+
 type CursorStart =
-  | { valid: true; after: { key: string | number; id: TaskId } | null }
+  | { valid: true; after: CursorPoint | null }
   | { valid: false; errors: ValidationIssue[] };
 
 function decodeTaskCursor(
@@ -1921,6 +1927,7 @@ function decodeTaskCursor(
   sort: TaskSort,
   key: SortKey,
   view: z.infer<typeof TaskCursor>["view"],
+  ranked: boolean,
 ): CursorStart {
   if (cursor === undefined) return { valid: true, after: null };
   const invalid: CursorStart = {
@@ -1943,13 +1950,21 @@ function decodeTaskCursor(
   const parsed = TaskCursor.safeParse(decoded);
   if (!parsed.success || parsed.data.sort !== sort) return invalid;
   if (!isDeepStrictEqual(parsed.data.view, view)) return invalid;
+  if ((parsed.data.rank !== undefined) !== ranked) return invalid;
   const after = key.cursorKey.safeParse(parsed.data.key);
   if (!after.success) return invalid;
-  return { valid: true, after: { key: after.data, id: parsed.data.id } };
+  return {
+    valid: true,
+    after: {
+      key: after.data,
+      id: parsed.data.id,
+      ...(parsed.data.rank !== undefined && { rank: parsed.data.rank }),
+    },
+  };
 }
 
-function toListedTask(row: ListedRow): ListedTask {
-  const { lastHandoff, statusName, statusType } = row;
+function toListedTask(row: ListedRow, q?: string): ListedTask {
+  const { lastHandoff, matchedComment, statusName, statusType } = row;
   return {
     ...toReadTask(row),
     ...(row.myActivityAt !== null && {
@@ -1977,6 +1992,15 @@ function toListedTask(row: ListedRow): ListedTask {
               null,
       },
     }),
+    ...(matchedComment &&
+      q !== undefined && {
+        matchedComment: {
+          id: matchedComment.id,
+          excerpt:
+            matchExcerpt(matchedComment.body, q) ??
+            lineExcerpt(matchedComment.body, { length: 90, firstLine: true }),
+        },
+      }),
   };
 }
 
@@ -2019,28 +2043,123 @@ function linksTo(url: string): SQL {
   );
 }
 
-function searchCondition(q: string): SQL | undefined {
-  const text = sql`${task.title} || ' ' || ${task.description}`;
+function isWholeWordQuery(q: string, terms: readonly string[]): boolean {
+  return terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+}
+
+function likeAllText(
+  rawText: SQL,
+  storedSearchText: SQL | undefined,
+  patterns: SQL,
+): SQL {
+  if (storedSearchText) return sql`${storedSearchText} like all (${patterns})`;
+  return sql`(lower((${rawText}) collate pg_c_utf8) like all (${patterns}) or (octet_length(${rawText}) <> char_length(${rawText}) and (lower((${rawText}) collate pg_c_utf8) || chr(10) || lower(normalize(${rawText}, NFKC) collate pg_c_utf8)) like all (${patterns})))`;
+}
+
+function textSearchCondition(
+  rawText: SQL,
+  storedSearchText: SQL | undefined,
+  q: string,
+): SQL | undefined {
   const terms = q.split(/\s+/);
-  const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+  const wholeWords = isWholeWordQuery(q, terms);
   const patterns = terms
     .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
     .join(" ");
   const normalized = q.normalize("NFKC");
-  const words = sql`to_tsvector('simple', ${text}) @@ websearch_to_tsquery('simple', ${q})`;
-  const identifier = TaskIdentifier.safeParse(normalized);
+  const words = sql`to_tsvector('simple', ${rawText}) @@ websearch_to_tsquery('simple', ${q})`;
   return or(
     wholeWords
       ? undefined
-      : sql`${task.searchText} like all (string_to_array(lower((${patterns}) collate pg_c_utf8), ' '))`,
+      : likeAllText(
+          rawText,
+          storedSearchText,
+          sql`string_to_array(lower((${patterns}) collate pg_c_utf8), ' ')`,
+        ),
     wholeWords || normalized === q
       ? undefined
-      : sql`(normalize(${q}, NFKC) <> ${q} and ${task.searchText} like all (string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')))`,
+      : sql`(normalize(${q}, NFKC) <> ${q} and ${likeAllText(
+          rawText,
+          storedSearchText,
+          sql`string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')`,
+        )})`,
     wholeWords
       ? words
       : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+  );
+}
+
+function taskDirectMatch(q: string): SQL | undefined {
+  const identifier = TaskIdentifier.safeParse(q.normalize("NFKC"));
+  return or(
     identifier.success ? refCondition(identifier.data) : undefined,
     PullRequestUrl.safeParse(q).success ? linksTo(q) : undefined,
+  );
+}
+
+function searchCondition(q: string): SQL | undefined {
+  return or(
+    textSearchCondition(
+      sql`${task.title} || ' ' || ${task.description}`,
+      sql`${task.searchText}`,
+      q,
+    ),
+    taskDirectMatch(q),
+  );
+}
+
+function titleSearchCondition(q: string): SQL {
+  return (
+    or(
+      textSearchCondition(sql`${task.title}`, undefined, q),
+      taskDirectMatch(q),
+    ) ?? sql`false`
+  );
+}
+
+const safeGramRuns = /[a-z0-9\u3040-\u3096\u30a1-\u30fa\u30fc\u3400-\u9fff]+/gu;
+const splitScientificRuns =
+  /[a-z]+|[0-9]+|[\u3040-\u3096\u30a1-\u30fa\u30fc\u3400-\u9fff]+/gu;
+const halfWidthVoicedBase = /[\uff73\uff76-\uff84\uff8a-\uff8e]$/u;
+
+function searchGramsOf(q: string): string[] {
+  const terms = q.split(/\s+/);
+  const wholeWords = isWholeWordQuery(q, terms);
+  if (wholeWords && /\sor[\s(]|[()!]/i.test(q)) return [];
+  const chunks = wholeWords
+    ? [...q.matchAll(/-(?:"[^"]*"|\S+)|"([^"]+)"|(\S+)/g)].flatMap((m) =>
+        (m[1] ?? m[2]) ? [m[1] ?? m[2] ?? ""] : [],
+      )
+    : terms;
+  const runPattern = /[0-9]e[0-9]/i.test(q)
+    ? splitScientificRuns
+    : safeGramRuns;
+  const grams = new Set<string>();
+  for (const chunk of chunks) {
+    for (const part of chunk.split(/\s+/)) {
+      const trimmed = halfWidthVoicedBase.test(part)
+        ? [...part].slice(0, -1).join("")
+        : part;
+      for (const [run] of trimmed
+        .normalize("NFKC")
+        .toLowerCase()
+        .matchAll(runPattern)) {
+        const chars = [...run];
+        for (let i = 0; i + 1 < chars.length; i++) {
+          grams.add(`${chars[i]}${chars[i + 1]}`);
+        }
+      }
+    }
+  }
+  return [...grams];
+}
+
+function commentSearchCondition(q: string): SQL {
+  const grams = searchGramsOf(q);
+  const matched = textSearchCondition(sql`searched.body`, undefined, q);
+  return inArray(
+    task.id,
+    sql`(select searched.task_id from ${comment} as searched where searched.deleted_at is null and searched.type <> 'agent_progress' ${grams.length > 0 ? sql`and resolay_search_grams(searched.body) @> ${sql.param(grams)}::text[]` : sql``} and ${matched})`,
   );
 }
 
@@ -2243,7 +2362,14 @@ export async function taskPage(
     };
   }
   const { descending, key } = sorted;
-  const start = decodeTaskCursor(query.cursor, query.sort, key, view?.paged);
+  const searchComments = Boolean(query.comments && query.q !== undefined);
+  const start = decodeTaskCursor(
+    query.cursor,
+    query.sort,
+    key,
+    view?.paged,
+    searchComments,
+  );
   if (!start.valid) return { problem: "validation", errors: start.errors };
   const named = await locateNamedTasks(db, caller, {
     parent: query.parent,
@@ -2279,140 +2405,172 @@ export async function taskPage(
   const after = start.after;
   const pullRequestState = pullRequestStateColumn(db);
   const direction = descending ? desc : asc;
-  const candidates = db
-    .select({
-      id: task.id,
-      sortKey: key.expression.as("sort_key"),
-      myActivityAt: (activity
-        ? sql`${activity.at}`
-        : sql`null::timestamptz`
-      ).as("page_activity_at"),
-    })
-    .from(task)
-    .innerJoin(status, eq(status.id, task.statusId))
-    .$dynamic();
-  const page = (
-    activity
-      ? candidates.innerJoin(activity, eq(activity.taskId, task.id))
-      : candidates
-  )
-    .where(
-      and(
-        visibleTo(caller),
-        view?.matching,
-        inProject,
-        inOutcome,
-        named.parent === undefined
-          ? undefined
-          : eq(task.parentId, named.parent),
-        named.ancestor === undefined
-          ? undefined
-          : inArray(task.id, descendantsOf(named.ancestor)),
-        named.blocks === undefined
-          ? undefined
-          : inArray(
-              task.id,
-              db
-                .select({ id: dependency.blockerId })
-                .from(dependency)
-                .where(eq(dependency.blockedId, named.blocks)),
+  const afterKey = (point: CursorPoint) =>
+    descending
+      ? sql`(${key.expression}, ${task.id}) < (${key.param(point.key)}, ${point.id}::uuid)`
+      : sql`(${key.expression}, ${task.id}) > (${key.param(point.key)}, ${point.id}::uuid)`;
+  const baseWhere = and(
+    visibleTo(caller),
+    view?.matching,
+    inProject,
+    inOutcome,
+    named.parent === undefined ? undefined : eq(task.parentId, named.parent),
+    named.ancestor === undefined
+      ? undefined
+      : inArray(task.id, descendantsOf(named.ancestor)),
+    named.blocks === undefined
+      ? undefined
+      : inArray(
+          task.id,
+          db
+            .select({ id: dependency.blockerId })
+            .from(dependency)
+            .where(eq(dependency.blockedId, named.blocks)),
+        ),
+    named.blockedBy === undefined
+      ? undefined
+      : inArray(
+          task.id,
+          db
+            .select({ id: dependency.blockedId })
+            .from(dependency)
+            .where(eq(dependency.blockerId, named.blockedBy)),
+        ),
+    query.blocked === undefined
+      ? undefined
+      : sql`${isBlockedColumn} = ${query.blocked}`,
+    query.waiting === undefined
+      ? undefined
+      : sql`${isWaitingColumn} = ${query.waiting}`,
+    query.pullRequestState === undefined
+      ? undefined
+      : inArray(
+          pullRequestState,
+          query.pullRequestState === "open"
+            ? ["open", "draft"]
+            : [query.pullRequestState],
+        ),
+    query.pullRequest === undefined ? undefined : linksTo(query.pullRequest),
+    query.status === undefined ? undefined : eq(task.statusId, query.status),
+    query.statusType === undefined
+      ? undefined
+      : eq(status.type, query.statusType),
+    query.open === undefined
+      ? undefined
+      : query.open
+        ? openTasks
+        : inArray(status.type, resolvedTypes),
+    query.assignee === undefined
+      ? undefined
+      : eq(task.assigneeId, actorOf(query.assignee)),
+    query.delegate === undefined
+      ? undefined
+      : eq(task.delegateId, actorOf(query.delegate)),
+    query.holder === undefined
+      ? undefined
+      : eq(task.holderId, actorOf(query.holder)),
+    query.subscriber === undefined
+      ? undefined
+      : exists(
+          db
+            .select({ found: sql`1` })
+            .from(taskSubscriber)
+            .where(
+              and(
+                eq(taskSubscriber.taskId, task.id),
+                eq(taskSubscriber.userId, actorOf(query.subscriber) as ActorId),
+              ),
             ),
-        named.blockedBy === undefined
-          ? undefined
-          : inArray(
-              task.id,
-              db
-                .select({ id: dependency.blockedId })
-                .from(dependency)
-                .where(eq(dependency.blockerId, named.blockedBy)),
+        ),
+    query.creator === undefined
+      ? undefined
+      : eq(task.creatorId, actorOf(query.creator)),
+    query.label === undefined
+      ? undefined
+      : exists(
+          db
+            .select({ found: sql`1` })
+            .from(taskLabel)
+            .where(
+              and(
+                eq(taskLabel.taskId, task.id),
+                eq(taskLabel.labelId, query.label),
+              ),
             ),
-        query.blocked === undefined
-          ? undefined
-          : sql`${isBlockedColumn} = ${query.blocked}`,
-        query.waiting === undefined
-          ? undefined
-          : sql`${isWaitingColumn} = ${query.waiting}`,
-        query.pullRequestState === undefined
-          ? undefined
-          : inArray(
-              pullRequestState,
-              query.pullRequestState === "open"
-                ? ["open", "draft"]
-                : [query.pullRequestState],
-            ),
-        query.pullRequest === undefined
-          ? undefined
-          : linksTo(query.pullRequest),
-        query.status === undefined
-          ? undefined
-          : eq(task.statusId, query.status),
-        query.statusType === undefined
-          ? undefined
-          : eq(status.type, query.statusType),
-        query.open === undefined
-          ? undefined
-          : query.open
-            ? openTasks
-            : inArray(status.type, resolvedTypes),
-        query.assignee === undefined
-          ? undefined
-          : eq(task.assigneeId, actorOf(query.assignee)),
-        query.delegate === undefined
-          ? undefined
-          : eq(task.delegateId, actorOf(query.delegate)),
-        query.holder === undefined
-          ? undefined
-          : eq(task.holderId, actorOf(query.holder)),
-        query.subscriber === undefined
-          ? undefined
-          : exists(
-              db
-                .select({ found: sql`1` })
-                .from(taskSubscriber)
-                .where(
-                  and(
-                    eq(taskSubscriber.taskId, task.id),
-                    eq(
-                      taskSubscriber.userId,
-                      actorOf(query.subscriber) as ActorId,
-                    ),
-                  ),
-                ),
-            ),
-        query.creator === undefined
-          ? undefined
-          : eq(task.creatorId, actorOf(query.creator)),
-        query.label === undefined
-          ? undefined
-          : exists(
-              db
-                .select({ found: sql`1` })
-                .from(taskLabel)
-                .where(
-                  and(
-                    eq(taskLabel.taskId, task.id),
-                    eq(taskLabel.labelId, query.label),
-                  ),
-                ),
-            ),
-        query.priority === undefined
-          ? undefined
-          : eq(task.priority, query.priority),
-        query.updatedAfter === undefined
-          ? undefined
-          : gt(task.updatedAt, new Date(query.updatedAfter)),
-        query.q === undefined ? undefined : searchCondition(query.q),
-        query.archived ? isNotNull(task.archivedAt) : unarchivedTasks,
-        after === null
-          ? undefined
-          : descending
-            ? sql`(${key.expression}, ${task.id}) < (${key.param(after.key)}, ${after.id}::uuid)`
-            : sql`(${key.expression}, ${task.id}) > (${key.param(after.key)}, ${after.id}::uuid)`,
-      ),
-    )
-    .orderBy(direction(key.expression), direction(task.id))
-    .limit(query.limit + 1)
-    .as("page");
+        ),
+    query.priority === undefined
+      ? undefined
+      : eq(task.priority, query.priority),
+    query.updatedAfter === undefined
+      ? undefined
+      : gt(task.updatedAt, new Date(query.updatedAfter)),
+    query.archived ? isNotNull(task.archivedAt) : unarchivedTasks,
+  );
+  const candidates = (rank: SQL<number>) => {
+    const base = db
+      .select({
+        id: task.id,
+        matchRank: rank.as("match_rank"),
+        sortKey: key.expression.as("sort_key"),
+        myActivityAt: (activity
+          ? sql`${activity.at}`
+          : sql`null::timestamptz`
+        ).as("page_activity_at"),
+      })
+      .from(task)
+      .innerJoin(status, eq(status.id, task.statusId))
+      .$dynamic();
+    return activity
+      ? base.innerJoin(activity, eq(activity.taskId, task.id))
+      : base;
+  };
+  const searchedQ = query.q;
+  const page = (() => {
+    if (!searchComments || searchedQ === undefined) {
+      return candidates(sql<number>`0`)
+        .where(
+          and(
+            baseWhere,
+            searchedQ === undefined ? undefined : searchCondition(searchedQ),
+            after === null ? undefined : afterKey(after),
+          ),
+        )
+        .orderBy(direction(key.expression), direction(task.id))
+        .limit(query.limit + 1)
+        .as("page");
+    }
+    const taskMatch = searchCondition(searchedQ) ?? sql`false`;
+    const rankExpr = sql<number>`case when ${titleSearchCondition(searchedQ)} then 0 else 1 end`;
+    const taskBranch = candidates(rankExpr)
+      .where(
+        and(
+          baseWhere,
+          taskMatch,
+          after === null
+            ? undefined
+            : after.rank === 2
+              ? sql`false`
+              : sql`(${rankExpr} > ${after.rank ?? 0} or (${rankExpr} = ${after.rank ?? 0} and ${afterKey(after)}))`,
+        ),
+      )
+      .orderBy(asc(rankExpr), direction(key.expression), direction(task.id))
+      .limit(query.limit + 1);
+    const commentBranch = candidates(sql<number>`2`)
+      .where(
+        and(
+          baseWhere,
+          not(taskMatch),
+          commentSearchCondition(searchedQ),
+          after?.rank === 2 ? afterKey(after) : undefined,
+        ),
+      )
+      .orderBy(direction(key.expression), direction(task.id))
+      .limit(query.limit + 1);
+    return taskBranch
+      .unionAll(commentBranch)
+      .limit(query.limit + 1)
+      .as("page");
+  })();
   const relay = db
     .select({
       id: taskChange.id,
@@ -2440,6 +2598,11 @@ export async function taskPage(
         statusName: sql<string>`${status.name}`,
         lastHandoff: sql<HandoffLine | null>`case when ${relay.id} is not null then json_build_object('at', ${relay.at}, 'actorId', ${relay.actorId}, 'body', left(${comment.body}, ${parsedLength})) end`,
       }),
+      ...(searchComments &&
+        searchedQ !== undefined && {
+          matchedComment: sql<MatchedComment | null>`case when ${page.matchRank} = 2 then (select json_build_object('id', searched.id, 'body', searched.body) from ${comment} as searched where searched.task_id = ${task.id} and searched.deleted_at is null and searched.type <> 'agent_progress' and ${textSearchCondition(sql`searched.body`, undefined, searchedQ)} order by searched.created_at desc, searched.id desc limit 1) end`,
+        }),
+      matchRank: sql<number>`${page.matchRank}`,
       pullRequestState,
       cursorValue: key.instant
         ? sql<string>`coalesce(to_char(${page.sortKey} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${page.sortKey}::text)`
@@ -2451,7 +2614,11 @@ export async function taskPage(
     caller,
   )
     .innerJoin(page, eq(page.id, task.id))
-    .orderBy(direction(page.sortKey), direction(page.id));
+    .orderBy(
+      ...(searchComments ? [asc(page.matchRank)] : []),
+      direction(page.sortKey),
+      direction(page.id),
+    );
   const rows = await (query.handoffLine
     ? listed
         .leftJoinLateral(relay, sql`true`)
@@ -2463,7 +2630,7 @@ export async function taskPage(
   const items = rows.slice(0, query.limit);
   const last = items.at(-1);
   return {
-    data: items.map(toListedTask),
+    data: items.map((row) => toListedTask(row, searchedQ)),
     nextCursor:
       rows.length > query.limit && last
         ? Buffer.from(
@@ -2471,6 +2638,7 @@ export async function taskPage(
               sort: query.sort,
               key: last.cursorValue,
               id: last.id,
+              ...(searchComments && { rank: last.matchRank }),
               view: view?.paged,
             }),
           ).toString("base64url")

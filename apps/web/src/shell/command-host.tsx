@@ -641,10 +641,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
             people={people}
             templates={templates}
             teamKey={team?.key}
-            onOpenTask={(identifier) =>
-              closeAndNavigate(() =>
-                navigate({ to: "/tasks/$identifier", params: { identifier } }),
-              )
+            onOpenTask={(identifier, commentId) =>
+              closeAndNavigate(async () => {
+                const hash = commentId ? `comment-${commentId}` : undefined;
+                await navigate({
+                  to: "/tasks/$identifier",
+                  params: { identifier },
+                  ...(hash ? { hash, hashScrollIntoView: false } : {}),
+                });
+                if (!hash) return;
+                const target = document.getElementById(hash);
+                if (!target) return;
+                const details = target.closest("details");
+                if (details) details.open = true;
+                target.scrollIntoView({ block: "center" });
+                target.focus({ preventScroll: true });
+              })
             }
             onCloseAutoFocus={settleFocus}
           />

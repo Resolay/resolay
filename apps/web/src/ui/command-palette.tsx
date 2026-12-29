@@ -1,5 +1,7 @@
 import {
+  type CommentId,
   getTaskRoute,
+  type ListedTask,
   listTasksRoute,
   type ProjectKey,
   type Task,
@@ -20,11 +22,10 @@ import {
 import {
   type Command,
   type CommandGroup,
-  commentSearchHint,
+  commandSearchScope,
   matchingCommands,
   splitAtMatches,
   taskExcerpt,
-  taskSearchScope,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { liveOnlyHeader } from "../offline.ts";
@@ -97,7 +98,7 @@ function useTaskSearch(
     queryFn: async ({ signal }) =>
       (
         await api.request(listTasksRoute, {
-          query: { q: searched, limit: taskSearchLimit },
+          query: { q: searched, comments: "true", limit: taskSearchLimit },
           signal,
         })
       ).data,
@@ -154,7 +155,7 @@ export function CommandPalette({
   people?: Command[];
   templates?: Command[];
   teamKey?: ProjectKey | undefined;
-  onOpenTask: (identifier: TaskIdentifier) => void;
+  onOpenTask: (identifier: TaskIdentifier, commentId?: CommentId) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const online = useOnline();
@@ -197,7 +198,9 @@ export function CommandPalette({
       })),
     }),
   );
-  const taskOption = (task: Task): Option => ({
+  const taskOption = (
+    task: Task & Pick<ListedTask, "matchedComment">,
+  ): Option => ({
     key: `task-${task.id}`,
     icon: (
       <StatusDot status={statuses.find(({ id }) => id === task.statusId)} />
@@ -215,8 +218,8 @@ export function CommandPalette({
         )}
       </>
     ),
-    excerpt: taskExcerpt(task, query),
-    run: () => onOpenTask(task.identifier),
+    excerpt: task.matchedComment?.excerpt ?? taskExcerpt(task, query),
+    run: () => onOpenTask(task.identifier, task.matchedComment?.id),
   });
   const shown: OptionGroup[] = [
     ...(search.exact
@@ -272,7 +275,7 @@ export function CommandPalette({
       <input
         role="combobox"
         aria-label={title}
-        aria-description={taskSearchScope}
+        aria-description={commandSearchScope}
         aria-expanded={options.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
@@ -282,7 +285,7 @@ export function CommandPalette({
         placeholder={
           onlyTasks
             ? `${title}…`
-            : "Commands or tasks by title, ID, or description"
+            : "Commands or tasks by title, ID, description, or comment"
         }
         value={query}
         onChange={(event) => {
@@ -377,14 +380,11 @@ export function CommandPalette({
         }
       >
         {notice}
-        {notice === "No results" &&
-          (find ? (
-            <button type="button" className="ml-2 underline" onClick={find.run}>
-              {find.label}
-            </button>
-          ) : (
-            ` · ${commentSearchHint}`
-          ))}
+        {notice === "No results" && find && (
+          <button type="button" className="ml-2 underline" onClick={find.run}>
+            {find.label}
+          </button>
+        )}
       </p>
     </DialogContent>
   );

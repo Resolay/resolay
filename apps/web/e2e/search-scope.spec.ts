@@ -3,6 +3,8 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  deleteCommentRoute,
+  resolveCommentRoute,
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -50,7 +52,8 @@ async function prepare(page: Page, count = 0) {
 }
 
 const scope = "Search titles, identifiers, and descriptions.";
-const commentHint = "Search comments on the task page.";
+const commandScope = "Search titles, identifiers, descriptions, and comments.";
+const commentHint = "Search comments in the command menu.";
 const find = "Find in comments";
 const command = (page: Page) =>
   page.getByRole("dialog", { name: "Command menu" });
@@ -80,10 +83,15 @@ test("task searches explain their scope and point to comment search", async ({
   const combobox = command(page).getByRole("combobox");
   await expect(combobox).toHaveAttribute(
     "placeholder",
-    "Commands or tasks by title, ID, or description",
+    "Commands or tasks by title, ID, description, or comment",
   );
-  await expect(combobox).toHaveAccessibleDescription(scope);
-  await expect(command(page).getByText(commentHint)).toBeVisible();
+  await expect(combobox).toHaveAccessibleDescription(commandScope);
+  await expect(
+    command(page)
+      .getByRole("option")
+      .filter({ hasText: task.identifier })
+      .getByText("Proof note 1. Confirm heliotrope for the margin."),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
 
   await page.goto(`/tasks/${task.identifier}`);
@@ -92,9 +100,9 @@ test("task searches explain their scope and point to comment search", async ({
     .getByRole("dialog", { name: "Add blocker" })
     .getByRole("combobox");
   await expect(taskPicker).toHaveAttribute("placeholder", "Add blocker…");
-  await expect(taskPicker).toHaveAccessibleDescription(scope);
+  await expect(taskPicker).toHaveAccessibleDescription(commandScope);
   await page.keyboard.press("Escape");
-  await openCommand(page, "heliotrope");
+  await openCommand(page, "chrysoprase");
   await command(page).getByRole("button", { name: find }).click();
   await expect(searchComments(page)).toBeFocused();
   await searchComments(page).fill("heliotrope");
@@ -111,6 +119,121 @@ test("task searches explain their scope and point to comment search", async ({
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(searchComments(page)).toHaveCount(0);
+});
+
+test("the command menu ranks title and description before comments, shows the comment piece, unfolds resolved threads, and lands at the comment by pointer and keyboard", async ({
+  page,
+}) => {
+  const { api, tag, team, reader, add } = await prepare(page);
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Scribe", handle: `scribe-${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+
+  const titleHit = await add("Calibrate quinacridone plate");
+  const descHit = await add(
+    "Inspect roller tension",
+    "Balance **quinacridone** saturation on sheet two.",
+  );
+  const commentHit = await add("Confirm signing window");
+  const root = await api.request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: { body: "Should we keep 24h or 72h for key rotation?" },
+  });
+  const reply = await api.request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: {
+      parentId: root.id,
+      body: "Decided `grace72hours` with **quinacridone** check.",
+    },
+  });
+  await api.request(resolveCommentRoute, { params: { id: root.id } });
+  const doomed = await api.request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: { body: "Temporary deletedonlymarker draft." },
+  });
+  await api.request(deleteCommentRoute, { params: { id: doomed.id } });
+  await (await agentApi(agent)).request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: {
+      type: "agent_progress",
+      body: "Running progressonlymarker check.",
+    },
+  });
+
+  const handoffHit = await add("Cut over archive replica");
+  for (let index = 0; index < 12; index++) {
+    await api.request(createCommentRoute, {
+      params: { ref: handoffHit.identifier },
+      body: { body: `Earlier discussion line ${index + 1} before hand-off.` },
+    });
+  }
+  const handed = await api.request(updateTaskRoute, {
+    params: { ref: handoffHit.identifier },
+    body: {
+      delegateId: reader.user.id,
+      handoffNote: "Use `handoff72note` during the replica cutover.",
+    },
+  });
+  const handoffId = handed.change?.handoff?.id;
+  expect(handoffId).toBeTruthy();
+
+  await page.goto(`/teams/${team.key}`);
+  await openCommand(page, "quinacridone");
+  const options = command(page).getByRole("option");
+  await expect(options).toHaveCount(3);
+  await expect(options.nth(0)).toContainText(titleHit.identifier);
+  await expect(options.nth(1)).toContainText(descHit.identifier);
+  await expect(options.nth(2)).toContainText(commentHit.identifier);
+
+  for (const hiddenWord of ["deletedonlymarker", "progressonlymarker"]) {
+    await command(page).getByRole("combobox").fill(hiddenWord);
+    await expect(command(page).getByRole("status")).toHaveText("No results");
+  }
+
+  await command(page).getByRole("combobox").fill("grace72hours");
+  const commentOption = command(page)
+    .getByRole("option")
+    .filter({ hasText: commentHit.identifier });
+  await expect(
+    commentOption.getByText("Decided grace72hours with quinacridone check."),
+  ).toBeVisible();
+  await expect(commentOption.locator("mark")).toHaveText("grace72hours");
+  await commentOption.click();
+
+  await expect(page).toHaveURL(
+    new RegExp(`/tasks/${commentHit.identifier}#comment-${reply.id}$`),
+  );
+  const replyCard = page.locator(`#comment-${reply.id}`);
+  await expect(replyCard).toBeInViewport();
+  await expect(replyCard).toBeFocused();
+  await expect(replyCard.locator("xpath=ancestor::details[1]")).toHaveAttribute(
+    "open",
+    "",
+  );
+
+  await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const combobox = command(page).getByRole("combobox");
+  await expect(combobox).toBeFocused();
+  await page.keyboard.type("handoff72note");
+  const selected = command(page).getByRole("option", { selected: true });
+  await expect(selected).toContainText(handoffHit.identifier);
+  await expect(
+    selected.getByText("Use handoff72note during the replica cutover."),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL(
+    new RegExp(`/tasks/${handoffHit.identifier}#comment-${handoffId}$`),
+  );
+  const handoffCard = page.locator(`#comment-${handoffId}`);
+  await expect(handoffCard).toBeInViewport();
+  await expect(handoffCard).toBeFocused();
 });
 
 test("the text filter shows the command excerpt only for a description match", async ({
