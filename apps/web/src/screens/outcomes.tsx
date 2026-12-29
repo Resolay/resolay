@@ -22,7 +22,6 @@ import {
   visibleOutcomes,
 } from "../outcome-search.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
-import { composing } from "../shell-keys.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -171,9 +170,6 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
               const value = event.currentTarget.value;
               setDraft(value);
               commitQuery(value);
-            }}
-            onKeyDown={(event) => {
-              if (composing(event.nativeEvent)) return;
             }}
             onChange={(event) => {
               const value = event.currentTarget.value;

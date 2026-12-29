@@ -67,6 +67,7 @@ export const projectFilterFields: readonly FilterKey[] = [
   "holder",
   "priority",
   "due",
+  "updated",
 ];
 
 export type ProjectTaskSearch = TeamSearch & {

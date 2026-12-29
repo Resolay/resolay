@@ -292,6 +292,22 @@ test("Project page links overdue, blocked, and weekly finished counts to filtere
   await expect(page).not.toHaveURL(/priority=1/);
   await expect(tasksSection).toContainText(blockedTask.title);
 
+  await page.getByRole("button", { name: "Filter" }).click();
+  await page.getByRole("menuitem", { name: "Assignee" }).hover();
+  await page.getByRole("menuitemcheckbox", { name: "Me" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/assignee=me/);
+  await expect(tasksSection.locator("li")).toHaveCount(2);
+  await expect(tasksSection.locator("li").first()).toContainText(
+    overdueTask.title,
+  );
+
+  await page.getByRole("button", { name: "Display" }).click();
+  await page.getByRole("menuitem", { name: "Lowest priority first" }).click();
+  await expect(tasksSection.locator("li").first()).toContainText(
+    finishedTask.title,
+  );
+
   if (process.env.CAPTURE_DIR) {
     await page.goto(`/teams/${teamA.key}`);
     await expect(
@@ -363,6 +379,7 @@ test("Projects search does not navigate during IME composition, matches width/ca
   });
 
   await expect(search).toHaveValue("せいきゅう");
+  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   expect(page.url()).not.toContain("q=");
   await expect(page.locator("tbody tr")).toHaveCount(2);
 

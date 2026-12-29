@@ -418,6 +418,7 @@ function OutcomeDetail({
       to: "/project/$id",
       params: { id: outcome.id },
       search: projectTaskSearch(next),
+      state: (state) => state,
       resetScroll: false,
     });
   const setFilters = (next: TaskFilters) =>
@@ -801,6 +802,7 @@ function OutcomeDetail({
                 to="/project/$id"
                 params={{ id: outcome.id }}
                 search={{ due: "overdue" }}
+                state={(state) => state}
                 hash="project-tasks"
                 className="text-danger underline"
               >
@@ -812,6 +814,7 @@ function OutcomeDetail({
                 to="/project/$id"
                 params={{ id: outcome.id }}
                 search={{ blocked: true }}
+                state={(state) => state}
                 hash="project-tasks"
                 className="underline"
               >
@@ -822,6 +825,7 @@ function OutcomeDetail({
               to="/project/$id"
               params={{ id: outcome.id }}
               search={{ finished: "7d" }}
+              state={(state) => state}
               hash="project-tasks"
               className="text-ink-muted underline hover:text-ink"
             >
