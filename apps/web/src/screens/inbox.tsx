@@ -68,7 +68,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
-import { linkTo, useReturnFocus } from "../ui/use-return-focus.ts";
+import { linkTo, saveRow, useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation, useRowOrder } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 
@@ -89,7 +89,7 @@ type Opened = { id: NotificationId; tab: InboxTab; showSnoozed?: boolean };
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
-    opened?: Opened;
+    opened?: Opened & { from?: string | undefined };
   }
 }
 
@@ -569,7 +569,7 @@ function InboxRow({
         to="/tasks/$identifier"
         params={{ identifier: item.task.identifier }}
         hash={taskHref(item).hash}
-        state={{ opened }}
+        state={({ __TSR_key: from }) => ({ opened: { ...opened, from } })}
         data-row
         onClick={onOpen}
         className="@container flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
@@ -917,6 +917,8 @@ export function useOpenedNotification(
   const here = () =>
     history.state?.__TSR_key === entry && session === currentSession();
   const go = async (next?: Notification, focusStayed = watchFocus()) => {
+    if (next && opened?.from)
+      saveRow(opened.from, next.task.identifier, visible.indexOf(next));
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     const destination = next && taskHref(next);
     await navigate({

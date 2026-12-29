@@ -637,7 +637,7 @@ export const TaskSort = z
   })
   .openapi("TaskSort", {
     description:
-      "A leading `-` sorts descending. `manual` lists tasks by number, lowest first, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
+      "A leading `-` sorts descending. `manual` uses the team's shared order, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
   });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -752,6 +752,12 @@ export const TaskListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description: "With true, include lastHandoff, statusName, and statusType.",
   }),
+  comments: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
+  }),
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
@@ -763,6 +769,12 @@ export const TaskListInput = TaskListQuery.extend({
     .optional()
     .describe(
       "One status type, or an array of status types to match any of them.",
+    ),
+  comments: z
+    .boolean()
+    .optional()
+    .describe(
+      "With q, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches, and comment matches include matchedComment.",
     ),
   handoffLine: z
     .boolean()
@@ -802,6 +814,16 @@ export const ListedTask = Task.extend({
     description:
       "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not.",
   }),
+  matchedComment: z
+    .object({
+      id: CommentId,
+      excerpt: z.string(),
+    })
+    .optional()
+    .openapi({
+      description:
+        "Present when `comments=true` matched the task only in a comment or hand-off note. Holds the comment ID and a plain-text excerpt around the match.",
+    }),
 });
 export type ListedTask = z.infer<typeof ListedTask>;
 
@@ -1121,6 +1143,7 @@ export const TaskSpansQuery = TaskListQuery.omit({
   rowContext: true,
   holderActivity: true,
   handoffLine: true,
+  comments: true,
 }).extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z
@@ -1220,6 +1243,46 @@ export const getTaskRoute = createRoute({
     401: unauthenticatedResponse,
     403: missingScopeResponse,
     404: taskNotFound,
+  },
+});
+
+export const ReorderTask = z
+  .union(
+    [
+      z.strictObject({ taskId: TaskId, before: z.union([TaskId, z.null()]) }),
+      z.strictObject({ taskId: TaskId, after: TaskId }),
+    ],
+    { error: "Supply exactly one of before or after." },
+  )
+  .refine(
+    (move) => move.taskId !== ("before" in move ? move.before : move.after),
+    "Choose a different task as the destination.",
+  );
+export type ReorderTask = z.infer<typeof ReorderTask>;
+
+export const reorderTaskRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/teams/{key}/task-order",
+  operationId: "reorderTask",
+  security: authenticated,
+  request: {
+    params: z.object({ key: ProjectKey }),
+    body: { required: true, ...json(ReorderTask) },
+  },
+  responses: {
+    200: {
+      description:
+        "Whether the team's manual order changed. Use before: null to put the task last.",
+      ...json(z.object({ changed: z.boolean() })),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: problemResponse(
+      "Requires tasks:write and permission to change shared views.",
+    ),
+    404: problemResponse(
+      "The team or an unarchived task in it is unavailable.",
+    ),
   },
 });
 

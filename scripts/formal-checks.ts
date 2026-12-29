@@ -35,6 +35,16 @@ export const inventory = {
       "patchResultMatchesRequest",
     ],
   },
+  "handoff-suspension": {
+    actions: [
+      "requestReturn",
+      "holdReturn",
+      "commitReturn",
+      "holdSuspension",
+      "commitSuspension",
+    ],
+    invariants: ["returnUsesCommittedSuspension"],
+  },
   "event-log": {
     actions: [
       "beginWrite",
@@ -151,6 +161,10 @@ export const inventory = {
   "inbox-action-focus": {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
+  },
+  "comment-visit": {
+    actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
+    invariants: ["onlyCurrentVisitFocuses"],
   },
   "command-highlight": {
     actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
@@ -825,6 +839,11 @@ export const checks = {
     inventory: inventory.handoff,
     minimumStates: 5000,
   },
+  "formal/handoff-suspension.tla.ts": {
+    inventory: inventory["handoff-suspension"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
   "formal/event-log.tla.ts": {
     inventory: inventory["event-log"],
     minimumStates: 1000,
@@ -900,6 +919,11 @@ export const checks = {
   "formal/inbox-action-focus.tla.ts": {
     inventory: inventory["inbox-action-focus"],
     minimumStates: 8,
+    singleWorker: true,
+  },
+  "formal/comment-visit.tla.ts": {
+    inventory: inventory["comment-visit"],
+    minimumStates: 7,
     singleWorker: true,
   },
   "formal/command-highlight.tla.ts": {
@@ -1190,6 +1214,13 @@ export const checks = {
     'commitPatch(*) beginDeparture("deactivated") commitDeparture',
     valueIs("membership", "deactivated"),
     distinctPayloads,
+  ),
+  "formal/mutants/handoff-suspension-read-before-lock.tla.ts": mutant(
+    "handoff-suspension",
+    "returnUsesCommittedSuspension",
+    "requestReturn commitSuspension holdReturn commitReturn",
+    valueIs("firstCommit", "suspension"),
+    valueIs("assigneePresent", true),
   ),
 
   "formal/mutants/event-log-no-head-lock.tla.ts": mutant(
@@ -1619,6 +1650,12 @@ export const checks = {
     "focusFollowsTheLatestAction",
     "focusTitle",
     valueIs("focus", "target"),
+  ),
+  "formal/mutants/comment-visit-stale-answer.tla.ts": mutant(
+    "comment-visit",
+    "onlyCurrentVisitFocuses",
+    "chooseResult chooseResult receiveLiveComment",
+    valueIs("focused", true),
   ),
   "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
     "command-highlight",

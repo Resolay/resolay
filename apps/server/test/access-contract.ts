@@ -435,6 +435,7 @@ export const accessContract = defineAccessContract({
   listTaskSpans: operation("get /api/v1/task-spans", read),
   createTask: operation("post /api/v1/tasks", writeTasks),
   getTask: operation("get /api/v1/tasks/{ref}", read),
+  reorderTask: operation("patch /api/v1/teams/{key}/task-order", writeTasks),
   updateTask: operation("patch /api/v1/tasks/{ref}", writeTasks),
   archiveTask: operation("post /api/v1/tasks/{ref}/archive", writeTasks),
   restoreTask: operation("post /api/v1/tasks/{ref}/restore", writeTasks),
@@ -1829,6 +1830,7 @@ function requestFixtures(
     listTaskSpans: { query: { since: new Date().toISOString() } },
     createTask: { headers: {}, body: { title: "Probe task", projectId } },
     getTask: { params: { ref }, query: {} },
+    reorderTask: { params: { key }, body: { taskId: ref, before: null } },
     updateTask: {
       params: { ref },
       headers: {},

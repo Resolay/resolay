@@ -10,6 +10,7 @@ export function DateField({
   open,
   onOpenChange,
   onChange,
+  returnFocus,
   busy = false,
   disabled = false,
 }: {
@@ -18,6 +19,7 @@ export function DateField({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (date: string | null, base: string | null) => void;
+  returnFocus?: HTMLElement | null;
   busy?: boolean;
   disabled?: boolean;
 }) {
@@ -46,7 +48,7 @@ export function DateField({
           const input = event.currentTarget;
           if (event.key === "Escape") input.value = base ?? "";
           flushSync(() => input.blur());
-          trigger.current?.focus();
+          (returnFocus?.isConnected ? returnFocus : trigger.current)?.focus();
         }}
         onBlur={({ currentTarget: input }) => {
           onOpenChange(false);

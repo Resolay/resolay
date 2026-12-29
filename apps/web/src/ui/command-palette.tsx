@@ -1,12 +1,18 @@
 import {
+  type CommentId,
   getTaskRoute,
+  type ListedTask,
   listTasksRoute,
   type ProjectKey,
-  type Task,
   TaskIdentifier,
 } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
-import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import {
   useEffect,
@@ -27,11 +33,10 @@ import {
 import {
   type Command,
   type CommandGroup,
-  commentSearchHint,
+  commandSearchScope,
   matchingCommands,
   splitAtMatches,
   taskExcerpt,
-  taskSearchScope,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { liveOnlyHeader } from "../offline.ts";
@@ -67,6 +72,8 @@ function useSettled(value: string, delay: number): string {
   return settled;
 }
 
+const uncached = { retry: false, staleTime: 0, gcTime: 0 } as const;
+
 function useTaskSearch(
   query: string,
   onlyTasks: boolean,
@@ -95,23 +102,24 @@ function useTaskSearch(
       }
     },
     enabled: ref !== undefined,
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
+    ...uncached,
   });
-  const search = useQuery({
+  const search = useInfiniteQuery({
     queryKey: ["tasks", "search", me.id, searched],
-    queryFn: async ({ signal }) =>
-      (
-        await api.request(listTasksRoute, {
-          query: { q: searched, limit: taskSearchLimit },
-          signal,
-        })
-      ).data,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      api.request(listTasksRoute, {
+        query: {
+          q: searched,
+          comments: "true",
+          limit: taskSearchLimit,
+          ...(pageParam && { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (p) => p.nextCursor ?? undefined,
     enabled: searched !== "",
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
+    ...uncached,
   });
   const current = query !== "" && searched === query;
   const waitingForExact = ref !== undefined && exact.isPending;
@@ -120,12 +128,21 @@ function useTaskSearch(
     hit && (!number || (hit.identifier === ref && hit.archivedAt === null))
       ? hit
       : null;
-  const text = search.data ?? [];
+  const tasks = new Map<string, ListedTask>();
+  if (current) {
+    for (const page of search.data?.pages ?? []) {
+      for (const row of page.data) {
+        if (row.id !== first?.id) tasks.set(row.id, row);
+      }
+    }
+  }
   return {
     exact: current ? first : null,
-    tasks: current ? text.filter(({ id }) => id !== first?.id) : [],
+    tasks: [...tasks.values()],
+    hasMore: current && search.hasNextPage,
+    loadMore: () => search.fetchNextPage({ cancelRefetch: false }),
     searching:
-      query !== "" && (!current || search.isPending || waitingForExact),
+      query !== "" && (!current || search.isFetching || waitingForExact),
     error: current ? (search.error ?? exact.error) : null,
   };
 }
@@ -161,7 +178,7 @@ export function CommandPalette({
   people?: Command[];
   templates?: Command[];
   teamKey?: ProjectKey | undefined;
-  onOpenTask: (identifier: TaskIdentifier) => void;
+  onOpenTask: (identifier: TaskIdentifier, commentId?: CommentId) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const online = useOnline();
@@ -176,7 +193,9 @@ export function CommandPalette({
   useEffect(() => refresh(online), [online]);
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const [chosen, setChosen] = useState<string | number | null>();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lastPointer = useRef("");
   const listId = useId();
   const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -227,7 +246,7 @@ export function CommandPalette({
       })),
     }),
   );
-  const taskOption = (task: Task): Option => ({
+  const taskOption = (task: ListedTask): Option => ({
     key: `task-${task.id}`,
     icon: (
       <StatusDot status={statuses.find(({ id }) => id === task.statusId)} />
@@ -245,21 +264,36 @@ export function CommandPalette({
         )}
       </>
     ),
-    excerpt: taskExcerpt(task, query),
-    run: () => onOpenTask(task.identifier),
+    excerpt: task.matchedComment?.excerpt ?? taskExcerpt(task, query),
+    run: () => onOpenTask(task.identifier, task.matchedComment?.id),
   });
+  const taskOptions = search.tasks.map(taskOption);
+  if (search.hasMore) {
+    taskOptions.push({
+      key: "tasks-more",
+      icon: null,
+      label: "Show more tasks",
+      run: () => {
+        setChosen(search.tasks.length);
+        void search.loadMore();
+      },
+    });
+  }
   const shown: OptionGroup[] = [
     ...(search.exact
       ? [{ label: "Exact match", options: [taskOption(search.exact)] }]
       : []),
     ...matches.filter((group) => !group.afterTasks),
-    ...(search.tasks.length === 0
-      ? []
-      : [{ label: "Tasks", options: search.tasks.map(taskOption) }]),
+    ...(taskOptions.length ? [{ label: "Tasks", options: taskOptions }] : []),
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const active = chosen === undefined ? options[0]?.key : chosen;
+  const active =
+    typeof chosen === "number"
+      ? taskOptions[chosen]?.key
+      : chosen === undefined
+        ? options[0]?.key
+        : chosen;
   const activeIndex = options.findIndex(({ key }) => key === active);
   const highlighted = useRef<Option | undefined>(undefined);
   useLayoutEffect(() => {
@@ -276,10 +310,9 @@ export function CommandPalette({
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
   useEffect(() => {
-    if (activeId !== undefined) {
+    if (active && activeId)
       document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-    }
-  }, [activeId]);
+  }, [active, activeId]);
 
   function move(step: 1 | -1) {
     if (options.length === 0) return;
@@ -311,9 +344,10 @@ export function CommandPalette({
       onCloseAutoFocus={onCloseAutoFocus}
     >
       <input
+        ref={inputRef}
         role="combobox"
         aria-label={title}
-        aria-description={taskSearchScope}
+        aria-description={commandSearchScope}
         aria-expanded={options.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
@@ -323,7 +357,7 @@ export function CommandPalette({
         placeholder={
           onlyTasks
             ? `${title}…`
-            : "Commands or tasks by title, ID, or description"
+            : "Commands or tasks by title, ID, description, or comment"
         }
         value={query}
         onChange={(event) => {
@@ -378,12 +412,18 @@ export function CommandPalette({
                   aria-description={option.shortcut ?? option.note}
                   onMouseDown={(event) => {
                     event.preventDefault();
-                    if (event.button === 0) option.run();
+                    if (event.button === 0) {
+                      inputRef.current?.focus({ preventScroll: true });
+                      option.run();
+                    }
                   }}
-                  onMouseMove={() => {
-                    if (chosen !== null) setChosen(option.key);
+                  onMouseMove={(event) => {
+                    const at = `${event.clientX},${event.clientY}`;
+                    if (chosen === null || lastPointer.current === at) return;
+                    lastPointer.current = at;
+                    setChosen(option.key);
                   }}
-                  className="relative flex min-h-9 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
+                  className="relative flex min-h-9 any-pointer-coarse:min-h-11 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
                   <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
                     {option.icon}
@@ -426,14 +466,11 @@ export function CommandPalette({
         }
       >
         {notice}
-        {notice === "No results" &&
-          (find ? (
-            <button type="button" className="ml-2 underline" onClick={find.run}>
-              {find.label}
-            </button>
-          ) : (
-            ` · ${commentSearchHint}`
-          ))}
+        {notice === "No results" && find && (
+          <button type="button" className="ml-2 underline" onClick={find.run}>
+            {find.label}
+          </button>
+        )}
       </p>
     </DialogContent>
   );

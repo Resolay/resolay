@@ -167,9 +167,9 @@ test("at 200% zoom of a 1440x900 window a status menu longer than the window sta
     await page.keyboard.press("Control+k");
     const commands = page.getByRole("dialog", { name: "Command menu" });
     await commands.getByRole("combobox").fill("status");
-    await expect(commands.getByRole("option", { selected: true })).toHaveText(
-      "Change status…",
-    );
+    const command = commands.getByRole("option", { selected: true });
+    await expect(command).toHaveAccessibleName("Change status…");
+    await expect(command).toHaveAccessibleDescription("S");
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();

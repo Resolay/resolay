@@ -68,6 +68,7 @@ const toolFields = {
   get_task_report: ["since", "joined", "view", "includeQuiet", "outcome", "by"],
   get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
   list_tasks: [...fieldsOf(TaskListInput), "compact"],
+  reorder_task: ["team", "taskId", "before", "after"],
   save_task: [
     "id",
     "ifMatch",
@@ -199,6 +200,7 @@ describe("the MCP server", () => {
         "get_task",
         "get_task_report",
         "list_tasks",
+        "reorder_task",
         "save_task",
         "update_tasks",
         "list_comments",

@@ -110,11 +110,68 @@ describe("matchExcerpt", () => {
     ).toBeNull();
     expect(splitAtMatches(excerpt ?? "", query)).toEqual([
       "Use the ",
-      "color",
-      " ",
-      "plate",
+      "color plate",
       ".",
     ]);
+  });
+
+  test("ignores OR and excluded terms and keeps quoted phrases whole in excerpts and marks", () => {
+    const orComment = `For this release, ${"some details. ".repeat(10)}Use cobalt.`;
+    const orExcerpt = matchExcerpt(orComment, "violet OR cobalt");
+    expect(orExcerpt).toContain("Use cobalt.");
+    expect(orExcerpt).not.toContain("For this release");
+    expect(
+      splitAtMatches("For this release, Use cobalt.", "violet OR cobalt"),
+    ).toEqual(["For this release, Use ", "cobalt", "."]);
+    expect(splitAtMatches("For foo and bar", '"foo"OR bar')).toEqual([
+      "For ",
+      "foo",
+      " and ",
+      "bar",
+      "",
+    ]);
+    expect(splitAtMatches("For abc and def", '"abc" OR"def"')).toEqual([
+      "For ",
+      "abc",
+      " and ",
+      "def",
+      "",
+    ]);
+
+    const phraseComment = `Release notes. ${"some details. ".repeat(10)}Open the **release** window.`;
+    const phraseExcerpt = matchExcerpt(phraseComment, '"release window"');
+    expect(phraseExcerpt).toContain("Open the release window.");
+    expect(phraseExcerpt).not.toContain("Release notes");
+    expect(
+      splitAtMatches(
+        "Release notes. Open the release window.",
+        '"release window"',
+      ),
+    ).toEqual(["Release notes. Open the ", "release window", "."]);
+
+    expect(
+      splitAtMatches(
+        "Violet and old window, use cobalt.",
+        'cobalt -violet -"old window"',
+      ),
+    ).toEqual(["Violet and old window, use ", "cobalt", "."]);
+    expect(splitAtMatches("Anything here", "-foo")).toEqual(["Anything here"]);
+    expect(matchExcerpt("Anything here", "-foo")).toBeNull();
+
+    const long = "release window ".repeat(6).trim();
+    expect(
+      matchExcerpt(`${"notes ".repeat(20)}${long} after`, `"${long}"`),
+    ).toContain(long);
+    expect(matchExcerpt(`${"notes ".repeat(20)}Ａカ\u3099`, "Ａカ")).toContain(
+      "Ａカ",
+    );
+    expect(splitAtMatches("cobalts or cobalt", "violet OR cobalt")).toEqual([
+      "cobalts or ",
+      "cobalt",
+      "",
+    ]);
+    const afterLink = `See [the docs](https://example.test/cobalt). ${"some details. ".repeat(45)}Use cobalt now.`;
+    expect(matchExcerpt(afterLink, "cobalt")).toContain("Use cobalt now.");
   });
 
   test("returns null when the description does not match", () => {

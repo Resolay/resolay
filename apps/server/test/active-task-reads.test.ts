@@ -59,6 +59,7 @@ const decisions = {
   moveFavorite: "write",
   createTask: "write",
   updateTask: "write",
+  reorderTask: "write",
   archiveTask: "write",
   restoreTask: "write",
   setTaskArchiveState: "write",

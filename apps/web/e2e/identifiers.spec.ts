@@ -1,8 +1,15 @@
-import { createProjectRoute, createTaskRoute } from "@resolay/schema";
+import {
+  createOutcomeRoute,
+  createProjectRoute,
+  createTaskRoute,
+  updateOutcomeRoute,
+  updateTaskRoute,
+} from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { admin } from "./instance.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { newReader } from "./people.ts";
+import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import { expect } from "./test.ts";
 
 test("a project admin changes the key, and the old task and project URLs open under the new key", async ({
@@ -115,4 +122,171 @@ test("a task moved to another project takes that project's next number, and its 
   await page.goto("/tasks/FROM-1");
   await expect(page).toHaveURL("/tasks/INTO-2");
   await expect(heading).toBeVisible();
+});
+
+test("moving a task warns when it leaves its project", async ({
+  emptyWorkspace: { page, url },
+}) => {
+  const api = await signedInApi(admin, undefined, url);
+  const source = await api.request(createProjectRoute, {
+    body: { key: "SOURCE", name: "Source" },
+  });
+  const target = await api.request(createProjectRoute, {
+    body: { key: "TARGET", name: "Target" },
+  });
+  const participant = await api.request(createProjectRoute, {
+    body: { key: "SHARED", name: "Shared" },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: "Launch", leadTeamId: source.id, teamIds: [participant.id] },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: source.id, title: "Prepare", outcomeId: outcome.id },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Team").selectOption(target.id);
+  await expect(dialog).toContainText("leaves the project Launch");
+  await dialog.getByLabel("Team").selectOption(participant.id);
+  await expect(dialog).not.toContainText("leaves the project Launch");
+  await dialog.getByLabel("Team").selectOption(target.id);
+  await expect(dialog).toContainText("leaves the project Launch");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  let writes = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") writes++;
+  });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Task actions" }),
+  ).toBeFocused();
+  expect(writes).toBe(0);
+  const { task: unlinked } = await api.request(createTaskRoute, {
+    body: { projectId: source.id, title: "Unlinked" },
+  });
+  await page.goto(`/tasks/${unlinked.identifier}`);
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  await dialog.getByLabel("Team").selectOption(target.id);
+  await expect(dialog).not.toContainText("The task leaves the project");
+});
+
+test("the move warning waits for the project to load", async ({
+  emptyWorkspace: { page, url },
+}) => {
+  const api = await signedInApi(admin, undefined, url);
+  const source = await api.request(createProjectRoute, {
+    body: { key: "WAIT", name: "Source" },
+  });
+  const target = await api.request(createProjectRoute, {
+    body: { key: "DEST", name: "Destination" },
+  });
+  const project = await api.request(createOutcomeRoute, {
+    body: { name: "Launch", leadTeamId: source.id },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: source.id, title: "Prepare", outcomeId: project.id },
+  });
+  const release = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  const matches = (url: URL) =>
+    url.pathname === `/api/v1/outcomes/${project.id}`;
+  await page.route(matches, async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await openSignedIn(page, api, `/tasks/${task.identifier}`);
+    await requested.promise;
+    await page.getByRole("button", { name: "Task actions" }).click();
+    await page.getByRole("menuitem", { name: "Move to team…" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Team").selectOption(target.id);
+    await expect(
+      dialog.getByText(
+        "The task may leave its project if the destination team does not participate.",
+      ),
+    ).toHaveCount(0);
+    release.resolve();
+    await expect(dialog.getByRole("status")).toHaveText(
+      "The task leaves the project Launch.",
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.unroute(matches);
+    const refresh = Promise.withResolvers<void>();
+    const refreshing = Promise.withResolvers<void>();
+    await page.route(matches, async (route) => {
+      refreshing.resolve();
+      await refresh.promise;
+      await route.continue();
+    });
+    try {
+      await page.getByRole("button", { name: "Task actions" }).click();
+      await page.getByRole("menuitem", { name: "Move to team…" }).click();
+      await dialog.getByLabel("Team").selectOption(target.id);
+      await refreshing.promise;
+      await expect(dialog.getByRole("status")).toHaveText(
+        "The task leaves the project Launch.",
+      );
+    } finally {
+      refresh.resolve();
+    }
+  } finally {
+    release.resolve();
+  }
+});
+
+test("the move warning handles a project the person cannot read", async ({
+  emptyWorkspace: { page, url },
+}) => {
+  const api = await signedInApi(admin, undefined, url);
+  const source = await api.request(createProjectRoute, {
+    body: { key: "READ", name: "Source", visibility: "private" },
+  });
+  const target = await api.request(createProjectRoute, {
+    body: { key: "NEXT", name: "Destination", visibility: "public" },
+  });
+  const lead = await api.request(createProjectRoute, {
+    body: { key: "LEAD", name: "Lead", visibility: "private" },
+  });
+  const reader = await newReader(api, source, undefined, url);
+  const project = await api.request(createOutcomeRoute, {
+    body: { name: "Launch", leadTeamId: lead.id, teamIds: [source.id] },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: source.id, title: "Prepare", outcomeId: project.id },
+  });
+  await openWithoutChanges(page, reader.api, `/tasks/${task.identifier}`);
+  await expect(
+    page.getByRole("link", { name: "Launch", exact: true }),
+  ).toBeVisible();
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { outcomeId: null },
+  });
+  await api.request(updateOutcomeRoute, {
+    params: { id: project.id },
+    body: { teamIds: [lead.id] },
+  });
+  const denied = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/outcomes/${project.id}`,
+  );
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Team").selectOption(target.id);
+  expect((await denied).status()).toBe(404);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "The task may leave its project if the destination team does not participate.",
+  );
 });
