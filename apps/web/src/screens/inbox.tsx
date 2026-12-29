@@ -149,7 +149,7 @@ export function useInboxChanges(
       if (error) setError(undo?.failure ? new Error(undo.failure) : error);
       const refreshed = refreshInbox(queryClient);
       if (advance) await refreshed;
-      if (undo) notice?.settle(undo, changed);
+      if (undo) notice?.show(undo, changed);
       if (undo && changed && !undo.sent) await advance?.(undo, focusStayed);
     },
     scope: inboxScope,
@@ -951,7 +951,7 @@ export function useInboxUndo(
         steps.push(step);
         refresh();
       },
-      settle: (step: Undo, changed: boolean) => {
+      show: (step: Undo, changed = true) => {
         if (changed && !step.sent && steps.includes(step)) {
           setMessage((value) => {
             const old = typeof value === "object" ? value?.step : undefined;

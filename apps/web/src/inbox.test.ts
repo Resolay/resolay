@@ -479,9 +479,9 @@ describe("isLatestUndo", () => {
     const archive = { waiting: "pending" as "pending" | "refused" | undefined };
     expect(isLatestUndo([snooze], snooze)).toBe(true);
     expect(isLatestUndo([snooze, archive], snooze)).toBe(false);
-    expect(isLatestUndo([snooze, { waiting: "pending", sent: true }], snooze)).toBe(
-      false,
-    );
+    expect(
+      isLatestUndo([snooze, { waiting: "pending", sent: true }], snooze),
+    ).toBe(false);
     expect(isLatestUndo([snooze, archive], archive)).toBe(true);
     expect(isLatestUndo([snooze, { waiting: "refused" }], snooze)).toBe(true);
     expect(isLatestUndo([snooze, { sent: true }], snooze)).toBe(true);
