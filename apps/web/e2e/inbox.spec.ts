@@ -2253,23 +2253,26 @@ test.describe("while the server's answer names no tab", () => {
 test.describe("a comment in the Inbox", () => {
   test.use({ serviceWorkers: "block" });
 
-  test("a row says that it holds a mention after a later comment, and loses it with the unread mark before the server answers", async ({
+  test("a row shows the latest unread mention and returns to the latest comment as soon as it is marked read", async ({
     page,
   }) => {
-    const { api, reader, assign } = await setUp();
+    const { api, project, reader, assign } = await setUp();
+    const { api: colleague } = await newReader(
+      api,
+      project,
+      "Venue coordinator",
+    );
     const task = await assign("Book the venue");
     const row = await openInbox(page, reader);
-    const label = row("Book the venue").getByText("Mentioned you", {
-      exact: true,
-    });
-    for (const body of [
-      `@${reader.user.handle} which date?`,
-      "Any date works.",
-    ])
-      await api.request(createCommentRoute, {
+    const item = row("Book the venue");
+    const say = (by: typeof api, body: string) =>
+      by.request(createCommentRoute, {
         params: { ref: task.identifier },
         body: { body },
       });
+    await say(colleague, `@${reader.user.handle} which venue?`);
+    const mention = await say(api, `@${reader.user.handle} which date?`);
+    await say(colleague, "Any date works.");
     await untilInbox(reader, [
       { title: "Book the venue", type: "taskNewComment" },
     ]);
@@ -2283,8 +2286,13 @@ test.describe("a comment in the Inbox", () => {
     });
     await page.reload();
     await badgeWaiting.promise;
-    await expect(row("Book the venue")).toContainText("Any date works.");
-    await expect(label).toBeVisible();
+    await expect(item).toContainText("Ada Admin mentioned you");
+    await expect(item).toContainText("which date?");
+    await expect(item).not.toContainText("Any date works.");
+    await expect(item).toHaveAttribute(
+      "href",
+      `/tasks/${task.identifier}#comment-${mention.id}`,
+    );
     const answer = Promise.withResolvers<void>();
     const writing = Promise.withResolvers<void>();
     await page.route("**/api/v1/notifications/*", async (route) => {
@@ -2293,10 +2301,11 @@ test.describe("a comment in the Inbox", () => {
       await route.fallback();
     });
 
-    await row("Book the venue").focus();
+    await item.focus();
     await page.keyboard.press("KeyU");
-    await expect(row("Book the venue")).not.toContainText("Unread");
-    await expect(label).toHaveCount(0);
+    await expect(item).not.toContainText("Unread");
+    await expect(item).toContainText("Venue coordinator commented");
+    await expect(item).toContainText("Any date works.");
     await writing.promise;
     await assign("Hire the caterer");
     await untilInbox(reader, [
@@ -2309,7 +2318,7 @@ test.describe("a comment in the Inbox", () => {
     const saved = markedReadOrUnread(page);
     answer.resolve();
     await saved;
-    await expect(label).toHaveCount(0);
+    await expect(item).not.toContainText("which date?");
   });
 
   test("the Inbox shows a comment as text without Markdown marks, and an answer saved without that text shows the Markdown", async ({
@@ -2401,14 +2410,14 @@ for (const { on, use } of [
       };
 
       const row = await openInbox(page, reader);
-      await expect(row("Order lamps")).toContainText("Mentioned you");
+      await expect(row("Order lamps")).toContainText("mentioned you");
       await row("Order lamps").click();
       await shows(lamps.identifier, nested.id);
       await page.goBack();
       await expect(page).toHaveURL("/inbox");
       await expect(row("Order lamps")).toBeFocused();
-      await expect(row("Order lamps")).not.toContainText("Mentioned you");
-      await expect(row("Book the venue")).toContainText("Mentioned you");
+      await expect(row("Order lamps")).not.toContainText("mentioned you");
+      await expect(row("Book the venue")).toContainText("mentioned you");
 
       await row("Book the venue").focus();
       await page.keyboard.press("Backspace");

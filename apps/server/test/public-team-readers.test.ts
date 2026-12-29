@@ -954,8 +954,9 @@ test("shownNotifications omits comment bodies whose task the reader cannot read,
     archived_at: null,
     emailed_at: null,
     unread: true,
-    unread_mention: false,
+    unread_mention: true,
     mention_comment_id: null,
+    preview_comment_id: commentId,
     holder_mention_id: commentId,
     holder_mention_at: at,
     last_read_at: null,
@@ -974,6 +975,15 @@ test("shownNotifications omits comment bodies whose task the reader cannot read,
       text: "Visible comment body",
     },
     null,
+  ]);
+  expect(groups.map(({ shown }) => shown?.mentionPreview)).toEqual([
+    undefined,
+    {
+      actor: expect.objectContaining({ kind: "human", handle: "root" }),
+      commentId: readableComment.id,
+      text: "Visible comment body",
+    },
+    undefined,
   ]);
   expect(groups[0]?.shown?.comment).toEqual({
     id: privateComment.id,
