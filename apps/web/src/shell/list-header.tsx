@@ -1,26 +1,26 @@
 import type { ReactNode } from "react";
 import type { ComposeContext } from "../compose-draft.ts";
-import { Button } from "../ui/button.tsx";
+import { Button, type ButtonVariant } from "../ui/button.tsx";
 import { useCommandHost } from "./command-host.tsx";
 
 export const headerLink =
   "relative rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-2 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:bg-primary";
 
 export function NewTask({
-  label = "New task",
+  variant = "primary",
   context,
 }: {
-  label?: string;
+  variant?: ButtonVariant;
   context?: ComposeContext | undefined;
 }) {
   const { canCreate, openComposer } = useCommandHost();
   return (
     <Button
-      variant="primary"
+      variant={variant}
       disabled={!canCreate}
       onClick={() => openComposer(context)}
     >
-      {label}
+      New task
     </Button>
   );
 }

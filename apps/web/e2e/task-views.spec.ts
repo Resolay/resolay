@@ -1989,10 +1989,13 @@ test("an empty project opens New task with the project selected, an empty board 
   await stopFollowingChanges(page);
   await openSignedIn(page, reader.api, `/projects/${empty.key}`);
   await expect(page.getByText("No tasks yet")).toBeVisible();
+  const header = page.locator("main header");
   await expect(
-    page.getByRole("button", { name: "New task", exact: true }),
+    header.getByRole("button", { name: "New task", exact: true }),
   ).toBeVisible();
-  const create = page.getByRole("button", { name: "Create task", exact: true });
+  const create = page
+    .locator("[data-task-rows]")
+    .getByRole("button", { name: "New task", exact: true });
   await expect(create).toBeVisible();
   await create.click();
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });

@@ -50,6 +50,7 @@ import {
   myTasksViews,
   projectKeysOf,
 } from "../my-tasks.ts";
+import { useCommandHost } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import { filtersFromSearch, type TaskFilters } from "../task-filters.ts";
 import {
@@ -61,7 +62,7 @@ import {
   withoutEmptyGroups,
 } from "../task-list.ts";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
-import { Button } from "../ui/button.tsx";
+import { Button, buttonStyles } from "../ui/button.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
@@ -138,6 +139,36 @@ export function MyTasksLayout() {
   const normalized = pathname.replace(/\/+$/, "");
   const current = myTasksTabs.find((tab) => tab.path === normalized);
   const [controls, setControls] = useState<HTMLElement | null>(null);
+  const { data: teams } = useSuspenseQuery(projectsQuery);
+  const { canCreateTeam, openTeamCreate } = useCommandHost();
+  if (teams.every(({ myRole }) => myRole === null)) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-6">
+        <h1 className="flex min-h-8 items-center px-2 text-base font-semibold">
+          My tasks
+        </h1>
+        {canCreateTeam !== undefined && (
+          <EmptyState
+            title="You are not in a team yet"
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link to="/teams" className={buttonStyles("primary")}>
+                  Browse teams
+                </Link>
+                {canCreateTeam && (
+                  <Button onClick={openTeamCreate}>Create team</Button>
+                )}
+              </div>
+            }
+          >
+            {canCreateTeam
+              ? "Tasks live in teams. Join one, or create your own."
+              : "Tasks live in teams. Join one, or ask an admin to add you."}
+          </EmptyState>
+        )}
+      </div>
+    );
+  }
   const view =
     !current || current.tab === "assigned" ? "assigneeOrDelegate" : current.tab;
   const { viewType } = myTasksViews[view];
@@ -383,19 +414,9 @@ function MyTasksResults({
     </Link>
   );
   const named = groups.some(({ key }) => key === "mentions");
-  const noTeam = projects.every(({ myRole }) => myRole === null);
   const empty = q
-    ? { title: "No tasks match these filters" }
-    : noTeam
-      ? {
-          title: "You belong to no teams yet",
-          body: (
-            <u>
-              <Link to="/teams">Browse teams</Link>
-            </u>
-          ),
-        }
-      : myTasksViews[view].empty;
+    ? { title: "No tasks match these filters", body: undefined }
+    : myTasksViews[view].empty;
   const count = !offline && result.data ? rows.length : undefined;
   return (
     <>

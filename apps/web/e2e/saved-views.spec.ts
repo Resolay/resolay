@@ -484,7 +484,10 @@ test("Create more starts the next task with the values of the page that shows, n
   const dialog = page.getByRole("dialog", { name: "New task" });
   const chosen = propertyChip(dialog, "Status");
   await page.goto(`/teams/${key}/active`);
-  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await page
+    .locator("main header")
+    .getByRole("button", { name: "New task", exact: true })
+    .click();
   await expect(chosen).toHaveAccessibleName("Status: Todo");
   await dialog.getByLabel("Title").fill("Coil the rope");
   await page.keyboard.press("Escape");

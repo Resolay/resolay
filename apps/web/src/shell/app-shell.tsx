@@ -101,7 +101,7 @@ function focusMain(event: MouseEvent) {
   main.focus();
 }
 
-export function AppShell() {
+export function AppShell({ children }: { children?: ReactNode }) {
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const workspaceName = instance.workspaceName ?? "Resolay";
   const queryClient = useQueryClient();
@@ -179,7 +179,7 @@ export function AppShell() {
           <SessionEndBanner />
           <TwoFactorBanner />
           <main id="main" className="focus-visible:-outline-offset-2">
-            <Outlet />
+            {children ?? <Outlet />}
           </main>
         </div>
       </div>
