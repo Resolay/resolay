@@ -178,8 +178,22 @@ export const inventory = {
     invariants: ["confirmedBoardStays"],
   },
   "open-task-read": {
-    actions: ["arrive", "show", "leave", "returnToPage", "send", "settle"],
-    invariants: ["oneReadAtATime", "readOnlyShown", "successfulReadSentOnce"],
+    actions: [
+      "arrive",
+      "show",
+      "leave",
+      "returnToPage",
+      "startChange",
+      "finishChange",
+      "send",
+      "settle",
+    ],
+    invariants: [
+      "oneReadAtATime",
+      "readOnlyShown",
+      "successfulReadSentOnce",
+      "noReadDuringChange",
+    ],
   },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
@@ -1629,6 +1643,12 @@ export const checks = {
     "confirmedBoardStays",
     "saveBoard publishSave confirmSave",
     valueIs("shown", "list"),
+  ),
+  "formal/mutants/open-task-read-during-change.tla.ts": mutant(
+    "open-task-read",
+    "noReadDuringChange",
+    "startChange send",
+    valueIs("readDuringChange", true),
   ),
   "formal/mutants/open-task-read-stale-failure.tla.ts": mutant(
     "open-task-read",

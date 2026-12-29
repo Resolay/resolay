@@ -1,11 +1,20 @@
 const mutation = {};
-const options = { serialize: true, clearFailure: true, cap: true, ...mutation };
+const options = {
+  serialize: true,
+  clearFailure: true,
+  cap: true,
+  pauseChanges: true,
+  ...mutation,
+};
 let head = 0;
 let shown = 0;
 let attempted = -1;
 let confirmed = -1;
 let failed = false;
 let focused = true;
+let changing = false;
+let onPage = true;
+let readDuringChange = false;
 let pending: number[] = [];
 let readBeyondShown = false;
 let duplicateSuccess = false;
@@ -24,9 +33,24 @@ export const returnToPage = () => {
   if (failed) attempted = confirmed;
   failed = false;
 };
+export const startChange = () => {
+  if (onPage && !changing) changing = true;
+};
+export const finishChange = (ok: boolean) => {
+  if (!changing) return;
+  changing = false;
+  if (ok) onPage = false;
+};
 export const send = () => {
-  if (!focused || shown <= attempted || (options.serialize && pending.length))
+  if (
+    !focused ||
+    !onPage ||
+    (options.pauseChanges && changing) ||
+    shown <= attempted ||
+    (options.serialize && pending.length)
+  )
     return;
+  readDuringChange ||= changing;
   const selected = options.cap ? shown : head;
   duplicateSuccess ||= selected <= confirmed;
   attempted = selected;
@@ -45,3 +69,5 @@ export const oneReadAtATime = () => pending.length <= 1;
 export const readOnlyShown = () => !readBeyondShown;
 
 export const successfulReadSentOnce = () => !duplicateSuccess;
+
+export const noReadDuringChange = () => !readDuringChange;

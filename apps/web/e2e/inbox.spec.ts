@@ -2242,6 +2242,9 @@ for (const { on, use } of [
         );
         await row("Book the venue").click();
         await read;
+        await page.evaluate(() => {
+          document.hasFocus = () => false;
+        });
         const timelineHasDate = page.waitForResponse(
           async (response) =>
             response.request().method() === "GET" &&
@@ -3442,6 +3445,93 @@ test.describe("without a service worker", () => {
       );
     });
   }
+
+  for (const outcome of ["saved", "refused"] as const)
+    test(`activity arriving during Give back is handled when the action is ${outcome}`, async ({
+      page,
+    }) => {
+      const { api, reader, assign, task, params, returnTask } =
+        await returnedDraft();
+      const next = await assign("Review the next draft");
+      await returnTask("Which heading should we use?");
+      const row = await openInbox(page, reader);
+      const initialRead = answered(
+        page,
+        "POST",
+        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+      );
+      await row(task.title).click();
+      await initialRead;
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(`**/api/v1/tasks/${task.identifier}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        held.resolve();
+        await release.promise;
+        if (outcome === "refused")
+          return route.fulfill({ status: 403, json: {} });
+        await route.fallback();
+      });
+      try {
+        const name = "Give back to Draft reviewer…";
+        await page.getByRole("button", { name }).click();
+        const dialog = page.getByRole("dialog", { name });
+        await dialog
+          .getByRole("textbox", { name: "Hand-off note" })
+          .fill("Use the shorter heading.");
+        await dialog
+          .getByRole("button", { name: "Give back", exact: true })
+          .click();
+        await held.promise;
+        await api.request(createCommentRoute, {
+          params,
+          body: { body: "A new caption" },
+        });
+        const refreshed = answered(
+          page,
+          "GET",
+          new RegExp(`^/api/v1/tasks/${task.identifier}/timeline$`),
+        );
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await refreshed;
+        await expect(page.getByText("A new caption")).toBeVisible();
+        expect(
+          (await inboxOf(reader)).find((item) => item.task.id === task.id)
+            ?.readAt,
+        ).toBeNull();
+        const resumed =
+          outcome === "refused"
+            ? answered(
+                page,
+                "POST",
+                new RegExp(
+                  `^/api/v1/tasks/${task.identifier}/notifications/read$`,
+                ),
+              )
+            : null;
+        release.resolve();
+        if (resumed) {
+          await resumed;
+          await expect(page).toHaveURL(
+            new RegExp(`/tasks/${task.identifier}$`),
+          );
+          expect(
+            (await inboxOf(reader)).find((item) => item.task.id === task.id)
+              ?.readAt,
+          ).not.toBeNull();
+        } else {
+          await expect(page).toHaveURL(
+            new RegExp(`/tasks/${next.identifier}$`),
+          );
+          expect(
+            (await inboxOf(reader)).find((item) => item.task.id === task.id)
+              ?.readAt,
+          ).toBeNull();
+        }
+      } finally {
+        release.resolve();
+      }
+    });
 
   test("Inbox flow Give back archives the opened notification and preserves new unread activity", async ({
     page,

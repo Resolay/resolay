@@ -27,6 +27,7 @@ import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQueries,
   useQuery,
@@ -402,6 +403,9 @@ function useReadTaskNotifications(
   refetch: () => Promise<{ isError: boolean }>,
 ) {
   const queryClient = useQueryClient();
+  const changing = useIsMutating({
+    predicate: ({ options }) => options.mutationKey !== readVisitKey,
+  });
   const attempted = useRef(-1);
   const confirmed = useRef(-1);
   const failed = useRef(false);
@@ -452,6 +456,7 @@ function useReadTaskNotifications(
     if (
       !ready ||
       isPending ||
+      changing > 0 ||
       isFetching ||
       document.visibilityState !== "visible" ||
       !document.hasFocus() ||
@@ -462,7 +467,7 @@ function useReadTaskNotifications(
     attempted.current = timeline.lastSeq;
     failed.current = false;
     mutate(timeline.lastSeq);
-  }, [ready, isPending, isFetching, timeline.lastSeq, mutate]);
+  }, [ready, isPending, changing, isFetching, timeline.lastSeq, mutate]);
 }
 
 function TaskDetailView({

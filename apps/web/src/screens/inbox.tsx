@@ -114,7 +114,7 @@ const giveBackArchiveFailed =
   "Task given back. The notification could not be archived.";
 
 export function useInboxChanges(
-  onDone?: (undo: Undo, focusStayed: () => boolean) => void,
+  onDone?: (undo: Undo, focusStayed: () => boolean) => void | Promise<void>,
 ) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
@@ -127,7 +127,7 @@ export function useInboxChanges(
       await queryClient.invalidateQueries(notifications);
       if (undo && changed && !undo.sent) {
         notice?.show(undo);
-        advance?.(undo, focusStayed);
+        await advance?.(undo, focusStayed);
       }
     },
     scope,
@@ -932,7 +932,7 @@ export function useOpenedNotification(
   };
   const inbox = useInboxChanges(({ done }, focusStayed) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
-    void go(neighbors[1], focusStayed);
+    return go(neighbors[1], focusStayed);
   });
   useKeyDown((event) => {
     const command =
