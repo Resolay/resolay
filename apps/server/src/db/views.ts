@@ -240,7 +240,11 @@ export function listViews(
   }, readSnapshot);
 }
 
-async function holdTeam(tx: Transaction, caller: Caller, teamId: ProjectId) {
+export async function holdViewTeam(
+  tx: Transaction,
+  caller: Caller,
+  teamId: ProjectId,
+) {
   const held = await holdEachTeam(tx, caller, [teamId]);
   if (!held) return null;
   const joined = held.membersOf(teamId).has(caller.actor.id);
@@ -255,7 +259,7 @@ async function holdView(
 ) {
   const caller = await holdCallerRole(tx, authenticated);
   const [seen] = await readableView(tx, caller, id);
-  const team = seen && (await holdTeam(tx, caller, seen.projectId));
+  const team = seen && (await holdViewTeam(tx, caller, seen.projectId));
   if (!team) return null;
   const unknownBeside = await holdReferences(tx, seen.projectId, filter);
   const [row] = await readableView(tx, caller, id).for("update");
@@ -275,7 +279,7 @@ export async function createView(
   { teamId: projectId, ...request }: CreateView,
 ): Promise<Refusable<SavedView, InputRefusal>> {
   const caller = await holdCallerRole(tx, authenticated);
-  const team = await holdTeam(tx, caller, projectId);
+  const team = await holdViewTeam(tx, caller, projectId);
   if (!team) return notFound;
   if (request.shared && !team.isMember) return forbidden;
   const errors = (await holdReferences(tx, projectId, request.filter))([]);

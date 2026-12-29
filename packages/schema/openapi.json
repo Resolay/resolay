@@ -4681,7 +4681,7 @@
           "-finishedAt"
         ],
         "default": "-updatedAt",
-        "description": "A leading `-` sorts descending. `manual` lists tasks by number, lowest first, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction."
+        "description": "A leading `-` sorts descending. `manual` uses the team's shared order, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction."
       },
       "TaskSpan": {
         "type": "object",
@@ -27085,7 +27085,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `manual` lists tasks by number, lowest first, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `manual` uses the team's shared order, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },
@@ -27797,7 +27797,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `manual` lists tasks by number, lowest first, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
+            "description": "A leading `-` sorts descending. `manual` uses the team's shared order, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           },
@@ -28210,6 +28210,152 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/teams/{key}/task-order": {
+      "patch": {
+        "operationId": "reorderTask",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "$ref": "#/components/schemas/TaskId"
+                      },
+                      "before": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/TaskId"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "before"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "$ref": "#/components/schemas/TaskId"
+                      },
+                      "after": {
+                        "$ref": "#/components/schemas/TaskId"
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "after"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the team's manual order changed. Use before: null to put the task last.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "changed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires tasks:write and permission to change shared views.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The team or an unarchived task in it is unavailable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }

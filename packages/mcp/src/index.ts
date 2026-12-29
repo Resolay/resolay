@@ -50,10 +50,13 @@ import {
   meRoute,
   OutcomeListQuery,
   OutcomeState,
+  ReorderTask,
   reopenCommentRoute,
+  reorderTaskRoute,
   resolveCommentRoute,
   type Scope,
   StatusId,
+  TaskId,
   TaskListInput,
   teamAlias,
   UpdateComment,
@@ -210,6 +213,8 @@ const fieldNotes = new Map(
     "Label IDs from list_task_labels.": "labelIds",
     "A team ID from list_teams.": "projectId teamId leadTeamId",
     "Team IDs from list_teams.": "teamIds",
+    "A task UUID from list_tasks.":
+      "reorder_task:taskId reorder_task:before reorder_task:after",
     "A task ID, or an identifier such as ENG-42.":
       "get_task:id save_task:id taskId parent parentId ancestor",
     "Task IDs, or identifiers such as ENG-42.":
@@ -300,6 +305,7 @@ const toolScopes = {
   get_task: "read",
   get_task_report: "read",
   list_tasks: "read",
+  reorder_task: "tasks:write",
   save_task: "tasks:write",
   update_tasks: "tasks:write",
   list_comments: "read",
@@ -585,6 +591,30 @@ export function createMcpServer(
             : page.data.map(withTeamId),
         };
       }),
+  );
+
+  register(
+    "reorder_task",
+    {
+      description:
+        "Move a task in the team's shared manual order. Supply either before or after. Use before: null to move it last. If the answer is lost, read the order again before retrying.",
+      inputSchema: z.strictObject({
+        team: reorderTaskRoute.request.params.shape.key,
+        taskId: TaskId,
+        before: TaskId.nullable().optional(),
+        after: TaskId.optional(),
+      }),
+    },
+    ({ team, ...fields }) => {
+      const body = ReorderTask.safeParse(fields);
+      if (!body.success) return invalid(body.error);
+      return answer(() =>
+        client.request(reorderTaskRoute, {
+          params: { key: team },
+          body: body.data,
+        }),
+      );
+    },
   );
 
   register(
