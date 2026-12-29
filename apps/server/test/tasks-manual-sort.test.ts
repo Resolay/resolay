@@ -122,7 +122,6 @@ test("manual order requires one readable team from a key or saved view", async (
     "sort=manual",
     "sort=manual&outcome=none",
     `sort=manual&team=OPS&view=${id}`,
-    "sort=manual&team=ENG&team=OPS",
     "sort=manual&team=ENG&project=OPS",
     "sort=-manual&team=ENG",
   ]) {
@@ -132,6 +131,8 @@ test("manual order requires one readable team from a key or saved view", async (
       errors: [{ detail: expect.stringMatching(/team|manual/i) }],
     });
   }
+  for (const key of ["team", "project"])
+    refused(await read(`sort=manual&${key}=ENG&${key}=OPS`), "validation");
   const since = encodeURIComponent(new Date().toISOString());
   const spans = await send(
     workspace.app,
@@ -162,6 +163,34 @@ test("manual order requires one readable team from a key or saved view", async (
     refused(await read(`sort=manual&${query}`, other.credentials), "not-found");
 });
 
+test("a manual cursor follows the team across key changes and rejects another team", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin, app } = workspace;
+  const team = await createProject(workspace, admin, "ENG");
+  await createProject(workspace, admin, "OPS");
+  for (const title of ["First", "Second"])
+    await newTask(workspace, admin, { projectId: team.id, title });
+  const { nextCursor } = await listTasks(
+    workspace,
+    admin,
+    "team=ENG&sort=manual&limit=1",
+  );
+  const query = `sort=manual&cursor=${nextCursor}`;
+  const other = await send(app, "GET", `/api/v1/tasks?team=OPS&${query}`, {
+    as: admin,
+  });
+  expect(refused(other, "validation")).toMatchObject({
+    errors: [{ pointer: "/cursor" }],
+  });
+  const renamed = await send(app, "PATCH", "/api/v1/teams/ENG", {
+    as: admin,
+    body: { key: "NEW" },
+  });
+  expect(renamed.status, renamed.text).toBe(200);
+  const page = await listTasks(workspace, admin, `team=NEW&${query}`);
+  expect(page.data.map((t) => t.identifier)).toEqual(["NEW-2"]);
+});
+
 test("MCP list_tasks returns manual order within the team", async () => {
   const workspace = await setUpWorkspace();
   const team = await createProject(workspace, workspace.admin, "ENG");
@@ -169,6 +198,10 @@ test("MCP list_tasks returns manual order within the team", async () => {
   await setMember(workspace, "ENG", agent.id);
   for (const title of ["First", "Second"])
     await newTask(workspace, workspace.admin, { projectId: team.id, title });
+  await workspace.pool.query(
+    "UPDATE task SET manual_key = 1 WHERE project_id = $1 AND number = 2",
+    [team.id],
+  );
   const response = await postMcp(
     workspace.app,
     "/mcp",
@@ -177,7 +210,7 @@ test("MCP list_tasks returns manual order within the team", async () => {
   );
   expect(await response.json()).toMatchObject({
     result: {
-      structuredContent: { data: [{ title: "First" }, { title: "Second" }] },
+      structuredContent: { data: [{ title: "Second" }, { title: "First" }] },
     },
   });
 });

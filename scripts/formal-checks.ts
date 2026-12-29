@@ -309,6 +309,18 @@ export const inventory = {
     actions: ["startRead", "learnAboutDeletion", "restoreTeam", "finishRead"],
     invariants: ["deletedAnswersStayGone"],
   },
+  "team-list-answers": {
+    actions: [
+      "selectSavedList",
+      "receiveCurrentList",
+      "switchAccount",
+      "finishSavedList",
+    ],
+    invariants: [
+      "savedListBelongsToCurrentAccount",
+      "savedListDoesNotReplaceCurrent",
+    ],
+  },
   "sub-task-queue": {
     actions: [
       "enterTitle",
@@ -968,6 +980,11 @@ export const checks = {
   },
   "formal/team-saved-answers.tla.ts": {
     inventory: inventory["team-saved-answers"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/team-list-answers.tla.ts": {
+    inventory: inventory["team-list-answers"],
     minimumStates: 10,
     singleWorker: true,
   },
@@ -1831,6 +1848,18 @@ export const checks = {
     "startRead learnAboutDeletion finishRead",
     valueIs("saved", 0),
     valueIs("showedLateAnswer", true),
+  ),
+  "formal/mutants/team-list-answers-no-account-check.tla.ts": mutant(
+    "team-list-answers",
+    "savedListBelongsToCurrentAccount",
+    "selectSavedList switchAccount finishSavedList",
+    valueIs("showedAnotherAccount", true),
+  ),
+  "formal/mutants/team-list-answers-no-current-check.tla.ts": mutant(
+    "team-list-answers",
+    "savedListDoesNotReplaceCurrent",
+    "selectSavedList receiveCurrentList finishSavedList",
+    valueIs("replacedCurrent", true),
   ),
   "formal/mutants/saved-answers-no-latest-check.tla.ts": mutant(
     "saved-answers",

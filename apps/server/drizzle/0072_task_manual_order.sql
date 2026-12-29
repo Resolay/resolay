@@ -1,5 +1,5 @@
 ALTER TABLE "task" ADD COLUMN "manual_key" numeric(28, 0);--> statement-breakpoint
-CREATE UNIQUE INDEX "task_manual_order" ON "task" USING btree ("project_id",(coalesce(manual_key, number::numeric * 1000000000000000000))) INCLUDE ("id");--> statement-breakpoint
+CREATE UNIQUE INDEX "task_manual_order" ON "task" USING btree ("project_id",(coalesce(manual_key, number::numeric * 1000000000000000000)));--> statement-breakpoint
 CREATE FUNCTION reset_task_manual_key() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.manual_key := NULL;

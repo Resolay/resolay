@@ -13,6 +13,8 @@ if [[ ! $version =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   exit 1
 fi
 
+GITHUB_SHA=$commit scripts/verify-release-ci.sh
+
 tag=v$version
 tagged=$(
   git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" \
