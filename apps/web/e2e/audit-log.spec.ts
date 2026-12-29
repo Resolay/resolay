@@ -10,7 +10,7 @@ import {
   updateUserRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { signedInApi } from "./api.ts";
+import { signedInApi, watchReads } from "./api.ts";
 import { admin, anAddressOfItsOwn } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -605,6 +605,10 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
       deniedResponses += 1;
       if (deniedResponses >= 2) denialFinished();
     });
+    const entryReads = watchReads(
+      page,
+      (request) => new URL(request.url()).pathname === "/api/v1/audit-entries",
+    );
     const deniedResponse = secondDeniedResponse(page, "/api/v1/audit-entries");
     const start = Date.now();
     await page.clock.setFixedTime(start + 31_000);
@@ -613,8 +617,7 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
       timeout: 15_000,
     });
     await denialSettled;
-    await (await deniedResponse).finished();
-    await page.waitForLoadState("networkidle");
+    await entryReads.settled(deniedResponse);
     denied = false;
     const recoveredEntries = page.waitForResponse(
       (response) =>

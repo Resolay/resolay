@@ -259,8 +259,10 @@ test("a member sees only account pages and administered projects, hides Administ
     await expect(
       page.getByRole("heading", { name: "Not found" }),
     ).toBeVisible();
-    await page.waitForLoadState("networkidle");
     await expect(nav).toBeVisible();
+    await expect(
+      nav.getByRole("link", { name: administered.name }),
+    ).toBeVisible();
     await expect(page).toHaveURL(refused);
   }
   onAdminRoutes = false;

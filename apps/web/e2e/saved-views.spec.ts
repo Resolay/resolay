@@ -2015,9 +2015,12 @@ test("a changed view is saved as a new one, and the first one stays", async ({
   await displayBy(page, "Ordering", "Newest created");
   await expect(dialog).toHaveCount(0);
   await filterBy(page, "Priority", "Urgent");
+  await expect(button(page, "Filter")).toBeFocused();
   await button(page, "Save as new view").focus();
   await page.keyboard.press("Alt+KeyV");
+  await expect(dialog.getByLabel("Name")).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   await expect(button(page, "Save as new view")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(dialog.getByLabel("Name")).toBeFocused();
