@@ -530,6 +530,9 @@ test("a kept draft keeps its team when reopened from another team, and clears it
       .getByRole("navigation", { name: "Main" })
       .getByRole("link", { name: orchard.name, exact: true })
       .click();
+    await expect(
+      page.getByRole("heading", { name: orchard.name, level: 1 }),
+    ).toBeVisible();
     await page.keyboard.press("c");
     await expect(team).toHaveValue(closed.id);
     await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
@@ -2519,6 +2522,9 @@ test("going back in the browser closes the open command menu so it does not keep
 
   await page.goBack();
   await expect(page).toHaveURL(`/teams/${garden.key}`);
+  await expect(
+    page.getByRole("heading", { name: garden.name, level: 1 }),
+  ).toBeVisible();
   await expect(menu).toHaveCount(0);
 
   await page.keyboard.press("Control+k");

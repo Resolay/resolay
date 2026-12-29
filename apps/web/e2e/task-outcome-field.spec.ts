@@ -199,6 +199,9 @@ async function checkRefusedOption(
       .getByRole("link")
       .click();
     if (page.viewportSize()?.width === 390) {
+      await expect(
+        page.getByRole("group", { name: "Team views" }),
+      ).toBeVisible();
       await page.getByRole("button", { name: / actions$/ }).click();
       await page.getByRole("menuitem", { name: "Projects" }).click();
     } else

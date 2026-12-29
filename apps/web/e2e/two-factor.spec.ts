@@ -440,6 +440,9 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   await expect(section).toContainText("9 recovery codes left");
   await page.getByRole("link", { name: "Notifications" }).click();
   await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(
+    page.getByRole("heading", { name: "Notifications", level: 1 }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Security & access" }).click();
   await expect(section).toContainText("9 recovery codes left");
 

@@ -314,6 +314,7 @@ test("the agent timeline keeps each count and pager and shares its dates", async
   await page.goto(`${path}&blocked=true`);
   await button("Timeline").click();
   await expect(page).toHaveURL(`${path}&blocked=true&timeline=7`);
+  await expect(button("Timeline")).toHaveAttribute("aria-pressed", "true");
   await button("List").click();
   await expect(page).toHaveURL(`${path}&blocked=true`);
 });

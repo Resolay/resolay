@@ -933,7 +933,7 @@ function Properties({
         createPortal(
           <>
             {task.delegateId !== null && (
-              <span className="flex min-h-8 min-w-0 items-center px-2">
+              <span className="flex min-h-8 max-w-full min-w-0 items-center px-2">
                 <DelegatedTo id={task.delegateId} />
               </span>
             )}

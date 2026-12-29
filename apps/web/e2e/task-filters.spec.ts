@@ -307,6 +307,9 @@ test("address keeps filters across reload, back, colleague link, layout switch, 
 
   await page.getByRole("link", { name: "Active", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}/active$`));
+  await expect(
+    page.getByText("Check spare seals", { exact: true }),
+  ).toBeVisible();
   await expect(activeFilters(page)).toHaveCount(0);
 });
 
