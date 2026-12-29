@@ -2629,6 +2629,200 @@ test("Inbox shows hand-back and delegation notes on one line, and names finished
   );
 });
 
+test("a comment on a focused open task clears its Inbox count", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { api, reader, assign } = await setUp();
+  const task = await assign("Check the open task");
+  await untilInbox(reader, [
+    { title: "Check the open task", type: "taskAssignedToYou" },
+  ]);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    /\/api\/v1\/events\?.*changesOnly=true/,
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    const initialRead = answered(
+      page,
+      "POST",
+      new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+    );
+    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+    await initialRead;
+    await held.promise;
+    await api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body: "A new detail" },
+    });
+    await untilInbox(reader, [
+      { title: "Check the open task", type: "taskNewComment" },
+    ]);
+    const liveRead = answered(
+      page,
+      "POST",
+      new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+    );
+    release.resolve();
+    await expect(page.getByText("A new detail")).toBeVisible();
+    await liveRead;
+    expect((await inboxOf(reader))[0]?.readAt).not.toBeNull();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: "Inbox" }),
+    ).toBeVisible();
+
+    const pending = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const retryHeld = Promise.withResolvers<void>();
+    const finishRetry = Promise.withResolvers<void>();
+    const pollHeld = Promise.withResolvers<void>();
+    const finishPoll = Promise.withResolvers<void>();
+    const sequences: number[] = [];
+    await page.route(
+      `**/api/v1/tasks/${task.identifier}/notifications/read`,
+      async (route) => {
+        sequences.push(route.request().postDataJSON().upToEventSeq);
+        if (sequences.length === 1) {
+          pending.resolve();
+          await finish.promise;
+        }
+        if (sequences.length === 3 || sequences.length === 5)
+          return route.fulfill({ status: 500, body: "" });
+        if (sequences.length === 4) {
+          retryHeld.resolve();
+          await finishRetry.promise;
+        }
+        await route.fallback();
+      },
+    );
+    const arrive = async (body: string) => {
+      await api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body },
+      });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(page.getByText(body)).toBeVisible();
+    };
+    try {
+      await arrive("First held comment");
+      await pending.promise;
+      const firstSequence = sequences[0];
+      if (firstSequence === undefined) throw new Error("Expected a read");
+      await arrive("Second held comment");
+      expect(sequences).toHaveLength(1);
+      const nextRead = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname ===
+            `/api/v1/tasks/${task.identifier}/notifications/read` &&
+          response.request().postDataJSON().upToEventSeq > firstSequence,
+      );
+      finish.resolve();
+      await nextRead;
+      expect(sequences).toHaveLength(2);
+      const failedRead = answered(
+        page,
+        "POST",
+        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+      );
+      await arrive("Comment whose read fails");
+      expect((await failedRead).status()).toBe(500);
+      expect(sequences).toHaveLength(3);
+      const failedSequence = sequences[2];
+      if (failedSequence === undefined)
+        throw new Error("Expected a failed read");
+      await page.route(
+        /\/api\/v1\/events\?.*changesOnly=true/,
+        async (route) => {
+          pollHeld.resolve();
+          await finishPoll.promise;
+          await route.fallback();
+        },
+        { times: 1 },
+      );
+      await pollHeld.promise;
+      expect(sequences).toHaveLength(3);
+      const retriedRead = answered(
+        page,
+        "POST",
+        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+      );
+      await api.request(createCommentRoute, {
+        params: { ref: task.identifier },
+        body: { body: "Comment after the failure" },
+      });
+      finishPoll.resolve();
+      await expect(page.getByText("Comment after the failure")).toBeVisible();
+      await retryHeld.promise;
+      const refreshed = answered(
+        page,
+        "GET",
+        new RegExp(`^/api/v1/tasks/${task.identifier}/timeline$`),
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await refreshed;
+      finishRetry.resolve();
+      expect((await retriedRead).status()).toBe(204);
+      await expect(
+        page
+          .getByRole("navigation", { name: "Main" })
+          .getByRole("link", { name: "Inbox" }),
+      ).toBeVisible();
+      expect(sequences).toHaveLength(4);
+      expect(sequences[3]).toBeGreaterThan(failedSequence);
+      expect((await inboxOf(reader))[0]?.readAt).not.toBeNull();
+      const anotherFailure = answered(
+        page,
+        "POST",
+        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+      );
+      await arrive("Retry when returning");
+      expect((await anotherFailure).status()).toBe(500);
+      const pollAgain = Promise.withResolvers<void>();
+      const resumePoll = Promise.withResolvers<void>();
+      await page.route(
+        /\/api\/v1\/events\?.*changesOnly=true/,
+        async (route) => {
+          pollAgain.resolve();
+          await resumePoll.promise;
+          await route.fallback();
+        },
+        { times: 1 },
+      );
+      try {
+        await pollAgain.promise;
+        expect(sequences).toHaveLength(5);
+        const returnedRead = answered(
+          page,
+          "POST",
+          new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
+        );
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        expect((await returnedRead).status()).toBe(204);
+        expect(sequences).toHaveLength(6);
+        expect(sequences[5]).toBe(sequences[4]);
+      } finally {
+        resumePoll.resolve();
+      }
+    } finally {
+      finish.resolve();
+      finishPoll.resolve();
+      finishRetry.resolve();
+    }
+  } finally {
+    release.resolve();
+  }
+});
+
 test("opening a task marks its unread notifications read, while hover, Peek, a background tab, manual unread, and snooze keep theirs", async ({
   page,
   context,
@@ -2713,32 +2907,68 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   );
   if (!openedItem) throw new Error("Expected opened notification");
   expect(openedItem.readAt).not.toBeNull();
-  await reader.api.request(updateNotificationRoute, {
-    params: { id: openedItem.id },
-    body: { read: false },
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
   });
-  expect(
-    (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
-  ).toBeNull();
-  const timelineHasFollowUp = page.waitForResponse(
-    async (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname ===
-        `/api/v1/tasks/${opened.identifier}/timeline` &&
-      response.ok() &&
-      (await response.text()).includes("Follow-up note"),
-    { timeout: 15_000 },
+  const other = await context.newPage();
+  await other.goto("/inbox");
+  const manualRow = other.getByRole("link", { name: "Verify nightly backup" });
+  await manualRow.focus();
+  const markedUnread = markedReadOrUnread(other);
+  await other.keyboard.press("u");
+  await markedUnread;
+  await expect(manualRow).toContainText("Unread");
+  const timelinePath = new RegExp(
+    `^/api/v1/tasks/${opened.identifier}/timeline$`,
   );
-  await api.request(createCommentRoute, {
-    params: { ref: opened.identifier },
-    body: { body: "Follow-up note" },
+  const returned = answered(page, "GET", timelinePath);
+  await page.evaluate(() => {
+    document.hasFocus = () => true;
+    window.dispatchEvent(new Event("focus"));
   });
-  await timelineHasFollowUp;
-  await expect(page.getByText("Follow-up note")).toBeVisible();
+  await returned;
   expect(openedVisits).toBe(1);
   expect(
     (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
   ).toBeNull();
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  await api.request(createCommentRoute, {
+    params: { ref: opened.identifier },
+    body: { body: "Follow-up note" },
+  });
+  await untilInbox(reader, [
+    { title: "Verify nightly backup", type: "taskNewComment" },
+    { title: "Audit key rotation", type: "taskAssignedToYou" },
+    { title: "Inspect queue lag", type: "taskAssignedToYou" },
+  ]);
+  await expect(
+    other
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inbox 2 unread" }),
+  ).toBeVisible();
+  expect(openedVisits).toBe(1);
+  expect(
+    (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
+  ).toBeNull();
+  const followUpRead = answered(
+    page,
+    "POST",
+    new RegExp(`^/api/v1/tasks/${opened.identifier}/notifications/read$`),
+  );
+  await page.bringToFront();
+  await page.evaluate(() => {
+    document.hasFocus = () => true;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await followUpRead;
+  await expect(page.getByText("Follow-up note")).toBeVisible();
+  expect(
+    (await inboxOf(reader)).find((item) => item.task.id === opened.id)?.readAt,
+  ).not.toBeNull();
+  expect(openedVisits).toBe(2);
+  await other.close();
 
   await page.goto(`/tasks/${snoozed.identifier}`);
   await expect(
@@ -2754,7 +2984,7 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Verify nightly backup" }),
-  ).toContainText("Unread");
+  ).not.toContainText("Unread");
   await expect(
     page.getByRole("link", { name: "Inspect queue lag" }),
   ).toContainText("Unread");
