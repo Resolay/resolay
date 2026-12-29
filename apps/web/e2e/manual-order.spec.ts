@@ -12,9 +12,11 @@ import {
 } from "@resolay/schema";
 import { returnToWindow, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
+import { boxesOf } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -301,10 +303,8 @@ for (const width of [1280, 390]) {
       const move = handle(page, b);
       await expect(move).toBeVisible();
       if (width === 390) {
-        expect((await move.boundingBox())?.height).toBe(44);
-        const title = await row.locator("[id$=title]").boundingBox();
-        const box = await move.boundingBox();
-        if (!title || !box) throw new Error("Missing title or handle");
+        const [box, title] = await boxesOf(move, row.locator("[id$=title]"));
+        expect(box.height).toBe(44);
         expect(box.x + box.width).toBeLessThanOrEqual(title.x);
       }
       await row.screenshot({ path: info.outputPath("manual.png") });
@@ -341,10 +341,10 @@ for (const width of [1280, 390]) {
       await expect(move).toHaveCount(0);
       await page.keyboard.press("Escape");
       if (width === 390) {
-        await page.context().setOffline(true);
+        await setWorkerOffline(page.context(), true);
         await expect(move).toHaveAttribute("aria-disabled", "true");
         await expect(titles(page)).toHaveText([a.title, b.title]);
-        await page.context().setOffline(false);
+        await setWorkerOffline(page.context(), false);
         await expect(move).not.toHaveAttribute("aria-disabled", "true");
       }
       await page.getByRole("button", { name: "Board", exact: true }).click();
