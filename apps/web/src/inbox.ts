@@ -223,6 +223,10 @@ export function isLatestUndo(steps: readonly UndoStep[], step: UndoStep) {
     index !== -1 &&
     !steps
       .slice(index + 1)
-      .some((later) => !later.sent && later.waiting !== "refused")
+      .some(
+        (later) =>
+          later.waiting === "pending" ||
+          (!later.sent && later.waiting !== "refused"),
+      )
   );
 }
