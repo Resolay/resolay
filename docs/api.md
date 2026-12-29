@@ -190,6 +190,8 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
 
+For one team, `GET /tasks?team=ENG&sort=manual` and `list_tasks` with `team: "ENG"` and `sort: "manual"` list tasks in ascending task number order. You can also specify the team with `project` or a saved `view`.
+
 `GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 
 `GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.
