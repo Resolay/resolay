@@ -215,6 +215,7 @@ export function firstWakeAt(
 export type UndoStep = {
   sent?: boolean;
   waiting?: "pending" | "refused" | undefined;
+  replaces?: boolean;
 };
 
 export function isLatestUndo(steps: readonly UndoStep[], step: UndoStep) {
@@ -225,8 +226,9 @@ export function isLatestUndo(steps: readonly UndoStep[], step: UndoStep) {
       .slice(index + 1)
       .some(
         (later) =>
-          later.waiting === "pending" ||
-          (!later.sent && later.waiting !== "refused"),
+          later.replaces &&
+          (later.waiting === "pending" ||
+            (!later.sent && later.waiting !== "refused")),
       )
   );
 }

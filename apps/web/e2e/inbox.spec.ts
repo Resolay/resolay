@@ -585,6 +585,33 @@ test("by key the actions open from the row's button, and Undo gives a snoozed ro
 test.describe("while the server's answer to an Undo is held back", () => {
   test.use({ serviceWorkers: "block" });
 
+  function hold(
+    page: Page,
+    url: string | RegExp,
+    active = () => true,
+    status?: number,
+  ) {
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    return {
+      sent: sent.promise,
+      release: () => release.resolve(),
+      route: page.route(url, async (route) => {
+        if (!active()) return route.fallback();
+        if (status !== undefined) {
+          sent.resolve();
+          await release.promise;
+          await route.fulfill({ status, json: {} });
+          return;
+        }
+        const response = await route.fetch();
+        sent.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      }),
+    };
+  }
+
   test("archiving a snoozed row clears the snooze Undo while the archive is in flight, and Undo restores it even when an earlier read answers late", async ({
     page,
   }) => {
@@ -607,29 +634,14 @@ test.describe("while the server's answer to an Undo is held back", () => {
     await expect(page.getByRole("status").filter({ has: undo })).toContainText(
       "Snoozed",
     );
-    const hold = (url: string | RegExp, active = () => true) => {
-      const sent = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      return {
-        sent: sent.promise,
-        release: () => release.resolve(),
-        route: page.route(url, async (route) => {
-          if (!active()) return route.fallback();
-          const response = await route.fetch();
-          sent.resolve();
-          await release.promise;
-          await route.fulfill({ response });
-        }),
-      };
-    };
     let holdRead = false;
-    const archive = hold("**/api/v1/notifications/*/archive");
-    const read = hold(/notifications\?includeSnoozed=true/, () => {
+    const archive = hold(page, "**/api/v1/notifications/*/archive");
+    const read = hold(page, /notifications\?includeSnoozed=true/, () => {
       if (!holdRead) return false;
       holdRead = false;
       return true;
     });
-    const restore = hold("**/api/v1/notifications/*/restore");
+    const restore = hold(page, "**/api/v1/notifications/*/restore");
     await Promise.all([archive.route, read.route, restore.route]);
     await lobby.focus();
     await page.keyboard.press("Backspace");
@@ -647,6 +659,42 @@ test.describe("while the server's answer to an Undo is held back", () => {
     await expect(lobby).toBeFocused();
     read.release();
     await expect(lobby).toContainText("Snoozed until");
+  });
+
+  test("a refused Undo still shows its error when a newer archive is pending", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Order the desks");
+    await assign("Paint the lobby");
+    await untilInbox(reader, [
+      { title: "Paint the lobby", type: "taskAssignedToYou" },
+      { title: "Order the desks", type: "taskAssignedToYou" },
+    ]);
+    const row = await openInbox(page, reader);
+    const { undo } = rowActions(page);
+    await row("Order the desks").focus();
+    await page.keyboard.press("Backspace");
+    await expect(undo).toBeVisible();
+    const restore = hold(
+      page,
+      "**/api/v1/notifications/*/restore",
+      () => true,
+      403,
+    );
+    const archive = hold(page, "**/api/v1/notifications/*/archive");
+    await Promise.all([restore.route, archive.route]);
+    await undo.click();
+    await restore.sent;
+    await row("Paint the lobby").focus();
+    await page.keyboard.press("Backspace");
+    await expect(row("Paint the lobby")).toHaveCount(0);
+    restore.release();
+    await archive.sent;
+    await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+      "Forbidden",
+    );
+    archive.release();
   });
 
   for (const outcome of ["accepted", "refused"] as const) {

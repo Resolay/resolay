@@ -99,6 +99,7 @@ export type Undo = {
   onlineOnly?: boolean;
   problem?: string | null;
   waiting?: "pending" | "refused" | undefined;
+  replaces?: boolean;
 };
 
 type Opened = { id: NotificationId; tab: InboxTab; showSnoozed?: boolean };
@@ -936,6 +937,7 @@ export function useInboxUndo(
   const visible =
     typeof message === "object" &&
     message !== null &&
+    !message.error &&
     !isLatestUndo(steps, message.step)
       ? null
       : message;
@@ -948,6 +950,7 @@ export function useInboxUndo(
       restored,
       start: (step: Undo) => {
         step.waiting = "pending";
+        step.replaces = true;
         steps.push(step);
         refresh();
       },
