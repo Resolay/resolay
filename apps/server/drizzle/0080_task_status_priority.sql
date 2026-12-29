@@ -1,1 +1,1 @@
-SELECT 1;
+CREATE INDEX "task_status_priority" ON "task" USING btree ("status_id",(CASE WHEN priority = 0 THEN 5 ELSE priority END),"id") WHERE "task"."archived_at" IS NULL;

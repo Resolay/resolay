@@ -27,14 +27,6 @@ export async function migrateUnderLock(pool: pg.Pool): Promise<void> {
     await client.query("SELECT pg_advisory_lock($1)", [migrationLockKey]);
     try {
       await migrate(drizzle({ client }), { migrationsFolder });
-      const invalid = await client.query(
-        "SELECT FROM pg_index WHERE indexrelid = to_regclass('task_status_priority') AND NOT indisvalid",
-      );
-      if (invalid.rowCount)
-        await client.query("DROP INDEX CONCURRENTLY task_status_priority");
-      await client.query(
-        "CREATE INDEX CONCURRENTLY IF NOT EXISTS task_status_priority ON task (status_id, (CASE WHEN priority = 0 THEN 5 ELSE priority END), id) WHERE archived_at IS NULL",
-      );
     } finally {
       await client.query("SELECT pg_advisory_unlock($1)", [migrationLockKey]);
     }

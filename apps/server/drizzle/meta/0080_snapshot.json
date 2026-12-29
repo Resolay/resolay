@@ -1,5 +1,5 @@
 {
-  "id": "3c8899ce-cd5b-46ab-a356-752b569c5f97",
+  "id": "4de4ef75-e0f6-462c-8bc6-fba4dc91e59c",
   "prevId": "df60a7f0-19d8-43de-9e85-3984b0b0fabb",
   "version": "7",
   "dialect": "postgresql",
@@ -6487,7 +6487,7 @@
           ],
           "isUnique": false,
           "where": "\"task\".\"archived_at\" IS NULL",
-          "concurrently": true,
+          "concurrently": false,
           "method": "btree",
           "with": {}
         },
