@@ -699,10 +699,18 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <TaskComposeDialog
             context={overlay.context}
             fromTemplate={overlay.kind === "template"}
-            onCreated={(identifier) =>
+            onCreated={(identifier, batch) =>
               close({
                 kind: "ranPageCommand",
-                run: () => setMessage(identifier),
+                run: () => {
+                  if (batch) {
+                    setMessage(null);
+                    host.announce(
+                      `Created ${batch.count} tasks (${identifier} to ${batch.last})`,
+                      true,
+                    );
+                  } else setMessage(identifier);
+                },
               })
             }
             onDiscard={() => close()}

@@ -16,11 +16,26 @@ import { problemMessage } from "./problem-message.ts";
 import { createTabDraftStore } from "./tab-draft.ts";
 
 export type ComposeRetry = { body: string; key: string };
+export type ComposeTitle = { id: string; title: string; retry?: ComposeRetry };
+
+export const maxPastedTasks = 50;
+export const maxTitleLength = 500;
+
+const lineMarker = /^(?:(?:[-*•]|\d+[.)])(?:\s+|$))?(?:\[[ xX]\](?:\s+|$))?/;
+export const parsePastedTitles = (text: string) =>
+  text
+    .split(/\r?\n|\r/)
+    .map((line) => line.trim().replace(lineMarker, "").trim())
+    .filter(Boolean);
+
+export const stripTitleRetries = (titles?: readonly ComposeTitle[]) =>
+  titles?.map(({ id, title }) => ({ id, title }));
 
 export type ComposeDraft = {
   projectId: ProjectId | null;
   outcomeId: OutcomeId | null;
   title: string;
+  titles?: ComposeTitle[] | undefined;
   description: string;
   statusId: StatusId | null;
   priority: Priority;
@@ -57,6 +72,21 @@ export const emptyDraft: ComposeDraft = {
 
 const store = createTabDraftStore<ComposeDraft>("resolay-compose-draft", true);
 
+function storedTitles(raw: unknown): ComposeTitle[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw.flatMap((x): ComposeTitle[] => {
+    if (!x || typeof x !== "object" || typeof x.title !== "string") return [];
+    const id = typeof x.id === "string" && x.id ? x.id : crypto.randomUUID();
+    const r = x.retry;
+    const retry =
+      typeof r?.body === "string" && typeof r?.key === "string"
+        ? { body: r.body, key: r.key }
+        : undefined;
+    return [retry ? { id, title: x.title, retry } : { id, title: x.title }];
+  });
+  return list.length ? list : undefined;
+}
+
 export function keptComposeDraft(userId: ActorId): ComposeDraft {
   const draft = store.read(userId);
   if (!draft || typeof draft !== "object" || Array.isArray(draft))
@@ -65,15 +95,24 @@ export function keptComposeDraft(userId: ActorId): ComposeDraft {
     ...emptyDraft,
     ...draft,
     title: typeof draft.title === "string" ? draft.title : "",
+    titles: storedTitles(draft.titles),
     description: typeof draft.description === "string" ? draft.description : "",
     labelIds: Array.isArray(draft.labelIds) ? draft.labelIds : [],
   };
 }
 
 export function keepComposeDraft(userId: ActorId, draft: ComposeDraft) {
+  const stripped = {
+    ...draft,
+    retry: undefined,
+    titles: stripTitleRetries(draft.titles),
+  };
   return (
     store.write(userId, draft) ||
-    Boolean(draft.retry && store.write(userId, { ...draft, retry: undefined }))
+    Boolean(
+      (draft.retry || draft.titles?.some((t) => t.retry)) &&
+        store.write(userId, stripped),
+    )
   );
 }
 
@@ -93,6 +132,7 @@ export function inProject(
     delegateId: null,
     chosen: draft.chosen?.filter((field) => field === "assigneeId"),
     retry: undefined,
+    titles: stripTitleRetries(draft.titles),
     projectId,
     outcomeId: projectId === null ? null : draft.outcomeId,
     statusId: null,
@@ -132,9 +172,22 @@ export type ComposeField = (typeof fieldOrder)[number];
 export type ComposeProblems = Partial<Record<ComposeField, string>>;
 
 export function missingFields(draft: ComposeDraft): ComposeProblems {
+  const t = draft.titles;
+  const long =
+    t?.findIndex((x) => x.title.trim().length > maxTitleLength) ?? -1;
+  const title = !t
+    ? !draft.title.trim() && "Enter a title."
+    : !t.length
+      ? "Enter a title."
+      : t.length > maxPastedTasks
+        ? `Create at most ${maxPastedTasks} tasks at once.`
+        : t.some((x) => !x.title.trim())
+          ? "Enter a title for every task."
+          : long >= 0 &&
+            `Title ${long + 1} is longer than ${maxTitleLength} characters.`;
   return {
-    ...(draft.projectId === null ? { projectId: "Choose a team." } : {}),
-    ...(draft.title.trim() === "" ? { title: "Enter a title." } : {}),
+    ...(draft.projectId === null && { projectId: "Choose a team." }),
+    ...(title && { title }),
   };
 }
 

@@ -19,7 +19,10 @@ import {
   inProject,
   keepComposeDraft,
   keptComposeDraft,
+  maxPastedTasks,
+  maxTitleLength,
   missingFields,
+  parsePastedTitles,
   refusedFields,
 } from "./compose-draft.ts";
 
@@ -299,5 +302,109 @@ describe("the kept draft", () => {
     expect(
       JSON.parse(data.get("resolay-compose-draft") ?? "null").drafts,
     ).toEqual(draft);
+  });
+
+  test("keeps pasted title lists and per-item retries, and drops only retries on quota overflow", () => {
+    const data = installMemoryStorage();
+    const withList: ComposeDraft = {
+      ...draft,
+      titles: [
+        { id: "a", title: "First", retry: { body: "b1", key: "k1" } },
+        { id: "b", title: "Second" },
+      ],
+    };
+    keepComposeDraft(ada, withList);
+    expect(keptComposeDraft(ada).titles).toEqual(withList.titles);
+    expect(inProject(withList, orchard, new Set([ada])).titles).toEqual([
+      { id: "a", title: "First" },
+      { id: "b", title: "Second" },
+    ]);
+
+    const set = sessionStorage.setItem;
+    sessionStorage.setItem = (key, value) => {
+      if (
+        JSON.parse(value).drafts.titles?.some(
+          (t: { retry?: unknown }) => t.retry,
+        )
+      )
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      set(key, value);
+    };
+    expect(keepComposeDraft(ada, withList)).toBe(true);
+    expect(
+      JSON.parse(data.get("resolay-compose-draft") ?? "null").drafts.titles,
+    ).toEqual([
+      { id: "a", title: "First" },
+      { id: "b", title: "Second" },
+    ]);
+  });
+});
+
+describe("pasted title lists", () => {
+  test("strips leading list and checklist markers and drops empty lines", () => {
+    const raw = [
+      "- First task",
+      "* Second task",
+      "• Third task",
+      "1. Fourth task",
+      "2) Fifth task",
+      "[ ] Sixth task",
+      "[x] Seventh task",
+      "- [X] Eighth task",
+      "   ",
+      "- ",
+      "[ ]",
+      "3.14 pi",
+      "-flag stays",
+    ].join("\r\n");
+    expect(parsePastedTitles(raw)).toEqual([
+      "First task",
+      "Second task",
+      "Third task",
+      "Fourth task",
+      "Fifth task",
+      "Sixth task",
+      "Seventh task",
+      "Eighth task",
+      "3.14 pi",
+      "-flag stays",
+    ]);
+  });
+
+  test("refuses more than 50 lines, empty lines, and titles longer than the limit", () => {
+    const overLimit = Array.from({ length: maxPastedTasks + 1 }, (_, i) => ({
+      id: String(i),
+      title: `Task ${i + 1}`,
+    }));
+    expect(missingFields({ ...draft, titles: overLimit }).title).toContain(
+      String(maxPastedTasks),
+    );
+    expect(
+      missingFields({
+        ...draft,
+        titles: [
+          { id: "1", title: "Good" },
+          { id: "2", title: "   " },
+        ],
+      }).title,
+    ).toBe("Enter a title for every task.");
+    expect(
+      missingFields({
+        ...draft,
+        titles: [
+          { id: "1", title: "Good" },
+          { id: "2", title: "a".repeat(maxTitleLength + 1) },
+        ],
+      }).title,
+    ).toContain("500");
+    expect(
+      missingFields({
+        ...draft,
+        titles: [
+          { id: "1", title: "Good" },
+          { id: "2", title: "a".repeat(maxTitleLength) },
+        ],
+      }),
+    ).toEqual({});
   });
 });
