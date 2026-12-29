@@ -146,6 +146,7 @@ test("by keyboard alone a related task is added, shown on both tasks, excluded f
     "true",
   );
   await page.keyboard.press("Enter");
+  await expect(picker(page)).toBeFocused();
   await page.keyboard.insertText(second.identifier);
   await expect(
     page.getByRole("option", { name: second.identifier }),

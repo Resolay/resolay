@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { Reporter } from "@playwright/test/reporter";
+import type { Reporter, TestCase } from "@playwright/test/reporter";
 import { balanceShards } from "../../../scripts/balance-shards.ts";
 
 type Plan = Parameters<NonNullable<Reporter["preprocess"]>>[0];
@@ -15,7 +15,39 @@ const secondsPerCase = new Map([
 ]);
 
 export default class Shard implements Reporter {
+  private selected: TestCase[] = [];
+
+  async onEnd() {
+    if (
+      this.selected.length &&
+      this.selected.every((test) => test.outcome() === "skipped")
+    ) {
+      console.error("No changed browser tests ran.");
+      return { status: "failed" as const };
+    }
+    return undefined;
+  }
+
   async preprocess({ config: { shard }, suite, testRun }: Plan) {
+    const { E2E_DELAY_LINES, E2E_DELAY_SEED } = process.env;
+    if (E2E_DELAY_LINES && E2E_DELAY_SEED) {
+      const ranges: [string, number, number][] = JSON.parse(E2E_DELAY_LINES);
+      const files = Map.groupBy(suite.allTests(), (test) => test.location.file);
+      for (const [file, tests] of files) {
+        if (!file.endsWith(".spec.ts")) continue;
+        const changes = ranges.filter(([path]) => file.endsWith(`/${path}`));
+        const lines = tests.map((t) => t.location.line).sort((a, b) => a - b);
+        for (const test of tests) {
+          const { line } = test.location;
+          const next = lines.find((start) => start > line) ?? Infinity;
+          if (changes.some(([, start, end]) => start < next && end >= line))
+            this.selected.push(test);
+          else testRun.exclude(test);
+        }
+      }
+      if (!this.selected.length) console.log("No browser tests changed.");
+      return;
+    }
     if (!shard || !process.env.E2E_PART) return;
     testRun.skipSharding();
     for (const project of suite.suites) {

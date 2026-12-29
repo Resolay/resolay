@@ -110,12 +110,14 @@ jobs:
       webkit-1: ${{ steps.passed.outputs.webkit-1 }}
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
       - name: Run the browser tests as two shards at the same time
         id: e2e
         timeout-minutes: 40
         env:
           E2E_VOLUME: "1"
           E2E_SHARDS: "2"
+          E2E_DELAY_CHANGED: ${{ github.event_name == 'pull_request' && matrix.tests == 'workspace' && contains(fromJSON('[1,4,5]'), matrix.part) }}
           E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
         run: exec scripts/e2e.sh ${{ matrix.projects }}
       - uses: actions/upload-artifact@v7
