@@ -511,6 +511,44 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "updated"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "last7",
+                        "older30",
+                        "older60",
+                        "older90"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "pullRequest"
                   ]
                 },
@@ -579,7 +617,7 @@
             }
           ]
         },
-        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values."
+        "description": "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. `updated` compares one window with the task's update date: `last7` is today through 7 days ago, and `older30`, `older60` and `older90` are strictly before the date that many days ago. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values."
       },
       "StatusId": {
         "type": "string",
@@ -7557,6 +7595,10 @@
               "desc"
             ]
           },
+          "orderReversed": {
+            "type": "boolean",
+            "description": "Reverses the chosen ordering when it is not manual."
+          },
           "showCompletedTasks": {
             "type": "string",
             "enum": [
@@ -7660,6 +7702,10 @@
                       "asc",
                       "desc"
                     ]
+                  },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
                   },
                   "fieldPriority": {
                     "type": "boolean"
@@ -7775,6 +7821,10 @@
                       "desc"
                     ]
                   },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
+                  },
                   "fieldPriority": {
                     "type": "boolean"
                   },
@@ -7889,6 +7939,10 @@
                       "desc"
                     ]
                   },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
+                  },
                   "fieldPriority": {
                     "type": "boolean"
                   },
@@ -7995,6 +8049,10 @@
                       "desc"
                     ]
                   },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
+                  },
                   "showCompletedTasks": {
                     "type": "string",
                     "enum": [
@@ -8081,6 +8139,10 @@
                       "desc"
                     ]
                   },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
+                  },
                   "showCompletedTasks": {
                     "type": "string",
                     "enum": [
@@ -8166,6 +8228,10 @@
                       "asc",
                       "desc"
                     ]
+                  },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
                   },
                   "showCompletedTasks": {
                     "type": "string",
@@ -8254,6 +8320,10 @@
                       "asc",
                       "desc"
                     ]
+                  },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
                   },
                   "showCompletedTasks": {
                     "type": "string",
@@ -8345,6 +8415,10 @@
                   "asc",
                   "desc"
                 ]
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -8513,6 +8587,10 @@
                   "dateUpdated"
                 ]
               },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
               "fieldPriority": {
                 "type": "boolean"
               },
@@ -8562,7 +8640,7 @@
           },
           "timeZone": {
             "type": "string",
-            "description": "The time zone whose days `due` is compared with."
+            "description": "The time zone whose days `due` and `updated` use."
           },
           "missing": {
             "type": "array",
@@ -8696,6 +8774,10 @@
           "orderManually": {
             "type": "boolean"
           },
+          "orderReversed": {
+            "type": "boolean",
+            "description": "Reverses the chosen ordering when it is not manual."
+          },
           "showTimeline": {
             "type": "boolean",
             "description": "`true` shows the timeline instead of `layout`."
@@ -8801,6 +8883,10 @@
               },
               "orderManually": {
                 "type": "boolean"
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
               },
               "showTimeline": {
                 "type": "boolean",
@@ -8935,6 +9021,10 @@
               "orderManually": {
                 "type": "boolean"
               },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
               "showTimeline": {
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
@@ -8979,6 +9069,10 @@
                   "dateCreated",
                   "dateUpdated"
                 ]
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
               },
               "fieldPriority": {
                 "type": "boolean"

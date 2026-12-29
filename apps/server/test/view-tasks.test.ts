@@ -98,8 +98,8 @@ test("the server shows the tasks of each case of the table shared with the web a
   );
   const linkIn = (at: (typeof caseTasks)[number]) =>
     `https://github.com/acme/${at.pullRequest === "unknown" ? "other" : "web"}/pull/${caseTasks.indexOf(at) + 1}`;
-  for (const at of caseTasks)
-    await task({
+  for (const at of caseTasks) {
+    const created = await task({
       title: at.title,
       priority: at.priority,
       statusId: ids[at.statusType],
@@ -109,6 +109,11 @@ test("the server shows the tasks of each case of the table shared with the web a
       ...(at.dueOn && { dueOn: at.dueOn }),
       ...(at.pullRequest && { pullRequests: [{ url: linkIn(at) }] }),
     });
+    await workspace.pool.query(
+      "UPDATE task SET updated_at = $1 WHERE id = $2",
+      [at.updatedAt ?? instant, created.id],
+    );
+  }
   for (const [index, { pullRequest }] of caseTasks.entries())
     await workspace.pool.query(
       "UPDATE pull_request SET state = $2, draft = $3 WHERE number = $1 AND name = 'web'",
@@ -144,6 +149,52 @@ test("the server shows the tasks of each case of the table shared with the web a
     cases.map((at) => ({ ...at, shows: at.shows.toSorted() })),
   );
 }, 60_000);
+
+test("an Updated view pages through equal update times in both directions until its day changes", async () => {
+  const { workspace, clock, eng, task, view, list } = await world();
+  const sameTime = [];
+  for (const title of ["One", "Two", "Three"])
+    sameTime.push(await task({ title }));
+  const ascending = sameTime
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .map(({ title }) => title);
+  await workspace.pool.query(
+    "UPDATE task SET updated_at = $1 WHERE project_id = $2",
+    ["2026-09-01T12:00:00.123456Z", eng.id],
+  );
+  const recent = await task({ title: "Recent" });
+  await workspace.pool.query("UPDATE task SET updated_at = $1 WHERE id = $2", [
+    instant,
+    recent.id,
+  ]);
+  const { id } = await view({
+    timeZone: "Asia/Tokyo",
+    display: { viewOrdering: "dateUpdated", orderReversed: true },
+    filter: [{ field: "updated", operator: "is", values: ["older60"] }],
+  });
+  clock.now = "2026-12-26T14:59:59.000Z";
+  for (const sort of ["updatedAt", "-updatedAt"]) {
+    const query = { view: id, sort, limit: "2" };
+    const first = shown(await list(query));
+    expect(first.nextCursor).toBeTruthy();
+    const next = shown(
+      await list({ ...query, cursor: first.nextCursor as string }),
+    );
+    expect(next.nextCursor).toBeNull();
+    expect([...first.titles, ...next.titles]).toEqual(
+      sort === "updatedAt" ? ascending : ascending.toReversed(),
+    );
+  }
+  const query = { view: id, sort: "updatedAt", limit: "2" };
+  const { nextCursor } = shown(await list(query));
+  clock.now = "2026-12-26T15:00:00.000Z";
+  expect(
+    refused(
+      await list({ ...query, cursor: nextCursor as string }),
+      "validation",
+    ),
+  ).toMatchObject({ errors: [{ in: "query", pointer: "/cursor" }] });
+}, 30_000);
 
 test("a cursor continues only the list, the view and the version of the view that it came from", async () => {
   const { task, view, edit, list } = await world();

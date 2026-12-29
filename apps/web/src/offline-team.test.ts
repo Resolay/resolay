@@ -53,7 +53,7 @@ test("the page hands over its list and what it needs to open under the addresses
   expect(handed.map(([, answer]) => answer)).toEqual(asked.map(() => []));
 });
 
-test("the page hands over a list of 2,000 tasks, and asks the worker to forget a longer one", async () => {
+test("the page hands over a list of 2,000 tasks, and removes only the matching list when it grows longer", async () => {
   const { client, postMessage } = teamPage();
   await client.fetchQuery(list);
   const handOverRows = (length: number) => {
@@ -63,8 +63,9 @@ test("the page hands over a list of 2,000 tasks, and asks the worker to forget a
     return postMessage.mock.lastCall?.[0];
   };
 
-  expect(handOverRows(2000).shown[0][1]).toHaveLength(2000);
-  expect(handOverRows(2001)).toEqual({ forget: "GAR" });
+  const [url, rows] = handOverRows(2000).shown[0];
+  expect(rows).toHaveLength(2000);
+  expect(handOverRows(2001).shown[0]).toEqual([url, null]);
 });
 
 test("the page keeps a list to itself that it has not read, or read in an earlier session", async () => {
@@ -77,3 +78,25 @@ test("the page keeps a list to itself that it has not read, or read in an earlie
 
   expect(postMessage).not.toHaveBeenCalled();
 });
+
+test.each(["activeTasks", "backlog"] as const)(
+  "the %s snapshot uses its own request address and keeps All intact",
+  async (viewType) => {
+    const { asked, client, postMessage } = teamPage();
+    const narrow = projectTasksQuery(
+      key,
+      "priority",
+      false,
+      undefined,
+      viewType,
+    );
+    await client.fetchQuery(list);
+    await client.fetchQuery(narrow);
+    const rows = [{ title: "Dig" } as ListedTask];
+    client.setQueryData(narrow.queryKey, rows);
+    handOverTeam(client, { project: key, viewType }, "priority");
+    expect(asked[1]).toContain("statusType=");
+    expect(postMessage.mock.lastCall?.[0].shown[0]).toEqual([asked[1], rows]);
+    expect(client.getQueryData(list.queryKey)).toEqual([]);
+  },
+);

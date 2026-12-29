@@ -21,6 +21,7 @@ const none = {
   priority: [],
   label: [],
   due: [],
+  updated: [],
   pullRequest: [],
   not: [],
 };
@@ -31,6 +32,7 @@ const fields = [
   ["priority", ["0", "1", "2", "3", "4"]],
   ["label", ["none", id]],
   ["due", ["overdue", "soon", "none"]],
+  ["updated", ["older60"]],
   ["pullRequest", ["open", "draft", "merged", "closed", "none"]],
 ] as const;
 
@@ -68,6 +70,7 @@ describe("the filter of a view", () => {
       "is",
       "isNot",
       "is",
+      "is",
     ]);
     expect(filtersOfView(viewFilterOf(filters))).toEqual(filters);
     expect(viewFilterOf(filtersFromSearch({}))).toEqual([]);
@@ -81,7 +84,7 @@ describe("the filter of a view", () => {
     }));
     expect(filtersOfView(filter)).toEqual({
       ...Object.fromEntries(fields),
-      not: ["assignee", "priority", "due"],
+      not: ["assignee", "priority", "due", "pullRequest"],
     });
     expect(filtersOfView([])).toEqual(none);
   });
@@ -94,6 +97,10 @@ describe("the filter of a view", () => {
     ["key of a condition", [{ ...known, unless: "blocked" }]],
     ["second condition", [known, { ...known, field: "estimate" }]],
     ["repeated field", [known, known]],
+    [
+      "second update window",
+      [{ field: "updated", operator: "is", values: ["older30", "older60"] }],
+    ],
     ["empty condition", [{ ...known, values: [] }]],
   ])("reads nothing when it does not know a %s", (_, filter) => {
     expect(filtersOfView(filter.map((at) => ViewCondition.parse(at)))).toBe(

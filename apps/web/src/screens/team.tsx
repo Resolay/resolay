@@ -12,7 +12,7 @@ import {
   useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   everyActorQuery,
@@ -84,6 +84,7 @@ import {
 } from "../ui/use-display-options.ts";
 import { useOfflineTeam } from "../ui/use-offline-team.ts";
 import { useOnline } from "../ui/use-online.ts";
+import { entryOf, saveRow } from "../ui/use-return-focus.ts";
 import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -122,7 +123,13 @@ export async function loadProject(
         if (d.fieldLabels) void queryClient.prefetchQuery(labels);
         if (d.fieldLastHandoff || (q && connectivity.current() === "offline"))
           return;
-        const tasks = projectTasksQuery(project.key, taskSort(d), false, q);
+        const tasks = projectTasksQuery(
+          project.key,
+          taskSort(d),
+          false,
+          q,
+          viewType,
+        );
         if (q) return void queryClient.prefetchQuery(tasks);
         return queryClient.ensureQueryData(tasks).catch(() => {});
       }),
@@ -184,7 +191,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const sort = taskSort(options.display);
   const live = showsHandoffLine(options.display);
   const tasks = useQuery({
-    ...projectTasksQuery(project.key, sort, live, filters.q),
+    ...projectTasksQuery(project.key, sort, live, filters.q, viewType),
     enabled: useOnline() || !filters.q,
   });
   const whole =
@@ -201,6 +208,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       onClearFilters={hasFilters(filters) ? clearFilters : undefined}
       controls={(statuses) => (
         <>
+          {tasks.isPlaceholderData && <span role="status">Updating</span>}
           <LayoutSwitch options={options} />
           <TaskFilterMenu
             projectKey={project.key}
@@ -276,7 +284,8 @@ export function TeamTasks({
       const holderId = draft.delegateId ?? draft.assigneeId;
       const task = { ...draft, statusId, holderId };
       if (!shown.statuses.some((s) => s.id === statusId)) return true;
-      return !filterTasks([task], resolved, statuses, today).length;
+      return !filterTasks([task], resolved, statuses, today, results.timeZone)
+        .length;
     },
   };
   useComposeProject(project.id, newTask);
@@ -285,6 +294,7 @@ export function TeamTasks({
     forReader(shownFilters, me.id),
     statuses,
     today,
+    results.timeZone,
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (
@@ -309,6 +319,7 @@ export function TeamTasks({
         <ProjectTaskResults
           {...results}
           tasks={filtered}
+          updating={tasks.isPlaceholderData}
           groupStatuses={shown.statuses}
           q={shownFilters.q}
           newTask={newTask}
@@ -325,6 +336,7 @@ export function TeamTasks({
 }
 
 function TeamViewTabs({ project }: { project: Project }) {
+  const router = useRouter();
   const group = useRef<HTMLFieldSetElement>(null);
   useLayoutEffect(() => {
     const tabs = group.current;
@@ -332,11 +344,16 @@ function TeamViewTabs({ project }: { project: Project }) {
       tabs?.querySelector<HTMLElement>("[aria-current]")?.focus();
     }
     return () => {
-      switchedFromTab =
-        location.pathname.startsWith(`/teams/${project.key}`) &&
-        tabs?.contains(document.activeElement) === true;
+      const team = `/teams/${project.key}`;
+      const sameTeam =
+        location.pathname === team || location.pathname.startsWith(`${team}/`);
+      const active = document.activeElement;
+      switchedFromTab = sameTeam && tabs?.contains(active) === true;
+      if (!sameTeam || !active?.matches("a[data-row]")) return;
+      const identifier = active.getAttribute("href")?.split("/").pop();
+      if (identifier) saveRow(entryOf(router.state.location), identifier, 0);
     };
-  }, [project.key]);
+  }, [project.key, router]);
   return (
     <fieldset
       ref={group}
@@ -444,6 +461,7 @@ function ProjectTaskResults({
   viewType,
   tasks,
   groupStatuses,
+  updating,
   display,
   newTask,
   onClearFilters,
@@ -456,6 +474,7 @@ function ProjectTaskResults({
     tasks: ListedTask[];
     q?: string | undefined;
     groupStatuses: readonly Status[];
+    updating: boolean;
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -547,7 +566,9 @@ function ProjectTaskResults({
           presentation={presentation}
           empty={empty}
           move={
-            manual && (project.myRole !== null || me.workspaceRole === "owner")
+            manual &&
+            !updating &&
+            (project.myRole !== null || me.workspaceRole === "owner")
               ? order.move
               : undefined
           }

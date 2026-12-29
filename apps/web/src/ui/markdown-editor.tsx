@@ -184,6 +184,7 @@ export function MarkdownEditor({
   const view = useRef<EditorView | null>(null);
   const latest = useRef({ mentions, placeholder, onChange, onBlur, onSubmit });
   const menuRef = useRef<Menu | null>(null);
+  const refreshMentions = useRef<(() => void) | null>(null);
   const [bar, setBar] = useState<SelectionBar | null>(null);
   const [link, setLink] = useState<LinkEditor | null>(null);
   const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
@@ -212,7 +213,9 @@ export function MarkdownEditor({
   }, [linkOpen]);
 
   useLayoutEffect(() => {
+    const changed = latest.current.mentions.tasks !== mentions.tasks;
     latest.current = { mentions, placeholder, onChange, onBlur, onSubmit };
+    if (changed) refreshMentions.current?.();
   });
 
   useImperativeHandle(ref, () => ({
@@ -286,9 +289,14 @@ export function MarkdownEditor({
           applyMention(state, trigger, option, window.location.origin),
       }));
     };
-    const refreshMenu = (editor: EditorView) => {
+    let mentionFrom: number | undefined;
+    const refreshMenu = (editor: EditorView, typed = false) => {
       if (!editor.editable) return setMenu(null);
       const trigger = editor.hasFocus() ? triggerAt(editor.state) : null;
+      const from = trigger?.kind === "mention" ? trigger.from : undefined;
+      if (typed && from !== undefined && from !== mentionFrom)
+        latest.current.mentions.requestTasks?.();
+      mentionFrom = from;
       const items = trigger === null ? [] : itemsFor(trigger);
       const screen = window.visualViewport;
       if (trigger === null || screen === null || items.length === 0) {
@@ -524,12 +532,15 @@ export function MarkdownEditor({
           }
           if (tr.docChanged)
             latest.current.onChange?.(serializeMarkdown(state.doc));
-          refreshMenu(editor);
+          refreshMenu(editor, tr.docChanged);
           refreshBar(editor);
         },
       },
     );
     view.current = editor;
+    refreshMentions.current = () => {
+      if (mentionFrom !== undefined) refreshMenu(editor);
+    };
     if (initial.current.focusOnMount) {
       editor.focus();
       editor.dom.scrollIntoView({ block: "nearest" });
@@ -542,6 +553,7 @@ export function MarkdownEditor({
     window.visualViewport?.addEventListener("resize", followCaret);
     window.visualViewport?.addEventListener("scroll", followCaret);
     return () => {
+      refreshMentions.current = null;
       view.current = null;
       window.removeEventListener("scroll", followCaret, true);
       window.removeEventListener("resize", followCaret);

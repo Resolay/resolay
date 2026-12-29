@@ -466,7 +466,10 @@ async function saveTeam(
     const teams: TeamPage | undefined = await readSaved(cache, teamsUrl);
     const listed = teams?.nextCursor || teams?.data.some((t) => t.key === team);
     if (teams && !listed) return;
-    for (const [url, data] of shown) await put(cache, url, data);
+    for (const [url, data] of shown) {
+      if (data === null) await cache.delete(url);
+      else await put(cache, url, data);
+    }
     for (const [url, data] of needed)
       if (data && !(await cache.match(url))) await put(cache, url, data);
     await recordOpened(cache, { kind: "team", ref: team });

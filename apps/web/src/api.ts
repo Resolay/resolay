@@ -79,6 +79,7 @@ import {
   type TaskId,
   type TaskSort,
   type TaskSpan,
+  type TeamViewType,
   type UpdateTask,
   type User,
   updateTaskRoute,
@@ -146,7 +147,7 @@ import {
   startingOver,
 } from "./session-tabs.ts";
 import { type AxisDays, clock, startOfAxis } from "./task-axis.ts";
-import { mergeInSortOrder, uniqueById } from "./task-list.ts";
+import { mergeInSortOrder, teamViews, uniqueById } from "./task-list.ts";
 import {
   keepingANewerShownTask,
   keepingNewerShownTasks,
@@ -447,13 +448,20 @@ export function myTasksQuery(view: MyTasksView, display: Display, q?: string) {
   });
 }
 
+function listScope(key: QueryKey) {
+  return hashKey(
+    key[1] === "project"
+      ? [...key.slice(0, 3), ...key.slice(4, -1)]
+      : key.slice(0, -1),
+  );
+}
+
 function taskListKey(queryKey: QueryKey) {
-  const scope = hashKey(queryKey.slice(0, -1));
+  const scope = listScope(queryKey);
   const placeholderData: PlaceholderDataFunction<ListedTask[]> = (
     rows,
     query,
-  ) =>
-    query && hashKey(query.queryKey.slice(0, -1)) === scope ? rows : undefined;
+  ) => (query && listScope(query.queryKey) === scope ? rows : undefined);
   return { queryKey, placeholderData };
 }
 
@@ -465,14 +473,30 @@ const manualReads = {
 
 const listReadings = new Map<string, { began: number; session: object }>();
 
+function teamListParams(
+  project: ProjectKey,
+  sort: TaskSort,
+  viewType: TeamViewType,
+) {
+  const types = teamViews[viewType].types;
+  return {
+    project,
+    sort,
+    limit: 200,
+    rowContext,
+    ...(types && { statusType: [...types] }),
+  } as const;
+}
+
 export function projectTasksQuery(
   key: ProjectKey,
   sort: TaskSort,
   withHandoff = false,
   q?: string,
+  viewType: TeamViewType = "allTasks",
 ) {
   const handoffLine = withHandoff ? "true" : undefined;
-  const scope = q ? [key, sort, q] : [key, sort];
+  const scope = [key, sort, viewType, q];
   return queryOptions({
     ...taskListKey(["tasks", "project", ...scope, handoffLine]),
     ...(sort === "manual" && manualReads),
@@ -481,7 +505,11 @@ export function projectTasksQuery(
       const reading = { began: Date.now(), session: currentSession() };
       const rows = uniqueById(
         await api.requestAll(listTasksRoute, {
-          query: { project: key, sort, limit: 200, rowContext, handoffLine, q },
+          query: {
+            ...teamListParams(key, sort, viewType),
+            handoffLine,
+            q,
+          },
           signal,
         }),
       );
@@ -498,7 +526,13 @@ export function handOverTeam(
   sort: TaskSort,
 ): void {
   const { project: team, viewType } = view;
-  const { queryKey } = projectTasksQuery(team, sort);
+  const { queryKey } = projectTasksQuery(
+    team,
+    sort,
+    false,
+    undefined,
+    viewType,
+  );
   const rows = client.getQueryData(queryKey);
   const reading = listReadings.get(hashKey(queryKey));
   const person = confirmedPerson();
@@ -506,13 +540,18 @@ export function handOverTeam(
   const read = (query: { queryKey: QueryKey }): unknown =>
     client.getQueryData(query.queryKey);
   const ofTeam = `project=${team}`;
+  const list = new URLSearchParams();
+  for (const [name, value] of Object.entries(
+    teamListParams(team, sort, viewType),
+  ))
+    for (const item of [value].flat()) list.append(name, String(item));
   const display = `/api/v1/view-preferences?viewType=${viewType}&${ofTeam}`;
   const message: TeamHandover = {
     team,
     person,
     began: reading.began,
     shown: [
-      [`/api/v1/tasks?${ofTeam}&sort=${sort}&limit=200&rowContext=true`, rows],
+      [`/api/v1/tasks?${list}`, rows.length > 2000 ? null : rows],
       [display, read(viewPreferencesQuery(view))],
     ],
     needed: [
@@ -522,8 +561,7 @@ export function handOverTeam(
       [`/api/v1/labels?${ofTeam}&limit=200`, read(labelsQuery(team))],
     ],
   };
-  const tooLong = rows.length > 2000;
-  controllingWorker()?.postMessage(tooLong ? { forget: team } : message);
+  controllingWorker()?.postMessage(message);
 }
 
 export function subTasksQuery(parent: TaskDetail["identifier"]) {
@@ -666,7 +704,9 @@ export function viewTasksQuery(view: SavedView, day: string) {
   const display = displayOf(view);
   const sort = taskSort(display);
   const handoffLine = showsHandoffLine(display) ? "true" : undefined;
-  const byDay = view.filter.some(({ field }) => field === "due");
+  const byDay = view.filter.some(
+    ({ field }) => field === "due" || field === "updated",
+  );
   const q = viewTextOf(view);
   const key = ["tasks", "view", id, version, sort, byDay && day, handoffLine];
   return queryOptions({

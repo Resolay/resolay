@@ -46,6 +46,7 @@ const display = {
   orderByTimeInStatus: options.orderByTimeInStatus,
   orderByRecentlyFinished: options.orderByRecentlyFinished,
   orderManually: options.orderManually,
+  orderReversed: options.orderReversed,
   showTimeline: options.showTimeline,
   fieldParent: options.fieldParent,
   fieldSubTasks: options.fieldSubTasks,
@@ -68,6 +69,14 @@ const condition = <Field extends string, Value extends z.ZodType>(
     values: z.array(value).min(1).max(100),
   });
 
+export const UpdatedWindow = z.enum(["last7", "older30", "older60", "older90"]);
+export const updatedDays = {
+  last7: 7,
+  older30: 30,
+  older60: 60,
+  older90: 90,
+} as const satisfies Record<z.infer<typeof UpdatedWindow>, number>;
+
 export const ViewFilter = z
   .array(
     z.discriminatedUnion("field", [
@@ -77,6 +86,11 @@ export const ViewFilter = z
       condition("priority", z.enum(["0", "1", "2", "3", "4"])),
       condition("label", z.union([z.literal("none"), LabelId])),
       condition("due", z.enum(["overdue", "soon", "none"])),
+      z.strictObject({
+        field: z.literal("updated"),
+        operator: z.enum(["is", "isNot"]),
+        values: z.tuple([UpdatedWindow]),
+      }),
       condition(
         "pullRequest",
         z.enum(["open", "draft", "merged", "closed", "none"]),
@@ -95,7 +109,7 @@ export const ViewFilter = z
   )
   .openapi("ViewFilter", {
     description:
-      "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values.",
+      "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. `updated` compares one window with the task's update date: `last7` is today through 7 days ago, and `older30`, `older60` and `older90` are strictly before the date that many days ago. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values.",
   });
 export type ViewFilter = z.infer<typeof ViewFilter>;
 
@@ -130,7 +144,7 @@ export const SavedView = z
     display: ViewDisplay,
     personalDisplay: personalDisplay.strip().optional(),
     timeZone: z.string().openapi({
-      description: "The time zone whose days `due` is compared with.",
+      description: "The time zone whose days `due` and `updated` use.",
     }),
     missing: z.array(z.string()).openapi({
       description:

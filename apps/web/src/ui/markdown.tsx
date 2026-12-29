@@ -2,6 +2,7 @@ import type { Project, TaskDetail } from "@resolay/schema";
 import {
   queryOptions,
   useQuery,
+  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { type ReactNode, type Ref, Suspense, useEffect, useState } from "react";
@@ -19,6 +20,7 @@ import { Button } from "./button.tsx";
 export type MentionSource = {
   people: readonly Person[];
   tasks: readonly TaskOption[];
+  requestTasks?: () => void;
   projectKeys: readonly string[];
   personName: (handle: string) => string | undefined;
 };
@@ -47,13 +49,13 @@ function useMentionsOf(
 export function useMentionSource(project: Project): MentionSource {
   const { data: members = [] } = useQuery(membersQuery(project.key));
   const { members: team, others } = useTeamActors(project, members);
-  const { data: tasks = [] } = useQuery(
-    projectTasksQuery(project.key, "priority"),
-  );
-  return useMentionsOf(
-    [...team, ...others],
-    tasks.map(({ identifier, title }) => ({ identifier, title })),
-  );
+  const client = useQueryClient();
+  const list = projectTasksQuery(project.key, "priority");
+  const { data: tasks } = useQuery({ ...list, enabled: false });
+  return {
+    ...useMentionsOf([...team, ...others], tasks ?? []),
+    requestTasks: () => void client.prefetchQuery(list),
+  };
 }
 
 export function useWorkspaceMentionSource(): MentionSource {
