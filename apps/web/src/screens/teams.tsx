@@ -21,7 +21,11 @@ import {
   offlineMessage,
   projectsQuery,
 } from "../api.ts";
-import { focusPageHeading, focusTeam } from "../shell/command-host.tsx";
+import {
+  focusPageHeading,
+  focusTeam,
+  useCommandHost,
+} from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -319,6 +323,7 @@ function RecentlyDeleted() {
 export function TeamsScreen() {
   const { data: teams } = useSuspenseQuery(projectsQuery);
   const { data: joinable } = useSuspenseQuery(joinableTeamsQuery);
+  const { canCreateTeam, openTeamCreate } = useCommandHost();
   const joined = teams.filter((team) => team.myRole !== null);
   const hint = "Ask a team owner to add you to their private team.";
   return (
@@ -359,7 +364,14 @@ export function TeamsScreen() {
       <Section title="Teams you can join">
         <p className="text-ink-muted">{hint}</p>
         {joinable.length === 0 ? (
-          <p className="text-ink-muted">There is no other team to join.</p>
+          <>
+            <p className="text-ink-muted">There is no other team to join.</p>
+            {canCreateTeam && (
+              <Button className="justify-self-start" onClick={openTeamCreate}>
+                Create team
+              </Button>
+            )}
+          </>
         ) : (
           <ul className={rows}>
             {joinable.map((team) => (

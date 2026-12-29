@@ -1196,7 +1196,7 @@ test.describe("Delete team", () => {
     await submit(page).click();
     await expect(reopen(page, project)).toBeVisible();
     expect(await api.requestAll(listProjectsRoute)).toEqual([]);
-    await page.getByRole("button", { name: "Create team" }).click();
+    await nav(page).getByRole("button", { name: "Create team" }).click();
     await expect(
       page.getByRole("dialog", { name: "Create team" }),
     ).toBeVisible();

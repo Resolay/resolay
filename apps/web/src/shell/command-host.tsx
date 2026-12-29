@@ -85,7 +85,7 @@ const dismissed: Closing = { kind: "dismissed" };
 
 type Host = {
   canCreate: boolean;
-  canCreateTeam: boolean;
+  canCreateTeam: boolean | undefined;
   openCommandMenu: () => void;
   openShortcutHelp: (opener?: HTMLElement | null) => void;
   openOutcomeCreate: (teamId?: ProjectId) => void;
@@ -217,7 +217,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
   const isAdmin = me.role === "admin";
-  const { data: workspace } = useQuery({
+  const { data: workspace, isLoading: loadingWorkspace } = useQuery({
     ...workspaceQuery,
     enabled: !isAdmin,
   });
@@ -290,7 +290,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
       icon: <ComposeIcon />,
       run: () => show({ kind: "template", context: pageContext() }),
     });
-  const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
+  const canCreateTeam =
+    isAdmin ||
+    (loadingWorkspace ? undefined : workspace?.teamCreation === "everyone");
 
   function show(next: Overlay, opener?: HTMLElement | null) {
     goToChord.current = null;

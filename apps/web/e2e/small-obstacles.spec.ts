@@ -627,7 +627,10 @@ test("New task from a filtered view shows and saves the filter values, leaves no
   await page.getByRole("button", { name: "Clear filters" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
   await expect(page.getByText("No tasks yet", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await page
+    .locator("main header")
+    .getByRole("button", { name: "New task", exact: true })
+    .click();
   await chips(["Default (Backlog)", "No priority", "Unassigned"]);
   await expect(labels).toHaveAccessibleName("Labels");
   await dialog.getByLabel("Title").fill("Fix the ladder");
@@ -1020,7 +1023,10 @@ test("a status that the team does not have leaves New task in Active at its defa
     me.api,
     `/teams/${project.key}/active?status=${randomUUID()}`,
   );
-  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await page
+    .locator("main header")
+    .getByRole("button", { name: "New task", exact: true })
+    .click();
   await expect(propertyChip(composer(page), "Status")).toHaveAccessibleName(
     "Status: Todo",
   );

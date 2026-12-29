@@ -817,7 +817,10 @@ test.describe("while no service worker serves the editor's code from its cache",
       await editorReleased.promise;
       await route.fallback();
     });
-    await page.getByRole("button", { name: "New task", exact: true }).click();
+    await page
+      .locator("main header")
+      .getByRole("button", { name: "New task", exact: true })
+      .click();
     await editorRequested.promise;
     const field = composer(page).locator('[data-field="description"]');
     const editor = field.getByRole("textbox", { name: "Description" });
@@ -1098,7 +1101,10 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await signIn(page, reader.credentials);
   await visit(page, `/teams/${garden.key}`);
 
-  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await page
+    .locator("main header")
+    .getByRole("button", { name: "New task", exact: true })
+    .click();
   const dialog = composer(page);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Fix the gate");
   await dialog.getByRole("textbox", { name: "Description" }).click();
@@ -1652,7 +1658,10 @@ test("at 390 pixels the properties of New task wrap and stay inside the dialog w
   await page.setViewportSize({ width: 390, height: 844 });
   await installApiSession(page, reader.api);
   await visit(page, `/teams/${garden.key}`);
-  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await page
+    .locator("main header")
+    .getByRole("button", { name: "New task", exact: true })
+    .click();
   const dialog = composer(page);
   const project = dialog.getByRole("combobox", { name: "Project" });
   await project.selectOption(outcome.id);

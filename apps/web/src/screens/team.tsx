@@ -558,7 +558,7 @@ function ProjectTaskResults({
   const empty = noTasks || (
     <EmptyState
       title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}
-      action={<NewTask context={newTask} label="Create task" />}
+      action={<NewTask context={newTask} variant="secondary" />}
     >
       {types ? "Create a task in" : "Create the first task of"} {project.name}.
     </EmptyState>

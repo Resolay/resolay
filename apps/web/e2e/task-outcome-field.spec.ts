@@ -256,7 +256,7 @@ async function expectOnlyFailedRead(
 
 function teamComposerButton(page: Page) {
   return page
-    .getByRole("main")
+    .locator("main header")
     .getByRole("button", { name: "New task", exact: true });
 }
 

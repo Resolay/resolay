@@ -54,7 +54,9 @@ for (const { colorScheme, buttonFill, tileFill, arcs, star } of themes) {
     await openSignedIn(page, api, `/projects/${project.key}`);
 
     await expect(
-      page.getByRole("button", { name: "New task", exact: true }),
+      page
+        .locator("main header")
+        .getByRole("button", { name: "New task", exact: true }),
     ).toHaveCSS("background-color", buttonFill);
 
     const menu = await openWorkspaceMenu(page);

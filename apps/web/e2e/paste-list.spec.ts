@@ -180,7 +180,7 @@ test("mid-list failure retries only remaining tasks, lost answer does not duplic
   await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
 
-  const newTaskButton = page.getByRole("button", {
+  const newTaskButton = page.locator("main header").getByRole("button", {
     name: "New task",
     exact: true,
   });
@@ -297,7 +297,7 @@ test("keyboard creation names first and last identifiers, survives reload and cl
   await installApiSession(page, reader.api);
   await visit(page, `/teams/${team.key}`);
 
-  const newTaskButton = page.getByRole("button", {
+  const newTaskButton = page.locator("main header").getByRole("button", {
     name: "New task",
     exact: true,
   });
