@@ -3,20 +3,21 @@ const queryTokens =
   /(?<=^|[\s!&|()<"])-(?:"[^"]*(?:"|$)|[^\s"]+)|"([^"]*)(?:"|$)|([^\s"]+)/g;
 
 function patternOf(query: string, markdown = false): string {
-  const normalized = query.normalize("NFKC");
-  const raw = [...normalized.matchAll(queryTokens)].flatMap((m) => {
-    const text = (m[1] ?? m[2] ?? "").trim();
-    return text ? [{ text, quoted: m[1] !== undefined }] : [];
-  });
-  const dropOr =
-    raw.length > 1 || /"|(^|[\s!&|()<"])-|\sor[\s("]|"or\s/i.test(normalized);
   const space = markdown ? "[\\s*_`~]+" : "\\s+";
-  return raw
-    .filter((t) => t.quoted || !(dropOr && /^or$/i.test(t.text)))
-    .map((t) => t.text)
+  const terms = [...query.matchAll(queryTokens)].flatMap(([, phrase, word]) => {
+    const text = (phrase ?? word ?? "").trim();
+    if (!text || (word && /^or$/i.test(word) && query.trim() !== word))
+      return [];
+    const normalized = text.normalize("NFKC");
+    return normalized === text ? [text] : [text, normalized];
+  });
+  const pattern = terms
     .sort((a, b) => b.length - a.length)
     .map((t) => t.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/\s+/g, space))
     .join("|");
+  return pattern && /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(query)
+    ? `(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`
+    : pattern;
 }
 
 export function splitAtMatches(text: string, query: string): string[] {
@@ -38,6 +39,8 @@ export function splitAtMatches(text: string, query: string): string[] {
       previous[1] = Math.max(previous[1], end);
     else ranges.push([start, end]);
   }
+  if (!ranges.length && text !== normalized.join(""))
+    return text.split(new RegExp(`(${pattern})`, "iu"));
   let cursor = 0;
   const parts = ranges.flatMap(([start, end]) => {
     const slice = [text.slice(cursor, start), text.slice(start, end)];
@@ -71,7 +74,7 @@ export function excerptWindow(markdown: string, query: string, from = 0) {
     text: src.slice(start, end),
     cutStart: start > 0,
     cutEnd: end < src.length,
-    next: step(src, hit),
+    next: end - 300,
   };
 }
 
@@ -104,11 +107,11 @@ export function matchExcerpt(
     }
     const units = [...graphemes.segment(plain)].map(({ segment }) => segment);
     const before = [...graphemes.segment(parts[0] ?? "")].length;
-    const start = Math.max(
-      0,
-      Math.min(before - Math.floor(limit / 3), units.length - limit),
-    );
-    const end = Math.min(units.length, start + limit);
+    const length = [...graphemes.segment(parts[1] ?? "")].length;
+    const width = Math.max(limit, length);
+    const context = Math.min(Math.floor(limit / 3), width - length);
+    const start = Math.max(0, Math.min(before - context, units.length - width));
+    const end = start + width;
     return `${win.cutStart || start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${win.cutEnd || end < units.length ? "…" : ""}`;
   }
 }

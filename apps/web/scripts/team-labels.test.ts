@@ -38,7 +38,13 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Projects everyone can then read",
     "This team takes part in no project.",
   ],
-  "/screens/task.tsx": ["Project", "Project:", "No project"],
+  "/screens/task.tsx": [
+    "Project",
+    "Project:",
+    "No project",
+    "The task may leave its project if the destination team does not participate.",
+    "The task leaves the project .",
+  ],
   "/ui/task-compose-dialog.tsx": [
     "Project",
     "No project",

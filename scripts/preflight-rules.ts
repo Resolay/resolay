@@ -235,7 +235,6 @@ export const checks: Record<CheckId, Check> = {
 
 const runnerSetup = [
   "npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0",
-  "npm install --global pnpm@12.26.0",
   "pnpm install --frozen-lockfile",
 ];
 

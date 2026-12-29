@@ -377,6 +377,23 @@ test("comments=true ranks title before description before comments, keeps sort i
     commentOld.id,
   ]);
 
+  const manual = "q=ferrocyan&comments=true&team=ENG&sort=manual&limit=5";
+  const first = await listTasks(workspace, member.credentials, manual);
+  expect(first.data.map((row) => row.id)).toEqual([
+    titleOld.id,
+    titleNew.id,
+    descOld.id,
+    descNew.id,
+    commentOld.id,
+  ]);
+  const second = await listTasks(
+    workspace,
+    member.credentials,
+    `${manual}&cursor=${first.nextCursor}`,
+  );
+  expect(second.data.map((row) => row.id)).toEqual([commentNew.id]);
+  expect(second.nextCursor).toBeNull();
+
   const paged: ListedTask[] = [];
   let cursor: string | null = null;
   do {
@@ -404,6 +421,7 @@ test("comments=true ranks title before description before comments, keeps sort i
     method: "tools/list",
     params: {},
   });
+  expect(toolsResponse.status).toBe(200);
   const toolsBody = (await toolsResponse.json()) as {
     result: { tools: { name: string; description: string }[] };
   };
@@ -420,6 +438,7 @@ test("comments=true ranks title before description before comments, keeps sort i
     agent,
     toolCall("list_tasks", { q: "ferrocyan", comments: true, compact: true }),
   );
+  expect(mcpSearch.status).toBe(200);
   const mcpBody = (await mcpSearch.json()) as {
     result: {
       structuredContent: {
@@ -445,12 +464,12 @@ test("comments=true ranks title before description before comments, keeps sort i
   ]);
 });
 
-test("migration 0072 indexes existing comments without rewriting tables and keeps previous-release comment writes working", async () => {
+test("migration 0073 indexes existing comments without rewriting tables and keeps previous-release comment writes working", async () => {
   const testDb = await createDatabase("empty");
   const { pool } = testDb;
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0071_outcome_update"),
+    migrationsFolder: migrationsUpTo("0072_task_manual_order"),
   });
 
   const {
@@ -501,6 +520,17 @@ test("migration 0072 indexes existing comments without rewriting tables and keep
   await migrate(db, { migrationsFolder });
 
   expect(await relfilenodes()).toEqual(beforeNodes);
+  expect(
+    (
+      await pool.query(
+        "SELECT indexname FROM pg_indexes WHERE indexname IN ('comment_search_grams', 'comment_search_words', 'task_search_words') ORDER BY indexname",
+      )
+    ).rows,
+  ).toEqual([
+    { indexname: "comment_search_grams" },
+    { indexname: "comment_search_words" },
+    { indexname: "task_search_words" },
+  ]);
 
   const {
     rows: [legacyWritten],
@@ -569,11 +599,13 @@ test("indexed comment search matches plain evaluation of the text condition acro
     `Release notes. ${"some details. ".repeat(10)}Open the release window.`,
   ];
 
+  const ids: string[] = [];
   for (const [index, body] of bodies.entries()) {
     const created = await newTask(workspace, workspace.admin, {
       projectId: eng.id,
       title: `Case ${index + 1}`,
     });
+    ids.push(created.id);
     await commentOn(workspace, workspace.admin, created.id, body);
   }
 
@@ -604,6 +636,10 @@ test("indexed comment search matches plain evaluation of the text condition acro
     "C:\\work",
     "\\",
     "one Line",
+    "one\nLine",
+    "sync_token 100%",
+    "🧪 token",
+    "d f",
     "🧪🚀",
     "🧪",
     "z",
@@ -630,7 +666,7 @@ test("indexed comment search matches plain evaluation of the text condition acro
       await tx.execute(sql`SET LOCAL enable_indexscan = off`);
       await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
       const { rows } = await tx.execute<{ task_id: string }>(
-        sql`SELECT DISTINCT task_id FROM comment WHERE deleted_at IS NULL AND type <> 'agent_progress' AND ${commentBodyCondition(sql`body`, q)}`,
+        sql`SELECT DISTINCT task_id FROM comment AS searched WHERE ${commentBodyCondition(q)}`,
       );
       return new Set(rows.map((r) => r.task_id));
     });
@@ -666,21 +702,25 @@ test("indexed comment search matches plain evaluation of the text condition acro
     ).toEqual([]);
   }
   expect(new Set(await foundIds(workspace, workspace.admin, "-foo"))).toEqual(
-    new Set(
-      (await listTasks(workspace, workspace.admin, "limit=200")).data
-        .map((row) => row.id)
-        .filter((id) => id !== excludedTitleTask.id),
-    ),
+    new Set(ids),
   );
   expect(
-    (await foundIds(workspace, workspace.admin, '"foo"OR bar')).length,
-  ).toBe(1);
+    new Set(await foundIds(workspace, workspace.admin, "-foo OR bar")),
+  ).toEqual(new Set([...ids, excludedTitleTask.id]));
   expect(
-    (await foundIds(workspace, workspace.admin, '"abc" OR"def"')).length,
-  ).toBe(1);
-  expect((await foundIds(workspace, workspace.admin, "Ａカ")).length).toBe(1);
-  expect((await foundIds(workspace, workspace.admin, "日々")).length).toBe(1);
-  expect((await foundIds(workspace, workspace.admin, "ﬁ")).length).toBe(2);
+    new Set(await foundIds(workspace, workspace.admin, "-foo OR -blocks")),
+  ).toEqual(new Set(ids));
+  expect(
+    new Set(await foundIds(workspace, workspace.admin, '"foo"OR bar')),
+  ).toEqual(new Set([ids[0], excludedTitleTask.id]));
+  expect(await foundIds(workspace, workspace.admin, '"abc" OR"def"')).toEqual([
+    ids[1],
+  ]);
+  expect(await foundIds(workspace, workspace.admin, "Ａカ")).toEqual([ids[2]]);
+  expect(await foundIds(workspace, workspace.admin, "日々")).toEqual([ids[4]]);
+  expect(new Set(await foundIds(workspace, workspace.admin, "ﬁ"))).toEqual(
+    new Set([ids[10], ids[11]]),
+  );
 
   const orRows = (
     await listTasks(
@@ -689,7 +729,7 @@ test("indexed comment search matches plain evaluation of the text condition acro
       `q=${encodeURIComponent("violet OR cobalt")}&comments=true`,
     )
   ).data;
-  expect(orRows).toHaveLength(1);
+  expect(orRows.map((task) => task.id)).toEqual([ids[20]]);
   expect(orRows[0]?.matchedComment?.excerpt).toContain("Use cobalt.");
 
   const phraseRows = (
@@ -699,7 +739,7 @@ test("indexed comment search matches plain evaluation of the text condition acro
       `q=${encodeURIComponent('"release window"')}&comments=true`,
     )
   ).data;
-  expect(phraseRows).toHaveLength(1);
+  expect(phraseRows.map((task) => task.id)).toEqual([ids[21]]);
   expect(phraseRows[0]?.matchedComment?.excerpt).toContain(
     "Open the release window.",
   );

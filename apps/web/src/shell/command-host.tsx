@@ -410,7 +410,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         const alias = duplicates.has(displayName) ? ` @${handle}` : "";
         const label = `Tasks of ${displayName}${alias} in ${team.name}`;
         const href = `/teams/${team.key}?holder=${id}&view=list`;
-        return jump(id, label, href);
+        return { ...jump(id, label, href), teamIds: [team.id] };
       })
     : [];
 
@@ -422,6 +422,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         .map(({ id, name }) => ({
           id,
           label: `Go to view: ${name}`,
+          teamIds: [teamId],
           icon: <Chevron className="-rotate-90" />,
           run: () => {
             const params = { key, id };
@@ -496,6 +497,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,
+            teamIds: [project.id],
             icon: <TeamTile name={project.name} />,
             run: () =>
               closeAndNavigate(() =>
@@ -523,9 +525,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 run: () => void setAppearance(name.toLowerCase()),
               }),
           })),
-          ...projects.map(({ id, key, name }) =>
-            goTo(`team-views-${id}`, `Views of ${name}`, `/teams/${key}/views`),
-          ),
+          ...projects.map(({ id, key, name }) => {
+            const href = `/teams/${key}/views`;
+            return {
+              ...goTo(`team-views-${id}`, `Views of ${name}`, href),
+              teamIds: [id],
+            };
+          }),
           goTo("waiting", "Waiting for you", "/my-tasks/assigned#waiting"),
           goTo("browse", "Browse teams", "/teams"),
           goTo("prefs", "Preferences", "/settings/account/preferences"),
@@ -633,9 +639,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
             views={viewCommands}
             outcomes={
               !outcomes.isError || networkFailures.has(outcomes.error)
-                ? outcomes.data?.map(({ id, name }) =>
-                    jump(id, `Go to project: ${name}`, `/project/${id}`),
-                  )
+                ? outcomes.data?.map(({ id, name, teams }) => ({
+                    ...jump(id, `Go to project: ${name}`, `/project/${id}`),
+                    teamIds: teams.map(({ id }) => id),
+                  }))
                 : undefined
             }
             people={people}
@@ -649,6 +656,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
                   ...(commentId && {
                     hash: `comment-${commentId}`,
                     hashScrollIntoView: false,
+                    state: (previous) => ({
+                      commentVisit: (previous.commentVisit ?? 0) + 1,
+                    }),
                   }),
                 }),
               )

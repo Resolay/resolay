@@ -158,6 +158,18 @@ describe("matchExcerpt", () => {
     expect(splitAtMatches("Anything here", "-foo")).toEqual(["Anything here"]);
     expect(matchExcerpt("Anything here", "-foo")).toBeNull();
 
+    const long = "release window ".repeat(6).trim();
+    expect(
+      matchExcerpt(`${"notes ".repeat(20)}${long} after`, `"${long}"`),
+    ).toContain(long);
+    expect(matchExcerpt(`${"notes ".repeat(20)}Ａカ\u3099`, "Ａカ")).toContain(
+      "Ａカ",
+    );
+    expect(splitAtMatches("cobalts or cobalt", "violet OR cobalt")).toEqual([
+      "cobalts or ",
+      "cobalt",
+      "",
+    ]);
     const afterLink = `See [the docs](https://example.test/cobalt). ${"some details. ".repeat(45)}Use cobalt now.`;
     expect(matchExcerpt(afterLink, "cobalt")).toContain("Use cobalt now.");
   });

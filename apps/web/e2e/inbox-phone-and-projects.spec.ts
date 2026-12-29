@@ -597,7 +597,7 @@ test("Projects list reads the latest update on demand via click or Enter and ret
 
   await openSignedIn(page, api, "/projects");
   const healthButton = page.getByRole("button", {
-    name: new RegExp(`^Latest update for ${outcome.name}, At risk,`),
+    name: new RegExp(`^At risk · .+, latest update for ${outcome.name},`),
   });
   await expect(healthButton).toBeVisible();
   expect(updateRequests).toHaveLength(0);

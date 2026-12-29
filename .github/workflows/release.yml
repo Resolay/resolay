@@ -41,17 +41,13 @@ jobs:
             exit 1
           fi
           scripts/highest-release-tag.sh
-      - name: CI passed on the tagged commit's push to main
+      - name: CI and the Authentik checklist passed on the tagged commit's push to main
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/verify-release-ci.sh
 
-  authentik-checklist:
-    needs: verify
-    uses: ./.github/workflows/authentik-checklist.yml
-
   publish:
-    needs: [verify, authentik-checklist]
+    needs: verify
     concurrency:
       group: release-publish
       cancel-in-progress: false
@@ -219,7 +215,7 @@ jobs:
         env:
           IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
         run: |
-          tagged=$(docker buildx imagetools inspect "$IMAGE" --format '{{ .Manifest.Digest }}')
+          tagged=$(scripts/ci-download.sh docker buildx imagetools inspect "$IMAGE" --format '{{ .Manifest.Digest }}')
           if [ "$tagged" != "$DIGEST" ]; then
             echo "::error::$IMAGE names $tagged, not the signed digest $DIGEST."
             exit 1

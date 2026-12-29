@@ -190,6 +190,8 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
 
+For one team, `GET /tasks?team=ENG&sort=manual` and `list_tasks` with `team: "ENG"` and `sort: "manual"` list tasks in ascending task number order. You can also specify the team with `project` or a saved `view`.
+
 `GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 
 `GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.
@@ -200,7 +202,7 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 `GET /tasks?holderActivity=true` adds `holderActedAt` to the open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. It is `null` when the agent has done none of these. Deleting a comment does not change the time. What others or the server write does not count, and tasks that a person holds do not have the field. The parameter needs a `limit` of at most 50, and a larger one answers `400 validation` with the pointer `/limit`. An older server ignores the parameter.
 
-`GET /tasks?comments=true` with `q` also searches live discussion comments and hand-off notes from two characters, and skips `agent_progress` updates, deleted comments, and queries that only exclude words. Title matches come first, then description matches, then comment matches, and `sort` orders each group. A task matched only in a comment includes `matchedComment`. An older server ignores the parameter.
+To find a decision in a discussion or hand-off note, pass `q` with `comments=true` to `GET /tasks`. Comment search starts at two characters and skips deleted comments, agent progress updates and queries that only exclude words. All required terms must match in one comment or across the title and description. Title matches come first, then description matches, then comment matches. The requested `sort` applies within each group. For a comment-only match, `matchedComment` gives the comment ID and an excerpt. Older servers ignore `comments`.
 
 In the answers of the task routes, such as `GET /tasks/{ref}`, `childCounts` counts by status type all direct sub-tasks that the caller can read, including archived ones, and in an [event](webhooks.md) those in the Team of the event.
 

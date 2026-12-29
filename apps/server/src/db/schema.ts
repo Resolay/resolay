@@ -66,6 +66,7 @@ import {
   inet,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -1303,6 +1304,7 @@ export const task = pgTable(
       .references(() => project.id)
       .$type<ProjectId>(),
     number: integer().notNull(),
+    manualKey: numeric({ precision: 28, scale: 0 }),
     title: text().notNull(),
     description: text().notNull().default(""),
     searchText: text()
@@ -1351,6 +1353,10 @@ export const task = pgTable(
       .where(sql`${table.outcomeId} IS NOT NULL`),
     index("task_project_id").on(table.projectId, table.id),
     unique("task_project_number").on(table.projectId, table.number),
+    uniqueIndex("task_manual_order").on(
+      table.projectId,
+      sql`coalesce(manual_key, number::numeric * 1000000000000000000)`,
+    ),
     foreignKey({
       name: "task_place_in_alias",
       columns: [table.id, table.projectId, table.number],

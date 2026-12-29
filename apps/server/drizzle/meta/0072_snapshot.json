@@ -1,5 +1,5 @@
 {
-  "id": "248bd40f-8d6c-480b-919b-b8744f08f37c",
+  "id": "edde6129-ca64-40bc-921a-e2856c140c38",
   "prevId": "a1f1a098-21c9-4b47-a938-39eb3ba05ecf",
   "version": "7",
   "dialect": "postgresql",
@@ -1354,38 +1354,6 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
-          "with": {}
-        },
-        "comment_search_grams": {
-          "name": "comment_search_grams",
-          "columns": [
-            {
-              "expression": "resolay_search_grams(\"body\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"comment\".\"deleted_at\" IS NULL AND \"comment\".\"type\" <> 'agent_progress'",
-          "concurrently": false,
-          "method": "gin",
-          "with": {}
-        },
-        "comment_search_words": {
-          "name": "comment_search_words",
-          "columns": [
-            {
-              "expression": "to_tsvector('simple', \"body\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"comment\".\"deleted_at\" IS NULL AND \"comment\".\"type\" <> 'agent_progress'",
-          "concurrently": false,
-          "method": "gin",
           "with": {}
         }
       },
@@ -5966,6 +5934,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "manual_key": {
+          "name": "manual_key",
+          "type": "numeric(28, 0)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "title": {
           "name": "title",
           "type": "text",
@@ -6152,6 +6126,27 @@
           "method": "btree",
           "with": {}
         },
+        "task_manual_order": {
+          "name": "task_manual_order",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(manual_key, number::numeric * 1000000000000000000)",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "task_holder": {
           "name": "task_holder",
           "columns": [
@@ -6229,21 +6224,6 @@
           "where": "\"task\".\"assignee_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
-          "with": {}
-        },
-        "task_search_words": {
-          "name": "task_search_words",
-          "columns": [
-            {
-              "expression": "to_tsvector('simple', \"title\" || ' ' || \"description\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "gin",
           "with": {}
         }
       },

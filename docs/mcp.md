@@ -49,7 +49,7 @@ To catch up on work assigned to you, call `list_tasks` with `{"handoffLine":true
 
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
-In `list_tasks`, join alternative words in `q` with uppercase `OR`. Each can match a whole word in a task's title or description. Pass `"comments": true` with `q` to include [comments and hand-off notes](api.md#task-list-relationships). Compact rows keep `matchedComment`. To find candidates for dispatch, combine `ancestor`, `open`, `blocked` and `statusType`. See [Coordinate work with MCP](agents.md#coordinate-work-with-mcp).
+In `list_tasks`, join alternative words in `q` with uppercase `OR`. Each can match a whole word in a task's title or description. Before asking someone, search [comments and hand-off notes](api.md#task-list-relationships) with `q` and `"comments": true`. To find candidates for dispatch, combine `ancestor`, `open`, `blocked` and `statusType`. See [Coordinate work with MCP](agents.md#coordinate-work-with-mcp).
 
 Use only `id` and `resolved` in `save_comment` to resolve or reopen a root thread. The answer includes its `resolvedAt`, which is null for an open thread.
 

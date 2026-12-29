@@ -8,7 +8,7 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
@@ -236,12 +236,10 @@ test("the command menu ranks title and description before comments, shows the co
   await expect(handoffCard).toBeFocused();
 });
 
-test("command menu revalidates comment links on an open task and on repeated selection, skips a deleted comment while refresh is held, highlights positive terms and phrases, and loads more tasks by keyboard and phone", async ({
+test("command menu checks the timeline on repeated selection and marks positive terms and phrases", async ({
   page,
-  browser,
 }) => {
-  const { api, team, reader, add } = await prepare(page);
-
+  const { api, add } = await prepare(page);
   const task = await add("Validate cached timeline");
   const root = await api.request(createCommentRoute, {
     params: { ref: task.identifier },
@@ -255,11 +253,6 @@ test("command menu revalidates comment links on an open task and on repeated sel
     },
   });
   await api.request(resolveCommentRoute, { params: { id: root.id } });
-  const doomed = await api.request(createCommentRoute, {
-    params: { ref: task.identifier },
-    body: { body: "Ephemeral deletehold72 note." },
-  });
-
   await page.goto(`/tasks/${task.identifier}`);
   const heading = page.getByRole("heading", { name: task.title, level: 1 });
   await expect(heading).toBeVisible();
@@ -290,7 +283,19 @@ test("command menu revalidates comment links on an open task and on repeated sel
     .click();
   await expect(details).toHaveAttribute("open", "");
   await expect(replyCard).toBeFocused();
+});
 
+test("command menu waits for a fresh timeline and skips a deleted comment", async ({
+  page,
+}) => {
+  await stopFollowingChanges(page);
+  const { api, task } = await prepare(page);
+  const doomed = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Ephemeral deletehold72 note." },
+  });
+
+  await page.goto(`/tasks/${task.identifier}`);
   const doomedAnchor = `comment-${doomed.id}`;
   const doomedCard = page.locator(`#${doomedAnchor}`);
   await expect(doomedCard).toBeVisible();
@@ -310,9 +315,11 @@ test("command menu revalidates comment links on an open task and on repeated sel
   }, doomedAnchor);
   const timelinePath = `/api/v1/tasks/${task.identifier}/timeline`;
   const release = Promise.withResolvers<void>();
-  await page.context().route(
+  const pending = Promise.withResolvers<void>();
+  await page.route(
     (url) => url.pathname === timelinePath,
     async (route) => {
+      pending.resolve();
       await release.promise;
       await route.fallback();
     },
@@ -320,11 +327,11 @@ test("command menu revalidates comment links on an open task and on repeated sel
   try {
     await doomedOption.click();
     await expect(command(page)).toHaveCount(0);
+    await pending.promise;
     await expect(doomedCard).toBeVisible();
     await expect(doomedCard).not.toBeFocused();
   } finally {
     release.resolve();
-    await page.context().unroute((url) => url.pathname === timelinePath);
   }
   await expect(page.getByText("The comment was deleted.")).toBeVisible();
   await expect(doomedCard).toHaveCount(0);
@@ -332,7 +339,13 @@ test("command menu revalidates comment links on an open task and on repeated sel
     "data-deleted-comment-focused",
     "true",
   );
+});
 
+test("Show more tasks selects the next match by keyboard and on a phone", async ({
+  page,
+  browser,
+}) => {
+  const { api, team, reader, add } = await prepare(page);
   const word = "renewal72page";
   for (let i = 1; i <= 10; i++) {
     await add(`Title ${word} ${i}`);
@@ -349,6 +362,7 @@ test("command menu revalidates comment links on an open task and on repeated sel
   });
 
   await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
   await page.keyboard.press("Control+k");
   await command(page).getByRole("combobox").fill(word);
   const more = command(page).getByRole("option", { name: "Show more tasks" });

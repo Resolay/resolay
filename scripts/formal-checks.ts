@@ -152,6 +152,14 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "comment-visit": {
+    actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
+    invariants: ["onlyCurrentVisitFocuses"],
+  },
+  "command-highlight": {
+    actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
+    invariants: ["lostHighlightStaysCleared"],
+  },
   "compose-holder": {
     actions: [
       "chooseAssignee",
@@ -308,6 +316,18 @@ export const inventory = {
   "team-saved-answers": {
     actions: ["startRead", "learnAboutDeletion", "restoreTeam", "finishRead"],
     invariants: ["deletedAnswersStayGone"],
+  },
+  "team-list-answers": {
+    actions: [
+      "selectSavedList",
+      "receiveCurrentList",
+      "switchAccount",
+      "finishSavedList",
+    ],
+    invariants: [
+      "savedListBelongsToCurrentAccount",
+      "savedListDoesNotReplaceCurrent",
+    ],
   },
   "sub-task-queue": {
     actions: [
@@ -868,6 +888,16 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/comment-visit.tla.ts": {
+    inventory: inventory["comment-visit"],
+    minimumStates: 7,
+    singleWorker: true,
+  },
+  "formal/command-highlight.tla.ts": {
+    inventory: inventory["command-highlight"],
+    minimumStates: 12,
+    singleWorker: true,
+  },
   "formal/compose-holder.tla.ts": {
     inventory: inventory["compose-holder"],
     minimumStates: 12,
@@ -964,6 +994,11 @@ export const checks = {
   },
   "formal/team-saved-answers.tla.ts": {
     inventory: inventory["team-saved-answers"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/team-list-answers.tla.ts": {
+    inventory: inventory["team-list-answers"],
     minimumStates: 10,
     singleWorker: true,
   },
@@ -1571,6 +1606,18 @@ export const checks = {
     "focusTitle",
     valueIs("focus", "target"),
   ),
+  "formal/mutants/comment-visit-stale-answer.tla.ts": mutant(
+    "comment-visit",
+    "onlyCurrentVisitFocuses",
+    "chooseResult chooseResult receiveLiveComment",
+    valueIs("focused", true),
+  ),
+  "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
+    "command-highlight",
+    "lostHighlightStaysCleared",
+    "loseTeam receiveTasks",
+    valueIs("chosen", "default"),
+  ),
   "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
     "compose-holder",
     "holderFollowsChoiceAndEligibility",
@@ -1823,6 +1870,18 @@ export const checks = {
     "startRead learnAboutDeletion finishRead",
     valueIs("saved", 0),
     valueIs("showedLateAnswer", true),
+  ),
+  "formal/mutants/team-list-answers-no-account-check.tla.ts": mutant(
+    "team-list-answers",
+    "savedListBelongsToCurrentAccount",
+    "selectSavedList switchAccount finishSavedList",
+    valueIs("showedAnotherAccount", true),
+  ),
+  "formal/mutants/team-list-answers-no-current-check.tla.ts": mutant(
+    "team-list-answers",
+    "savedListDoesNotReplaceCurrent",
+    "selectSavedList receiveCurrentList finishSavedList",
+    valueIs("replacedCurrent", true),
   ),
   "formal/mutants/saved-answers-no-latest-check.tla.ts": mutant(
     "saved-answers",

@@ -12,7 +12,7 @@ import {
   type Task,
   updateTaskRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { stopFollowingChanges, watchReads } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
@@ -590,6 +590,13 @@ test.describe("with server refusal", () => {
     const { api, project, reader, newTask, statusId } =
       await setupTeam("Refusal");
     const task = await newTask("Server checks");
+    const taskReads = watchReads(page, (request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === "/api/v1/tasks" &&
+        url.searchParams.get("project") === project.key
+      );
+    });
     await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
 
     const todoCol = column(page, "Todo");
@@ -623,6 +630,7 @@ test.describe("with server refusal", () => {
       { times: 1 },
     );
 
+    await stopFollowingChanges(page);
     await dragCard(
       page,
       browserName,
@@ -631,6 +639,7 @@ test.describe("with server refusal", () => {
     );
     await sawRefusal;
     await expect(cardIn(page, inProgressCol, task)).toBeVisible();
+    const afterRefusalRead = taskReads.next();
     releaseRefusal?.();
 
     await expect(page.getByRole("alert")).toContainText(
@@ -638,12 +647,13 @@ test.describe("with server refusal", () => {
     );
     await expect(cardIn(page, todoCol, task)).toBeVisible();
     await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
+    await taskReads.settled(afterRefusalRead);
 
-    await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },
       body: { priority: 2 },
     });
+    const afterSaveRead = taskReads.next();
     await dragCard(
       page,
       browserName,
@@ -656,6 +666,7 @@ test.describe("with server refusal", () => {
       }),
     ).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
+    await taskReads.settled(afterSaveRead);
 
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },

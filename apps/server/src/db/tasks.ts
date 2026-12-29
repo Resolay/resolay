@@ -12,7 +12,7 @@ import {
   ListedTask,
   matchExcerpt,
   type OutcomeId,
-  type ProjectId,
+  ProjectId,
   PullRequestUrl,
   StatusId,
   StatusType,
@@ -1882,6 +1882,12 @@ function sortKeyOf(
         cursorKey: z.int(),
         param: (key) => sql`${key}::integer`,
       };
+    case "manual":
+      return {
+        expression: sql`coalesce(${task.manualKey}, ${task.number}::numeric * 1000000000000000000)`,
+        cursorKey: z.string().regex(/^\d{1,28}$/),
+        param: (key) => sql`${key}::numeric`,
+      };
     case "priorityDueOn":
       return {
         expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
@@ -1923,6 +1929,7 @@ function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
 }
 
 const TaskCursor = z.object({
+  teamId: ProjectId.optional(),
   sort: z.string(),
   key: z.union([z.string(), z.number()]),
   id: TaskId,
@@ -1933,18 +1940,15 @@ const TaskCursor = z.object({
     .optional(),
 });
 
-type CursorPoint = { key: string | number; id: TaskId; rank?: number };
-
 type CursorStart =
-  | { valid: true; after: CursorPoint | null }
+  | { valid: true; after: z.infer<typeof TaskCursor> | null }
   | { valid: false; errors: ValidationIssue[] };
 
 function decodeTaskCursor(
-  cursor: string | undefined,
-  sort: TaskSort,
+  { cursor, sort, q, comments }: TaskListQuery,
   key: SortKey,
   view: z.infer<typeof TaskCursor>["view"],
-  ranked: boolean,
+  teamId?: ProjectId,
 ): CursorStart {
   if (cursor === undefined) return { valid: true, after: null };
   const invalid: CursorStart = {
@@ -1966,33 +1970,23 @@ function decodeTaskCursor(
   }
   const parsed = TaskCursor.safeParse(decoded);
   if (!parsed.success || parsed.data.sort !== sort) return invalid;
+  if (parsed.data.teamId !== teamId) return invalid;
   if (!isDeepStrictEqual(parsed.data.view, view)) return invalid;
-  if ((parsed.data.rank !== undefined) !== ranked) return invalid;
-  const after = key.cursorKey.safeParse(parsed.data.key);
-  if (!after.success) return invalid;
-  return {
-    valid: true,
-    after: {
-      key: after.data,
-      id: parsed.data.id,
-      ...(parsed.data.rank !== undefined && { rank: parsed.data.rank }),
-    },
-  };
+  if ((parsed.data.rank !== undefined) !== Boolean(comments && q !== undefined))
+    return invalid;
+  if (!key.cursorKey.safeParse(parsed.data.key).success) return invalid;
+  return { valid: true, after: parsed.data };
 }
 
 function taskCursor(
   sort: TaskSort,
-  row: { cursorValue: string | number; id: TaskId; rank?: number },
+  { cursorValue: key, id }: { cursorValue: string | number; id: TaskId },
   view: z.infer<typeof TaskCursor>["view"],
+  teamId?: ProjectId,
+  rank?: number,
 ) {
   return Buffer.from(
-    JSON.stringify({
-      sort,
-      key: row.cursorValue,
-      id: row.id,
-      ...(row.rank !== undefined && { rank: row.rank }),
-      view,
-    }),
+    JSON.stringify({ sort, key, id, view, teamId, rank }),
   ).toString("base64url");
 }
 
@@ -2088,110 +2082,81 @@ function linksTo(url: string): SQL {
   );
 }
 
-function queryParts(q: string) {
-  const terms = q.split(/\s+/);
-  const patterns = terms
-    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
-    .join(" ");
-  return {
-    terms,
-    joined: terms.join(""),
-    rawInput: sql`lower((${terms.join(" ")}) collate pg_c_utf8)`,
-    rawPatterns: sql`string_to_array(lower((${patterns}) collate pg_c_utf8), ' ')`,
-    normInput: sql`btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8))`,
-    normPatterns: sql`string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')`,
-    wholeWords: terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q),
-    changedNfkc: q.normalize("NFKC") !== q,
-    tsq: sql`websearch_to_tsquery('simple', ${q})`,
-  };
-}
-
-const dynamicSearchText = (raw: SQL, patterns: SQL) =>
-  sql`(lower((${raw}) collate pg_c_utf8) like all (${patterns}) or (octet_length(${raw}) <> char_length(${raw}) and (lower((${raw}) collate pg_c_utf8) || chr(10) || lower(normalize(${raw}, NFKC) collate pg_c_utf8)) like all (${patterns})))`;
-
-function textSearchCondition(
-  rawText: SQL,
-  storedSearchText: SQL | undefined,
+function textSearch(
   q: string,
-  forComment = false,
-): SQL | undefined {
-  const p = queryParts(q);
-  const hasPos = sql`strpos(querytree(${p.tsq}), '''') > 0`;
-  const negated = sql`(select case when not (${hasPos}) and numnode(${p.tsq}) > 0 then ('(' || array_to_string(array(select case m[1] when '!' then '' when '&' then '|' when '|' then ') & (' when '(' then '((' when ')' then '))' else m[1] end from regexp_matches((${p.tsq})::text, '''(?:[^''\\\\]|''''|\\\\.)*''|[!&|()]|<[0-9-]+>', 'g') as m), ' ') || ')')::tsquery else ''::tsquery end)`;
-  const words = forComment
-    ? sql`(${hasPos} and to_tsvector('simple', ${rawText}) @@ ${p.tsq})`
-    : storedSearchText && p.wholeWords
-      ? sql`((${hasPos} and to_tsvector('simple', ${rawText}) @@ ${p.tsq}) or (not (${hasPos}) and numnode(${p.tsq}) > 0 and ${task.id} not in (select excluded.id from ${task} as excluded where not (${hasPos}) and numnode(${p.tsq}) > 0 and to_tsvector('simple', excluded.title || ' ' || excluded.description) @@ ${negated})))`
-      : sql`to_tsvector('simple', ${rawText}) @@ ${p.tsq}`;
-  const like = (input: SQL, patterns: SQL) => {
-    const matched = storedSearchText
-      ? sql`${storedSearchText} like all (${patterns})`
-      : dynamicSearchText(rawText, patterns);
-    return forComment
-      ? sql`(${input} ~ '[^[:space:]]{2}' and ${matched})`
-      : matched;
+  body: SQL,
+  target: "task" | "title" | "comment" | "indexed",
+) {
+  const terms = q.split(/\s+/);
+  const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+  const discussion = target === "comment" || target === "indexed";
+  const tsq = sql`websearch_to_tsquery('simple', ${q})`;
+  const words = sql`to_tsvector('simple', ${body}) @@ ${tsq}`;
+  if (target === "task" && wholeWords) {
+    const matches = (query: SQL) =>
+      inArray(
+        task.id,
+        sql`(select id from ${task} where to_tsvector('simple', ${body}) @@ ${query})`,
+      );
+    if (!q.startsWith("-")) return matches(tsq);
+    const plain = sql`plainto_tsquery('simple', ${q})`;
+    return sql`case when ${tsq} = !! ${plain} and numnode(${plain}) > 0 then not ${matches(plain)} else ${matches(tsq)} end`;
+  }
+  const required =
+    q.includes("-") && /or/i.test(q)
+      ? sql`replace((${tsq})::text, ' | ', ' & ')::tsquery`
+      : tsq;
+  const wordMatch = and(
+    wholeWords
+      ? undefined
+      : sql`${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]'`,
+    discussion ? sql`strpos(querytree(${required}), '''') > 0` : undefined,
+    words,
+  );
+  if (wholeWords) return wordMatch;
+  const contains = (input: SQL) => {
+    const patterns = sql`string_to_array('%' || replace(replace(replace(replace(${input}, '\\', '\\\\'), '%', '\\%'), '_', '\\_'), ' ', '% %') || '%', ' ')`;
+    const grams = sql`resolay_cut_grams(${input} collate "default")`;
+    return and(
+      discussion ? sql`${input} ~ '[^[:space:]]{2}'` : undefined,
+      target === "indexed"
+        ? sql`resolay_search_grams(${body}) @> ${grams}`
+        : undefined,
+      target === "task"
+        ? sql`${task.searchText} like all (${patterns})`
+        : sql`(lower((${body}) collate pg_c_utf8) like all (${patterns}) or (octet_length(${body}) <> char_length(${body}) and (lower((${body}) collate pg_c_utf8) || chr(10) || lower(normalize(${body}, NFKC) collate pg_c_utf8)) like all (${patterns})))`,
+    );
   };
   return or(
-    p.wholeWords ? undefined : like(p.rawInput, p.rawPatterns),
-    p.wholeWords || !p.changedNfkc
+    contains(sql`lower((${terms.join(" ")}) collate pg_c_utf8)`),
+    q.normalize("NFKC") === q
       ? undefined
-      : sql`(normalize(${q}, NFKC) <> ${q} and ${like(p.normInput, p.normPatterns)})`,
-    p.wholeWords
-      ? words
-      : sql`(${p.joined} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+      : and(
+          sql`normalize(${q}, NFKC) <> ${q}`,
+          contains(
+            sql`regexp_replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\s+', ' ', 'g')`,
+          ),
+        ),
+    wordMatch,
   );
 }
 
-export const commentBodyCondition = (body: SQL, q: string): SQL =>
-  textSearchCondition(body, undefined, q, true) ?? sql`false`;
-
-function taskDirectMatch(q: string): SQL | undefined {
+function searchCondition(q: string, titleOnly = false) {
   const identifier = TaskIdentifier.safeParse(q.normalize("NFKC"));
   return or(
+    titleOnly
+      ? textSearch(q, sql`${task.title}`, "title")
+      : textSearch(q, sql`${task.title} || ' ' || ${task.description}`, "task"),
     identifier.success ? refCondition(identifier.data) : undefined,
     PullRequestUrl.safeParse(q).success ? linksTo(q) : undefined,
   );
 }
 
-function searchCondition(q: string): SQL | undefined {
-  return or(
-    textSearchCondition(
-      sql`${task.title} || ' ' || ${task.description}`,
-      sql`${task.searchText}`,
-      q,
-    ),
-    taskDirectMatch(q),
+export function commentBodyCondition(q: string, indexed = false) {
+  return and(
+    sql`searched.deleted_at is null and searched.type <> 'agent_progress'`,
+    textSearch(q, sql`searched.body`, indexed ? "indexed" : "comment"),
   );
-}
-
-function titleSearchCondition(q: string): SQL {
-  return (
-    or(
-      textSearchCondition(sql`${task.title}`, undefined, q),
-      taskDirectMatch(q),
-    ) ?? sql`false`
-  );
-}
-
-function commentSearchCondition(q: string): SQL {
-  const p = queryParts(q);
-  const live = sql`searched.deleted_at is null and searched.type <> 'agent_progress'`;
-  const wordSelect = sql`select searched.task_id from ${comment} as searched where ${live} and strpos(querytree(${p.tsq}), '''') > 0 and to_tsvector('simple', searched.body) @@ ${p.tsq}`;
-  if (p.wholeWords) return inArray(task.id, sql`(${wordSelect})`);
-  const gramSelect = (input: SQL, patterns: SQL) => {
-    const grams = sql`resolay_cut_grams(${input} collate "default")`;
-    return sql`select searched.task_id from ${comment} as searched where ${live} and cardinality(${grams}) > 0 and resolay_search_grams(searched.body) @> ${grams} and ${dynamicSearchText(sql`searched.body`, patterns)}`;
-  };
-  const branches = [
-    gramSelect(p.rawInput, p.rawPatterns),
-    ...(p.changedNfkc
-      ? [
-          sql`${gramSelect(p.normInput, p.normPatterns)} and normalize(${q}, NFKC) <> ${q}`,
-        ]
-      : []),
-    sql`${wordSelect} and ${p.joined} ~* '[^[:alnum:]]|[0-9]e[0-9]'`,
-  ];
-  return inArray(task.id, sql`(${sql.join(branches, sql` union all `)})`);
 }
 
 function descendantsOf(ancestorId: TaskId): SQL {
@@ -2270,6 +2235,7 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
   const usesDay = filter.data.some(({ field }) => field === "due");
   return {
     name: view.name,
+    projectId: view.projectId,
     shown,
     paged: usesDay ? { ...shown, day: today } : shown,
     matching: and(
@@ -2456,15 +2422,6 @@ export async function taskPage(
     };
   }
   const { descending, key } = sorted;
-  const searchComments = Boolean(query.comments && query.q !== undefined);
-  const start = decodeTaskCursor(
-    query.cursor,
-    query.sort,
-    key,
-    view?.paged,
-    searchComments,
-  );
-  if (!start.valid) return { problem: "validation", errors: start.errors };
   const named = await locateNamedTasks(db, caller, {
     parent: query.parent,
     ancestor: query.ancestor,
@@ -2472,7 +2429,7 @@ export async function taskPage(
     blockedBy: query.blockedBy,
   });
   if (!named) return { problem: "not-found" };
-  let inProject: SQL | undefined;
+  let projectId: ProjectId | undefined;
   if (query.project !== undefined) {
     const lookup = await projectFor(
       db,
@@ -2481,8 +2438,18 @@ export async function taskPage(
       "read",
     );
     if ("problem" in lookup) return { problem: "not-found" };
-    inProject = eq(task.projectId, lookup.found.row.id);
+    projectId = lookup.found.row.id;
   }
+  const manual = query.sort === "manual";
+  const teamId = manual ? (projectId ?? view?.projectId) : undefined;
+  if (manual && (!teamId || (view && teamId !== view.projectId))) {
+    const detail =
+      "For `sort=manual`, specify one team using `team`, `project` or `view`.";
+    const errors = [{ in: "query" as const, pointer: "/sort", detail }];
+    return { problem: "validation", errors };
+  }
+  const start = decodeTaskCursor(query, key, view?.paged, teamId);
+  if (!start.valid) return { problem: "validation", errors: start.errors };
   let inOutcome: SQL | undefined;
   if (query.outcome === "none") {
     inOutcome = isNull(task.outcomeId);
@@ -2499,171 +2466,164 @@ export async function taskPage(
   const after = start.after;
   const pullRequestState = pullRequestStateColumn(db);
   const direction = descending ? desc : asc;
-  const afterKey = (point: CursorPoint) =>
-    descending
-      ? sql`(${key.expression}, ${task.id}) < (${key.param(point.key)}, ${point.id}::uuid)`
-      : sql`(${key.expression}, ${task.id}) > (${key.param(point.key)}, ${point.id}::uuid)`;
-  const baseWhere = and(
-    visibleTo(caller),
-    view?.matching,
-    inProject,
-    inOutcome,
-    named.parent === undefined ? undefined : eq(task.parentId, named.parent),
-    named.ancestor === undefined
+  const afterKey =
+    after === null
       ? undefined
-      : inArray(task.id, descendantsOf(named.ancestor)),
-    named.blocks === undefined
-      ? undefined
-      : inArray(
+      : descending
+        ? sql`(${key.expression}, ${task.id}) < (${key.param(after.key)}, ${after.id}::uuid)`
+        : sql`(${key.expression}, ${task.id}) > (${key.param(after.key)}, ${after.id}::uuid)`;
+  const taskMatch =
+    query.q === undefined ? undefined : searchCondition(query.q);
+  const discussion = query.comments ? query.q : undefined;
+  const commentMatch =
+    discussion !== undefined
+      ? inArray(
           task.id,
-          db
-            .select({ id: dependency.blockerId })
-            .from(dependency)
-            .where(eq(dependency.blockedId, named.blocks)),
-        ),
-    named.blockedBy === undefined
-      ? undefined
-      : inArray(
-          task.id,
-          db
-            .select({ id: dependency.blockedId })
-            .from(dependency)
-            .where(eq(dependency.blockerId, named.blockedBy)),
-        ),
-    blockedIs(query.blocked),
-    query.waiting === undefined
-      ? undefined
-      : sql`${isWaitingColumn} = ${query.waiting}`,
-    query.pullRequestState === undefined
-      ? undefined
-      : inArray(
-          pullRequestState,
-          query.pullRequestState === "open"
-            ? ["open", "draft"]
-            : [query.pullRequestState],
-        ),
-    query.pullRequest === undefined ? undefined : linksTo(query.pullRequest),
-    query.status === undefined ? undefined : eq(task.statusId, query.status),
-    query.statusType === undefined
-      ? undefined
-      : inArray(status.type, query.statusType),
-    query.open === undefined
-      ? undefined
-      : query.open
-        ? openTasks
-        : inArray(status.type, resolvedTypes),
-    query.assignee === undefined
-      ? undefined
-      : eq(task.assigneeId, actorOf(query.assignee)),
-    query.delegate === undefined
-      ? undefined
-      : eq(task.delegateId, actorOf(query.delegate)),
-    query.holder === undefined
-      ? undefined
-      : eq(task.holderId, actorOf(query.holder)),
-    query.subscriber === undefined
-      ? undefined
-      : exists(
-          db
-            .select({ found: sql`1` })
-            .from(taskSubscriber)
-            .where(
-              and(
-                eq(taskSubscriber.taskId, task.id),
-                eq(taskSubscriber.userId, actorOf(query.subscriber) as ActorId),
-              ),
+          sql`(select searched.task_id from ${comment} as searched where ${commentBodyCondition(discussion, true)})`,
+        )
+      : undefined;
+  const rank =
+    discussion !== undefined
+      ? sql<number>`case when not (${taskMatch}) then 2 when ${searchCondition(discussion, true)} then 0 else 1 end`
+      : sql<number>`0`;
+  const candidates = db
+    .select({
+      id: task.id,
+      matchRank: rank.as("match_rank"),
+      sortKey: key.expression.as("sort_key"),
+      myActivityAt: (activity
+        ? sql`${activity.at}`
+        : sql`null::timestamptz`
+      ).as("page_activity_at"),
+    })
+    .from(task)
+    .innerJoin(status, eq(status.id, task.statusId))
+    .$dynamic();
+  const page = (
+    activity
+      ? candidates.innerJoin(activity, eq(activity.taskId, task.id))
+      : candidates
+  )
+    .where(
+      and(
+        visibleTo(caller),
+        view?.matching,
+        projectId === undefined ? undefined : eq(task.projectId, projectId),
+        inOutcome,
+        named.parent === undefined
+          ? undefined
+          : eq(task.parentId, named.parent),
+        named.ancestor === undefined
+          ? undefined
+          : inArray(task.id, descendantsOf(named.ancestor)),
+        named.blocks === undefined
+          ? undefined
+          : inArray(
+              task.id,
+              db
+                .select({ id: dependency.blockerId })
+                .from(dependency)
+                .where(eq(dependency.blockedId, named.blocks)),
             ),
-        ),
-    query.creator === undefined
-      ? undefined
-      : eq(task.creatorId, actorOf(query.creator)),
-    query.label === undefined
-      ? undefined
-      : exists(
-          db
-            .select({ found: sql`1` })
-            .from(taskLabel)
-            .where(
-              and(
-                eq(taskLabel.taskId, task.id),
-                eq(taskLabel.labelId, query.label),
-              ),
+        named.blockedBy === undefined
+          ? undefined
+          : inArray(
+              task.id,
+              db
+                .select({ id: dependency.blockedId })
+                .from(dependency)
+                .where(eq(dependency.blockerId, named.blockedBy)),
             ),
-        ),
-    query.priority === undefined
-      ? undefined
-      : eq(task.priority, query.priority),
-    query.updatedAfter === undefined
-      ? undefined
-      : gt(task.updatedAt, new Date(query.updatedAfter)),
-    query.archived ? isNotNull(task.archivedAt) : unarchivedTasks,
-  );
-  const candidates = (rank: SQL<number>) => {
-    const base = db
-      .select({
-        id: task.id,
-        matchRank: rank.as("match_rank"),
-        sortKey: key.expression.as("sort_key"),
-        myActivityAt: (activity
-          ? sql`${activity.at}`
-          : sql`null::timestamptz`
-        ).as("page_activity_at"),
-      })
-      .from(task)
-      .innerJoin(status, eq(status.id, task.statusId))
-      .$dynamic();
-    return activity
-      ? base.innerJoin(activity, eq(activity.taskId, task.id))
-      : base;
-  };
-  const searchedQ = query.q;
-  const tier = (rank: 0 | 1 | 2, extra: SQL | undefined) =>
-    candidates(sql<number>`${sql.raw(String(rank))}`)
-      .where(
-        and(
-          baseWhere,
-          extra,
-          after === null
-            ? undefined
-            : (after.rank ?? 0) > rank
-              ? sql`false`
-              : (after.rank ?? 0) === rank
-                ? afterKey(after)
-                : undefined,
-        ),
-      )
-      .orderBy(direction(key.expression), direction(task.id))
-      .limit(query.limit + 1);
-  const page = (() => {
-    if (!searchComments || searchedQ === undefined) {
-      return tier(
-        0,
-        searchedQ === undefined ? undefined : searchCondition(searchedQ),
-      ).as("page");
-    }
-    const taskMatch = searchCondition(searchedQ) ?? sql`false`;
-    const titleMatch = titleSearchCondition(searchedQ);
-    const qp = queryParts(searchedQ);
-    const hasPos = sql`strpos(querytree(${qp.tsq}), '''') > 0`;
-    const tier0Match = qp.wholeWords
-      ? and(taskMatch, or(sql`not (${hasPos})`, titleMatch))
-      : and(taskMatch, titleMatch);
-    const tier1Match = and(
-      qp.wholeWords ? hasPos : undefined,
-      taskMatch,
-      not(titleMatch),
-    );
-    return tier(0, tier0Match)
-      .unionAll(tier(1, tier1Match))
-      .unionAll(tier(2, and(not(taskMatch), commentSearchCondition(searchedQ))))
-      .orderBy(
-        asc(sql`match_rank`),
-        direction(sql`sort_key`),
-        direction(sql`id`),
-      )
-      .limit(query.limit + 1)
-      .as("page");
-  })();
+        blockedIs(query.blocked),
+        query.waiting === undefined
+          ? undefined
+          : sql`${isWaitingColumn} = ${query.waiting}`,
+        query.pullRequestState === undefined
+          ? undefined
+          : inArray(
+              pullRequestState,
+              query.pullRequestState === "open"
+                ? ["open", "draft"]
+                : [query.pullRequestState],
+            ),
+        query.pullRequest === undefined
+          ? undefined
+          : linksTo(query.pullRequest),
+        query.status === undefined
+          ? undefined
+          : eq(task.statusId, query.status),
+        query.statusType === undefined
+          ? undefined
+          : inArray(status.type, query.statusType),
+        query.open === undefined
+          ? undefined
+          : query.open
+            ? openTasks
+            : inArray(status.type, resolvedTypes),
+        query.assignee === undefined
+          ? undefined
+          : eq(task.assigneeId, actorOf(query.assignee)),
+        query.delegate === undefined
+          ? undefined
+          : eq(task.delegateId, actorOf(query.delegate)),
+        query.holder === undefined
+          ? undefined
+          : eq(task.holderId, actorOf(query.holder)),
+        query.subscriber === undefined
+          ? undefined
+          : exists(
+              db
+                .select({ found: sql`1` })
+                .from(taskSubscriber)
+                .where(
+                  and(
+                    eq(taskSubscriber.taskId, task.id),
+                    eq(
+                      taskSubscriber.userId,
+                      actorOf(query.subscriber) as ActorId,
+                    ),
+                  ),
+                ),
+            ),
+        query.creator === undefined
+          ? undefined
+          : eq(task.creatorId, actorOf(query.creator)),
+        query.label === undefined
+          ? undefined
+          : exists(
+              db
+                .select({ found: sql`1` })
+                .from(taskLabel)
+                .where(
+                  and(
+                    eq(taskLabel.taskId, task.id),
+                    eq(taskLabel.labelId, query.label),
+                  ),
+                ),
+            ),
+        query.priority === undefined
+          ? undefined
+          : eq(task.priority, query.priority),
+        query.updatedAfter === undefined
+          ? undefined
+          : gt(task.updatedAt, new Date(query.updatedAfter)),
+        or(taskMatch, commentMatch),
+        query.archived ? isNotNull(task.archivedAt) : unarchivedTasks,
+        after?.rank === undefined
+          ? afterKey
+          : or(
+              sql`${rank} > ${after.rank}`,
+              and(sql`${rank} = ${after.rank}`, afterKey),
+            ),
+      ),
+    )
+    .orderBy(
+      ...(commentMatch ? [asc(sql`match_rank`)] : []),
+      direction(key.expression),
+      direction(task.id),
+    )
+    .limit(query.limit + 1)
+    .as("page");
   const relay = db
     .select({
       id: taskChange.id,
@@ -2689,10 +2649,9 @@ export async function taskPage(
         statusName: sql<string>`${status.name}`,
         lastHandoff: sql<HandoffLine | null>`case when ${relay.id} is not null then json_build_object('at', ${relay.at}, 'actorId', ${relay.actorId}, 'body', left(${comment.body}, ${parsedLength})) end`,
       }),
-      ...(searchComments &&
-        searchedQ !== undefined && {
-          matchedComment: sql<MatchedComment | null>`case when ${page.matchRank} = 2 then (select json_build_object('id', searched.id, 'body', searched.body) from ${comment} as searched where searched.task_id = ${task.id} and searched.deleted_at is null and searched.type <> 'agent_progress' and ${commentBodyCondition(sql`searched.body`, searchedQ)} order by searched.created_at desc, searched.id desc limit 1) end`,
-        }),
+      ...(discussion !== undefined && {
+        matchedComment: sql<MatchedComment | null>`case when ${page.matchRank} = 2 then (select json_build_object('id', searched.id, 'body', searched.body) from ${comment} as searched where searched.task_id = ${task.id} and ${commentBodyCondition(discussion)} order by searched.created_at desc, searched.id desc limit 1) end`,
+      }),
       matchRank: sql<number>`${page.matchRank}`,
       pullRequestState,
       cursorValue: key.instant
@@ -2706,7 +2665,7 @@ export async function taskPage(
   )
     .innerJoin(page, eq(page.id, task.id))
     .orderBy(
-      ...(searchComments ? [asc(page.matchRank)] : []),
+      ...(commentMatch ? [asc(page.matchRank)] : []),
       direction(page.sortKey),
       direction(page.id),
     );
@@ -2721,13 +2680,15 @@ export async function taskPage(
   const items = rows.slice(0, query.limit);
   const last = items.at(-1);
   return {
-    data: items.map((row) => toListedTask(row, searchedQ)),
+    data: items.map((row) => toListedTask(row, discussion)),
     nextCursor:
       rows.length > query.limit && last
         ? taskCursor(
             query.sort,
-            searchComments ? { ...last, rank: last.matchRank } : last,
+            last,
             view?.paged,
+            teamId,
+            commentMatch ? last.matchRank : undefined,
           )
         : null,
     ...(view && { view: view.shown }),

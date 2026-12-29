@@ -19,6 +19,7 @@ import {
   poolDrainMs,
   runInTestPoolScope,
   type TestDatabase,
+  type TestPool,
 } from "./database.ts";
 import { stubLookup } from "./dns.ts";
 
@@ -464,5 +465,204 @@ test.each([0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
     expect(() => clusterMaxConnections(size)).toThrow(
       "Test worker count must be a positive safe integer",
     );
+  },
+);
+
+test("a transient control query failure during forced close still returns the permit", async () => {
+  const originalQuery = pg.Client.prototype.query;
+  let failedOnce = false;
+  using _querySpy = vi
+    .spyOn(pg.Client.prototype, "query")
+    .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      if (
+        !failedOnce &&
+        typeof args[0] === "string" &&
+        args[0].includes("pg_terminate_backend")
+      ) {
+        failedOnce = true;
+        return Promise.reject(new Error("transient control query failure"));
+      }
+      return (originalQuery as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof pg.Client.prototype.query);
+
+  await expect(
+    runInTestPoolScope("control query failure", async () => {
+      const pool = createTestPool(inject("postgresAdminUrl"), { max: 1 });
+      await pool.connect();
+    }),
+  ).rejects.toMatchObject({
+    cause: { message: `Pool drain exceeded ${poolDrainMs} ms` },
+  });
+  expect(failedOnce).toBe(true);
+  expect(workerConnectionPermits().held).toBe(0);
+});
+
+test.each(["end", "release"] as const)(
+  "%s while a query runs holds the permit until the backend exits",
+  async (mode) => {
+    const adminUrl = inject("postgresAdminUrl");
+    const observer = createTestPool(adminUrl, { idleTimeoutMillis: 0, max: 1 });
+    let client: pg.Client | pg.PoolClient;
+    if (mode === "end") {
+      client = new pg.Client({
+        connectionString: adminUrl,
+        options: "-c client_connection_check_interval=0",
+      });
+      await client.connect();
+    } else {
+      const pool = createTestPool(adminUrl, {
+        max: 1,
+        options: "-c client_connection_check_interval=0",
+      });
+      client = await pool.connect();
+    }
+    const pid = (client as pg.Client & { processID: number }).processID;
+    const sleeping = client.query("SELECT pg_sleep(30)").catch(() => {});
+    await expect
+      .poll(async () => {
+        const { rows } = await observer.query<{ wait_event: string | null }>(
+          "SELECT wait_event FROM pg_stat_activity WHERE pid = $1",
+          [pid],
+        );
+        return rows[0]?.wait_event;
+      })
+      .toBe("PgSleep");
+    const socketClosed = new Promise<void>((resolve) => {
+      client.connection.stream.once("close", resolve);
+    });
+    if (mode === "end") {
+      void client.end();
+    } else {
+      (client as pg.PoolClient).release(true);
+    }
+    await socketClosed;
+    const heldAtClose = workerConnectionPermits().held;
+    try {
+      await expect.poll(() => workerConnectionPermits().held).toBe(1);
+      const { rows } = await observer.query(
+        "SELECT pid FROM pg_stat_activity WHERE pid = $1",
+        [pid],
+      );
+      expect(heldAtClose).toBe(2);
+      expect(rows).toEqual([]);
+    } finally {
+      await observer.query("SELECT pg_terminate_backend($1)", [pid]);
+      await sleeping;
+    }
+  },
+);
+
+test("forced pool close removes unreleased clients and marks the pool ended", async () => {
+  let leakedPool: TestPool | undefined;
+  await expect(
+    runInTestPoolScope("unreleased client", async () => {
+      leakedPool = createTestPool(inject("postgresAdminUrl"), { max: 1 });
+      await leakedPool.connect();
+    }),
+  ).rejects.toMatchObject({
+    cause: { message: `Pool drain exceeded ${poolDrainMs} ms` },
+  });
+  expect(leakedPool?.totalCount).toBe(0);
+  expect(leakedPool?.ended).toBe(true);
+});
+
+test("a slow backend exit beyond two seconds still returns its permit without poisoning", async () => {
+  const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+  const held = Promise.withResolvers<void>();
+  const controlStarted = Promise.withResolvers<void>();
+  const originalQuery = pg.Client.prototype.query;
+  let heldOnce = false;
+  using _querySpy = vi
+    .spyOn(pg.Client.prototype, "query")
+    .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const result = (originalQuery as (...a: unknown[]) => unknown).apply(
+        this,
+        args,
+      );
+      if (
+        !heldOnce &&
+        typeof args[0] === "string" &&
+        args[0].includes("pg_terminate_backend")
+      ) {
+        heldOnce = true;
+        controlStarted.resolve();
+        return held.promise.then(() => result);
+      }
+      return result;
+    } as typeof pg.Client.prototype.query);
+  try {
+    const client = new pg.Client({
+      connectionString: inject("postgresAdminUrl"),
+      options: "-c client_connection_check_interval=0",
+    });
+    await client.connect();
+    const sleeping = client.query("SELECT pg_sleep(30)").catch(() => {});
+    const socketClosed = new Promise<void>((resolve) => {
+      client.connection.stream.once("close", resolve);
+    });
+    void client.end();
+    await socketClosed;
+    await controlStarted.promise;
+    expect(workerConnectionPermits().held).toBe(1);
+    expect(timeoutSpy).toHaveBeenCalled();
+    expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBeGreaterThan(2_000);
+    held.resolve();
+    await expect.poll(() => workerConnectionPermits().held).toBe(0);
+    const next = new pg.Client(inject("postgresAdminUrl"));
+    await next.connect();
+    await next.end();
+    await sleeping;
+  } finally {
+    held.resolve();
+    timeoutSpy.mockRestore();
+  }
+});
+
+test("poisoned permits reject waiting and future acquires with the cause", async () => {
+  const permits = new ConnectionPermits(1);
+  const cause = new Error("control connection refused");
+  const release = await permits.acquire(new AbortController().signal);
+  const waiting = permits.acquire(new AbortController().signal);
+  expect(permits.waiting).toBe(1);
+  permits.poison(cause);
+  await expect(waiting).rejects.toMatchObject({
+    message: expect.stringContaining(
+      "backend termination could not be confirmed",
+    ),
+    cause,
+  });
+  await expect(
+    permits.acquire(new AbortController().signal),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining(
+      "backend termination could not be confirmed",
+    ),
+    cause,
+  });
+  release();
+  expect(permits.held).toBe(0);
+});
+
+test.each(["promise", "callback"] as const)(
+  "ending a client via %s before connect settles queued queries",
+  async (form) => {
+    const client = new pg.Client(inject("postgresAdminUrl"));
+    const query = client.query("SELECT 1");
+    if (form === "callback") {
+      await new Promise<void>((resolve) => {
+        client.end(() => resolve());
+      });
+    } else {
+      await client.end();
+    }
+    await expect(
+      Promise.race([
+        query,
+        new Promise((_, reject) =>
+          setImmediate(() => reject(new Error("queued query did not settle"))),
+        ),
+      ]),
+    ).rejects.toThrow("Connection closed before it was ready");
+    await expect(client.query("SELECT 1")).rejects.toThrow("not queryable");
   },
 );

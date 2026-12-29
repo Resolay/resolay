@@ -4,7 +4,6 @@ import {
   type ListedTask,
   listTasksRoute,
   type ProjectKey,
-  type Task,
   TaskIdentifier,
 } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
@@ -15,7 +14,14 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   apiFetch,
@@ -122,22 +128,19 @@ function useTaskSearch(
     hit && (!number || (hit.identifier === ref && hit.archivedAt === null))
       ? hit
       : null;
-  const seen = new Set<string>(first ? [first.id] : []);
-  const tasks = current
-    ? (search.data?.pages.flatMap(({ data }) => data) ?? []).filter(
-        ({ id }) => !seen.has(id) && Boolean(seen.add(id)),
-      )
-    : [];
+  const tasks = new Map<string, ListedTask>();
+  if (current) {
+    for (const page of search.data?.pages ?? []) {
+      for (const row of page.data) {
+        if (row.id !== first?.id) tasks.set(row.id, row);
+      }
+    }
+  }
   return {
     exact: current ? first : null,
-    tasks,
+    tasks: [...tasks.values()],
     hasMore: current && search.hasNextPage,
-    loadMore: async () => {
-      if (search.isFetchingNextPage) return;
-      const { data } = await search.fetchNextPage();
-      return data?.pages.flatMap((p) => p.data).find(({ id }) => !seen.has(id))
-        ?.id;
-    },
+    loadMore: () => search.fetchNextPage({ cancelRefetch: false }),
     searching:
       query !== "" && (!current || search.isFetching || waitingForExact),
     error: current ? (search.error ?? exact.error) : null,
@@ -190,28 +193,49 @@ export function CommandPalette({
   useEffect(() => refresh(online), [online]);
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | number | null>();
   const inputRef = useRef<HTMLInputElement>(null);
-  const queryRef = useRef(query);
-  queryRef.current = query;
   const lastPointer = useRef("");
   const listId = useId();
   const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const currentTeams = new Set(projects.map(({ id }) => id));
+  const available = ({ teamIds }: Pick<Command, "teamIds">) =>
+    teamIds === undefined || teamIds.some((id) => currentTeams.has(id));
   const tasks = search.exact ? [search.exact, ...search.tasks] : search.tasks;
   const statuses = useQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
   }).flatMap(({ data }) => data ?? []);
 
+  const projectMatchesName =
+    matchingCommands(
+      [
+        {
+          label: "",
+          commands: outcomes.map((command) => ({
+            ...command,
+            label: command.label.replace(/^Go to project: /, ""),
+          })),
+          searchOnly: true,
+        },
+      ],
+      query,
+      available,
+    ).length > 0;
   const listed = [
     ...commands,
     { label: "Templates", commands: online ? templates : [] },
     { label: "Views", commands: views },
-    { label: "Find a project", commands: outcomes, searchOnly: true },
+    {
+      label: "Find a project",
+      commands: outcomes,
+      searchOnly: true,
+      afterTasks: !projectMatchesName,
+    },
   ];
   const directory = { label: "People and agents", afterTasks: true };
   if (query.trim()) listed.push({ ...directory, commands: people });
-  const matches = matchingCommands(listed, query).map(
+  const matches = matchingCommands(listed, query, available).map(
     ({ label, commands, afterTasks }) => ({
       label,
       afterTasks,
@@ -222,9 +246,7 @@ export function CommandPalette({
       })),
     }),
   );
-  const taskOption = (
-    task: Task & Pick<ListedTask, "matchedComment">,
-  ): Option => ({
+  const taskOption = (task: ListedTask): Option => ({
     key: `task-${task.id}`,
     icon: (
       <StatusDot status={statuses.find(({ id }) => id === task.statusId)} />
@@ -245,43 +267,52 @@ export function CommandPalette({
     excerpt: task.matchedComment?.excerpt ?? taskExcerpt(task, query),
     run: () => onOpenTask(task.identifier, task.matchedComment?.id),
   });
-  const taskOptions = [
-    ...search.tasks.map(taskOption),
-    ...(search.hasMore
-      ? [
-          {
-            key: "tasks-more",
-            icon: null,
-            label: "Show more tasks",
-            run: () => {
-              const asked = query;
-              void search.loadMore()?.then((id) => {
-                if (queryRef.current === asked && id) setChosen(`task-${id}`);
-              });
-            },
-          },
-        ]
-      : []),
-  ];
+  const taskOptions = search.tasks.map(taskOption);
+  if (search.hasMore) {
+    taskOptions.push({
+      key: "tasks-more",
+      icon: null,
+      label: "Show more tasks",
+      run: () => {
+        setChosen(search.tasks.length);
+        void search.loadMore();
+      },
+    });
+  }
   const shown: OptionGroup[] = [
     ...(search.exact
       ? [{ label: "Exact match", options: [taskOption(search.exact)] }]
       : []),
     ...matches.filter((group) => !group.afterTasks),
-    ...(search.tasks.length ? [{ label: "Tasks", options: taskOptions }] : []),
+    ...(taskOptions.length ? [{ label: "Tasks", options: taskOptions }] : []),
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const found = options.findIndex(({ key }) => key === chosen);
-  const activeIndex = found >= 0 ? found : options.length > 0 ? 0 : -1;
-  const active = options[activeIndex]?.key;
+  const active =
+    typeof chosen === "number"
+      ? taskOptions[chosen]?.key
+      : chosen === undefined
+        ? options[0]?.key
+        : chosen;
+  const activeIndex = options.findIndex(({ key }) => key === active);
+  const highlighted = useRef<Option | undefined>(undefined);
+  useLayoutEffect(() => {
+    const previous = highlighted.current;
+    if (
+      previous &&
+      !available(previous) &&
+      !options.some(({ key }) => key === previous.key)
+    )
+      setChosen(null);
+    highlighted.current = options[activeIndex];
+  });
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
   useEffect(() => {
-    if (activeId)
+    if (active && activeId)
       document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
+  }, [active, activeId]);
 
   function move(step: 1 | -1) {
     if (options.length === 0) return;
@@ -331,7 +362,7 @@ export function CommandPalette({
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
-          setChosen(null);
+          setChosen(undefined);
         }}
         onKeyDown={(event) => {
           if (composing(event.nativeEvent)) return;
@@ -342,7 +373,13 @@ export function CommandPalette({
             event.preventDefault();
             options[activeIndex]?.run();
           } else if (!event.shiftKey && /^Page(Up|Down)$/.test(event.key)) {
-            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (
+              chosen === null ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.altKey
+            )
+              return;
             const list = document.getElementById(listId);
             const next = pageOption(list, activeIndex, event.key);
             if (next === undefined) return;
@@ -382,7 +419,7 @@ export function CommandPalette({
                   }}
                   onMouseMove={(event) => {
                     const at = `${event.clientX},${event.clientY}`;
-                    if (lastPointer.current === at) return;
+                    if (chosen === null || lastPointer.current === at) return;
                     lastPointer.current = at;
                     setChosen(option.key);
                   }}

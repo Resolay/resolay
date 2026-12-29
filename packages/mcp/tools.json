@@ -747,6 +747,7 @@
               "priority",
               "-priority",
               "priorityDueOn",
+              "manual",
               "myActivityAt",
               "-myActivityAt",
               "statusSince",

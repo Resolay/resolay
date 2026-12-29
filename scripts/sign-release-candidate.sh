@@ -9,7 +9,7 @@ candidate=$1
 identity=$2
 digest=${candidate##*@}
 
-actual=$(docker buildx imagetools inspect "$candidate" --format '{{ .Manifest.Digest }}')
+actual=$("$(dirname "$0")/ci-download.sh" docker buildx imagetools inspect "$candidate" --format '{{ .Manifest.Digest }}')
 if [ "$actual" != "$digest" ]; then
   echo "::error::$candidate resolved to $actual" >&2
   exit 1

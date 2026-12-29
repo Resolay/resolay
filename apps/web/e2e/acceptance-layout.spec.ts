@@ -1186,7 +1186,7 @@ async function teamsWithChecklists() {
     params: { ref: task.identifier },
     body: { body: checklist },
   });
-  return { member, outcome, task };
+  return { member, other, outcome, task };
 }
 
 const settingsPages: {
@@ -1292,7 +1292,7 @@ for (const size of sizes.filter(
       await admin.context.close();
     }
 
-    const { member, outcome, task } = await teamsWithChecklists();
+    const { member, other, outcome, task } = await teamsWithChecklists();
     const { context, page } = await openPageAs(
       browser,
       look,
@@ -1329,9 +1329,9 @@ for (const size of sizes.filter(
         .getByRole("button", { name: "Create project" })
         .first()
         .click();
-      await expect(page.getByRole("dialog").getByRole("checkbox")).toHaveCount(
-        1,
-      );
+      await expect(
+        page.getByRole("dialog").getByRole("checkbox", { name: other.name }),
+      ).toBeVisible();
       await check(page, "create project with two teams");
     } finally {
       await context.close();
