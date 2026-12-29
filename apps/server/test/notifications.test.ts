@@ -1,5 +1,6 @@
 import {
   ActorSummary,
+  inboxTabOf,
   Notification,
   NotificationType,
   page,
@@ -348,6 +349,28 @@ describe("notification types", () => {
     await update(workspace, bob.credentials, task.id, { priority: 2 });
     await update(workspace, bob.credentials, task.id, { priority: 1 });
     expect(await typesOf(workspace, ada.id)).toEqual(["taskPriorityUrgent"]);
+    const [urgent] = await inbox(workspace, ada.credentials);
+    expect(urgent).toMatchObject({
+      task: { id: task.id },
+      inboxTab: "priority",
+      readAt: null,
+    });
+    const tabAction = (action: string, inboxTab: string) =>
+      act(
+        workspace,
+        ada.credentials,
+        "POST",
+        `/api/v1/notifications/${action}`,
+        {
+          upToId: urgent?.id,
+          inboxTab,
+        },
+      );
+    expect((await tabAction("read-all", "priority")).status).toBe(204);
+    expect((await tabAction("archive-read", "other")).status).toBe(204);
+    expect(await inbox(workspace, ada.credentials)).toHaveLength(1);
+    expect((await tabAction("archive-read", "priority")).status).toBe(204);
+    expect(await inbox(workspace, ada.credentials)).toEqual([]);
   });
 
   test("taskUnblocked reaches the subscribers of the task that no longer waits", async () => {
@@ -1037,23 +1060,7 @@ describe("the inbox", () => {
     const shown = await inbox(workspace, ada.credentials);
     expect(
       Object.fromEntries(shown.map((each) => [each.type, each.inboxTab])),
-    ).toEqual({
-      taskAssignedToYou: "priority",
-      taskDelegatedToYou: "priority",
-      taskReturnedToYou: "priority",
-      taskMention: "priority",
-      taskCommentMention: "priority",
-      taskUnassignedFromYou: "other",
-      taskNewComment: "other",
-      taskStatusChanged: "other",
-      taskPriorityUrgent: "other",
-      taskUnblocked: "other",
-      pullRequestChecksFailed: "priority",
-      pullRequestMerged: "other",
-      pullRequestClosed: "other",
-      pullRequestChangesRequested: "other",
-      pullRequestApproved: "other",
-    });
+    ).toEqual(inboxTabOf);
   });
 
   test("a group with a mention stays in the priority tab after a comment, a read and a snooze, until the mention is archived", async () => {
@@ -1085,30 +1092,42 @@ describe("the inbox", () => {
     ]);
   });
 
-  test("a group says that it holds an unread mention after a later comment, until the mention is read", async () => {
-    const { workspace, ada, bob } = await team();
+  test("a group previews the newest unread mention separately from its latest notification", async () => {
+    const { workspace, ada, bob, cal } = await team();
     const task = await newTask(workspace, ada.credentials, {
       projectId: engId(workspace),
       title: "Export",
     });
-    const write = (body: string) =>
-      comment(workspace, bob.credentials, task.id, body);
+    const write = (by: Person, body: string) =>
+      comment(workspace, by.credentials, task.id, body);
     const shown = async () => (await inbox(workspace, ada.credentials))[0];
-    await write("one");
+    await write(bob, "The venue is booked.");
     expect(await shown()).toMatchObject({ readAt: null, unreadMention: false });
-    await write("@ada two");
-    await write("three");
+    const first = await write(bob, "@ada which venue?");
+    const second = await write(cal, "@ada **which date?**");
+    const latest = await write(bob, "The hall is free.");
     const newest = await shown();
     expect(newest).toMatchObject({
       type: "taskNewComment",
-      comment: { excerpt: "three" },
+      actor: { id: bob.id },
+      comment: { id: latest.id, excerpt: "The hall is free." },
       unreadMention: true,
+      unreadMentionCommentId: first.id,
+      mentionPreview: {
+        actor: { id: cal.id },
+        commentId: second.id,
+        text: "@ada which date?",
+      },
     });
     const path = `/api/v1/notifications/${newest?.id}`;
     await act(workspace, ada.credentials, "PATCH", path, { read: true });
-    expect(await shown()).toMatchObject({ unreadMention: false });
-    await write("four");
-    expect(await shown()).toMatchObject({ readAt: null, unreadMention: false });
+    const read = await shown();
+    expect(read).toMatchObject({
+      id: newest?.id,
+      unreadMention: false,
+      comment: { id: latest.id },
+    });
+    expect(read).not.toHaveProperty("mentionPreview");
   });
 
   test("a snoozed group is hidden until the snooze ends or new activity arrives", async () => {

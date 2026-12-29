@@ -2251,14 +2251,52 @@ function linksTo(url: string): SQL {
   );
 }
 
+const singleHan = /^\p{Script=Han}$/u;
+let hanVariants: Map<string, string[]> | undefined;
+
+function hanPatternsFor(q: string): string[] | null {
+  const normalized = q.trim().normalize("NFKC");
+  if (!singleHan.test(normalized)) return null;
+  if (!hanVariants) {
+    hanVariants = new Map();
+    const ranges: [number, number][] = [
+      [0x2e80, 0x33ff],
+      [0xf900, 0xfaff],
+      [0x1f200, 0x1f2ff],
+      [0x2f800, 0x2fa1f],
+    ];
+    for (const [lo, hi] of ranges) {
+      for (let cp = lo; cp <= hi; cp++) {
+        const ch = String.fromCodePoint(cp);
+        const nfkc = ch.normalize("NFKC");
+        if (nfkc === ch) continue;
+        for (const c of nfkc) {
+          if (!singleHan.test(c)) continue;
+          const list = hanVariants.get(c);
+          if (list) list.push(ch);
+          else hanVariants.set(c, [ch]);
+        }
+      }
+    }
+  }
+  const forms = new Set([normalized, ...(hanVariants.get(normalized) ?? [])]);
+  return [...forms].map((ch) => `%${ch}%`);
+}
+
 function textSearch(
   q: string,
   body: SQL,
   target: "task" | "title" | "comment" | "indexed",
 ) {
+  const discussion = target === "comment" || target === "indexed";
+  if (discussion) {
+    const hanPatterns = hanPatternsFor(q);
+    if (hanPatterns) {
+      return sql`${body} like any (${sql.param(hanPatterns)}::text[])`;
+    }
+  }
   const terms = q.split(/\s+/);
   const wholeWords = terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
-  const discussion = target === "comment" || target === "indexed";
   const tsq = sql`websearch_to_tsquery('simple', ${q})`;
   const words = sql`to_tsvector('simple', ${body}) @@ ${tsq}`;
   if (target === "task" && wholeWords) {

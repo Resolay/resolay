@@ -218,7 +218,7 @@ Read `GET /tasks/{ref}` for the original (`duplicateOf`) and direct copies (`dup
 
 `GET /tasks?holderActivity=true` adds `holderActedAt` to the open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. It is `null` when the agent has done none of these. Deleting a comment does not change the time. What others or the server write does not count, and tasks that a person holds do not have the field. The parameter needs a `limit` of at most 50, and a larger one answers `400 validation` with the pointer `/limit`. An older server ignores the parameter.
 
-To find a decision in a discussion or hand-off note, pass `q` with `comments=true` to `GET /tasks`. Comment search starts at two characters and skips deleted comments, agent progress updates and queries that only exclude words. All required terms must match in one comment or across the title and description. Title matches come first, then description matches, then comment matches. The requested `sort` applies within each group. For a comment-only match, `matchedComment` gives the comment ID and an excerpt. Older servers ignore `comments`.
+To find a decision in a discussion or hand-off note, pass `q` with `comments=true` to `GET /tasks`. Comment search starts at two characters (or one Han character) and skips deleted comments, agent progress updates and queries that only exclude words. All required terms must match in one comment or across the title and description. Title matches come first, then description matches, then comment matches. The requested `sort` applies within each group. For a comment-only match, `matchedComment` gives the comment ID and an excerpt. Older servers ignore `comments`.
 
 In the answers of the task routes, such as `GET /tasks/{ref}`, `childCounts` counts by status type all direct sub-tasks that the caller can read, including archived ones, and in an [event](webhooks.md) those in the Team of the event.
 
@@ -408,6 +408,8 @@ The limit of 50 holds when you add a favorite, and only those that you can read 
 `POST /api/v1/tasks/{ref}/notifications/read` (for people with `tasks:write`) takes `{ "upToEventSeq": <number> }`. If the caller has an unarchived notification on the task with no active snooze, the request marks their unread, unarchived notifications on that task through `upToEventSeq` as read, including snoozed ones. Mentions by the agent currently holding the task stay unread. Snooze times stay the same. A repeat with the same watermark can mark more notifications if eligibility changes.
 
 Resolving a thread marks the mentions of the caller in that thread as read, and nobody else's. Reopening it changes no notification.
+
+In `GET /api/v1/notifications` and the MCP tool `get_notifications`, `mentionPreview` gives the author (`actor`), `commentId`, and one-line `text` of the newest unread mention in a comment you can read. A change to Urgent puts its task group in the `priority` Inbox tab.
 
 In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
 
