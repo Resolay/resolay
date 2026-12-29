@@ -1773,11 +1773,10 @@ test.describe("while the test can hold the archive request", () => {
       for (let index = 0; index < 20; index++)
         await page.keyboard.press("Backspace");
       await first.promise;
-      expect(writes).toEqual(ids.slice(0, 1));
+      await last.promise;
       await expect.soft(row("Review item 21")).toBeFocused();
       expect.soft(await row("Review item 20").count()).toBe(0);
       releaseFirst.resolve();
-      await last.promise;
       await expect
         .soft(page.getByRole("main").getByRole("alert"))
         .toContainText("Forbidden");
@@ -1805,6 +1804,95 @@ test.describe("while the test can hold the archive request", () => {
     } finally {
       releaseFirst.resolve();
       releaseLast.resolve();
+    }
+  });
+
+  test("two quick archives both stay archived across a reload while the first answer is held", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Renew the domain");
+    await assign("Update the status page");
+    await assign("Archive the old wiki");
+    await untilInbox(reader, [
+      { title: "Archive the old wiki", type: "taskAssignedToYou" },
+      { title: "Update the status page", type: "taskAssignedToYou" },
+      { title: "Renew the domain", type: "taskAssignedToYou" },
+    ]);
+    await stopFollowingChanges(page);
+    const row = await openInbox(page, reader);
+    const firstSent = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    let firstHeld = false;
+    await page.route("**/api/v1/notifications/*/archive", async (route) => {
+      const response = await route.fetch();
+      if (!firstHeld) {
+        firstHeld = true;
+        firstSent.resolve();
+        await releaseFirst.promise;
+      }
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      await row("Update the status page").focus();
+      await page.keyboard.press("Backspace");
+      await firstSent.promise;
+      await expect(row("Update the status page")).toHaveCount(0);
+      await expect(row("Renew the domain")).toBeFocused();
+      await page.keyboard.press("Backspace");
+      await expect(row("Renew the domain")).toHaveCount(0);
+      await expect(row("Archive the old wiki")).toBeFocused();
+      await page.reload();
+      releaseFirst.resolve();
+      await expect(row("Archive the old wiki")).toBeVisible();
+      await expect(row("Update the status page")).toHaveCount(0);
+      await expect(row("Renew the domain")).toHaveCount(0);
+    } finally {
+      releaseFirst.resolve();
+    }
+  });
+
+  test("Undo of an archive whose request is still in flight keeps the notification in the Inbox", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Renew the domain");
+    await assign("Update the status page");
+    await untilInbox(reader, [
+      { title: "Update the status page", type: "taskAssignedToYou" },
+      { title: "Renew the domain", type: "taskAssignedToYou" },
+    ]);
+    await stopFollowingChanges(page);
+    const row = await openInbox(page, reader);
+    const archiveSent = Promise.withResolvers<void>();
+    const releaseArchive = Promise.withResolvers<void>();
+    const order: string[] = [];
+    await page.route("**/api/v1/notifications/*/archive", async (route) => {
+      order.push("archive:start");
+      archiveSent.resolve();
+      await releaseArchive.promise;
+      const response = await route.fetch();
+      order.push("archive:done");
+      await route.fulfill({ response });
+    });
+    await page.route("**/api/v1/notifications/*/restore", async (route) => {
+      order.push("restore:start");
+      await route.fallback();
+    });
+    try {
+      await row("Update the status page").focus();
+      await page.keyboard.press("Backspace");
+      await archiveSent.promise;
+      await expect(row("Update the status page")).toHaveCount(0);
+      await page.keyboard.press("Control+z");
+      releaseArchive.resolve();
+      await expect(row("Update the status page")).toBeVisible();
+      expect(order).toEqual(["archive:start", "archive:done", "restore:start"]);
+      await page.reload();
+      await expect(row("Update the status page")).toBeVisible();
+      await expect(row("Renew the domain")).toBeVisible();
+    } finally {
+      releaseArchive.resolve();
     }
   });
 

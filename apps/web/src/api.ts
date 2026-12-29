@@ -282,6 +282,11 @@ export function onMismatch(response: Response) {
 
 export const api = createClient({ fetch: apiFetch, onMismatch });
 
+export const keepaliveApi = createClient({
+  onMismatch,
+  fetch: (input, init) => apiFetch(input, { ...init, keepalive: true }),
+});
+
 const liveTasks = createClient({
   onMismatch,
   fetch: apiFetch,
@@ -1102,12 +1107,50 @@ export const myChatIntegrationsQuery = queryOptions({
 });
 
 export const inboxScope = { id: "notifications" };
+type InboxQueue = {
+  active: number;
+  byTarget: Map<string, Promise<unknown>>;
+  bulk: Promise<unknown>;
+};
+const inboxQueues = new WeakMap<QueryClient, InboxQueue>();
 
-export function refreshInbox(client: QueryClient) {
+function inboxQueue(client: QueryClient) {
+  let queue = inboxQueues.get(client);
+  if (!queue) {
+    queue = { active: 0, byTarget: new Map(), bulk: Promise.resolve() };
+    inboxQueues.set(client, queue);
+  }
+  return queue;
+}
+
+export function enqueueInbox<T>(
+  client: QueryClient,
+  target: string | undefined,
+  run: () => Promise<T>,
+) {
+  const queue = inboxQueue(client);
+  const wait = target
+    ? [queue.bulk, queue.byTarget.get(target)]
+    : [queue.bulk, ...queue.byTarget.values()];
+  const next = Promise.allSettled(wait).then(run);
+  const done = next.catch(() => {});
+  if (target) queue.byTarget.set(target, done);
+  else queue.bulk = done;
+  return next;
+}
+
+export function trackInboxWrite(client: QueryClient, delta: 1 | -1) {
+  const queue = inboxQueue(client);
+  queue.active += delta;
+  return queue.active === 1 && delta > 0;
+}
+
+export function refreshInbox(client: QueryClient, settled = false) {
   if (
     client.isMutating({
       predicate: ({ options }) => options.scope?.id === inboxScope.id,
-    }) !== 1
+    }) !== (settled ? 0 : 1) ||
+    (inboxQueues.get(client)?.active ?? 0) > 0
   )
     return;
   return client.invalidateQueries({ queryKey: [inboxScope.id] });
