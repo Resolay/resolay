@@ -3086,6 +3086,59 @@ test("personal choices stay out of filter drafts, links, resets and saves", asyn
   expect((await storedView(ada, id)).filter[0]?.values).toEqual(["1", "4"]);
 });
 
+test("filter values stay open when choosing one moves the menu under a still pointer", async ({
+  page,
+}) => {
+  const { key, ada, ben, view } = await seed();
+  const { id } = await view(ada, "By priority");
+  await stopFollowingChanges(page);
+  await openSignedIn(page, ben.api, `/teams/${key}/views/${id}`);
+  const board = button(page, "Board");
+  await expect(board).toBeVisible();
+  const written = answered(page, "PATCH", oneView);
+  await board.click();
+  await written;
+  await button(page, "Filter").focus();
+  await page.keyboard.press("Enter");
+  const assignee = page.getByRole("menuitem", {
+    name: "Assignee",
+    exact: true,
+  });
+  await expect(assignee).toBeVisible();
+  const before = await assignee.boundingBox();
+  if (!before) throw new Error("Missing Assignee item box");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.mouse.move(
+    before.x + before.width / 2,
+    before.y + before.height / 2,
+  );
+  await button(page, "Filter").focus();
+  await page.keyboard.press("Enter");
+  await walkTo(page, "menuitem", "Priority");
+  await page.keyboard.press("ArrowRight");
+  await walkTo(page, "menuitemcheckbox", "Urgent");
+  await page.keyboard.press("Enter");
+  await expect(bar(page)).toBeVisible();
+  await expect
+    .poll(async () => (await assignee.boundingBox())?.y)
+    .not.toBe(before.y);
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Urgent", exact: true }),
+  ).toBeChecked();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "High", exact: true }),
+  ).toBeChecked();
+});
+
 test("personal choices retry after a failed write", async ({ page }) => {
   const { key, ada, ben, view } = await seed();
   const { id } = await view(ada, "Docks");
