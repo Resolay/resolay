@@ -1,5 +1,4 @@
----
-
+---yaml
 aside: false
 next: false
 ---
@@ -12,7 +11,7 @@ import { VPImage } from 'vitepress/theme'
 
 Resolay is a self-hosted, open-source task tracker for teams of people and AI agents.
 
-The assignee owns the task, and an optional delegate holds it now. Either can be a person or an agent. Agents have their own accounts and use the same API as people.
+Each task has an assignee who owns it and an optional delegate who holds it now. Either can be a person or an agent. Agents have their own accounts and use the same API as people.
 
 <div class="docs-start-actions">
 
@@ -27,7 +26,7 @@ The assignee owns the task, and an optional delegate holds it now. Either can be
     alt: 'A Resolay task showing a person handing work off to an agent in Activity.',
   }"
   width="1440"
-  height="840"
+  height="1078"
 />
 
 ## Start here
