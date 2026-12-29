@@ -48,6 +48,7 @@ import {
   status,
   task,
 } from "./schema.ts";
+import { isBlockedColumn } from "./tasks.ts";
 import { findUserRow, toUser } from "./users.ts";
 
 type Row = typeof outcome.$inferSelect;
@@ -91,8 +92,12 @@ async function withTotals(
   db: Transaction,
   caller: Caller,
   rows: Row[],
+  now: Date,
+  timeZone = "UTC",
 ): Promise<Outcome[]> {
   if (!rows.length) return [];
+  const today = now.toLocaleDateString("sv-SE", { timeZone });
+  const since = new Date(now.getTime() - 7 * 86_400_000);
   const grouped = await db
     .select({
       outcomeId: outcomeTeam.outcomeId,
@@ -101,6 +106,18 @@ async function withTotals(
       name: project.name,
       type: status.type,
       total: count(task.id),
+      overdue:
+        sql<number>`count(${task.id}) filter (where ${status.type} not in ('completed', 'canceled') and ${task.dueOn} < ${today}::date)`.mapWith(
+          Number,
+        ),
+      blocked:
+        sql<number>`count(${task.id}) filter (where ${isBlockedColumn})`.mapWith(
+          Number,
+        ),
+      completedLast7Days:
+        sql<number>`count(${task.id}) filter (where ${status.type} = 'completed' and ${task.completedAt} >= ${since})`.mapWith(
+          Number,
+        ),
     })
     .from(outcomeTeam)
     .innerJoin(project, eq(project.id, outcomeTeam.teamId))
@@ -126,19 +143,29 @@ async function withTotals(
     .orderBy(asc(project.id));
 
   const teamsByOutcome = new Map<OutcomeId, Map<ProjectId, OutcomeTeam>>();
-  for (const { outcomeId, id, key, name, type, total } of grouped) {
+  const healthByOutcome = new Map<
+    OutcomeId,
+    [overdue: number, blocked: number, completedLast7Days: number]
+  >();
+  for (const row of grouped) {
     const teams =
-      teamsByOutcome.get(outcomeId) ?? new Map<ProjectId, OutcomeTeam>();
-    const team = teams.get(id) ?? {
-      id,
-      key: ProjectKey.parse(key),
-      name,
+      teamsByOutcome.get(row.outcomeId) ?? new Map<ProjectId, OutcomeTeam>();
+    const team = teams.get(row.id) ?? {
+      id: row.id,
+      key: ProjectKey.parse(row.key),
+      name: row.name,
       taskCounts: { ...zero },
       progress: null,
     };
-    if (type) team.taskCounts[type] = total;
-    teams.set(id, team);
-    teamsByOutcome.set(outcomeId, teams);
+    if (row.type) team.taskCounts[row.type] = row.total;
+    teams.set(row.id, team);
+    teamsByOutcome.set(row.outcomeId, teams);
+    const [o, b, c] = healthByOutcome.get(row.outcomeId) ?? [0, 0, 0];
+    healthByOutcome.set(row.outcomeId, [
+      o + row.overdue,
+      b + row.blocked,
+      c + row.completedLast7Days,
+    ]);
   }
   const latest = db
     .select({
@@ -181,6 +208,8 @@ async function withTotals(
       for (const type of StatusType.options)
         taskCounts[type] += team.taskCounts[type];
     }
+    const [overdueCount, blockedCount, completedLast7Days] =
+      healthByOutcome.get(row.id) ?? [0, 0, 0];
     return Outcome.parse({
       ...row,
       latestUpdate: byOutcome.get(row.id) ?? null,
@@ -188,6 +217,9 @@ async function withTotals(
       teams,
       taskCounts,
       progress: progress(taskCounts),
+      overdueCount,
+      blockedCount,
+      completedLast7Days,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       archivedAt: row.archivedAt?.toISOString() ?? null,
@@ -199,12 +231,14 @@ export function findOutcome(
   db: Database,
   authenticated: Caller,
   id: OutcomeId,
+  now = new Date(),
+  timeZone?: string,
 ) {
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller) return null;
     const rows = await tx.select().from(outcome).where(eq(outcome.id, id));
-    const [result] = await withTotals(tx, caller, rows);
+    const [result] = await withTotals(tx, caller, rows, now, timeZone);
     return result?.teams.length ? result : null;
   }, readSnapshot);
 }
@@ -213,11 +247,12 @@ export function listOutcomes(
   db: Database,
   authenticated: Caller,
   query: OutcomeListQuery,
+  now = new Date(),
 ) {
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller) return { problem: "not-found" } as const;
-    return outcomePage(tx, caller, query);
+    return outcomePage(tx, caller, query, now);
   }, readSnapshot);
 }
 
@@ -225,6 +260,7 @@ async function outcomePage(
   db: Transaction,
   caller: Caller,
   query: OutcomeListQuery,
+  now: Date,
 ) {
   const start = decodeCursor(query.cursor);
   if (!start.valid)
@@ -265,7 +301,7 @@ async function outcomePage(
     .orderBy(desc(outcome.id))
     .limit(query.limit + 1);
   const page = pageOf(rows, query.limit, (row) => row);
-  const data = await withTotals(db, caller, page.data);
+  const data = await withTotals(db, caller, page.data, now, query.timeZone);
   return {
     data: data.filter((item) => item.teams.length),
     nextCursor: page.nextCursor,
@@ -341,7 +377,7 @@ export async function createOutcome(
     .values({ ...fields, id, leadId, startOn, targetOn })
     .returning();
   return {
-    result: one(await withTotals(tx, access.caller, created)),
+    result: one(await withTotals(tx, access.caller, created, now)),
     events: [],
   };
 }
@@ -508,7 +544,7 @@ export async function setOutcomeArchived(
           })
           .where(eq(outcome.id, id))
           .returning();
-  return { result: one(await withTotals(tx, caller, rows)), events: [] };
+  return { result: one(await withTotals(tx, caller, rows, now)), events: [] };
 }
 
 export async function updateOutcome(
@@ -597,5 +633,5 @@ export async function updateOutcome(
         ),
       );
   if (!next.size) return { result: null, events: [] };
-  return { result: one(await withTotals(tx, caller, rows)), events: [] };
+  return { result: one(await withTotals(tx, caller, rows, now)), events: [] };
 }
