@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { type KeyPress, type ShellKey, shellKeyOf } from "./shell-keys.ts";
+import {
+  goToChordOf,
+  type KeyPress,
+  type ShellKey,
+  shellKeyOf,
+} from "./shell-keys.ts";
 import { shortcutEntries } from "./ui/shortcut-help.tsx";
 
 function press(key: string, modifiers: Partial<KeyPress> = {}): KeyPress {
@@ -166,5 +171,150 @@ describe("shellKeyOf", () => {
         "comment",
       ]),
     );
+  });
+});
+
+describe("goToChordOf", () => {
+  test.each([
+    ["i", "inbox"],
+    ["m", "myTasks"],
+    ["a", "active"],
+    ["b", "backlog"],
+    ["p", "projects"],
+    ["s", "settings"],
+  ] as const)("G then %s goes to %s", (key, destination) => {
+    const started = goToChordOf(press("g"), null, 100, on, true);
+    expect(started).toEqual({
+      kind: "started",
+      state: 1100,
+    });
+    expect(goToChordOf(press(key), started.state, 1099, on, true)).toEqual({
+      kind: "completed",
+      state: null,
+      destination,
+    });
+  });
+
+  test("expires at one second and leaves later letters with their usual meaning", () => {
+    const started = goToChordOf(press("g"), null, 0, on, true);
+    expect(goToChordOf(press("i"), started.state, 1000, on, true)).toEqual({
+      kind: "ignored",
+      state: null,
+    });
+    expect(shellKeyOf(press("i"), on)).toBe("take");
+  });
+
+  test.each(["c", "Escape"])(
+    "G then %s ends without its usual action",
+    (key) => {
+      const started = goToChordOf(press("g"), null, 0, on, true);
+      expect(goToChordOf(press(key), started.state, 1, on, true)).toEqual({
+        kind: "completed",
+        state: null,
+        destination: null,
+      });
+    },
+  );
+
+  test.each(["a", "b"])("G then %s ends without a team", (key) => {
+    const started = goToChordOf(press("g"), null, 0, on, false);
+    expect(goToChordOf(press(key), started.state, 1, on, false)).toEqual({
+      kind: "completed",
+      state: null,
+      destination: null,
+    });
+  });
+
+  test("consumes only the second key and later keys keep their usual meaning", () => {
+    const started = goToChordOf(press("g"), null, 0, on, true);
+    const completed = goToChordOf(press("i"), started.state, 1, on, true);
+    expect(completed.kind).toBe("completed");
+    expect(shellKeyOf(press("i"), on)).toBe("take");
+    expect(goToChordOf(press("c"), null, 2, on, true)).toEqual({
+      kind: "ignored",
+      state: null,
+    });
+    expect(shellKeyOf(press("c"), on)).toBe("createTask");
+  });
+
+  test("a held G keeps the first deadline and does not start another chord", () => {
+    const started = goToChordOf(press("g"), null, 100, on, true);
+    const repeated = goToChordOf(
+      press("g", { repeat: true }),
+      started.state,
+      600,
+      on,
+      true,
+    );
+    expect(repeated).toEqual({ kind: "ignored", state: started.state });
+    expect(
+      goToChordOf(press("i"), repeated.state, 700, on, true),
+    ).toMatchObject({ kind: "completed", destination: "inbox" });
+  });
+
+  test.each([
+    ["input", { target: inside("input") }],
+    ["shift", { shiftKey: true }],
+    ["alt", { altKey: true }],
+    ["control", { ctrlKey: true }],
+    ["command", { metaKey: true }],
+    ["composition", { isComposing: true }],
+    ["composition key code", { keyCode: 229 }],
+    ["menu", { target: inside('[role="menu"]') }],
+    ["dialog", { target: inside('[role="dialog"]') }],
+  ] as [string, Partial<KeyPress>][])(
+    "G does not start in %s",
+    (_name, blocked) => {
+      expect(goToChordOf(press("g", blocked), null, 0, on, true)).toEqual({
+        kind: "ignored",
+        state: null,
+      });
+    },
+  );
+
+  test("single-key shortcuts off prevents G from starting and cancels a pending chord", () => {
+    expect(goToChordOf(press("g"), null, 0, off, true)).toEqual({
+      kind: "ignored",
+      state: null,
+    });
+    const started = goToChordOf(press("g"), null, 0, on, true);
+    expect(goToChordOf(press("i"), started.state, 1, off, true)).toEqual({
+      kind: "ignored",
+      state: null,
+    });
+  });
+
+  test.each([
+    ["input", { target: inside("input") }, on],
+    ["modifier", { shiftKey: true }, on],
+    ["composition", { isComposing: true }, on],
+    ["menu", { target: inside('[role="menu"]') }, on],
+    ["dialog", { target: inside('[role="dialog"]') }, on],
+    ["disabled shortcuts", {}, off],
+  ] as [string, Partial<KeyPress>, () => boolean][])(
+    "a second key in %s cancels the chord without a destination",
+    (_name, blocked, singleKeys) => {
+      const started = goToChordOf(press("g"), null, 0, on, true);
+      expect(
+        goToChordOf(press("i", blocked), started.state, 1, singleKeys, true),
+      ).toEqual({ kind: "ignored", state: null });
+    },
+  );
+
+  test("the help list keeps all six page shortcuts under one heading", () => {
+    const entries = shortcutEntries.filter((entry) =>
+      entry.keys.startsWith("G "),
+    );
+    expect(
+      entries.map(({ keys, action, singleKey }) => [keys, action, singleKey]),
+    ).toEqual([
+      ["G I", "Go to Inbox", true],
+      ["G M", "Go to My tasks", true],
+      ["G A", "Go to Active", true],
+      ["G B", "Go to Backlog", true],
+      ["G P", "Go to Projects", true],
+      ["G S", "Go to Settings", true],
+    ]);
+    expect(new Set(entries.map(({ group }) => group)).size).toBe(1);
   });
 });

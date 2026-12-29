@@ -43,6 +43,7 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Projects everyone can then read",
     "This team takes part in no project.",
   ],
+  "/shell-keys.ts": ["projects"],
   "/screens/task.tsx": [
     "Project",
     "Project:",
@@ -66,6 +67,7 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Go to project:",
     "Projects",
   ],
+  "/ui/shortcut-help.tsx": ["Go to Projects"],
 };
 const visibleProperties = new Set([
   "label",
