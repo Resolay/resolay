@@ -1,4 +1,5 @@
 import {
+  type BrowserContext,
   expect,
   type Page,
   type Request,
@@ -20,20 +21,24 @@ export function answered(page: Page, method: string, path: RegExp) {
   );
 }
 
-export function watchReads(page: Page, matches: (request: Request) => boolean) {
+export function watchReads(
+  source: Page | BrowserContext,
+  matches: (request: Request) => boolean,
+) {
   const pending = new Set<Request>();
-  page.on("request", (request) => {
+  source.on("request", (request) => {
     if (request.method() === "GET" && matches(request)) pending.add(request);
   });
   const done = (request: Request) => {
     pending.delete(request);
   };
-  page.on("requestfinished", done);
-  page.on("requestfailed", done);
+  source.on("requestfinished", done);
+  source.on("requestfailed", done);
   return {
     next: () =>
-      page.waitForResponse(
-        (response) =>
+      source.waitForEvent(
+        "response",
+        (response: Response) =>
           response.request().method() === "GET" && matches(response.request()),
       ),
     settled: async (after?: Promise<Response>) => {
