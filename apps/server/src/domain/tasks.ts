@@ -7,6 +7,7 @@ import {
   type HandoffComment,
   type LabelGroupId,
   type LabelId,
+  mentionPattern,
   type OutcomeId,
   type ProjectId,
   type PullRequestStage,
@@ -751,8 +752,6 @@ export function departurePatch(
 ): TaskPatch {
   return { delegateId: null, handoffNote: departureNotes[departure](handle) };
 }
-
-const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
 const lazyLineLimit = 10_000;
 

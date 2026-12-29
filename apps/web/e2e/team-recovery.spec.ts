@@ -924,6 +924,9 @@ test.describe("Delete team", () => {
       const link = sidebar.getByRole("link", { name: team.name });
       await link.click();
       await expect(page).toHaveURL(settings(team));
+      await expect(
+        page.getByText(`${team.key} · ${team.name}`, { exact: true }),
+      ).toBeVisible();
       await enterKey(page, team);
       await expect(submit(page)).toBeEnabled();
       const release = Promise.withResolvers<void>();

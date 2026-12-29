@@ -360,6 +360,9 @@ test("changes refresh agents with work and bring in new agents", async ({
     }),
   ).toBeVisible();
   await navigation.getByRole("link", { name: "My tasks" }).click();
+  await expect(
+    page.getByRole("heading", { name: "My tasks", level: 1 }),
+  ).toBeVisible();
   await agents.click();
   await expect(heading).toBeVisible();
 
@@ -413,6 +416,9 @@ test("expanded agent work stays expanded after leaving and returning", async ({
     group.getByRole("link", { name: /Pack the final sample/ }),
   ).toBeVisible();
   await navigation.getByRole("link", { name: "My tasks" }).click();
+  await expect(
+    page.getByRole("heading", { name: "My tasks", level: 1 }),
+  ).toBeVisible();
   await agents.click();
   await expect(group.getByRole("heading")).toHaveAccessibleName(
     `${agent.displayName}, 51 visible open tasks`,

@@ -1129,12 +1129,12 @@ for (const width of [1280, 390]) {
       "aria-current",
       "page",
     );
+    await expect(header).toHaveText(`${project.key}${project.name}2`);
     await expect(teamTab(page, "All")).not.toHaveAttribute("aria-current");
     expect(await identifiersOf(main(page))).toEqual([
       mold.identifier,
       pour.identifier,
     ]);
-    await expect(header).toHaveText(`${project.key}${project.name}2`);
     await layoutButton(page, "Board").click();
     await expect(board(page).locator("h2")).toHaveText([
       /^Todo\s*1$/,
@@ -1155,14 +1155,14 @@ for (const width of [1280, 390]) {
 
     await teamTab(page, "Backlog").click();
     await expect(page).toHaveURL(`/teams/${project.key}/backlog`);
+    await expect
+      .poll(() => identifiersOf(main(page)))
+      .toEqual([idea.identifier]);
     await expect(board(page)).toHaveCount(0);
     await expect(layoutButton(page, "List")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await expect
-      .poll(() => identifiersOf(main(page)))
-      .toEqual([idea.identifier]);
     await teamTab(page, "All").click();
     await expect(rows(main(page))).toHaveCount(4);
     await expect(board(page)).toHaveCount(0);
