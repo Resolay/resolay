@@ -184,6 +184,20 @@ export const inventory = {
     actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
     invariants: ["onlyCurrentVisitFocuses"],
   },
+  "comment-send": {
+    actions: ["sendFirst", "confirmFirst", "receiveTimeline", "sendSecond"],
+    invariants: ["secondCommentCanSend"],
+  },
+  "view-filter-save": {
+    actions: [
+      "publishDisplay",
+      "changeViewElsewhere",
+      "saveFilter",
+      "receiveDisplay",
+      "writeFilter",
+    ],
+    invariants: ["filterSaveAccountsForOwnPublish"],
+  },
   "command-highlight": {
     actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
     invariants: ["lostHighlightStaysCleared"],
@@ -999,6 +1013,16 @@ export const checks = {
     minimumStates: 7,
     singleWorker: true,
   },
+  "formal/comment-send.tla.ts": {
+    inventory: inventory["comment-send"],
+    minimumStates: 6,
+    singleWorker: true,
+  },
+  "formal/view-filter-save.tla.ts": {
+    inventory: inventory["view-filter-save"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
   "formal/command-highlight.tla.ts": {
     inventory: inventory["command-highlight"],
     minimumStates: 12,
@@ -1772,6 +1796,18 @@ export const checks = {
     "onlyCurrentVisitFocuses",
     "chooseResult chooseResult receiveLiveComment",
     valueIs("focused", true),
+  ),
+  "formal/mutants/comment-send-waits-for-timeline.tla.ts": mutant(
+    "comment-send",
+    "secondCommentCanSend",
+    "sendFirst confirmFirst sendSecond",
+    valueIs("second", "draft"),
+  ),
+  "formal/mutants/view-filter-save-keeps-old-version.tla.ts": mutant(
+    "view-filter-save",
+    "filterSaveAccountsForOwnPublish",
+    "publishDisplay saveFilter receiveDisplay writeFilter",
+    valueIs("result", "conflict"),
   ),
   "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
     "command-highlight",
