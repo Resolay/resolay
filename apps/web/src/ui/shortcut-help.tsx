@@ -17,6 +17,7 @@ type Row = [string, string, string, (ShellKey | true)?];
 const outside = "Outside text fields and open controls";
 const focused = "Focused task in a list or board";
 const taskOrSelected = "Task page, focused task or selected tasks";
+const copyScope = "Task page, focused task, Peek or selected tasks";
 const inboxItem = "Focused notification in Inbox";
 const inboxTask = "Task opened from Inbox";
 
@@ -76,13 +77,22 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["Shift+D", "Change due date", taskOrSelected, "due"],
       ["M", "Focus comment editor", "Task page", "comment"],
       ["D", "Delegate task", taskOrSelected, "delegate"],
-      ["I", "Assign to me", "Task page or focused task", "take"],
+      ["I", "Assign to me", taskOrSelected, "take"],
       [
         "Mod+Z",
         "Undo last change",
-        "Manual move, status, priority, assignee, delegate, due date or label change, marking a duplicate, archiving selected tasks, or Inbox archive or snooze",
+        "Manual move, status, priority, assignee, delegate, due date, project or label change, marking a duplicate, archiving selected tasks, or Inbox archive or snooze",
       ],
-      ["Mod+Shift+.", "Copy git branch name", "Task page (HTTPS or localhost)"],
+      [
+        "Mod+Shift+.",
+        "Copy git branch name",
+        "Task page, focused task, Peek or one selected task",
+        "copyBranch",
+      ],
+      ["Mod+.", "Copy identifier", copyScope, "copyIdentifier"],
+      ["Mod+Shift+,", "Copy link", copyScope, "copyLink"],
+      ["Shift+P", "Change project", taskOrSelected, "project"],
+      ["Mod+Shift+M", "Move to team", taskOrSelected, "move"],
     ],
   ],
   [
@@ -100,7 +110,7 @@ const rawGroups: readonly [string, readonly Row[]][] = [
         "Focused row or move handle in a manual list",
       ],
       ["Enter / Space", "Open move menu", "Move handle in a manual list"],
-      ["Alt+V", "Save view", "Team list or board with filters"],
+      ["Alt+V", "Save view", "Team tasks with filters or a different display"],
       ["U", "Mark as read or unread", inboxItem],
       ["Alt+U", "Mark all in tab as read", "Inbox"],
       ["H", "Snooze notification", inboxItem],
@@ -110,6 +120,18 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["Backspace / Delete", "Archive notification", inboxItem],
       ["Backspace / Delete", "Archive notification", inboxTask, true],
       ["Shift+Backspace / Shift+Delete", "Archive read notifications", "Inbox"],
+      [
+        "Shift+V",
+        "Open Display",
+        "Task list or board with display options",
+        "display",
+      ],
+      [
+        "Mod+B",
+        "Switch between list and board",
+        "Task view with layout options",
+        "layout",
+      ],
     ],
   ],
 ];
@@ -124,6 +146,7 @@ const tokens: Record<string, [string, string, string, string]> = {
   Left: ["←", "←", "Left arrow", "Left arrow"],
   Right: ["→", "→", "Right arrow", "Right arrow"],
   ".": [".", ".", "Period", "Period"],
+  ",": [",", ",", "Comma", "Comma"],
   "?": ["?", "?", "Question mark", "Question mark"],
 };
 
@@ -157,7 +180,7 @@ const catalog = rawGroups.map(([group, rows]) => ({
       action,
       scope,
       singleKey:
-        flag === true || (flag !== undefined && flag !== "commandMenu"),
+        flag === true || (flag !== undefined && !keys.startsWith("Mod+")),
       ...(typeof flag === "string" ? { shellKey: flag } : {}),
       chords,
       one,
@@ -170,9 +193,14 @@ export const shortcutEntries: readonly ShortcutEntry[] = catalog.flatMap(
   ({ entries }) => entries,
 );
 
+const usesCommand = () =>
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
 export function commandShortcut(key: string) {
   const entry = shortcutEntries.find((entry) => entry.shellKey === key);
-  return entry && singleKeyShortcutsOn() ? { shortcut: entry.keys } : {};
+  return entry && (!entry.singleKey || singleKeyShortcutsOn())
+    ? { shortcut: entry.keys.replace("Mod", usesCommand() ? "⌘" : "Ctrl") }
+    : {};
 }
 
 const kbd =
@@ -185,9 +213,7 @@ export function ShortcutHelpDialog({
 }) {
   const [query, setQuery] = useState("");
   const baseId = useId();
-  const mac = /Mac|iPhone|iPad|iPod/i.test(
-    navigator.platform || navigator.userAgent,
-  );
+  const mac = usesCommand();
   const singleKeysOn = singleKeyShortcutsOn();
   const trimmed = query.trim().toLowerCase();
   const words = trimmed.split(/\s+/).filter(Boolean);

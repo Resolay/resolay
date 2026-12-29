@@ -69,9 +69,9 @@ export const isKnownDraft = (at: unknown): at is ViewDraft | undefined =>
 export const displayOf = ({ viewType, display }: SavedView) =>
   ({ ...displayViews[viewType].builtIn, ...display }) as Display;
 
-const shownDisplay = (view: SavedView) => {
+const shownDisplay = (display: Display) => {
   const { viewOrdering, layout, orderManually, orderReversed, ...shown } =
-    displayOf(view);
+    display;
   const ordering = orderManually
     ? "manual"
     : shown.orderByRecentlyFinished
@@ -84,6 +84,9 @@ const shownDisplay = (view: SavedView) => {
     shownLayout({ ...shown, layout }),
   ]);
 };
+
+export const sameDisplay = (a: Display, b: Display) =>
+  shownDisplay(a) === shownDisplay(b);
 
 const comparable = (filter: readonly ViewCondition[]) =>
   filter
@@ -99,4 +102,4 @@ export const sameFilter = (a: SavedView, b: SavedView | ViewDraft) =>
 
 export const isChanged = (view: SavedView, draft: ViewDraft) =>
   !sameFilter(view, draft) ||
-  shownDisplay(view) !== shownDisplay({ ...view, ...draft });
+  !sameDisplay(displayOf(view), displayOf({ ...view, ...draft }));

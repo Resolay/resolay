@@ -518,6 +518,48 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "project"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/OutcomeId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "due"
                   ]
                 },
@@ -668,6 +710,10 @@
         "format": "uuid"
       },
       "LabelId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "OutcomeId": {
         "type": "string",
         "format": "uuid"
       },
@@ -4124,10 +4170,6 @@
           "createdAt",
           "updatedAt"
         ]
-      },
-      "OutcomeId": {
-        "type": "string",
-        "format": "uuid"
       },
       "OutcomeState": {
         "type": "string",
@@ -8886,7 +8928,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The fields of the filter that name a status, label, person or agent that is gone. Such a value matches no task."
+            "description": "The fields of the filter that name a status, label, person, agent or project that is gone. A project outside the team is also missing."
           },
           "version": {
             "type": "integer",

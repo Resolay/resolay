@@ -101,7 +101,7 @@ import {
   watchFocus,
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
-import type { TaskKey } from "../shell-keys.ts";
+import type { CopyKey, TaskKey } from "../shell-keys.ts";
 import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
 import {
@@ -162,6 +162,7 @@ import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
 import { useReactions } from "../ui/reactions.tsx";
 import { commandShortcut } from "../ui/shortcut-help.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
+import { taskCopyCommands } from "../ui/task-copy.ts";
 import { DueDate } from "../ui/task-views.tsx";
 import { UnsentTexts } from "../ui/unsent-texts.tsx";
 import { useNarrow } from "../ui/use-narrow.ts";
@@ -509,7 +510,7 @@ function TaskDetailView({
   } = useSuspenseQuery(timelineQuery(task.identifier));
   useReadTaskNotifications(task.identifier, timeline, isFetching, refetch);
   const mentions = useMentionSource(project);
-  const branchCopy = useBranchCopy(task);
+  const taskCopy = useTaskCopy(task);
   const relations = useRelations(task);
   const returned = useHandedBack(task, project, timeline.data);
   const narrow = useNarrow();
@@ -563,7 +564,7 @@ function TaskDetailView({
             actions &&
             createPortal(
               <TaskActions
-                {...{ task, project, branchCopy, archive, relations, handoffs }}
+                {...{ task, project, taskCopy, archive, relations, handoffs }}
               />,
               actions,
             )
@@ -671,7 +672,9 @@ function TaskHeader({
   );
 }
 
-type Picker = Exclude<TaskKey, "take" | "comment"> | "hand-back";
+type Picker =
+  | Exclude<TaskKey, "take" | "comment" | "move" | CopyKey>
+  | "hand-back";
 type HandoffAction = { label: string; run: () => void };
 
 function Properties({
@@ -777,6 +780,7 @@ function Properties({
     ["due", "Change due date…", true],
     ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
+    ["project", "Change project…", online && task.archivedAt === null],
     [
       "delegate",
       "Delegate to…",
@@ -796,14 +800,16 @@ function Properties({
     ...(canTake ? [{ ...assign, ...commandShortcut(assign.id) }] : []),
   ]);
   useTaskKeys((key, event) => {
-    if (key === "comment" || !online || task.archivedAt !== null) return;
+    if (!online || task.archivedAt !== null) return;
+    const choice = choices.find(([name]) => name === key);
+    if (!(choice || key === "take")) return;
     const link =
       event.target instanceof Element &&
       event.target.closest('a[href^="/tasks/"]');
     if (link && link.getAttribute("href") !== `/tasks/${task.identifier}`)
       return;
     event.preventDefault();
-    if (key !== "take") openPicker(key, true, event);
+    if (choice) openPicker(choice[0], true, event);
     else if (canTake) take();
   });
   const actorText = useActorText();
@@ -976,7 +982,12 @@ function Properties({
         />
       </Property>
       <Property label="Project">
-        <OutcomePicker task={task} project={project} write={write} />
+        <OutcomePicker
+          task={task}
+          project={project}
+          write={write}
+          menu={pickerState("project")}
+        />
       </Property>
       <div className="mt-2 flex flex-wrap gap-2" data-delegate>
         <Handoff
@@ -999,13 +1010,15 @@ function OutcomePicker({
   task,
   project,
   write,
+  menu,
 }: {
   task: TaskDetail;
   project: Project;
   write: TaskWrite;
+  menu: { open: boolean; onOpenChange: (open: boolean) => void };
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const [open, setOpen] = useState(false);
+  const { open } = menu;
   const options = useQuery({
     ...outcomesQuery(me.id, project.key),
     enabled: open,
@@ -1022,6 +1035,10 @@ function OutcomePicker({
   const loading = task.outcomeId !== null && linked === undefined;
   const name =
     task.outcomeId === null ? "No project" : (linked?.name ?? "Project");
+  const choose = (outcomeId: OutcomeId | null) => {
+    if (outcomeId !== task.outcomeId)
+      void write.record({ outcomeId }, () => ({ outcomeId }));
+  };
   return (
     <div className="flex items-center gap-1">
       {task.outcomeId !== null ? (
@@ -1040,7 +1057,7 @@ function OutcomePicker({
           {linked.name}
         </Link>
       ) : null}
-      <Menu open={open} onOpenChange={setOpen}>
+      <Menu {...menu}>
         <MenuTrigger
           className={
             linked ? "rounded-md px-2 py-1 hover:bg-hover" : pickerTrigger
@@ -1058,17 +1075,10 @@ function OutcomePicker({
           collisionPadding={8}
           className="min-w-0! max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
         >
-          <MenuItem onSelect={() => write.mutate(() => ({ outcomeId: null }))}>
-            No project
-          </MenuItem>
+          <MenuItem onSelect={() => choose(null)}>No project</MenuItem>
           {options.isSuccess && !options.isFetching
             ? options.data.map((outcome) => (
-                <MenuItem
-                  key={outcome.id}
-                  onSelect={() =>
-                    write.mutate(() => ({ outcomeId: outcome.id }))
-                  }
-                >
+                <MenuItem key={outcome.id} onSelect={() => choose(outcome.id)}>
                   <span className="min-w-0 truncate">{outcome.name}</span>
                 </MenuItem>
               ))
@@ -1102,42 +1112,20 @@ function ConfirmedOutcome({
   return null;
 }
 
-function useBranchCopy(task: TaskDetail) {
+function useTaskCopy(task: TaskDetail) {
   const [copied, setCopied] = useState("");
-  const branch = task.identifier.toLowerCase();
-  const copyBranch = {
-    id: "copy-branch-name",
-    label: "Copy git branch name",
-    worksOffline: true,
-    run: () =>
-      navigator.clipboard.writeText(branch).then(
-        () => setCopied(`Copied ${branch}`),
-        () => setCopied("The branch name could not be copied."),
-      ),
-  };
-  const copies = window.isSecureContext ? [copyBranch] : [];
+  const copies = taskCopyCommands([task], setCopied);
   usePageCommands(task.identifier, () => copies);
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const pressed =
-      event.code === "Period" &&
-      event.shiftKey &&
-      !event.altKey &&
-      event.metaKey !== event.ctrlKey;
-    if (!pressed || event.repeat || event.defaultPrevented) return;
-    for (const { run } of copies) {
-      event.preventDefault();
-      run();
-    }
+  useTaskKeys((key, event) => {
+    const copy = copies.find(({ id }) => id === key);
+    if (!copy) return;
+    event.preventDefault();
+    void copy.run();
   });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
   return { copied, copies };
 }
 
-type BranchCopy = ReturnType<typeof useBranchCopy>;
+type TaskCopy = ReturnType<typeof useTaskCopy>;
 
 function useArchive(task: TaskDetail) {
   const { id, identifier, archivedAt } = task;
@@ -1181,14 +1169,14 @@ function useArchive(task: TaskDetail) {
 function TaskActions({
   task,
   project,
-  branchCopy,
+  taskCopy,
   archive,
   relations,
   handoffs,
 }: {
   task: TaskDetail;
   project: Project;
-  branchCopy: BranchCopy;
+  taskCopy: TaskCopy;
   archive: ReturnType<typeof useArchive>;
   relations: ReturnType<typeof useRelations>;
   handoffs: HandoffAction[];
@@ -1205,13 +1193,23 @@ function TaskActions({
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
-  const { copied, copies } = branchCopy;
+  const { copied, copies } = taskCopy;
   const find = () => findComments.run(relations.trigger.current);
   const defer = (run: () => void) => () => {
     afterMenu.current = run;
   };
   const items = [...relations.commands, ...copies, archive];
-  const move = { id: "move", label: "Move to team…", run: () => setOpen(true) };
+  const move = {
+    id: "move",
+    label: "Move to team…",
+    ...commandShortcut("move"),
+    run: () => setOpen(true),
+  };
+  useTaskKeys((key, event) => {
+    if (key !== "move" || !targets.length || reason) return;
+    event.preventDefault();
+    move.run();
+  });
   usePageCommands(task.identifier, () => (targets.length ? [move] : []));
   return (
     <>
