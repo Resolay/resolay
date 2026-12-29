@@ -1,13 +1,11 @@
 import {
   type CommentId,
-  getTaskRoute,
   type ListedTask,
   listTasksRoute,
   type ProjectKey,
   type TaskId,
   TaskIdentifier,
 } from "@resolay/schema";
-import { createClient, isProblem } from "@resolay/sdk";
 import {
   useInfiniteQuery,
   useQueries,
@@ -26,9 +24,8 @@ import {
 } from "react";
 import {
   api,
-  apiFetch,
+  exactTaskQuery,
   meQuery,
-  onMismatch,
   projectsQuery,
   statusesQuery,
 } from "../api.ts";
@@ -41,7 +38,6 @@ import {
   taskExcerpt,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
-import { liveOnlyHeader } from "../offline.ts";
 import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
@@ -50,12 +46,6 @@ import { StatusDot } from "./status-dot.tsx";
 import { useOnline } from "./use-online.ts";
 
 export const taskSearchLimit = 10;
-
-const liveTasks = createClient({
-  onMismatch,
-  fetch: apiFetch,
-  headers: { [liveOnlyHeader]: "true" },
-});
 
 const compactSearch = window.matchMedia("(width < 40rem)");
 
@@ -97,21 +87,8 @@ function useTaskSearch(
         number && teamKey ? `${teamKey}-${number}` : searched.toUpperCase(),
       ).data;
   const exact = useQuery({
-    queryKey: ["tasks", "exact", me.id, ref],
-    queryFn: async ({ signal }) => {
-      if (!ref) return null;
-      try {
-        return await liveTasks.request(getTaskRoute, {
-          params: { ref },
-          signal,
-        });
-      } catch (error) {
-        if (!isProblem(error, "not-found")) throw error;
-        return null;
-      }
-    },
+    ...exactTaskQuery(me.id, ref),
     enabled: ref !== undefined,
-    ...uncached,
   });
   const search = useInfiniteQuery({
     queryKey: ["tasks", "search", me.id, searched],

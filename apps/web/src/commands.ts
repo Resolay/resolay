@@ -1,11 +1,17 @@
 import {
+  type ActorSummary,
   excerptWindow,
   matchExcerpt,
+  type Project,
   type ProjectId,
+  type ProjectKey,
   splitAtMatches,
   type Task,
+  TaskIdentifier,
 } from "@resolay/schema";
 import type { ReactNode } from "react";
+import { shownName } from "./names.ts";
+import { duplicateNames } from "./team-actors.ts";
 
 export { excerptWindow, matchExcerpt, splitAtMatches };
 
@@ -79,4 +85,52 @@ export function mergedByLabel(groups: readonly CommandGroup[]): CommandGroup[] {
     merged.set(label, [...(merged.get(label) ?? []), ...commands]);
   }
   return [...merged].map(([label, commands]) => ({ label, commands }));
+}
+
+export function peopleCommands(
+  actors: readonly Pick<
+    ActorSummary,
+    "id" | "kind" | "handle" | "displayName" | "deactivatedAt"
+  >[],
+  team: Pick<Project, "id" | "key" | "name"> | undefined,
+  jump: (id: string, label: string, href: string) => Command,
+  teamFirst = true,
+): Command[] {
+  const duplicates = duplicateNames(actors);
+  return actors.flatMap((actor) => {
+    const { id, kind, displayName, handle } = actor;
+    const alias = duplicates.has(displayName) ? ` @${handle}` : "";
+    const name = `${shownName(actor)}${alias}`;
+    const keywords = `@${handle}`;
+    const page: Command = {
+      ...jump(
+        `actor-${id}`,
+        kind === "agent" ? `Tasks of ${name}` : `Activity of ${name}`,
+        kind === "agent"
+          ? `/agents?agent=${id}`
+          : `/activity?actor=${id}&teams=all`,
+      ),
+      keywords,
+    };
+    if (!team) return [page];
+    const inTeam: Command = {
+      ...jump(
+        id,
+        `Tasks of ${name} in ${team.name}`,
+        `/teams/${team.key}?holder=${id}&view=list`,
+      ),
+      keywords,
+      teamIds: [team.id],
+    };
+    return teamFirst ? [inTeam, page] : [page, inTeam];
+  });
+}
+
+export function earlierTeamTaskRef(
+  projectKey: ProjectKey,
+  q: string | undefined,
+): TaskIdentifier | undefined {
+  if (!q) return undefined;
+  const ref = TaskIdentifier.safeParse(q.trim().toUpperCase()).data;
+  return ref?.startsWith(`${projectKey}-`) ? ref : undefined;
 }
