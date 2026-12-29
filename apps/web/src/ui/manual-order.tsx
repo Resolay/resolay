@@ -155,10 +155,8 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
         aria-label={`Move ${task.identifier}`}
         className="absolute left-6 z-10 grid h-11 w-8 touch-none select-none place-items-center rounded text-ink-muted hover:bg-tint focus-visible:outline-focus md:h-9 cursor-grab aria-disabled:cursor-default aria-disabled:opacity-50"
         onKeyDown={(event) => {
-          if (pointer.current) {
-            if (event.key === "Escape") cancel();
-            return;
-          }
+          if (event.key === "Escape") cancel();
+          if (pointer.current) return;
           const step = rowSteps[event.key];
           if (!event.altKey || !event.key.startsWith("Arrow") || !step) return;
           event.preventDefault();
@@ -247,11 +245,12 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
           };
           frame = requestAnimationFrame(track);
         }}
-        onPointerMove={(event) =>
-          pointer.current?.update(event.clientX, event.clientY)
+        onPointerMove={({ isPrimary, clientX, clientY }) =>
+          isPrimary && pointer.current?.update(clientX, clientY)
         }
-        onPointerUp={(event) => {
-          pointer.current?.update(event.clientX, event.clientY);
+        onPointerUp={({ isPrimary, clientX, clientY }) => {
+          if (!isPrimary) return;
+          pointer.current?.update(clientX, clientY);
           pointer.current?.finish(true);
         }}
         onPointerCancel={cancel}
