@@ -731,19 +731,8 @@ const liveUpdate = (caller: Reader) =>
 const iso = (col: string) =>
   sql`to_char(${sql.raw(col)} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
-async function selectNotices(db: Queryable, caller: Reader, extra: SQL) {
-  const { rows } = await db.execute<{ i: object; u: object; b: string }>(sql`
-    SELECT jsonb_build_object('id', n.id, 'kind', n.kind, 'createdAt', ${iso("n.created_at")},
-        'readAt', ${iso("n.read_at")}, 'archivedAt', ${iso("n.archived_at")},
-        'outcome', jsonb_build_object('id', o.id, 'name', o.name)) AS i,
-      jsonb_build_object('id', u.id, 'health', u.health, 'author',
-        CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id', a.id, 'kind', a.kind, 'handle', a.handle, 'displayName', a.display_name) END) AS u,
-      u.body AS b
-    FROM ${outcomeNotice} n
-    JOIN ${outcomeUpdate} u ON u.id = n.outcome_update_id AND u.deleted_at IS NULL
-    JOIN ${outcome} o ON o.id = u.outcome_id
-    LEFT JOIN ${actor} a ON a.id = u.author_id AND a.kind <> 'system'
-    WHERE n.user_id = ${caller.actor.id} AND (SELECT ${canReadOutcome(caller, sql`o.id`)}) ${extra}`);
+async function readNotices(db: Queryable, query: SQL) {
+  const { rows } = await db.execute<{ i: object; u: object; b: string }>(query);
   return rows.map(({ i, u, b }) => {
     const update = {
       ...u,
@@ -754,11 +743,26 @@ async function selectNotices(db: Queryable, caller: Reader, extra: SQL) {
   });
 }
 
+const noticeSelect = (from: SQL, where: SQL) => sql`
+  SELECT jsonb_build_object('id', n.id, 'kind', n.kind, 'createdAt', ${iso("n.created_at")},
+      'readAt', ${iso("n.read_at")}, 'archivedAt', ${iso("n.archived_at")},
+      'outcome', jsonb_build_object('id', o.id, 'name', o.name)) AS i,
+    jsonb_build_object('id', u.id, 'health', u.health, 'author',
+      CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id', a.id, 'kind', a.kind, 'handle', a.handle, 'displayName', a.display_name) END) AS u,
+    u.body AS b
+  FROM ${from}
+  JOIN ${outcomeUpdate} u ON u.id = n.outcome_update_id AND u.deleted_at IS NULL
+  JOIN ${outcome} o ON o.id = u.outcome_id
+  LEFT JOIN ${actor} a ON a.id = u.author_id AND a.kind <> 'system'
+  ${where}`;
+
 export const listOutcomeNotices = (db: Queryable, caller: Reader) =>
-  selectNotices(
+  readNotices(
     db,
-    caller,
-    sql`AND n.archived_at IS NULL ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
+    noticeSelect(
+      sql`${outcomeNotice} n`,
+      sql`WHERE n.user_id = ${caller.actor.id} AND n.archived_at IS NULL AND (SELECT ${canReadOutcome(caller, sql`o.id`)}) ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
+    ),
   );
 
 export async function updateOutcomeNotice(
@@ -769,12 +773,15 @@ export async function updateOutcomeNotice(
 ) {
   const set = (v: boolean | undefined, c: string) =>
     v ? sql`coalesce(${sql.raw(c)}, now())` : sql.raw(v === false ? "NULL" : c);
-  const { rowCount } = await db.execute(sql`
-    UPDATE ${outcomeNotice} SET read_at = ${set(p.read, "read_at")}, archived_at = ${set(p.archived, "archived_at")}
-    WHERE id = ${id} AND user_id = ${caller.actor.id} AND ${liveUpdate(caller)}`);
-  return rowCount
-    ? (await selectNotices(db, caller, sql`AND n.id = ${id}`))[0]
-    : null;
+  const [row] = await readNotices(
+    db,
+    sql`WITH n AS (
+      UPDATE ${outcomeNotice} SET read_at = ${set(p.read, "read_at")}, archived_at = ${set(p.archived, "archived_at")}
+      WHERE id = ${id} AND user_id = ${caller.actor.id} AND ${liveUpdate(caller)}
+      RETURNING *
+    ) ${noticeSelect(sql`n`, sql``)}`,
+  );
+  return row ?? null;
 }
 
 export async function readAllOutcomeNotices(
@@ -783,7 +790,7 @@ export async function readAllOutcomeNotices(
   through: OutcomeNoticeId,
 ) {
   const { rows } = await db.execute<{ found: boolean }>(sql`
-    WITH b AS (SELECT created_at, id FROM ${outcomeNotice} WHERE id = ${through} AND user_id = ${caller.actor.id}),
+    WITH b AS (SELECT created_at, id FROM ${outcomeNotice} WHERE id = ${through} AND user_id = ${caller.actor.id} AND ${liveUpdate(caller)}),
     m AS (UPDATE ${outcomeNotice} SET read_at = now() FROM b
       WHERE user_id = ${caller.actor.id} AND archived_at IS NULL AND read_at IS NULL
         AND (${outcomeNotice.createdAt}, ${outcomeNotice.id}) <= (b.created_at, b.id) AND ${liveUpdate(caller)})

@@ -146,19 +146,31 @@ test("new updates and edits notify readable active humans, handle lead promotion
     update: { id: first.id, health: "atRisk" },
   });
 
-  const readLead = await send(
+  const oldLeadId = leadNotices[0]?.id;
+  const archivedLead = await send(
     w.app,
     "PATCH",
-    `/api/v1/outcome-notices/${leadNotices[0]?.id}`,
-    { as: lead.credentials, body: { read: true } },
+    `/api/v1/outcome-notices/${oldLeadId}`,
+    { as: lead.credentials, body: { read: true, archived: true } },
   );
-  expect(readLead.status).toBe(200);
-  expect(OutcomeNotice.parse(readLead.body).readAt).not.toBeNull();
+  expect(archivedLead.status).toBe(200);
+  expect(OutcomeNotice.parse(archivedLead.body)).toMatchObject({
+    readAt: expect.any(String),
+    archivedAt: expect.any(String),
+  });
 
+  const between = await postUpdate(
+    w,
+    writer.credentials,
+    project.id,
+    "Progress update",
+  );
   await editUpdate(w, writer.credentials, project.id, first.id, 1, {
     health: "offTrack",
   });
-  expect((await notices(w, lead.credentials))[0]?.readAt).not.toBeNull();
+  expect((await notices(w, lead.credentials)).map((n) => n.update.id)).toEqual([
+    between.id,
+  ]);
   expect(await notices(w, bob.credentials)).toEqual([]);
 
   await editUpdate(w, writer.credentials, project.id, first.id, 2, {
@@ -170,13 +182,42 @@ test("new updates and edits notify readable active humans, handle lead promotion
   expect(bobNotices[0]).toMatchObject({ kind: "mention", readAt: null });
 
   const promotedLead = await notices(w, lead.credentials);
-  expect(promotedLead).toHaveLength(1);
+  expect(promotedLead).toHaveLength(2);
+  expect(promotedLead[0]?.id).not.toBe(oldLeadId);
   expect(promotedLead[0]).toMatchObject({
-    id: leadNotices[0]?.id,
     kind: "mention",
     readAt: null,
     archivedAt: null,
+    update: { id: first.id },
   });
+  expect(promotedLead[1]).toMatchObject({
+    kind: "posted",
+    readAt: null,
+    update: { id: between.id },
+  });
+  refused(
+    await send(w.app, "POST", "/api/v1/outcome-notices/read-all", {
+      as: lead.credentials,
+      body: { through: oldLeadId },
+    }),
+    "not-found",
+  );
+  refused(
+    await send(w.app, "PATCH", `/api/v1/outcome-notices/${oldLeadId}`, {
+      as: lead.credentials,
+      body: { archived: true },
+    }),
+    "not-found",
+  );
+  expect(
+    (await notices(w, lead.credentials)).map((n) => [
+      n.update.id,
+      n.readAt === null,
+    ]),
+  ).toEqual([
+    [first.id, true],
+    [between.id, true],
+  ]);
 
   const leadMentionedOnPost = await postUpdate(
     w,
@@ -185,7 +226,7 @@ test("new updates and edits notify readable active humans, handle lead promotion
     "@lead direct ping",
   );
   const leadAfter = await notices(w, lead.credentials);
-  expect(leadAfter).toHaveLength(2);
+  expect(leadAfter).toHaveLength(3);
   expect(leadAfter[0]).toMatchObject({
     kind: "mention",
     update: { id: leadMentionedOnPost.id },
@@ -246,6 +287,19 @@ test("mixed-team visibility, deleted updates, access loss and restoration, archi
   const items = NoticeList.parse(raw.body).data;
   expect(items.map((n) => n.update.id)).toEqual([second.id, first.id]);
 
+  const otherProject = result(
+    await outcomes(w, w.admin).create({
+      name: "Still Visible",
+      leadTeamId: open.id,
+    }),
+    201,
+  );
+  const stayUnread = await postUpdate(
+    w,
+    w.admin,
+    otherProject.id,
+    "@visitor keep unread",
+  );
   const third = await postUpdate(
     w,
     w.admin,
@@ -265,6 +319,7 @@ test("mixed-team visibility, deleted updates, access loss and restoration, archi
   const afterReadAll = await notices(w, visitor.credentials);
   expect(afterReadAll.map((n) => [n.update.id, n.readAt !== null])).toEqual([
     [third.id, false],
+    [stayUnread.id, false],
     [second.id, true],
     [first.id, true],
   ]);
@@ -279,7 +334,7 @@ test("mixed-team visibility, deleted updates, access loss and restoration, archi
   expect(OutcomeNotice.parse(archived.body).archivedAt).not.toBeNull();
   expect(
     (await notices(w, visitor.credentials)).map((n) => n.update.id),
-  ).toEqual([second.id, first.id]);
+  ).toEqual([stayUnread.id, second.id, first.id]);
 
   const undone = await send(
     w.app,
@@ -292,46 +347,60 @@ test("mixed-team visibility, deleted updates, access loss and restoration, archi
     archivedAt: null,
     readAt: null,
   });
-  expect(await notices(w, visitor.credentials)).toHaveLength(3);
+  expect(await notices(w, visitor.credentials)).toHaveLength(4);
 
+  const fourth = await postUpdate(w, w.admin, project.id, "@visitor temporary");
+  const [fourthNotice] = await notices(w, visitor.credentials);
   const deleted = await send(
     w.app,
     "DELETE",
-    `/api/v1/outcomes/${project.id}/updates/${second.id}`,
+    `/api/v1/outcomes/${project.id}/updates/${fourth.id}`,
     { as: w.admin, headers: { "If-Match": '"1"' } },
   );
   expect(deleted.status).toBe(204);
   expect(
     (await notices(w, visitor.credentials)).map((n) => n.update.id),
-  ).toEqual([third.id, first.id]);
+  ).toEqual([third.id, stayUnread.id, second.id, first.id]);
   refused(
-    await send(w.app, "PATCH", `/api/v1/outcome-notices/${items[0]?.id}`, {
+    await send(w.app, "PATCH", `/api/v1/outcome-notices/${fourthNotice?.id}`, {
       as: visitor.credentials,
       body: { read: false },
     }),
     "not-found",
   );
-
-  result(await outcomes(w, w.admin).edit(project.id, { teamIds: [priv.id] }));
-  expect(await notices(w, visitor.credentials)).toEqual([]);
   refused(
-    await send(
-      w.app,
-      "PATCH",
-      `/api/v1/outcome-notices/${afterReadAll[0]?.id}`,
-      { as: visitor.credentials, body: { read: true } },
-    ),
+    await send(w.app, "POST", "/api/v1/outcome-notices/read-all", {
+      as: visitor.credentials,
+      body: { through: fourthNotice?.id },
+    }),
     "not-found",
   );
-  await act(
-    w,
-    visitor.credentials,
-    "POST",
-    "/api/v1/outcome-notices/read-all",
-    {
-      through: afterReadAll[0]?.id,
-    },
+  expect(
+    (await notices(w, visitor.credentials)).find(
+      (n) => n.update.id === stayUnread.id,
+    )?.readAt,
+  ).toBeNull();
+
+  const hiddenBoundary = afterReadAll[0]?.id;
+  result(await outcomes(w, w.admin).edit(project.id, { teamIds: [priv.id] }));
+  expect(
+    (await notices(w, visitor.credentials)).map((n) => n.update.id),
+  ).toEqual([stayUnread.id]);
+  refused(
+    await send(w.app, "PATCH", `/api/v1/outcome-notices/${hiddenBoundary}`, {
+      as: visitor.credentials,
+      body: { read: true },
+    }),
+    "not-found",
   );
+  refused(
+    await send(w.app, "POST", "/api/v1/outcome-notices/read-all", {
+      as: visitor.credentials,
+      body: { through: hiddenBoundary },
+    }),
+    "not-found",
+  );
+  expect((await notices(w, visitor.credentials))[0]?.readAt).toBeNull();
 
   result(
     await outcomes(w, w.admin).edit(project.id, {
@@ -341,6 +410,8 @@ test("mixed-team visibility, deleted updates, access loss and restoration, archi
   const restored = await notices(w, visitor.credentials);
   expect(restored.map((n) => [n.update.id, n.readAt !== null])).toEqual([
     [third.id, false],
+    [stayUnread.id, false],
+    [second.id, true],
     [first.id, true],
   ]);
 
@@ -353,7 +424,65 @@ test("mixed-team visibility, deleted updates, access loss and restoration, archi
     "UPDATE project SET deleted_at = NULL, deletion_deadline = NULL WHERE id = $1",
     [open.id],
   );
-  expect(await notices(w, visitor.credentials)).toHaveLength(2);
+  expect(await notices(w, visitor.credentials)).toHaveLength(4);
+});
+
+test("a failed notice PATCH when access is revoked leaves the notice unread", async () => {
+  const w = await setUpWorkspace();
+  const secret = await createProject(w, w.admin, "PRIV");
+  const reader = await person(w, "reader");
+  await setMember(w, secret.key, reader.id);
+  const project = result(
+    await outcomes(w, w.admin).create({ name: "Vault", leadTeamId: secret.id }),
+    201,
+  );
+  await postUpdate(w, w.admin, project.id, "@reader check");
+  const [anchor] = await notices(w, reader.credentials);
+  const arrived = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const query = w.pool.query.bind(w.pool) as (...args: unknown[]) => unknown;
+  let paused = false;
+  using spy = vi.spyOn(w.pool, "query").mockImplementation(((
+    ...args: unknown[]
+  ) => {
+    const first = args[0];
+    const text =
+      typeof first === "string"
+        ? first
+        : first && typeof first === "object" && "text" in first
+          ? first.text
+          : undefined;
+    if (
+      !paused &&
+      typeof text === "string" &&
+      text.includes("jsonb_build_object")
+    ) {
+      paused = true;
+      arrived.resolve();
+      return released.promise.then(() => query(...args));
+    }
+    return query(...args);
+  }) as typeof w.pool.query);
+  const patch = send(w.app, "PATCH", `/api/v1/outcome-notices/${anchor?.id}`, {
+    as: reader.credentials,
+    body: { read: true },
+  });
+  try {
+    await arrived.promise;
+    const revoked = await send(
+      w.app,
+      "DELETE",
+      `/api/v1/projects/${secret.key}/members/${reader.id}`,
+      { as: w.admin },
+    );
+    expect(revoked.status).toBe(204);
+  } finally {
+    released.resolve();
+    spy.mockRestore();
+  }
+  refused(await patch, "not-found");
+  await setMember(w, secret.key, reader.id);
+  expect((await notices(w, reader.credentials))[0]?.readAt).toBeNull();
 });
 
 test("newest 100 cap, cleanup retention, team purge cascade, query plan, and previous-version compatibility", async () => {

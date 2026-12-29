@@ -118,7 +118,7 @@ async function notifyOutcomeUpdate(
     JOIN ${actor} a ON a.id = u.actor_id AND a.deactivated_at IS NULL
     WHERE ${canReadOutcome({ account: sql`u.actor_id`, visits: true }, row.outcomeId)}
     ON CONFLICT (user_id, outcome_update_id) DO UPDATE
-    SET kind = 'mention', read_at = NULL, archived_at = NULL, created_at = clock_timestamp()
+    SET id = uuidv7(), kind = 'mention', read_at = NULL, archived_at = NULL, created_at = clock_timestamp()
     WHERE ${outcomeNotice.kind} = 'posted'`);
 }
 

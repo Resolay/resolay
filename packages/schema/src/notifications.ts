@@ -579,10 +579,6 @@ export const OutcomeNoticeId = brandedId("OutcomeNoticeId");
 export type OutcomeNoticeId = z.infer<typeof OutcomeNoticeId>;
 export const OutcomeNoticeKind = z.enum(["mention", "posted"]);
 export type OutcomeNoticeKind = z.infer<typeof OutcomeNoticeKind>;
-export const outcomeNoticeCategory: Record<
-  OutcomeNoticeKind,
-  NotificationCategory
-> = { mention: "mentions", posted: "statusChanges" };
 export const OutcomeNotice = z
   .object({
     id: OutcomeNoticeId,
