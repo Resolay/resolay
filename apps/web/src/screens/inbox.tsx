@@ -52,6 +52,7 @@ import {
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
+  isLatestUndo,
   localDateTimeInput,
   newestShownId,
   snoozeChoices,
@@ -156,10 +157,7 @@ export function useInboxChanges(
   });
   const send = (request: Change["send"], edit: InboxEdit, undo?: Undo) => {
     setError(null);
-    if (undo) {
-      undo.waiting = "pending";
-      notice?.steps.push(undo);
-    }
+    if (undo) notice?.start(undo);
     change.mutate({
       send: request,
       ...(undo && { undo }),
@@ -934,7 +932,14 @@ export function useInboxUndo(
     context: {
       steps,
       restored,
-      show: (step: Undo) => setMessage({ step }),
+      start: (step: Undo) => {
+        step.waiting = "pending";
+        steps.push(step);
+        setMessage(null);
+      },
+      show: (step: Undo) => {
+        if (isLatestUndo(steps, step)) setMessage({ step });
+      },
       forgetArchive: (id: TaskId) => {
         for (const step of steps)
           if (step.archivedTask === id) step.waiting = "refused";
