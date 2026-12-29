@@ -62,11 +62,13 @@ const fields: readonly [FilterKey, string][] = [
 ];
 type Props = {
   projectKey?: ProjectKey;
+  availableFields?: readonly FilterKey[];
+  members?: readonly EligibleActor[];
   filters: TaskFilters;
   statuses?: readonly Status[];
   onChange: (next: TaskFilters) => void;
   saved?: boolean;
-  start?: string;
+  start?: ReactNode;
   children?: ReactNode;
 };
 
@@ -90,18 +92,34 @@ const useLabels = (k?: ProjectKey) =>
     queries: k ? Array.of({ ...labelsQuery(k), refetchOnReconnect: true }) : [],
   })[0]?.data;
 
-const useActors = (k?: ProjectKey) =>
-  useQueries({ queries: k ? Array.of(everyActorQuery) : [] })[0]?.data;
+const useActors = (needed: boolean) =>
+  useQueries({ queries: needed ? Array.of(everyActorQuery) : [] })[0]?.data;
 
 export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
-  const { projectKey, filters, statuses = [], onChange, tasks = [] } = p;
+  const {
+    projectKey,
+    availableFields,
+    filters,
+    statuses = [],
+    onChange,
+    tasks = [],
+  } = p;
+  const shownFields = projectKey
+    ? fields
+    : availableFields
+      ? fields.filter(([k]) => availableFields.includes(k))
+      : [];
+  const needActors = Boolean(
+    projectKey ||
+      availableFields?.some((k) => k === "assignee" || k === "holder"),
+  );
   const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
   const { data: me } = useSuspenseQuery(meQuery);
   const members =
     useSuspenseQueries({
       queries: projectKey ? Array.of(membersQuery(projectKey)) : [],
     })[0]?.data ?? [];
-  const actors = useActors(projectKey);
+  const actors = useActors(needActors);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
   const [editing, edit] = useState(false);
@@ -129,6 +147,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     ...new Set<ActorId>([
       me.id,
       ...members.flatMap((m) => (m.actor.deactivatedAt ? [] : [m.actor.id])),
+      ...(p.members ?? []).flatMap((m) => (m.deactivatedAt ? [] : [m.id])),
       ...tasks.flatMap((t) => t.assigneeId ?? []),
       ...tasks.flatMap((t) => t.holderId ?? []),
       ...([...filters.assignee, ...filters.holder].filter(
@@ -228,7 +247,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
           scrollTo(0, back.y);
         }}
       >
-        {(projectKey ? fields : []).map(([k, label]) => (
+        {shownFields.map(([k, label]) => (
           <DropdownMenu.Sub key={k}>
             <DropdownMenu.SubTrigger className={menuItem}>
               {filters.not.includes(k) ? `${label} is not` : label}
@@ -273,9 +292,10 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
 export function useFilterWords(
   key?: ProjectKey,
   statuses: readonly Status[] = [],
+  needActors = false,
 ) {
   const labels = useLabels(key);
-  const actors = useActors(key);
+  const actors = useActors(Boolean(key || needActors));
   const dupes = duplicateNames(actors ?? []);
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
     status: (v) => statuses.find((s) => s.id === v)?.name,
@@ -319,8 +339,12 @@ export function useFilterWords(
 }
 
 export function TaskFilterChips(p: Props & { count: number | undefined }) {
-  const { projectKey, filters, statuses, count, onChange } = p;
-  const { valuesOf } = useFilterWords(projectKey, statuses);
+  const { projectKey, availableFields, filters, statuses, count, onChange } = p;
+  const { valuesOf } = useFilterWords(
+    projectKey,
+    statuses,
+    Boolean(availableFields?.some((k) => k === "assignee" || k === "holder")),
+  );
   if (!hasFilters(filters) && !p.start) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
@@ -377,7 +401,9 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
-        hidden={!projectKey || !hasFilters(filters)}
+        hidden={
+          !(projectKey || availableFields?.length) || !hasFilters(filters)
+        }
         onClick={() => update(filtersFromSearch({}))}
       >
         Clear filters

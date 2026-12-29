@@ -1,0 +1,81 @@
+import { describe, expect, test } from "vitest";
+import { sampleOutcome } from "./outcome-fixture.ts";
+import {
+  outcomeSearch,
+  projectTaskSearch,
+  visibleOutcomes,
+} from "./outcome-search.ts";
+
+describe("outcomeSearch", () => {
+  test("keeps valid team, state, archived, q and sort parameters", () => {
+    expect(
+      outcomeSearch({
+        team: "ENG",
+        state: "started",
+        archived: "true",
+        q: "failover",
+        sort: "target",
+      }),
+    ).toEqual({
+      team: "ENG",
+      state: "started",
+      archived: true,
+      q: "failover",
+      sort: "target",
+    });
+    expect(outcomeSearch({ sort: "invalid", q: "" })).toEqual({});
+  });
+});
+
+describe("visibleOutcomes", () => {
+  const alpha = { ...sampleOutcome("Alpha"), targetOn: "2027-02-01" };
+  const beta = { ...sampleOutcome("beta"), targetOn: null };
+  const gamma = { ...sampleOutcome("Gamma"), targetOn: "2026-12-31" };
+  const all = [beta, alpha, gamma];
+
+  test("filters by case-insensitive name substring", () => {
+    expect(
+      visibleOutcomes(all, { q: " ALPH " }).map((item) => item.name),
+    ).toEqual(["Alpha"]);
+  });
+
+  test("orders by target date with missing target dates last", () => {
+    expect(
+      visibleOutcomes(all, { sort: "target" }).map((item) => item.name),
+    ).toEqual(["Gamma", "Alpha", "beta"]);
+  });
+
+  test("orders by name case-insensitively", () => {
+    expect(
+      visibleOutcomes(all, { sort: "name" }).map((item) => item.name),
+    ).toEqual(["Alpha", "beta", "Gamma"]);
+  });
+});
+
+describe("projectTaskSearch", () => {
+  test("keeps multi-team filters, quick filters, and tasksTeam while dropping status and label", () => {
+    expect(
+      projectTaskSearch({
+        priority: "1",
+        assignee: "me",
+        holder: "none",
+        due: "overdue",
+        q: "invoice",
+        blocked: "true",
+        finished: "7d",
+        tasksTeam: "ENG",
+        status: "00000000-0000-0000-0000-000000000001",
+        label: "none",
+      }),
+    ).toEqual({
+      priority: 1,
+      assignee: "me",
+      holder: "none",
+      due: "overdue",
+      q: "invoice",
+      blocked: true,
+      finished: "7d",
+      tasksTeam: "ENG",
+    });
+  });
+});

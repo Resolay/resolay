@@ -1524,6 +1524,11 @@ export function captureSession(client: QueryClient) {
 
 export type Session = ReturnType<typeof captureSession>;
 
+const localTimeZone = () => {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return tz === "UTC" ? undefined : tz;
+};
+
 export function outcomesQuery(
   userId: ActorId,
   team?: ProjectKey,
@@ -1547,6 +1552,7 @@ export function outcomesQuery(
               ...(team ? { team } : {}),
               ...(state ? { state: [state] } : {}),
               archived: archived ? "true" : "false",
+              ...(localTimeZone() ? { timeZone: localTimeZone() } : {}),
             },
             signal,
           }),
@@ -1586,7 +1592,11 @@ export function outcomeQuery(userId: ActorId, id: OutcomeId) {
     staleTime: 0,
     queryFn: ({ client, signal }) =>
       readOutcome(client, captureSession(client), userId, id, signal, () =>
-        api.request(getOutcomeRoute, { params: { id }, signal }),
+        api.request(getOutcomeRoute, {
+          params: { id },
+          query: localTimeZone() ? { timeZone: localTimeZone() } : {},
+          signal,
+        }),
       ),
     retry: false,
   });
@@ -1598,6 +1608,7 @@ export function outcomeTasksQuery(
   teams: readonly ProjectId[],
   sort: TaskSort = "priority",
   archived = false,
+  q?: string,
 ) {
   return queryOptions({
     queryKey: [
@@ -1605,6 +1616,7 @@ export function outcomeTasksQuery(
       teams.toSorted(),
       sort,
       archived,
+      ...(q ? [q] : []),
     ] as const,
     staleTime: 0,
     queryFn: keepingNewerShownTasks(({ signal }) =>
@@ -1615,6 +1627,7 @@ export function outcomeTasksQuery(
           limit: 200,
           sort,
           archived: archived ? "true" : "false",
+          ...(q ? { q } : {}),
         },
         signal,
       }),

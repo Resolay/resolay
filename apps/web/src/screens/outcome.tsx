@@ -60,8 +60,21 @@ import {
   type ShownOutcome,
   showSavedOutcome,
 } from "../outcome-cache.ts";
+import {
+  type ProjectTaskSearch,
+  projectFilterFields,
+  projectTaskSearch,
+} from "../outcome-search.ts";
 import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
+import {
+  filtersFromSearch,
+  filterTasks,
+  forReader,
+  hasFilters,
+  searchWithFilters,
+  type TaskFilters,
+} from "../task-filters.ts";
 import {
   groupRows,
   inDisplayOrder,
@@ -94,9 +107,11 @@ import {
   MenuTrigger,
 } from "../ui/menu.tsx";
 import { NewerVersion } from "../ui/newer-version.tsx";
+import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { TitleHeading, titleInputStyle } from "../ui/title-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
+import { useToday } from "../ui/when.tsx";
 import {
   keepProjectDraft,
   type ProjectDraft,
@@ -115,14 +130,30 @@ declare module "@tanstack/react-router" {
 const defaultDisplay: Display = {
   ...resolveDisplay("myTasks", storedDisplay([]), untouched),
   showCompletedTasks: "all",
+  fieldTimeWithHolder: false,
 };
 
-export function OutcomeScreen({ id }: { id: string }) {
+export function OutcomeScreen({
+  id,
+  search,
+}: {
+  id: string;
+  search: ProjectTaskSearch;
+}) {
   const parsed = OutcomeId.safeParse(id);
-  if (!parsed.success) return <NotFound />;
-  return <LoadedOutcome id={parsed.data} />;
+  return parsed.success ? (
+    <LoadedOutcome id={parsed.data} search={search} />
+  ) : (
+    <NotFound />
+  );
 }
-function LoadedOutcome({ id }: { id: OutcomeId }) {
+function LoadedOutcome({
+  id,
+  search,
+}: {
+  id: OutcomeId;
+  search: ProjectTaskSearch;
+}) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data, error, refetch } = useQuery(outcomeQuery(me.id, id));
   const online = useOnline();
@@ -137,7 +168,13 @@ function LoadedOutcome({ id }: { id: OutcomeId }) {
   return (
     <>
       {outcomeNotFound(error) ? <NotFound /> : failure}
-      {outcome && <OutcomeDetail key={`${me.id}-${id}`} outcome={outcome} />}
+      {outcome && (
+        <OutcomeDetail
+          key={`${me.id}-${id}`}
+          outcome={outcome}
+          search={search}
+        />
+      )}
       {!outcome && !failure && <LoadingRows />}
       {!outcome && error && (
         <UnavailableDrafts key={id} person={me.id} id={id} />
@@ -289,9 +326,69 @@ function useOutcomeText(
   };
 }
 
-function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
+function ProjectQuickFilters({
+  search,
+  hasBase,
+  onChange,
+  onClear,
+}: {
+  search: ProjectTaskSearch;
+  hasBase: boolean;
+  onChange: (next: ProjectTaskSearch) => void;
+  onClear: () => void;
+}) {
+  const chips = [
+    ...(search.blocked
+      ? ([
+          ["Blocked", () => onChange({ ...search, blocked: undefined })],
+        ] as const)
+      : []),
+    ...(search.finished === "7d"
+      ? ([
+          [
+            "Finished in last 7 days",
+            () => onChange({ ...search, finished: undefined }),
+          ],
+        ] as const)
+      : []),
+  ];
+  return (
+    <>
+      {chips.map(([label, remove]) => (
+        <span
+          key={label}
+          className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-xs text-ink"
+        >
+          <span>{label}</span>
+          <button
+            type="button"
+            aria-label={`Remove ${label} filter`}
+            onClick={remove}
+            className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      {!hasBase && (
+        <Button variant="ghost" className="h-7 px-2 text-xs" onClick={onClear}>
+          Clear filters
+        </Button>
+      )}
+    </>
+  );
+}
+
+function OutcomeDetail({
+  outcome,
+  search,
+}: {
+  outcome: ShownOutcome;
+  search: ProjectTaskSearch;
+}) {
   const teams = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
+  const today = useToday();
   const actorName = useActorNames();
   const mentions = useWorkspaceMentionSource();
   const queryClient = useQueryClient();
@@ -307,14 +404,27 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     count: number;
     teamId: string;
   } | null>(null);
-  const [taskTeam] = useState<string | null>(
-    () =>
-      outcome.teams.find(
-        (team) =>
-          team.key ===
-          new URLSearchParams(window.location.search).get("tasksTeam"),
-      )?.id ?? null,
-  );
+  const taskTeam =
+    outcome.teams.find((team) => team.key === search.tasksTeam)?.id ?? null;
+  const filters = filtersFromSearch(search);
+  const hasQuickFilter = Boolean(search.blocked || search.finished);
+  const hasAnyFilter = hasFilters(filters) || hasQuickFilter;
+  const setSearch = (next: ProjectTaskSearch) =>
+    void navigate({
+      to: "/project/$id",
+      params: { id: outcome.id },
+      search: projectTaskSearch(next),
+      resetScroll: false,
+    });
+  const setFilters = (next: TaskFilters) =>
+    setSearch({
+      ...searchWithFilters(next),
+      ...(search.blocked ? { blocked: true } : {}),
+      ...(search.finished ? { finished: search.finished } : {}),
+      ...(search.tasksTeam ? { tasksTeam: search.tasksTeam } : {}),
+    });
+  const clearAllFilters = () =>
+    setSearch(search.tasksTeam ? { tasksTeam: search.tasksTeam } : {});
   const [expanded, setExpanded] = useState(false);
   const [openPicker, setOpenPicker] = useState<Picker | null>(null);
   const [dateVersion, setDateVersion] = useState<number | null>(null);
@@ -348,6 +458,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       outcome.id,
       visibleIds,
       sortOf[display.viewOrdering],
+      false,
+      filters.q,
     ),
   );
   const archivedTasks = useQuery({
@@ -357,6 +469,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       visibleIds,
       sortOf[display.viewOrdering],
       true,
+      filters.q,
     ),
     enabled: taskTeam !== null,
   });
@@ -544,10 +657,24 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       visibleIds.includes(task.projectId) &&
       (taskTeam === null || task.projectId === taskTeam),
   );
-  const ordered = inDisplayOrder(visibleTasks, display);
+  const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+  const filteredTasks = filterTasks(
+    visibleTasks,
+    forReader(filters, me.id),
+    statuses,
+    today,
+  ).filter(
+    (task) =>
+      (!search.blocked || task.isBlocked) &&
+      (search.finished !== "7d" ||
+        (task.completedAt !== null &&
+          Date.parse(task.completedAt) >= sevenDaysAgo)),
+  );
+  const ordered = inDisplayOrder(filteredTasks, display);
   const rows = taskRows(ordered, statuses, me.id).filter(
     (row) =>
       display.showCompletedTasks === "all" ||
+      search.finished === "7d" ||
       (row.status?.type !== "completed" && row.status?.type !== "canceled"),
   );
   const grouping =
@@ -661,6 +788,39 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               outcome.taskCounts.completed}{" "}
             tasks done
           </p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {(outcome.overdueCount ?? 0) > 0 && (
+              <Link
+                to="/project/$id"
+                params={{ id: outcome.id }}
+                search={{ due: "overdue" }}
+                hash="project-tasks"
+                className="text-danger underline"
+              >
+                {outcome.overdueCount} overdue
+              </Link>
+            )}
+            {(outcome.blockedCount ?? 0) > 0 && (
+              <Link
+                to="/project/$id"
+                params={{ id: outcome.id }}
+                search={{ blocked: true }}
+                hash="project-tasks"
+                className="underline"
+              >
+                {outcome.blockedCount} blocked
+              </Link>
+            )}
+            <Link
+              to="/project/$id"
+              params={{ id: outcome.id }}
+              search={{ finished: "7d" }}
+              hash="project-tasks"
+              className="text-ink-muted underline hover:text-ink"
+            >
+              {outcome.completedLast7Days ?? 0} finished in last 7 days
+            </Link>
+          </div>
           {outcome.teams.map((team) => (
             <div
               key={team.id}
@@ -685,18 +845,46 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           ))}
         </section>
         <section id="project-tasks" className="mt-6">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold">Tasks</h2>
+            <TaskFilterMenu
+              availableFields={projectFilterFields}
+              members={actors}
+              filters={filters}
+              tasks={visibleTasks}
+              onChange={setFilters}
+            />
             <DisplayMenu options={options} localOnly />
             {taskTeam ? (
-              <a
+              <Link
                 className={buttonStyles("secondary")}
-                href={`${window.location.pathname}#project-tasks`}
+                to="/project/$id"
+                params={{ id: outcome.id }}
+                search={projectTaskSearch({ ...search, tasksTeam: undefined })}
+                hash="project-tasks"
               >
                 Show all tasks
-              </a>
+              </Link>
             ) : null}
           </div>
+          <TaskFilterChips
+            availableFields={projectFilterFields}
+            filters={filters}
+            count={haveTasks ? rows.length : undefined}
+            onChange={(next) =>
+              hasFilters(next) ? setFilters(next) : clearAllFilters()
+            }
+            start={
+              hasQuickFilter ? (
+                <ProjectQuickFilters
+                  search={search}
+                  hasBase={hasFilters(filters)}
+                  onChange={setSearch}
+                  onClear={clearAllFilters}
+                />
+              ) : undefined
+            }
+          />
           {taskError && !(haveTasks && networkFailures.has(taskError)) ? (
             <LoadError
               error={taskError}
@@ -712,8 +900,20 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 fields: display,
                 statusInHeading: grouping === "status",
                 holder: "name",
+                q: filters.q,
               }}
-              empty={<p className="mt-2 text-ink-muted">No tasks yet</p>}
+              empty={
+                hasAnyFilter ? (
+                  <div className="mt-2 flex items-center gap-2 text-ink-muted">
+                    <p>No matching tasks</p>
+                    <Button variant="ghost" onClick={clearAllFilters}>
+                      Clear filters
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-ink-muted">No tasks yet</p>
+                )
+              }
             />
           ) : (
             <LoadingRows />

@@ -5,7 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
-import { fromYearOne } from "./dates.ts";
+import { fromYearOne, TimeZone } from "./dates.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -105,6 +105,16 @@ export const Outcome = z
       description: "Only teams visible to the caller contribute to the totals.",
     }),
     ...totals,
+    overdueCount: z.int().nonnegative().optional().openapi({
+      description:
+        "Open visible tasks past their due date in the requested time zone.",
+    }),
+    blockedCount: z.int().nonnegative().optional().openapi({
+      description: "Open visible tasks waiting on an unfinished blocker.",
+    }),
+    completedLast7Days: z.int().nonnegative().optional().openapi({
+      description: "Visible tasks completed in the last seven days.",
+    }),
     latestUpdate: latestUpdate.nullable().optional(),
     archivedAt: z.iso.datetime().nullable(),
     version: z.int().positive(),
@@ -150,6 +160,9 @@ export const OutcomeListQuery = PageQuery.extend({
     type: "string",
     enum: ["true", "false"],
     description: "Set to true for archived projects only.",
+  }),
+  timeZone: TimeZone.optional().openapi({
+    description: "IANA time zone used to count overdue tasks. Defaults to UTC.",
   }),
 });
 export type OutcomeListQuery = z.infer<typeof OutcomeListQuery>;
@@ -213,12 +226,19 @@ export const createOutcomeRoute = createRoute({
   },
 });
 
+export const OutcomeReadQuery = z.object({
+  timeZone: TimeZone.optional().openapi({
+    description: "IANA time zone used to count overdue tasks. Defaults to UTC.",
+  }),
+});
+export type OutcomeReadQuery = z.infer<typeof OutcomeReadQuery>;
+
 export const getOutcomeRoute = createRoute({
   method: "get",
   path: "/api/v1/outcomes/{id}",
   operationId: "getOutcome",
   security: authenticated,
-  request: { params },
+  request: { params, query: OutcomeReadQuery },
   responses: { 200: answer, ...readErrors },
 });
 

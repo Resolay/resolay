@@ -4,7 +4,7 @@ Projects bring work from several teams together. Each Project has a lead team, a
 
 ## Find a Project
 
-Choose **Projects** in the sidebar to see Projects available to you. Filter by team or state, or choose **Show archived** to see archived Projects. A team page also links to its Projects. The team filter is part of the page address, so you can share that view with another person.
+Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
 
 Press **Ctrl+K** or **⌘K** and type a Project name to open it directly. Project results appear alongside matching tasks.
 
@@ -18,7 +18,7 @@ A team cannot be removed while any of its tasks are linked to the Project, inclu
 
 ## Work on a Project
 
-Use **Display** to change how the Project's tasks are shown. Those choices survive a reload or a return with your browser's **Back** button. Opening the address in a new tab uses the default display.
+Use **Filter** to narrow the Project's task list by assignee, holder, priority, due date, or text; the filter stands in the page address and works with **Back**. Use **Display** to change how the Project's tasks are shown. Those choices survive a reload or a return with your browser's **Back** button. Opening the address in a new tab uses the default display.
 
 With single-key shortcuts on, press **C** on the Project page to start a task in the Project. The form keeps your usual team if it participates or selects another of your participating teams. You can clear **Project**. The form leaves it empty if none of your teams participate. A resumed draft keeps its own choices.
 
@@ -30,7 +30,7 @@ On the Projects list, follow **Latest update** to open the newest update. Choose
 
 ## Progress and visibility
 
-The Project page shows linked tasks and progress for the teams you can see. Completed tasks count as complete and tasks in progress count as one quarter complete. Backlog and unstarted tasks count toward the total. Archived, triage, and canceled tasks do not count. When no tasks count, progress shows 0%.
+The Project page shows linked tasks, progress, overdue and blocked open task counts, and how many tasks were completed in the last seven days for the teams you can see. Selecting any of those counts jumps to the task list filtered to those tasks. Completed tasks count as complete and tasks in progress count as one quarter complete. Backlog and unstarted tasks count toward the total. Archived, triage, and canceled tasks do not count. When no tasks count, progress shows 0%.
 
 The task rows and progress refresh as teammates change tasks. While offline, the current tab can show the rows and progress it already loaded.
 

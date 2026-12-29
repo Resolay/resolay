@@ -897,9 +897,17 @@ export function createMcpServer(
     {
       description:
         "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID, with its latest update summary in `latestUpdate`.",
-      inputSchema: getOutcomeRoute.request.params.strict(),
+      inputSchema: getOutcomeRoute.request.params
+        .extend(getOutcomeRoute.request.query.shape)
+        .strict(),
     },
-    (params) => answer(() => client.request(getOutcomeRoute, { params })),
+    ({ id, timeZone }) =>
+      answer(() =>
+        client.request(getOutcomeRoute, {
+          params: { id },
+          query: timeZone ? { timeZone } : {},
+        }),
+      ),
   );
 
   register(
