@@ -68,7 +68,10 @@ function AcceptInvite({
       title={`Join ${instance.workspaceName ?? "Resolay"}`}
       description={`You were invited as ${invite.email}${invite.role === "admin" ? ", an admin" : ""}.`}
     >
-      <SingleSignOnLinks providers={instance.ssoProviders} />
+      <SingleSignOnLinks
+        providers={instance.ssoProviders}
+        passwordSignIn={invite.passwordSignIn}
+      />
       {invite.passwordSignIn ? (
         <form
           className="grid gap-4"
