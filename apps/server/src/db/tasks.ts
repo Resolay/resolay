@@ -35,6 +35,8 @@ import {
   type ValidationIssue,
   ViewFilter,
   type ViewId,
+  type WorkspaceViewFilter,
+  type WorkspaceViewPreview,
   withTeamId,
 } from "@resolay/schema";
 import {
@@ -61,6 +63,7 @@ import {
 import { toSnakeCase } from "drizzle-orm/casing";
 import { z } from "zod";
 import type { Reader } from "../auth/scopes.ts";
+import { sha256 } from "../auth/secrets.ts";
 import {
   type DependencyEdits,
   type DependencyField,
@@ -2202,6 +2205,7 @@ const TaskCursor = z.object({
   view: TaskListPage.shape.view
     .unwrap()
     .extend({ day: z.string().optional() })
+    .or(z.string())
     .optional(),
 });
 
@@ -2475,15 +2479,20 @@ const startingTypes: Record<TeamViewType, readonly StatusType[]> = {
 
 function meets(
   db: Queryable,
-  condition: ViewFilter[number],
+  condition: WorkspaceViewFilter[number],
   me: ActorId,
-  teamId: ProjectId,
+  teamId: ProjectId | undefined,
   today: string,
   timeZone: string,
 ): SQL {
+  if (!condition.values.length) return sql`false`;
   switch (condition.field) {
+    case "team":
+      return inArray(task.projectId, condition.values);
+    case "statusType":
+      return inArray(status.type, condition.values);
     case "text":
-      return searchCondition(condition.values[0]) ?? sql`false`;
+      return searchCondition(condition.values[0] ?? "") ?? sql`false`;
     case "status":
       return inArray(task.statusId, condition.values);
     case "assignee":
@@ -2495,9 +2504,14 @@ function meets(
     case "priority":
       return inArray(task.priority, condition.values.map(Number));
     case "project": {
+      const matches = inArray(
+        sql`coalesce(${task.outcomeId}::text, 'none')`,
+        condition.values,
+      );
+      if (!teamId) return matches;
       const ids = [
         ...new Set(
-          condition.values.filter(
+          [...condition.values].filter(
             (value): value is OutcomeId => value !== "none",
           ),
         ),
@@ -2511,10 +2525,6 @@ function meets(
             inArray(outcomeTeam.outcomeId, ids),
           ),
         );
-      const matches = inArray(
-        sql`coalesce(${task.outcomeId}::text, 'none')`,
-        condition.values,
-      );
       return sql`case when (${known}) = ${ids.length} then ${matches} end`;
     }
     case "label": {
@@ -2543,6 +2553,7 @@ function meets(
     }
     case "updated": {
       const [window] = condition.values;
+      if (!window) return sql`false`;
       const day = sql`(${task.updatedAt} at time zone ${timeZone})::date`;
       const cutoff = sql`${today}::date - ${updatedDays[window]}::int`;
       return window === "last7"
@@ -2557,14 +2568,16 @@ function meets(
   }
 }
 
-async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
-  const [view] = await readableView(db, caller, id);
-  if (!view) return { problem: "not-found" } as const;
-  const filter = ViewFilter.safeParse(view.filter);
-  if (!filter.success) return { problem: "view-filter-unsupported" } as const;
+function viewConditions(
+  db: Queryable,
+  caller: Caller,
+  view: { timeZone: string; projectId?: ProjectId },
+  filter: WorkspaceViewFilter,
+  now: Date,
+) {
   const { timeZone } = view;
   const today = now.toLocaleDateString("sv-SE", { timeZone });
-  const conditions = filter.data.map((condition) => {
+  const conditions = filter.map((condition) => {
     const met = meets(
       db,
       condition,
@@ -2575,19 +2588,28 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
     );
     return condition.operator === "is" ? met : not(met);
   });
-  const shown = { id: view.id, version: view.version };
-  const usesDay = filter.data.some(
+  const usesDay = filter.some(
     ({ field }) => field === "due" || field === "updated",
   );
+  return { conditions, day: usesDay ? today : undefined };
+}
+
+async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
+  const [view] = await readableView(db, caller, id);
+  if (!view) return { problem: "not-found" } as const;
+  const filter = ViewFilter.safeParse(view.filter);
+  if (!filter.success) return { problem: "view-filter-unsupported" } as const;
+  const match = viewConditions(db, caller, view, filter.data, now);
+  const shown = { id: view.id, version: view.version };
   return {
     name: view.name,
     projectId: view.projectId,
     shown,
-    paged: usesDay ? { ...shown, day: today } : shown,
+    paged: match.day ? { ...shown, day: match.day } : shown,
     matching: and(
       eq(task.projectId, view.projectId),
       inArray(status.type, startingTypes[view.viewType]),
-      ...conditions,
+      ...match.conditions,
     ),
   };
 }
@@ -2642,13 +2664,17 @@ export async function inReport(
   return { rows, quietOpen: totals.rows[0]?.n ?? 0 };
 }
 
+type PageOptions = TaskListQuery & {
+  preview?: Pick<WorkspaceViewPreview, "filter" | "timeZone" | "statusType">;
+};
+
 export function listTasks(
   db: Database,
   caller: Caller,
-  query: TaskListQuery,
+  query: PageOptions,
   now: Date,
 ) {
-  if (query.outcome === undefined && query.view === undefined)
+  if (!query.preview && query.outcome === undefined && query.view === undefined)
     return taskPage(db, caller, query, now);
   return db.transaction(async (tx) => {
     const current = await callerInSnapshot(tx, caller);
@@ -2736,7 +2762,7 @@ export function agentTaskCounts(db: Queryable, caller: Caller) {
 export async function taskPage(
   db: Queryable,
   caller: Caller,
-  query: TaskListQuery,
+  query: PageOptions,
   now: Date,
 ): Promise<
   | TaskListPage
@@ -2794,7 +2820,13 @@ export async function taskPage(
     const errors = [{ in: "query" as const, pointer: "/sort", detail }];
     return { problem: "validation", errors };
   }
-  const start = decodeTaskCursor(query, key, view?.paged, teamId);
+  const { preview } = query;
+  const match =
+    preview && viewConditions(db, caller, preview, preview.filter, now);
+  const paged = preview
+    ? sha256(JSON.stringify([reader.id, preview, match?.day])).toString("hex")
+    : view?.paged;
+  const start = decodeTaskCursor(query, key, paged, teamId);
   if (!start.valid) return { problem: "validation", errors: start.errors };
   let inOutcome: SQL | undefined;
   if (query.outcome === "none") {
@@ -2832,6 +2864,20 @@ export async function taskPage(
     discussion !== undefined
       ? sql<number>`case when not (${taskMatch}) then 2 when ${searchCondition(discussion, true)} then 0 else 1 end`
       : sql<number>`0`;
+  const column = query.statusType && inArray(status.type, query.statusType);
+  const matches = and(...(match?.conditions ?? []));
+  const order = [direction(key.expression), direction(task.id)];
+  const limit = query.limit + 1;
+  const byStatus =
+    preview?.filter.length === 0 &&
+    (query.sort === "priority" || query.sort === "-priority")
+      ? sql`(select hit.id from ${status} cross join lateral (
+        select ${task.id}, ${key.expression} as sort_key from ${task}
+        where ${and(eq(task.statusId, status.id), unarchivedTasks, afterKey)}
+        order by ${sql.join(order, sql`, `)} limit ${limit}
+      ) hit where ${and(visibleTo(caller, status.projectId), column)}
+      order by ${direction(sql`hit.sort_key`)}, ${direction(sql`hit.id`)} limit ${limit})`
+      : undefined;
   const candidates = db
     .select({
       id: task.id,
@@ -2854,6 +2900,7 @@ export async function taskPage(
       and(
         visibleTo(caller),
         view?.matching,
+        byStatus ? inArray(task.id, byStatus) : matches,
         projectId === undefined ? undefined : eq(task.projectId, projectId),
         inOutcome,
         named.parent === undefined
@@ -2898,9 +2945,7 @@ export async function taskPage(
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),
-        query.statusType === undefined
-          ? undefined
-          : inArray(status.type, query.statusType),
+        column,
         query.open === undefined
           ? undefined
           : query.open
@@ -2963,12 +3008,8 @@ export async function taskPage(
             ),
       ),
     )
-    .orderBy(
-      ...(commentMatch ? [asc(sql`match_rank`)] : []),
-      direction(key.expression),
-      direction(task.id),
-    )
-    .limit(query.limit + 1)
+    .orderBy(...(commentMatch ? [asc(sql`match_rank`)] : []), ...order)
+    .limit(limit)
     .as("page");
   const relay = db
     .select({
@@ -3033,7 +3074,7 @@ export async function taskPage(
         ? taskCursor(
             query.sort,
             last,
-            view?.paged,
+            paged,
             teamId,
             commentMatch ? last.matchRank : undefined,
           )

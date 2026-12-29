@@ -1386,6 +1386,14 @@ export const task = pgTable(
       .on(table.outcomeId, table.projectId)
       .where(sql`${table.outcomeId} IS NOT NULL`),
     index("task_project_id").on(table.projectId, table.id),
+    index("task_status_priority")
+      .on(
+        table.statusId,
+        sql`(CASE WHEN priority = 0 THEN 5 ELSE priority END)`,
+        table.id,
+      )
+      .where(sql`${table.archivedAt} IS NULL`)
+      .concurrently(),
     unique("task_project_number").on(table.projectId, table.number),
     uniqueIndex("task_manual_order").on(
       table.projectId,

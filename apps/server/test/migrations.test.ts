@@ -9,6 +9,7 @@ import { expect, test } from "vitest";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { one } from "../src/db/client.ts";
+import { migrateUnderLock } from "../src/db/migrations.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { appFor, type Credentials, send, session } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
@@ -33,6 +34,36 @@ import {
   statusIdOf,
   written,
 } from "./task-fixtures.ts";
+
+test("the task status priority index recovers from an interrupted build and stays in place on restart", async () => {
+  const w = await setUpWorkspace();
+  const team = await createProject(w, w.admin, "ENG");
+  for (const title of ["One", "Two"])
+    await newTask(w, w.admin, { projectId: team.id, title });
+  await w.pool.query("DROP INDEX IF EXISTS task_status_priority");
+  await expect(
+    w.pool.query(
+      "CREATE UNIQUE INDEX CONCURRENTLY task_status_priority ON task (priority)",
+    ),
+  ).rejects.toMatchObject({ code: "23505" });
+  const index = async () =>
+    one(
+      (
+        await w.pool.query(
+          "SELECT indexrelid, indisvalid, pg_get_indexdef(indexrelid) AS definition FROM pg_index WHERE indexrelid = 'task_status_priority'::regclass",
+        )
+      ).rows,
+    );
+  expect(await index()).toMatchObject({ indisvalid: false });
+  await migrateUnderLock(w.pool);
+  const built = await index();
+  expect(built).toMatchObject({
+    indisvalid: true,
+    definition: expect.stringContaining("archived_at IS NULL"),
+  });
+  await migrateUnderLock(w.pool);
+  expect(await index()).toEqual(built);
+});
 
 test("the duplicate migration restores the lock timeout for later migrations", async () => {
   const { pool } = await createDatabase("empty");

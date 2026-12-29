@@ -13,6 +13,7 @@ import {
   listAgentTasksRoute,
   listTaskSpansRoute,
   listTasksRoute,
+  previewWorkspaceViewRoute,
   reorderTaskRoute,
   restoreTaskRoute,
   setTaskArchiveStateRoute,
@@ -63,9 +64,11 @@ import { newestTaskEventSeq } from "../../events/inbox.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
+  authorize,
   authorizeVisit,
   authorizeWrite,
   type Caller,
+  visiting,
 } from "../caller.ts";
 import {
   expectedVersion,
@@ -74,7 +77,7 @@ import {
   transactIdempotently,
   unanswered,
 } from "../idempotency.ts";
-import { problem } from "../problem.ts";
+import { problem, validationProblem } from "../problem.ts";
 import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const etag = (version: number) => `"${version}"`;
@@ -179,6 +182,33 @@ export function registerTaskRoutes(
     if ("problem" in page) return problem(c, page.problem);
     return c.json(page, 200);
   });
+
+  app.openapi(
+    previewWorkspaceViewRoute,
+    async (c) => {
+      const auth = visiting(authorize(c, "read"));
+      if ("denied" in auth) return auth.denied;
+      const { filter, timeZone, statusType, ...options } = c.req.valid("json");
+      const preview = { filter, timeZone, statusType };
+      const query = { ...options, statusType, archived: false, preview };
+      const page = await listTasks(db, auth.caller, query, now());
+      if ("problem" in page) {
+        if (page.problem !== "validation") return problem(c, page.problem);
+        const errors = page.errors.map((e) => ({ ...e, in: "body" as const }));
+        return problem(c, "validation", { errors });
+      }
+      return c.json({ ...page, data: page.data.map(withTeamId) }, 200);
+    },
+    (result, c) => {
+      if (result.success) return;
+      const error = validationProblem(result.target, result.error);
+      return error.errors.some((e) => e.pointer.startsWith("/filter/"))
+        ? problem(c, "view-filter-unsupported", {
+            detail: "Reload to use this view.",
+          })
+        : problem(c, "validation", error);
+    },
+  );
 
   app.openapi(withTeamQuery(listTasksRoute), async (c) => {
     const auth = await authorizeVisit(c, db);
