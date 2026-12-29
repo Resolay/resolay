@@ -63,10 +63,7 @@ export function useReactions(
       ? timelineQuery(target.identifier).queryKey
       : target.key);
   const write = useMutation({
-    onMutate: () => {
-      if (key) void client.cancelQueries({ queryKey: key, exact: true });
-      return captureSession(client);
-    },
+    onMutate: () => captureSession(client),
     mutationFn: async (
       body: SetReaction,
     ): Promise<{ reactions?: ReactionSummary[] | undefined }> =>
@@ -83,7 +80,9 @@ export function useReactions(
             }),
     onSuccess: ({ reactions: saved = [] }, _, session) => {
       if (!session?.isCurrent() || !target || !key) return;
-      void client.cancelQueries({ queryKey: key, exact: true });
+      const filter = { queryKey: key, exact: true };
+      const reading = client.isFetching(filter) > 0;
+      void client.cancelQueries(filter);
       const set = <T extends { id: string }>(x: T): T =>
         x.id === target.id ? { ...x, reactions: saved } : x;
       if ("identifier" in target)
@@ -110,6 +109,7 @@ export function useReactions(
               pages: p.pages.map((pg) => ({ ...pg, data: pg.data.map(set) })),
             },
         );
+      if (reading) void client.invalidateQueries(filter);
     },
   });
   const shown =

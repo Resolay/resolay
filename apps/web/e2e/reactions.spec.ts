@@ -256,7 +256,7 @@ test.describe("without service worker", () => {
   test("a stale timeline read finishing after a click does not erase the reaction", async ({
     page,
   }) => {
-    const { alice, task, comment } = await setup();
+    const { alice, bob, task, comment } = await setup();
     await stopFollowingChanges(page);
     let releaseGet!: () => void;
     let markHandled!: () => void;
@@ -280,6 +280,7 @@ test.describe("without service worker", () => {
         await getBlocked;
         try {
           await route.fulfill({ response, body });
+        } catch {
         } finally {
           markHandled();
         }
@@ -292,6 +293,11 @@ test.describe("without service worker", () => {
     await main.click();
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect.poll(() => sawDelayed).toBe(true);
+
+    await bob.api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body: "Posted while timeline read was held" },
+    });
 
     await addButton(main).click();
     const putDone = answered(
@@ -311,6 +317,9 @@ test.describe("without service worker", () => {
       name: `👍 1, ${alice.user.displayName}`,
     });
     await expect(pill).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByText("Posted while timeline read was held"),
+    ).toBeVisible();
   });
 });
 
