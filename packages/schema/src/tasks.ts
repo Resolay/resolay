@@ -616,6 +616,7 @@ export const taskSorts = [
   "priority",
   "-priority",
   "priorityDueOn",
+  "manual",
   "myActivityAt",
   "-myActivityAt",
   "statusSince",
@@ -627,10 +628,17 @@ export const taskSorts = [
   "-finishedAt",
 ] as const;
 
-export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
-  description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
-});
+export const TaskSort = z
+  .enum(taskSorts, {
+    error: (issue) =>
+      issue.input === "-manual"
+        ? "Use manual without a leading minus sign."
+        : undefined,
+  })
+  .openapi("TaskSort", {
+    description:
+      "A leading `-` sorts descending. `manual` lists tasks by number, lowest first, and needs one team from `team`, `project` or `view`. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
+  });
 export type TaskSort = z.infer<typeof TaskSort>;
 
 export const TaskListQuery = PageQuery.extend({
@@ -645,7 +653,13 @@ export const TaskListQuery = PageQuery.extend({
       description:
         "A visible shared project's ID, or `none` for unlinked tasks.",
     }),
-  project: ProjectKey.optional(),
+  project: z
+    .preprocess((value: string, context) => {
+      if (!Array.isArray(value)) return value;
+      context.addIssue({ code: "custom", message: "Specify only one team." });
+      return z.NEVER;
+    }, ProjectKey)
+    .optional(),
   status: StatusId.optional(),
   statusType: z
     .union([StatusType, z.array(StatusType).min(1)])

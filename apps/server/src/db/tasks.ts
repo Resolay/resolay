@@ -1879,6 +1879,12 @@ function sortKeyOf(
         cursorKey: z.int(),
         param: (key) => sql`${key}::integer`,
       };
+    case "manual":
+      return {
+        expression: sql`coalesce(${task.manualKey}, ${task.number}::numeric * 1000000000000000000)`,
+        cursorKey: z.string().regex(/^\d{1,28}$/),
+        param: (key) => sql`${key}::numeric`,
+      };
     case "priorityDueOn":
       return {
         expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
@@ -2159,6 +2165,7 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
   const usesDay = filter.data.some(({ field }) => field === "due");
   return {
     name: view.name,
+    projectId: view.projectId,
     shown,
     paged: usesDay ? { ...shown, day: today } : shown,
     matching: and(
@@ -2354,7 +2361,7 @@ export async function taskPage(
     blockedBy: query.blockedBy,
   });
   if (!named) return { problem: "not-found" };
-  let inProject: SQL | undefined;
+  let projectId: ProjectId | undefined;
   if (query.project !== undefined) {
     const lookup = await projectFor(
       db,
@@ -2363,7 +2370,17 @@ export async function taskPage(
       "read",
     );
     if ("problem" in lookup) return { problem: "not-found" };
-    inProject = eq(task.projectId, lookup.found.row.id);
+    projectId = lookup.found.row.id;
+  }
+  if (
+    query.sort === "manual" &&
+    ((!projectId && !view) ||
+      (projectId && view && projectId !== view.projectId))
+  ) {
+    const detail =
+      "For `sort=manual`, specify one team using `team`, `project` or `view`.";
+    const errors = [{ in: "query" as const, pointer: "/sort", detail }];
+    return { problem: "validation", errors };
   }
   let inOutcome: SQL | undefined;
   if (query.outcome === "none") {
@@ -2402,7 +2419,7 @@ export async function taskPage(
       and(
         visibleTo(caller),
         view?.matching,
-        inProject,
+        projectId === undefined ? undefined : eq(task.projectId, projectId),
         inOutcome,
         named.parent === undefined
           ? undefined
