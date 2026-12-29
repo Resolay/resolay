@@ -1488,9 +1488,20 @@ test.describe("while the test can hold the archive request", () => {
   test("twenty quick archives advance the focus, roll back a refusal, and refresh the Inbox once", async ({
     page,
   }) => {
-    const { reader, assign } = await setUp();
-    for (let number = 60; number > 0; number--)
-      await assign(`Review item ${number}`);
+    const { api, project, reader } = await setUp();
+    const titles = Array.from(
+      { length: 60 },
+      (_, index) => `Review item ${index + 1}`,
+    );
+    for (const title of titles.toReversed()) {
+      await api.request(createTaskRoute, {
+        body: { projectId: project.id, title, assigneeId: reader.user.id },
+      });
+    }
+    await untilInbox(
+      reader,
+      titles.map((title) => ({ title, type: "taskAssignedToYou" })),
+    );
     const notifications = await inboxOf(reader);
     const ids = notifications.slice(0, 20).map(({ id }) => id);
     const refused = ids[9];
