@@ -185,6 +185,8 @@ export async function loadTask(
   ]);
   const project = projectById(projects, task.projectId);
   if (!project) return task;
+  if (task.outcomeId)
+    void queryClient.prefetchQuery(outcomeQuery(me.id, task.outcomeId));
   const returned = handedBack(timeline.data, task, me.id);
   await Promise.all([
     returned?.item.handoff?.deletedAt === null &&
@@ -285,6 +287,7 @@ function useNames(task: TaskDetail): StatusNames {
       isSuccess && isFetchedAfterMount ? [[data.id, data.name] as const] : [],
     ),
   );
+  const pending = [...outcomeIds].filter((_, i) => outcomes[i]?.isFetching);
   const statuses = useSuspenseQueries({
     queries: homes.map(({ key }) => statusesQuery(key)),
   });
@@ -312,7 +315,7 @@ function useNames(task: TaskDetail): StatusNames {
     knownStatus: (id) => statusNames.get(id),
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
-    outcome: (id) => outcomeNames.get(id),
+    outcome: (id) => (pending.includes(id) ? "" : outcomeNames.get(id)),
   };
 }
 
@@ -955,13 +958,14 @@ function OutcomePicker({
   });
   const [confirmation, setConfirmation] = useState<{
     id: OutcomeId | null;
-    outcome?: Outcome | undefined;
+    outcome?: Outcome | null | undefined;
   }>({ id: task.outcomeId });
   if (confirmation.id !== task.outcomeId) {
     setConfirmation({ id: task.outcomeId });
   }
   const linked =
     confirmation.id === task.outcomeId ? confirmation.outcome : undefined;
+  const loading = task.outcomeId !== null && linked === undefined;
   const name =
     task.outcomeId === null ? "No project" : (linked?.name ?? "Project");
   return (
@@ -987,12 +991,12 @@ function OutcomePicker({
           className={
             linked ? "rounded-md px-2 py-1 hover:bg-hover" : pickerTrigger
           }
-          aria-label={`Project: ${name}`}
+          aria-label={`Project: ${loading ? "loading" : name}`}
         >
           {linked ? (
             <span aria-hidden>▾</span>
           ) : (
-            <span className="truncate">{name}</span>
+            <span className="truncate">{loading ? "" : name}</span>
           )}
         </MenuTrigger>
         <MenuContent
@@ -1028,15 +1032,16 @@ function ConfirmedOutcome({
   outcomeId: OutcomeId;
   onConfirmed: (confirmation: {
     id: OutcomeId;
-    outcome?: Outcome | undefined;
+    outcome?: Outcome | null | undefined;
   }) => void;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const selected = useQuery(outcomeQuery(me.id, outcomeId));
+  const fallback = selected.isFetching ? undefined : null;
   const confirmed =
     selected.isSuccess && selected.isFetchedAfterMount
       ? selected.data
-      : undefined;
+      : fallback;
   useEffect(() => {
     onConfirmed({ id: outcomeId, outcome: confirmed });
   }, [confirmed, onConfirmed, outcomeId]);
