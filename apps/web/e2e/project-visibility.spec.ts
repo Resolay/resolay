@@ -103,7 +103,7 @@ test("removing the last visible team clears the project before the list refreshe
   await expect(
     page.getByRole("button", { name: `Remove ${team.name}` }),
   ).toBeVisible();
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === `/api/v1/outcomes/${outcome.id}`,
     (route) =>
       route.request().method() === "GET"
@@ -112,7 +112,7 @@ test("removing the last visible team clears the project before the list refreshe
   );
   const held = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === "/api/v1/outcomes",
     async (route) => {
       requested.resolve();
@@ -207,7 +207,7 @@ test("returning from narrowed detail hides the old team and progress while the l
 
   const held = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === "/api/v1/outcomes",
     async (route) => {
       requested.resolve();
@@ -253,7 +253,7 @@ test("a project that answered Not found stays Not found when a later read fails"
       seen503++;
     }
   });
-  await page.route(
+  await page.context().route(
     (url) => url.pathname === `/api/v1/outcomes/${outcome.id}`,
     (route) => {
       failedReads++;
@@ -333,6 +333,7 @@ test("a refused team edit shows its error when the project is still visible and 
 
 test("after a detail read fails, a new name shows at once and an added team stays while the teams wait for a read", async ({
   page,
+  context,
 }) => {
   const { api, lead, reader, team, outcome } = await sharedProject();
   const added = await api.request(createProjectRoute, {
@@ -343,23 +344,40 @@ test("after a detail read fails, a new name shows at once and an added team stay
       params: { key: member.key, actorId: reader.user.id },
       body: { role: "member" },
     });
-  await openSignedIn(page, reader.api, `/project/${outcome.id}`);
+  await openSignedIn(page, reader.api);
+  await expect
+    .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+    .toBe(true);
+  await page.goto(`/project/${outcome.id}`);
   const remove = page.getByRole("button", { name: `Remove ${team.name}` });
   await expect(remove).toBeEnabled();
   let failing = true;
   const path = `/api/v1/outcomes/${outcome.id}`;
-  await page.route(
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (path) =>
+          !!(await caches.match(path, { cacheName: "resolay-api-2" })),
+        path,
+      ),
+    )
+    .toBe(true);
+  await context.route(
     (url) => url.pathname === path,
     (route) =>
-      failing && route.request().method() === "GET"
+      failing &&
+      route.request().serviceWorker() &&
+      route.request().method() === "GET"
         ? route.fulfill({ status: 503 })
         : route.fallback(),
   );
   const addTeam = page.getByRole("button", { name: "Add team" });
   await addTeam.click();
+  const fallback = answered(page, "GET", new RegExp(`${path}$`));
   await page
     .getByRole("menuitem", { name: `${added.name} (${added.key})` })
     .click();
+  expect((await fallback).headers()["resolay-saved-answer"]).toBe("server");
   const name = page.getByLabel("Project name");
   const retry = page.getByRole("button", { name: "Try again" });
   await expect(retry).toBeVisible();

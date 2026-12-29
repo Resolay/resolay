@@ -545,7 +545,9 @@ test("a late missing project answer does not cancel a task being opened", async 
   );
 });
 
-test("a missing project leaves after its display changes", async ({ page }) => {
+test("a missing project keeps its draft after its display changes", async ({
+  page,
+}) => {
   const { project, path, api } = await projectPage();
   await openSignedIn(page, api, path);
   await expect(page.getByLabel("Project name")).toBeVisible();
@@ -557,10 +559,16 @@ test("a missing project leaves after its display changes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
   held.releaseRead();
-  await expect(page).toHaveURL("/projects");
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Unsent project text" }),
+  ).toContainText("Changed project");
 });
 
-test("a missing project leaves after it is opened again", async ({ page }) => {
+test("a missing project keeps its draft after it is opened again", async ({
+  page,
+}) => {
   const { project, path, api } = await projectPage();
   await openSignedIn(page, api, path);
   await expect(page.getByLabel("Project name")).toBeVisible();
@@ -578,5 +586,9 @@ test("a missing project leaves after it is opened again", async ({ page }) => {
   held.releaseSave();
   await held.readArrived;
   held.releaseRead();
-  await expect(page).toHaveURL("/projects");
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Unsent project text" }),
+  ).toContainText("Changed project");
 });

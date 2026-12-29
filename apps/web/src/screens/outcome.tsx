@@ -137,14 +137,9 @@ function LoadedOutcome({ id }: { id: OutcomeId }) {
   return (
     <>
       {outcomeNotFound(error) ? <NotFound /> : failure}
-      {outcome && (
-        <OutcomeDetail
-          key={`${me.id}-${id}-${!!outcome.archivedAt}`}
-          outcome={outcome}
-        />
-      )}
+      {outcome && <OutcomeDetail key={`${me.id}-${id}`} outcome={outcome} />}
       {!outcome && !failure && <LoadingRows />}
-      {(!outcome || outcome.archivedAt) && (
+      {!outcome && error && (
         <UnavailableDrafts key={id} person={me.id} id={id} />
       )}
     </>
@@ -267,29 +262,30 @@ function useOutcomeText(
     if (ready) resume();
   }, [ready]);
   return {
-    value: (outcome.archivedAt ? undefined : draft?.value) ?? current,
-    dirty: draft !== undefined && !outcome.archivedAt,
+    value: draft?.value ?? current,
+    dirty: draft !== undefined,
     change,
     blur: () => submit(false),
-    alert:
-      disabled || !draft ? null : conflict ? (
-        <NewerVersion
-          of={`project ${field}`}
-          source={current}
-          plain={field === "name"}
-          blank={field === "name" && !value}
-          onUse={() => keep()}
-          onKeep={() => submit(true, current)}
-        />
-      ) : error ? (
-        <FormAlert>
-          {error.message}
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button onClick={() => submit(true)}>Retry save</Button>
-            <Button onClick={() => keep()}>Discard changes</Button>
-          </div>
-        </FormAlert>
-      ) : null,
+    alert: !draft ? null : outcome.archivedAt ? (
+      <Button onClick={() => keep()}>Discard {field} draft</Button>
+    ) : disabled ? null : conflict ? (
+      <NewerVersion
+        of={`project ${field}`}
+        source={current}
+        plain={field === "name"}
+        blank={field === "name" && !value}
+        onUse={() => keep()}
+        onKeep={() => submit(true, current)}
+      />
+    ) : error ? (
+      <FormAlert>
+        {error.message}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button onClick={() => submit(true)}>Retry save</Button>
+          <Button onClick={() => keep()}>Discard changes</Button>
+        </div>
+      </FormAlert>
+    ) : null,
   };
 }
 
@@ -442,6 +438,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         await queryClient.invalidateQueries({
           queryKey: outcomeQuery(me.id, outcome.id).queryKey,
           exact: true,
+          refetchType: finish ? "all" : "active",
         });
     },
   });
@@ -474,9 +471,11 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         );
     },
   });
+  const online = useOnline();
   const locked = archive.isPending || outcome.archivedAt !== null;
   const lead = teams.data.find((team) => team.id === outcome.leadTeamId);
-  const disabled = edit.isPending || locked;
+  const textDisabled = edit.isPending || locked;
+  const disabled = textDisabled || !online;
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
     locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
@@ -501,12 +500,18 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     className: `${pickerTrigger} aria-busy:cursor-progress! aria-busy:transition-opacity aria-busy:delay-300 aria-busy:opacity-50`,
   };
   const favorite = useFavorite("outcome", outcome.id);
-  const name = useOutcomeText(outcome, "name", edit.mutate, disabled, me.id);
+  const name = useOutcomeText(
+    outcome,
+    "name",
+    edit.mutate,
+    textDisabled,
+    me.id,
+  );
   const description = useOutcomeText(
     outcome,
     "description",
     edit.mutate,
-    disabled,
+    textDisabled,
     me.id,
   );
   const editor = useRef<MarkdownEditorHandle>(null);
@@ -585,7 +590,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
               dir="auto"
               rows={1}
               value={name.value}
-              disabled={disabled}
+              disabled={textDisabled && !(outcome.archivedAt && name.dirty)}
+              readOnly={!!outcome.archivedAt}
               onChange={(event) =>
                 name.change(event.target.value.replace(/\s*\n\s*/g, " "))
               }
@@ -600,7 +606,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </TitleHeading>
           {favorite.star}
           {outcome.leadTeamId ? (
-            <Menu>
+            <Menu write>
               <MenuTrigger asChild>
                 <Button
                   aria-label="Project actions"
@@ -626,12 +632,16 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           editable={!locked}
           managesLead={!!lead && !teams.isError && managesProject(lead, me)}
         />
-        <section aria-label="Description" inert={disabled}>
+        <section
+          aria-label="Description"
+          inert={textDisabled && !(outcome.archivedAt && description.dirty)}
+        >
           <MarkdownEditor
             label={{ "aria-label": "Description" }}
             variant="bare"
             ref={editor}
             defaultValue={description.value}
+            readOnly={!!outcome.archivedAt}
             placeholder="Add description…"
             mentions={mentions}
             onChange={description.change}
@@ -724,7 +734,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           onToggle={() => setExpanded((value) => !value)}
         >
           <Property label="State">
-            <Menu {...picker("state")}>
+            <Menu write {...picker("state")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -749,7 +759,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </Menu>
           </Property>
           <Property label="Lead">
-            <Menu {...picker("lead")}>
+            <Menu write {...picker("lead")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -788,7 +798,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </Property>
           {outcome.leadTeamId === null ? null : (
             <Property label="Lead team">
-              <Menu {...picker("leadTeam")}>
+              <Menu write {...picker("leadTeam")}>
                 <MenuTrigger
                   {...menuTrigger}
                   ref={leadTeam}
@@ -874,7 +884,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </div>
           </Property>
           <Property label="">
-            <Menu {...picker("addTeam")}>
+            <Menu write {...picker("addTeam")}>
               <MenuTrigger
                 {...menuTrigger}
                 ref={addTeam}

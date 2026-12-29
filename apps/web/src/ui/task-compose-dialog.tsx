@@ -39,6 +39,7 @@ import {
   membersQuery,
   meQuery,
   networkFailures,
+  offlineMessage,
   outcomesQuery,
   projectById,
   projectsQuery,
@@ -517,7 +518,11 @@ export function TaskComposeDialog({
   });
   const unplacedError =
     create.error !== null && firstProblem(refusedFields(create.error)) === null
-      ? create.error
+      ? create.error.message === offlineMessage
+        ? new Error(
+            "You're offline. Your task may not have been created. Your draft is kept in New task, and sending it again does not create it twice.",
+          )
+        : create.error
       : null;
   const submissionPending =
     create.isPending ||

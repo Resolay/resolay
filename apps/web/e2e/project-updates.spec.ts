@@ -145,11 +145,10 @@ for (const width of [1280, 390]) {
     await activate(page, skip);
     let dialog = await openPost(page);
     await expect(dialog.getByLabel("Health")).toBeFocused();
-    await expect(dialog.getByLabel("Health")).toHaveValue("");
+    await expect(dialog.getByLabel("Health")).toHaveValue("onTrack");
     await page.keyboard.press("Escape");
     await expect(writeButton(page)).toBeFocused();
     dialog = await openPost(page);
-    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     await expect(dialog.getByLabel("Health")).toHaveValue("atRisk");
     await moveFocusTo(page, "Tab", editor(dialog));
@@ -504,7 +503,7 @@ test("earlier updates page twenty at a time in newest-first order", async ({
   ).toHaveCount(0);
 });
 
-test("a failed read offers a retry and offline updates need a connection", async ({
+test("a failed read offers a retry and an opened update stays readable offline", async ({
   page,
   context,
 }) => {
@@ -522,10 +521,7 @@ test("a failed read offers a retry and offline updates need a connection", async
   await activate(page, read.getByRole("button", { name: "Try again" }));
   await expect(read.getByText("Samples delivered")).toBeVisible();
   await setWorkerOffline(context, true);
-  await expect(
-    read.getByText("Connect to the internet to see project updates."),
-  ).toBeVisible();
-  await expect(read.getByRole("article")).toHaveCount(0);
+  await expect(read.getByText("Samples delivered")).toBeVisible();
   await expect(writeButton(page)).toHaveAttribute("aria-disabled", "true");
   await setWorkerOffline(context, false);
   await expect(read.getByText("Samples delivered")).toBeVisible();

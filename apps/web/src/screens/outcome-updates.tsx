@@ -10,12 +10,18 @@ import {
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Fragment, useRef, useState } from "react";
-import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import {
+  api,
+  captureSession,
+  invalidateOutcomeProgress,
+  savedReads,
+} from "../api.ts";
 import { uniqueById } from "../task-list.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
@@ -78,11 +84,14 @@ export function OutcomeUpdates({
     queryFn: async ({ pageParam, signal }) => {
       const session = captureSession(client);
       try {
-        return await api.request(listOutcomeUpdatesRoute, {
+        const next = await api.request(listOutcomeUpdatesRoute, {
           params: { id },
           query: { limit: 20, cursor: pageParam },
           signal,
         });
+        if (!savedReads.has(signal)) return next;
+        const shown = client.getQueryData<InfiniteData<typeof next>>(queryKey);
+        return shown?.pages[shown.pageParams.indexOf(pageParam)] ?? next;
       } catch (error) {
         if (
           !signal.aborted &&
@@ -93,7 +102,6 @@ export function OutcomeUpdates({
       }
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    enabled: online,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: "always",
@@ -134,7 +142,7 @@ export function OutcomeUpdates({
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {!online ? (
+      {!online && list.isError && !pagingError ? (
         <p className="mt-2 text-ink-muted">
           Connect to the internet to see project updates.
         </p>
@@ -239,7 +247,7 @@ function UpdateRow({
         <When at={update.createdAt} />
         {update.editedAt && <small>Edited</small>}
         {(author || manager) && (
-          <Menu>
+          <Menu write>
             <MenuTrigger asChild>
               <Button
                 id={triggerId(update)}

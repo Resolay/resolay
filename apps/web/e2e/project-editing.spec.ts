@@ -4,6 +4,7 @@ import {
   createOutcomeUpdateRoute,
   createProjectRoute,
   getOutcomeRoute,
+  removeProjectMemberRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
@@ -156,37 +157,93 @@ test.describe("two people editing one project", () => {
   });
 });
 
-for (const archived of [false, true]) {
-  test(`drafts survive an offline reload and ${archived ? "stay copyable after archive" : "save when connected"}`, async ({
+for (const result of [
+  "save when connected",
+  "stay copyable after archive",
+  "stay copyable after access is lost",
+] as const) {
+  test(`drafts survive an offline reload and ${result}`, async ({
     context,
     page,
   }) => {
-    const { api, project, params, path, stored } = await newProject();
-    await openSignedIn(page, api);
+    const { api, project, team, params, path, stored } = await newProject();
+    const reader =
+      result === "stay copyable after access is lost"
+        ? await newReader(api, team)
+        : undefined;
+    await openSignedIn(page, reader?.api ?? api);
     await expect
       .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
       .toBe(true);
     await page.goto(path);
     await expect(name(page)).toHaveValue(project.name);
     await expect(description(page)).toHaveText(project.description);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async (id) =>
+            !!(await caches.match(`/api/v1/outcomes/${id}`, {
+              cacheName: "resolay-api-2",
+            })),
+          project.id,
+        ),
+      )
+      .toBe(true);
     await setWorkerOffline(context, true);
     await name(page).fill("Winter warehouse");
     await name(page).blur();
     await description(page).fill("Make room for the pallets.");
     await description(page).blur();
-    if (archived) await api.request(archiveOutcomeRoute, { params });
+    if (result === "stay copyable after archive")
+      await api.request(archiveOutcomeRoute, { params });
+    if (reader)
+      await api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: reader.user.id },
+      });
+    await page.addInitScript(() => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('[aria-label="Unsent project text"]'))
+          document.documentElement.dataset.draftsFlashed = "true";
+      });
+      observer.observe(document, { subtree: true, childList: true });
+    });
     await page.reload();
     const drafts = page.getByRole("region", { name: "Unsent project text" });
-    await expect(drafts).toContainText("Winter warehouse");
-    await expect(drafts).toContainText("Make room for the pallets.");
+    await expect(name(page)).toHaveValue("Winter warehouse");
+    await expect(description(page)).toHaveText("Make room for the pallets.");
+    await expect(drafts).toHaveCount(0);
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-drafts-flashed",
+    );
     await setWorkerOffline(context, false);
-    if (archived) {
+    if (reader) {
       await expect(
-        page.getByRole("button", { name: "Project actions" }),
-      ).toBeEnabled();
+        page.getByRole("heading", { name: "Not found" }),
+      ).toBeVisible();
       await expect(drafts).toContainText("Winter warehouse");
       await expect(drafts).toContainText("Make room for the pallets.");
       await drafts.getByRole("button", { name: "Discard changes" }).click();
+      await expect(drafts).toHaveCount(0);
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Not found" }),
+      ).toBeVisible();
+      await expect(drafts).toHaveCount(0);
+    } else if (result === "stay copyable after archive") {
+      await expect(
+        page.getByRole("button", { name: "Project actions" }),
+      ).toBeEnabled();
+      await expect(name(page)).toHaveValue("Winter warehouse");
+      await expect(description(page)).toHaveText("Make room for the pallets.");
+      await expect(name(page)).not.toBeEditable();
+      await expect(description(page)).toHaveAttribute(
+        "contenteditable",
+        "false",
+      );
+      await page.getByRole("button", { name: "Discard name draft" }).click();
+      await page
+        .getByRole("button", { name: "Discard description draft" })
+        .click();
       await expect(drafts).toHaveCount(0);
       await page.reload();
       await expect(name(page)).toHaveValue(project.name);

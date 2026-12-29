@@ -1241,7 +1241,7 @@ test("adding a team from an outdated page shows the conflict and keeps the team 
   const refreshing = Promise.withResolvers<void>();
   const refresh = Promise.withResolvers<void>();
   let firstRead = true;
-  await page.route(path, async (route) => {
+  await page.context().route(path, async (route) => {
     if (route.request().method() === "GET") {
       if (!firstRead) {
         refreshing.resolve();
