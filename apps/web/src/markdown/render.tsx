@@ -8,7 +8,36 @@ export type MarkdownLookup = {
   origin: string;
   personName: (handle: string) => string | undefined;
   taskLink: (identifier: string) => ReactNode;
+  taskReference?:
+    | ((identifier: string, teamKey: string) => ReactNode)
+    | undefined;
 };
+
+const taskNumberPattern =
+  /(?<![A-Za-z0-9_@./:#=-])([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})(?![A-Za-z0-9_@/#-]|[.:?][A-Za-z0-9])/g;
+
+function textWithTaskLinks(
+  text: string,
+  taskReference:
+    | ((identifier: string, teamKey: string) => ReactNode)
+    | undefined,
+): ReactNode {
+  if (taskReference === undefined) return text;
+  const parts: ReactNode[] = [];
+  let consumed = 0;
+  for (const match of text.matchAll(taskNumberPattern)) {
+    const key = match[1];
+    if (key === undefined) continue;
+    const linked = taskReference(match[0], key);
+    if (linked === null || linked === undefined) continue;
+    if (match.index > consumed) parts.push(text.slice(consumed, match.index));
+    parts.push(<Fragment key={match.index}>{linked}</Fragment>);
+    consumed = match.index + match[0].length;
+  }
+  if (parts.length === 0) return text;
+  if (consumed < text.length) parts.push(text.slice(consumed));
+  return parts;
+}
 
 export function renderMarkdown(
   markdown: string,
@@ -197,8 +226,14 @@ function Inline({
   insideLink: boolean;
 }) {
   switch (node.type.name) {
-    case "text":
-      return withMarks(node.text ?? "", node.marks);
+    case "text": {
+      const text = node.text ?? "";
+      const content =
+        insideLink || marks.code.isInSet(node.marks)
+          ? text
+          : textWithTaskLinks(text, lookup.taskReference);
+      return withMarks(content, node.marks);
+    }
     case "hard_break":
       return <br />;
     case "mention": {
