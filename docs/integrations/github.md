@@ -58,7 +58,7 @@ The server keeps none of the branch names and descriptions that it reads.
 
 ## Status changes
 
-A task moves to another status when its linked pull requests reach a new stage. Each Team chooses the statuses in its settings, under **Pull requests**.
+A task moves to another status when its linked pull requests reach a new stage. To choose the statuses, open **Settings > Your teams > [team] > Pull requests**.
 
 | Stage     | Reached when                                                         | Default                        |
 | --------- | -------------------------------------------------------------------- | ------------------------------ |

@@ -3,6 +3,7 @@ import {
   listProjectsRoute,
   updateProjectRoute,
 } from "@resolay/schema";
+import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { signedInApi } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
@@ -87,9 +88,7 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
   ).toBeVisible();
   await page.getByRole("link", { name: /settings/i }).click();
   await expect(page).toHaveURL(`/teams/${fresh}/settings`);
-  await expect(
-    page.getByRole("region", { name: "Name and key" }),
-  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "General" })).toBeVisible();
   expect(submittedKeys).toEqual([existing, former, fresh]);
 });
 
@@ -298,10 +297,10 @@ test("creates a team with a description and edits it using the keyboard", async 
     .getByRole("main")
     .getByRole("link", { name: "Settings" })
     .press("Enter");
-  const section = page.getByRole("region", { name: "Name and key" });
-  const link = page.getByRole("link", { name: "Name and key" });
-  await link.press("Enter");
-  await expect(section.getByRole("heading")).toBeFocused();
+  const section = page.getByRole("region", { name: "General" });
+  await expect(section.getByRole("heading", { name: "General" })).toBeVisible();
+  const breadcrumb = section.getByRole("link", { name: new RegExp(fresh) });
+  await moveFocusTo(page, "Tab", breadcrumb);
   await page.keyboard.press("Tab");
   await expect(section.getByLabel("Name")).toBeFocused();
   await page.keyboard.press("Tab");

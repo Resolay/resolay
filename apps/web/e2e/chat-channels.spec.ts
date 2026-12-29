@@ -31,7 +31,7 @@ test("a project admin adds a Slack channel that shows only the URL's host and la
   const hint = "127.0.0.1:9…Abcd";
   const name = `Slack channel ${hint}`;
 
-  await openSignedIn(page, api, `/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings/chat-channels`);
   const channels = page.getByRole("region", { name: "Chat channels" });
   await expect(channels.getByText("No channels.")).toBeVisible();
   await channels.getByLabel("Service").selectOption({ label: "Slack" });
@@ -79,7 +79,11 @@ test("a project admin sends a test message, the Discord channel receives only th
     const name = `Discord channel 127.0.0.1:${port}…test`;
     const { api, project } = await firstProject();
 
-    await openSignedIn(page, api, `/teams/${project.key}/settings`);
+    await openSignedIn(
+      page,
+      api,
+      `/teams/${project.key}/settings/chat-channels`,
+    );
     const channels = page.getByRole("region", { name: "Chat channels" });
     await channels.getByLabel("Service").selectOption({ label: "Discord" });
     await channels
@@ -119,7 +123,7 @@ test("a webhook URL on a private address that the egress allow list does not nam
 }) => {
   const { api, project } = await firstProject();
 
-  await openSignedIn(page, api, `/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings/chat-channels`);
   const channels = page.getByRole("region", { name: "Chat channels" });
   await channels.getByLabel("Webhook URL").fill("http://10.0.0.1/hook");
   await channels.getByRole("button", { name: "Add channel" }).click();

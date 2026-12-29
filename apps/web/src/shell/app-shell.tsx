@@ -14,6 +14,7 @@ import {
 } from "@tanstack/react-query";
 import {
   type AnyRouter,
+  createLink,
   Link,
   Outlet,
   type ParsedLocation,
@@ -23,6 +24,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import {
+  type ComponentProps,
   createContext,
   type MouseEvent,
   type ReactNode,
@@ -57,6 +59,7 @@ import { UndoNotice } from "../screens/inbox.tsx";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import type { Written } from "../task-undo.ts";
+import { teamSettingsSections } from "../team-settings-sections.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
@@ -459,18 +462,7 @@ function ProjectNav() {
           Teams
           <Chevron className={expanded ? "" : "-rotate-90"} />
         </button>
-        {host.canCreateTeam ? (
-          <button
-            type="button"
-            aria-label="Create team"
-            title="Create team"
-            data-close-navigation
-            onClick={host.openTeamCreate}
-            className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
-          >
-            +
-          </button>
-        ) : null}
+        {host.canCreateTeam && <CreateTeamButton />}
       </div>
       <div id={groupId} hidden={!expanded}>
         {joined.length === 0 ? (
@@ -493,6 +485,22 @@ function ProjectNav() {
         </>
       )}
     </>
+  );
+}
+
+function CreateTeamButton() {
+  const { openTeamCreate } = useCommandHost();
+  return (
+    <button
+      type="button"
+      aria-label="Create team"
+      title="Create team"
+      data-close-navigation
+      onClick={openTeamCreate}
+      className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+    >
+      +
+    </button>
   );
 }
 
@@ -624,11 +632,21 @@ function ProjectName({ project }: { project: Project }) {
   );
 }
 
+const TeamSettingsLink = createLink((props: ComponentProps<"a">) => (
+  <a {...props} aria-current="false" />
+));
+
+const teamPages = Object.entries(teamSettingsSections);
+
 function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const managed = projects.filter((project) => managesProject(project, me));
   const owner = me.workspaceRole === "owner";
+  const { canCreateTeam } = useCommandHost();
+  const { pathname } = useLocation();
+  const [, openTeam, openSection = "general"] =
+    /^\/teams\/([^/]+)\/settings(?:\/([^/]+))?/i.exec(pathname) ?? [];
   return (
     <nav
       aria-label="Settings"
@@ -720,22 +738,43 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
             ) : null}
           </SettingsSection>
         ) : null}
-        {managed.length === 0 ? null : (
-          <SettingsSection title="Your teams">
+        {managed.length > 0 || canCreateTeam ? (
+          <SettingsSection
+            title="Your teams"
+            action={canCreateTeam && <CreateTeamButton />}
+          >
             {managed.map((project) => (
               <li key={project.id}>
-                <Link
-                  to="/teams/$key/settings"
-                  params={{ key: project.key }}
+                <TeamSettingsLink
+                  to="/teams/$key/settings/{-$section}"
+                  params={{ key: project.key, section: "general" }}
                   title={privateTeamTitle(project)}
                   className={sidebarItem}
                 >
                   <ProjectName project={project} />
-                </Link>
+                </TeamSettingsLink>
+                {openTeam === project.key && (
+                  <ul className="ml-4 grid grid-cols-1 gap-px">
+                    {teamPages.map(([section, title]) => (
+                      <li key={section}>
+                        <Link
+                          to="/teams/$key/settings/{-$section}"
+                          params={{ key: project.key, section }}
+                          aria-current={
+                            section === openSection ? "page" : undefined
+                          }
+                          className={sidebarItem}
+                        >
+                          {title}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </SettingsSection>
-        )}
+        ) : null}
       </div>
     </nav>
   );
@@ -743,14 +782,19 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
 
 function SettingsSection({
   title,
+  action,
   children,
 }: {
   title: string;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <>
-      <h2 className={sidebarHeading}>{title}</h2>
+      <div className="flex items-end">
+        <h2 className={sidebarHeading}>{title}</h2>
+        {action}
+      </div>
       <ul className="grid grid-cols-1 gap-px">{children}</ul>
     </>
   );

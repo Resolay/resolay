@@ -199,13 +199,13 @@ export function TeamWebhooks({ project }: { project: Project }) {
     (webhook) => webhook.resource === "team" && webhook.teamId === project.id,
   );
   return (
-    <Section title="Webhooks">
-      <p className="-mt-2 text-[13px] text-ink-muted">
+    <>
+      <p className="text-[13px] text-ink-muted">
         Webhooks send this team's events to a URL as they happen, each delivery
         signed with the webhook's signing secret.
       </p>
       <WebhookList webhooks={webhooks} team={project} />
-    </Section>
+    </>
   );
 }
 
@@ -663,9 +663,8 @@ function WebhookDetail({
                 </Link>
               ) : (
                 <Link
-                  to="/teams/$key/settings"
-                  params={{ key: team.key }}
-                  hash="webhooks"
+                  to="/teams/$key/settings/{-$section}"
+                  params={{ key: team.key, section: "webhooks" }}
                   className="hover:text-ink"
                 >
                   {team.name} settings
@@ -773,9 +772,8 @@ function DeleteWebhook({
         team === undefined
           ? { to: "/settings/admin/webhooks" }
           : {
-              to: "/teams/$key/settings",
-              params: { key: team.key },
-              hash: "webhooks",
+              to: "/teams/$key/settings/{-$section}",
+              params: { key: team.key, section: "webhooks" },
             },
       );
       queryClient.removeQueries({

@@ -22,7 +22,7 @@ test("a template copies only text and asks before replacing the draft", async ({
   const team = await api.request(createProjectRoute, {
     body: { key, name: "Willow Press" },
   });
-  await openSignedIn(page, api, `/teams/${key}/settings#templates`);
+  await openSignedIn(page, api, `/teams/${key}/settings/templates`);
   const section = page.getByRole("region", { name: "Templates" });
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -171,7 +171,7 @@ test("a template copies only text and asks before replacing the draft", async ({
   await expect(title).toHaveValue("Review the cover proof");
   await expect(description).toHaveText("Check the trim and the spine.");
   await button("Discard").click();
-  await page.goto(`/teams/${key}/settings#templates`);
+  await page.goto(`/teams/${key}/settings/templates`);
   await add.click();
   await editor.getByLabel("Name").fill("Archive");
   await button("Save").click();

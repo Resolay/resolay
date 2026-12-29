@@ -47,6 +47,8 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(ada).toHaveURL(`/teams/${project.key}`);
   await ada.getByRole("link", { name: "Settings" }).click();
 
+  const settings = ada.getByRole("navigation", { name: "Settings" });
+  await settings.getByRole("link", { name: "Members", exact: true }).click();
   const members = ada.getByRole("region", { name: "Members" });
   await members
     .getByLabel("Add member")
@@ -54,12 +56,14 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await members.getByRole("button", { name: "Add", exact: true }).click();
   await expect(members.getByLabel("Role of Bob Builder")).toHaveValue("member");
 
+  await settings.getByRole("link", { name: "Statuses", exact: true }).click();
   const statuses = ada.getByRole("region", { name: "Statuses" });
   await statuses.getByLabel("New status").fill("In Review");
   await statuses.getByLabel("Type").selectOption("started");
   await statuses.getByRole("button", { name: "Add", exact: true }).click();
   await expect(statuses.getByText("In Review")).toBeVisible();
 
+  await settings.getByRole("link", { name: "Labels", exact: true }).click();
   const labels = ada.getByRole("region", { name: "Labels" });
   await labels.getByLabel("New label group").fill("Area");
   await labels.getByRole("button", { name: "Add group" }).click();
@@ -179,7 +183,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
 
   await bob.goto(`/teams/${project.key}`);
   await expect(bob.getByRole("link", { name: "Settings" })).toHaveCount(0);
-  await bob.goto(`/teams/${project.key}/settings`);
+  await bob.goto(`/teams/${project.key}/settings/members`);
   await expect(bob.getByRole("alert")).toContainText(
     "Only team owners and workspace admins",
   );

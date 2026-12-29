@@ -150,7 +150,7 @@ test("at 390 pixels and with the keyboard, Make public names the projects people
       });
     }
   }
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/access`);
   await expect(access(page)).toContainText(`Private. ${privateHint}`);
   await access(page).getByRole("button", { name: "Make public" }).focus();
   await page.keyboard.press("Enter");
@@ -255,7 +255,7 @@ test("Make private lists the people with open tasks who have not joined, adds on
       description: "Orchard log",
     },
   });
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/access`);
   await access(page).getByRole("button", { name: "Make private" }).click();
   const dialog = page.getByRole("dialog", {
     name: `Make ${team.name} private?`,

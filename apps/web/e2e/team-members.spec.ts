@@ -112,9 +112,16 @@ test("an admin of the team gets a link from the list to the members in the setti
   const { people, manage } = lists(page);
   await expect(people).toHaveCount(2);
   await manage.click();
-  await expect(page).toHaveURL(`/teams/${team.key}/settings#members`);
+  await expect(page).toHaveURL(`/teams/${team.key}/settings/members`);
   const section = page.getByRole("region", { name: "Members", exact: true });
-  await expect(section.getByRole("heading", { name: "Members" })).toBeFocused();
+  await expect(
+    section.getByRole("heading", { name: "Members", level: 1 }),
+  ).toBeInViewport();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("link", { name: "Members", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   await expect(
     section.getByLabel(`Role of ${member.user.displayName}`),
   ).toHaveValue("member");

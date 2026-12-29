@@ -489,7 +489,7 @@ test("an offline team stays visible until reconnect, and then stays gone on anot
   await expect(page).toHaveURL(path);
 });
 
-const settings = (team: Team) => `/teams/${team.key}/settings`;
+const settings = (team: Team) => `/teams/${team.key}/settings/delete-team`;
 const deletion = (page: Page) => page.getByRole("dialog", { name: /^Delete / });
 const trigger = (page: Page) =>
   page.getByRole("button", { name: "Delete team" });
@@ -619,18 +619,27 @@ test.describe("Delete team", () => {
       await expect(jump).toBeVisible();
       await tab.keyboard.press("Escape");
       await page.setViewportSize({ width, height: 844 });
-      await openSignedIn(page, api, settings(team));
-      await moveFocusTo(
-        page,
-        "Tab",
-        page.getByRole("link", { name: "Delete team" }),
-      );
+      await openSignedIn(page, api, `/teams/${team.key}/settings/general`);
+      if (width === 390) {
+        const settingsButton = page.getByRole("button", {
+          name: "Settings",
+          exact: true,
+        });
+        await moveFocusTo(page, "Tab", settingsButton);
+        await page.keyboard.press("Enter");
+      }
+      const settingsNav = page.getByRole("navigation", { name: "Settings" });
+      const deleteTeamLink = settingsNav.getByRole("link", {
+        name: "Delete team",
+        exact: true,
+      });
+      await moveFocusTo(page, "Tab", deleteTeamLink);
       await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(settings(team));
       await expect(
-        page.getByRole("heading", { name: "Delete team" }),
-      ).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(trigger(page)).toBeFocused();
+        page.getByRole("heading", { name: "Delete team", level: 1 }),
+      ).toBeVisible();
+      await moveFocusTo(page, "Tab", trigger(page));
       await page.keyboard.press("Enter");
       const dialog = deletion(page);
       await expect(dialog).toHaveAccessibleDescription(
@@ -685,18 +694,27 @@ test.describe("Delete team", () => {
       await pin(api, team);
       await page.setViewportSize({ width, height: 844 });
       await stopFollowingChanges(page);
-      await openSignedIn(page, api, settings(team));
-      await moveFocusTo(
-        page,
-        "Tab",
-        page.getByRole("link", { name: "Delete team" }),
-      );
+      await openSignedIn(page, api, `/teams/${team.key}/settings/general`);
+      if (width === 390) {
+        const settingsButton = page.getByRole("button", {
+          name: "Settings",
+          exact: true,
+        });
+        await moveFocusTo(page, "Tab", settingsButton);
+        await page.keyboard.press("Enter");
+      }
+      const settingsNav = page.getByRole("navigation", { name: "Settings" });
+      const deleteTeamLink = settingsNav.getByRole("link", {
+        name: "Delete team",
+        exact: true,
+      });
+      await moveFocusTo(page, "Tab", deleteTeamLink);
       await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(settings(team));
       await expect(
-        page.getByRole("heading", { name: "Delete team" }),
-      ).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(trigger(page)).toBeFocused();
+        page.getByRole("heading", { name: "Delete team", level: 1 }),
+      ).toBeVisible();
+      await moveFocusTo(page, "Tab", trigger(page));
       await setWorkerOffline(context, true);
       await expect(trigger(page)).toHaveAccessibleDescription("You're offline");
       await page.keyboard.press("Enter");
@@ -923,6 +941,11 @@ test.describe("Delete team", () => {
       const sidebar = page.getByRole("navigation", { name: "Settings" });
       const link = sidebar.getByRole("link", { name: team.name });
       await link.click();
+      const general = `/teams/${team.key}/settings/general`;
+      await expect(page).toHaveURL(general);
+      await sidebar
+        .getByRole("link", { name: "Delete team", exact: true })
+        .click();
       await expect(page).toHaveURL(settings(team));
       await expect(
         page.getByText(`${team.key} · ${team.name}`, { exact: true }),
@@ -941,6 +964,8 @@ test.describe("Delete team", () => {
           await submit(page).click();
           await sent;
         }
+        await page.goBack();
+        await expect(page).toHaveURL(general);
         await page.goBack();
         await expect(page).toHaveURL(settings(other));
         await expect(
