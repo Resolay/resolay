@@ -2632,198 +2632,180 @@ test("Inbox shows hand-back and delegation notes on one line, and names finished
   );
 });
 
-test("a comment on a focused open task clears its Inbox count", async ({
-  page,
-}) => {
-  test.setTimeout(60_000);
+async function openTaskForComments(page: Page) {
   const { api, reader, assign } = await setUp();
   const task = await assign("Check the open task");
-  await untilInbox(reader, [
-    { title: "Check the open task", type: "taskAssignedToYou" },
-  ]);
-  const held = Promise.withResolvers<void>();
+  await untilInbox(reader, [{ title: task.title, type: "taskAssignedToYou" }]);
+  const path = `/api/v1/tasks/${task.identifier}`;
+  const readPath = new RegExp(`^${path}/notifications/read$`);
+  const nextRead = () => answered(page, "POST", readPath);
+  const inboxLink = page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Inbox", exact: true });
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  const initialRead = nextRead();
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+  expect((await initialRead).status()).toBe(204);
+  await following;
+  await expect(inboxLink).toBeVisible();
+
+  const sequences: number[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      readPath.test(new URL(request.url()).pathname)
+    ) {
+      sequences.push(request.postDataJSON().upToEventSeq);
+    }
+  });
+  const addComment = async (body: string) => {
+    const comment = await api.request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: { body },
+    });
+    await expect
+      .poll(() => inboxOf(reader))
+      .toMatchObject([
+        {
+          type: "taskNewComment",
+          task: { title: task.title },
+          comment: { id: comment.id },
+        },
+      ]);
+  };
+  const seeComment = async (body: string) => {
+    await nextChangeCheck(page);
+    await expect(page.getByText(body, { exact: true })).toBeVisible();
+  };
+  const readAt = async () => (await inboxOf(reader))[0]?.readAt;
+  const failCommentRead = async (body: string) => {
+    await page.route(
+      (url) => readPath.test(url.pathname),
+      (route) => route.fulfill({ status: 500, body: "" }),
+      { times: 1 },
+    );
+    const failed = nextRead();
+    await addComment(body);
+    await seeComment(body);
+    expect((await failed).status()).toBe(500);
+    const checked = changeCheckAnswered(page);
+    await nextChangeCheck(page);
+    await checked;
+    expect(await readAt()).toBeNull();
+    expect(sequences).toEqual([expect.any(Number)]);
+  };
+  return {
+    path,
+    readPath,
+    nextRead,
+    inboxLink,
+    sequences,
+    addComment,
+    seeComment,
+    readAt,
+    failCommentRead,
+  };
+}
+
+async function withHeldRead(
+  page: Page,
+  path: RegExp,
+  whileHeld: (waitForRead: () => Promise<void>) => Promise<void>,
+) {
+  let arrived = false;
   const release = Promise.withResolvers<void>();
   await page.route(
-    /\/api\/v1\/events\?.*changesOnly=true/,
+    (url) => path.test(url.pathname),
     async (route) => {
-      held.resolve();
+      arrived = true;
       await release.promise;
       await route.fallback();
     },
     { times: 1 },
   );
   try {
-    const initialRead = answered(
-      page,
-      "POST",
-      new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-    );
-    await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
-    await initialRead;
-    await held.promise;
-    await api.request(createCommentRoute, {
-      params: { ref: task.identifier },
-      body: { body: "A new detail" },
-    });
-    await untilInbox(reader, [
-      { title: "Check the open task", type: "taskNewComment" },
-    ]);
-    const liveRead = answered(
-      page,
-      "POST",
-      new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-    );
-    release.resolve();
-    await expect(page.getByText("A new detail")).toBeVisible();
-    await liveRead;
-    expect((await inboxOf(reader))[0]?.readAt).not.toBeNull();
-    await expect(
-      page
-        .getByRole("navigation", { name: "Main" })
-        .getByRole("link", { name: "Inbox" }),
-    ).toBeVisible();
-
-    const pending = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const retryHeld = Promise.withResolvers<void>();
-    const finishRetry = Promise.withResolvers<void>();
-    const pollHeld = Promise.withResolvers<void>();
-    const finishPoll = Promise.withResolvers<void>();
-    const sequences: number[] = [];
-    await page.route(
-      `**/api/v1/tasks/${task.identifier}/notifications/read`,
-      async (route) => {
-        sequences.push(route.request().postDataJSON().upToEventSeq);
-        if (sequences.length === 1) {
-          pending.resolve();
-          await finish.promise;
-        }
-        if (sequences.length === 3 || sequences.length === 5)
-          return route.fulfill({ status: 500, body: "" });
-        if (sequences.length === 4) {
-          retryHeld.resolve();
-          await finishRetry.promise;
-        }
-        await route.fallback();
-      },
-    );
-    const arrive = async (body: string) => {
-      await api.request(createCommentRoute, {
-        params: { ref: task.identifier },
-        body: { body },
-      });
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(page.getByText(body)).toBeVisible();
-    };
-    try {
-      await arrive("First held comment");
-      await pending.promise;
-      const firstSequence = sequences[0];
-      if (firstSequence === undefined) throw new Error("Expected a read");
-      await arrive("Second held comment");
-      expect(sequences).toHaveLength(1);
-      const nextRead = page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" &&
-          new URL(response.url()).pathname ===
-            `/api/v1/tasks/${task.identifier}/notifications/read` &&
-          response.request().postDataJSON().upToEventSeq > firstSequence,
-      );
-      finish.resolve();
-      await nextRead;
-      expect(sequences).toHaveLength(2);
-      const failedRead = answered(
-        page,
-        "POST",
-        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-      );
-      await arrive("Comment whose read fails");
-      expect((await failedRead).status()).toBe(500);
-      expect(sequences).toHaveLength(3);
-      const failedSequence = sequences[2];
-      if (failedSequence === undefined)
-        throw new Error("Expected a failed read");
-      await page.route(
-        /\/api\/v1\/events\?.*changesOnly=true/,
-        async (route) => {
-          pollHeld.resolve();
-          await finishPoll.promise;
-          await route.fallback();
-        },
-        { times: 1 },
-      );
-      await pollHeld.promise;
-      expect(sequences).toHaveLength(3);
-      const retriedRead = answered(
-        page,
-        "POST",
-        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-      );
-      await api.request(createCommentRoute, {
-        params: { ref: task.identifier },
-        body: { body: "Comment after the failure" },
-      });
-      finishPoll.resolve();
-      await expect(page.getByText("Comment after the failure")).toBeVisible();
-      await retryHeld.promise;
-      const refreshed = answered(
-        page,
-        "GET",
-        new RegExp(`^/api/v1/tasks/${task.identifier}/timeline$`),
-      );
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await refreshed;
-      finishRetry.resolve();
-      expect((await retriedRead).status()).toBe(204);
-      await expect(
-        page
-          .getByRole("navigation", { name: "Main" })
-          .getByRole("link", { name: "Inbox" }),
-      ).toBeVisible();
-      expect(sequences).toHaveLength(4);
-      expect(sequences[3]).toBeGreaterThan(failedSequence);
-      expect((await inboxOf(reader))[0]?.readAt).not.toBeNull();
-      const anotherFailure = answered(
-        page,
-        "POST",
-        new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-      );
-      await arrive("Retry when returning");
-      expect((await anotherFailure).status()).toBe(500);
-      const pollAgain = Promise.withResolvers<void>();
-      const resumePoll = Promise.withResolvers<void>();
-      await page.route(
-        /\/api\/v1\/events\?.*changesOnly=true/,
-        async (route) => {
-          pollAgain.resolve();
-          await resumePoll.promise;
-          await route.fallback();
-        },
-        { times: 1 },
-      );
-      try {
-        await pollAgain.promise;
-        expect(sequences).toHaveLength(5);
-        const returnedRead = answered(
-          page,
-          "POST",
-          new RegExp(`^/api/v1/tasks/${task.identifier}/notifications/read$`),
-        );
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-        expect((await returnedRead).status()).toBe(204);
-        expect(sequences).toHaveLength(6);
-        expect(sequences[5]).toBe(sequences[4]);
-      } finally {
-        resumePoll.resolve();
-      }
-    } finally {
-      finish.resolve();
-      finishPoll.resolve();
-      finishRetry.resolve();
-    }
+    await whileHeld(() => expect.poll(() => arrived).toBe(true));
   } finally {
     release.resolve();
   }
+}
+
+const focusTask = (page: Page) =>
+  page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+test("a comment on a focused open task clears its Inbox count", async ({
+  page,
+}) => {
+  const task = await openTaskForComments(page);
+  const read = task.nextRead();
+  await task.addComment("A new detail");
+  await task.seeComment("A new detail");
+  await expect.poll(task.readAt).toEqual(expect.any(String));
+  expect((await read).status()).toBe(204);
+  await expect(task.inboxLink).toBeVisible();
+});
+
+test.describe("when a read for the open task is held or fails", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a second comment is read after the open task's pending read finishes", async ({
+    page,
+  }) => {
+    const task = await openTaskForComments(page);
+    await withHeldRead(page, task.readPath, async (waitForRead) => {
+      await task.addComment("First held comment");
+      await task.seeComment("First held comment");
+      await waitForRead();
+      await task.addComment("Second held comment");
+      await task.seeComment("Second held comment");
+      expect(task.sequences).toEqual([expect.any(Number)]);
+      expect(await task.readAt()).toBeNull();
+    });
+    await expect.poll(task.readAt).toEqual(expect.any(String));
+    expect(task.sequences).toHaveLength(2);
+    expect(task.sequences[1]).toBeGreaterThan(task.sequences[0] ?? -1);
+  });
+
+  test("new activity retries a failed read on a focused open task", async ({
+    page,
+  }) => {
+    const task = await openTaskForComments(page);
+    await task.failCommentRead("Comment whose read fails");
+
+    const retried = task.nextRead();
+    await withHeldRead(page, task.readPath, async (waitForRead) => {
+      await task.addComment("Comment after the failure");
+      await task.seeComment("Comment after the failure");
+      await waitForRead();
+      const refreshed = answered(
+        page,
+        "GET",
+        new RegExp(`^${task.path}/timeline$`),
+      );
+      await focusTask(page);
+      expect((await refreshed).ok()).toBe(true);
+    });
+    await expect.poll(task.readAt).toEqual(expect.any(String));
+    expect((await retried).status()).toBe(204);
+    await expect(task.inboxLink).toBeVisible();
+    expect(task.sequences).toHaveLength(2);
+    expect(task.sequences[1]).toBeGreaterThan(task.sequences[0] ?? -1);
+  });
+
+  test("returning to the open task retries its failed read for the same activity", async ({
+    page,
+  }) => {
+    const task = await openTaskForComments(page);
+    await task.failCommentRead("Retry when returning");
+
+    const retried = task.nextRead();
+    await focusTask(page);
+    await expect.poll(task.readAt).toEqual(expect.any(String));
+    expect((await retried).status()).toBe(204);
+    expect(task.sequences).toHaveLength(2);
+    expect(task.sequences[1]).toBe(task.sequences[0]);
+  });
 });
 
 test("opening a task marks its unread notifications read, while hover, Peek, a background tab, manual unread, and snooze keep theirs", async ({

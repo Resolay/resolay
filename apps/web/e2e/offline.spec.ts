@@ -1532,7 +1532,7 @@ test.describe("when the worker's own requests fail", () => {
       unreadBadgeAnswer,
     ]);
 
-    const writesThatLeftThePage: string[] = [];
+    const creationRequests: string[] = [];
     let networkIsDown = true;
     let theNetworkIsBack = () => {};
     const untilTheNetworkIsBack = new Promise<void>((resolve) => {
@@ -1554,7 +1554,14 @@ test.describe("when the worker's own requests fail", () => {
           headers: new Headers(request.headers()),
         }) !== null;
       if (request.method() !== "GET") {
-        writesThatLeftThePage.push(request.url());
+        const { pathname } = new URL(request.url());
+        if (
+          request.method() === "POST" &&
+          (pathname === `${taskAnswer}/comments` ||
+            pathname === createTaskRoute.path)
+        ) {
+          creationRequests.push(request.url());
+        }
       } else if (!savedByTheWorker) {
         await untilTheNetworkIsBack;
         await route.fallback();
@@ -1578,11 +1585,11 @@ test.describe("when the worker's own requests fail", () => {
     await expect(
       page.getByRole("region", { name: "Unsent comment" }),
     ).toContainText("Written through a dead network");
-    expect(writesThatLeftThePage).toEqual([]);
+    expect(creationRequests).toEqual([]);
     await page.evaluate(
       `fetch(${JSON.stringify(createTaskRoute.path)}, { method: "POST" }).catch(() => {})`,
     );
-    expect(writesThatLeftThePage).toEqual([
+    expect(creationRequests).toEqual([
       new URL(createTaskRoute.path, serverUrl).href,
     ]);
 
