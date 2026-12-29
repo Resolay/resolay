@@ -756,12 +756,12 @@ describe("view preferences", () => {
 
     const patched = await patch(workspace, ada.credentials, own.id, {
       layout: "list",
-      taskGrouping: "statusType",
+      taskGrouping: "status",
     });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
     expect((patched.body as ViewPreferences).preferences).toEqual({
       layout: "list",
-      taskGrouping: "statusType",
+      taskGrouping: "status",
     });
 
     refused(
@@ -781,11 +781,7 @@ describe("view preferences", () => {
       ),
       "validation",
     );
-    for (const invalid of [
-      { taskGrouping: "status" },
-      { orderManually: true },
-      { showTimeline: true },
-    ]) {
+    for (const invalid of [{ orderManually: true }, { showTimeline: true }]) {
       refused(
         await create(workspace, ada.credentials, {
           type: "user",

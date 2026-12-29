@@ -182,6 +182,7 @@ export const viewPreferencesOf = {
       layout,
       taskGrouping: taskGrouping.extract([
         "statusType",
+        "status",
         "priority",
         "assignee",
         "none",

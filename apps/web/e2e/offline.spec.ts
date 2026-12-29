@@ -2009,6 +2009,7 @@ test.describe("projects offline", () => {
       `/api/v1/outcomes/${outcome.id}`,
       `/api/v1/outcomes/${outcome.id}/updates`,
       "/api/v1/tasks",
+      "/api/v1/view-preferences?viewType=outcomeTasks",
     ]);
 
     await setWorkerOffline(context, true);
@@ -2028,7 +2029,6 @@ test.describe("projects offline", () => {
       /^Add team$/,
       /^Project actions$/,
       /^Write update$/,
-      /^Update actions$/,
     ]) {
       const control = page.getByRole("button", { name });
       await expect(control).toHaveAttribute("aria-disabled", "true");
@@ -2037,6 +2037,17 @@ test.describe("projects offline", () => {
     }
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "Update actions" }).click();
+    const updateMenu = page.getByRole("menu");
+    await expect(
+      updateMenu.getByRole("menuitem", { name: "Copy as Markdown" }),
+    ).toBeVisible();
+    for (const label of ["Edit update", "Delete update"]) {
+      await expect(
+        updateMenu.getByRole("menuitem", { name: label }),
+      ).toHaveAttribute("aria-disabled", "true");
+    }
+    await page.keyboard.press("Escape");
 
     await page.goto("/projects");
     await page.reload();
@@ -2268,6 +2279,7 @@ test.describe("projects outside UTC", () => {
       "/api/v1/outcomes",
       `/api/v1/outcomes/${outcome.id}`,
       "/api/v1/tasks",
+      "/api/v1/view-preferences?viewType=outcomeTasks",
     ]);
 
     await setWorkerOffline(context, true);
@@ -2300,8 +2312,30 @@ test.describe("projects outside UTC", () => {
     await nameField.press("Enter");
     await savedDetail;
     await expect(nameField).toHaveValue(renamed);
+    const savedDisplay = page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" &&
+        res.url().endsWith("/api/v1/view-preferences") &&
+        res.ok(),
+    );
+    const refreshedDisplay = page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET" &&
+        res.url().includes("/api/v1/view-preferences?viewType=outcomeTasks") &&
+        res.ok(),
+    );
+    await page.getByRole("button", { name: "Display options" }).click();
+    await page
+      .getByRole("menu", { name: "Display options" })
+      .getByRole("group", { name: "Grouping" })
+      .getByRole("menuitemradio", { name: "Priority", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await savedDisplay;
+    await refreshedDisplay;
     await untilTheWorkerHasSaved(page, unsaved, [
       `/api/v1/outcomes/${outcome.id}`,
+      "/api/v1/view-preferences?viewType=outcomeTasks",
     ]);
 
     await setWorkerOffline(context, true);
@@ -2311,6 +2345,9 @@ test.describe("projects outside UTC", () => {
     await expect(
       page.getByRole("link", { name: "1 overdue", exact: true }),
     ).toBeVisible();
+    await expect(page.locator("#project-tasks section h2").first()).toHaveText(
+      /^No priority\s*2$/,
+    );
   });
 });
 

@@ -426,7 +426,7 @@ test("labels fit a narrow task row and board card and can be hidden across reloa
   await expectNoHorizontalScroll(page);
 });
 
-test("label choices survive reload, and a new project visit starts with labels shown", async ({
+test("label choices survive reload and a new project visit keeps the saved choice", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -470,12 +470,11 @@ test("label choices survive reload, and a new project visit starts with labels s
     );
     await expect(field).toHaveAttribute("aria-checked", "true");
     await field.click();
-    const saves = path.startsWith("/my-tasks");
+    const viewType = path.startsWith("/my-tasks") ? "myTasks" : "outcomeTasks";
     await expect(main(page).getByTitle("Wood", { exact: true })).toHaveCount(0);
-    if (saves)
-      await expect
-        .poll(() => personalOptions(reader, "myTasks"))
-        .toMatchObject({ fieldLabels: false });
+    await expect
+      .poll(() => personalOptions(reader, viewType))
+      .toMatchObject({ fieldLabels: false });
     await page.reload();
     await expect(
       main(page).getByText("Order wood supplies", { exact: true }),
@@ -484,12 +483,15 @@ test("label choices survive reload, and a new project visit starts with labels s
     await expect(
       option(await openDisplay(page), "Display properties", "Labels"),
     ).toHaveAttribute("aria-checked", "false");
-    if (!saves) {
+    if (viewType === "outcomeTasks") {
       const fresh = await page.context().newPage();
       await fresh.goto(path);
       await expect(
-        main(fresh).getByTitle("Wood", { exact: true }),
+        main(fresh).getByText("Order wood supplies", { exact: true }),
       ).toBeVisible();
+      await expect(main(fresh).getByTitle("Wood", { exact: true })).toHaveCount(
+        0,
+      );
       await fresh.close();
     }
   }

@@ -185,7 +185,7 @@ test("outcomeTasks defaults to list grouped by statusType with all completed tas
   });
   expect(
     displayViews.outcomeTasks.choices.taskGrouping.map((c) => c.value),
-  ).toEqual(["statusType", "priority", "assignee", "none"]);
+  ).toEqual(["statusType", "status", "priority", "assignee", "none"]);
 });
 
 test("team views offer assignee grouping and My tasks views do not", () => {

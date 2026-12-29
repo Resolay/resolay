@@ -40,6 +40,7 @@ describe("offlineRuleFor", () => {
     "/api/v1/projects/ENG/statuses",
     "/api/v1/labels?project=ENG&limit=200",
     "/api/v1/view-preferences?viewType=myTasks",
+    "/api/v1/view-preferences?viewType=outcomeTasks",
   ])("GET %s is saved as the signed-in person's data", (path) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });

@@ -221,7 +221,7 @@ test("the list of a team groups by assignee from the keyboard, shows members wit
   await page.goto(`/project/${outcome.id}`);
   const projectMenu = await openDisplay(page);
   await expect(grouping(projectMenu, "Priority")).toBeVisible();
-  await expect(grouping(projectMenu, "Assignee")).toHaveCount(0);
+  await expect(grouping(projectMenu, "Assignee")).toBeVisible();
 });
 
 test("on the board grouped by assignee a drop sets or clears the assignee, a former member's column refuses, and the + starts a task with the column's assignee", async ({

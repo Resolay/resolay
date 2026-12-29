@@ -196,6 +196,7 @@ export const displayViews: Record<ViewType, ViewDisplay> = {
       layout: layoutChoices,
       taskGrouping: [
         { value: "statusType", label: "Status type" },
+        { value: "status", label: "Status" },
         priorityGrouping,
         { value: "assignee", label: "Assignee" },
         noGrouping,
