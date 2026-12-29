@@ -11,6 +11,7 @@ import {
   openTask,
   readJson,
   savedAnswerInTheSameSession,
+  savedAnswerReasonOf,
   sessionRefused,
   type TeamHandover,
   unauthenticated,
@@ -262,6 +263,7 @@ async function networkFirst(
   const startedIn = session;
   const deletionsAtStart = deletions;
   const teams = new URL(request.url).pathname === teamsPath;
+  let latestTeamCheck: number | undefined;
   const order = ++requestNumber;
   const { response, savable } = await answerNetworkFirst(
     () => fetchAndCheckSession(event),
@@ -269,6 +271,7 @@ async function networkFirst(
       savedAnswerInTheSameSession({
         lookUp: () =>
           afterPendingWrites(async () => {
+            if (teams) latestTeamCheck = latestChecks.get(request.url);
             const cache = await openSavedAnswers();
             const owner = (await readSaved(cache, ownerKey))?.id;
             const expected = request.headers.get("resolay-expected-user");
@@ -285,7 +288,12 @@ async function networkFirst(
   );
   if (teams) {
     const body = await readJson(response);
-    if (startedIn === session && order < (latestChecks.get(request.url) ?? 0))
+    const latest = latestChecks.get(request.url);
+    if (
+      (savedAnswerReasonOf(response) !== null &&
+        (startedIn !== session || latest !== latestTeamCheck)) ||
+      (startedIn === session && order < (latest ?? 0))
+    )
       return networkFirst(event, rule);
     if (savable && response.ok && startedIn === session) {
       if (
