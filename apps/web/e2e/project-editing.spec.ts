@@ -19,6 +19,8 @@ const name = (page: Page) =>
   page.getByRole("textbox", { name: "Project name" });
 const description = (page: Page) =>
   page.getByRole("textbox", { name: "Description" });
+const storedTexts = (page: Page) =>
+  page.evaluate(() => sessionStorage.getItem("resolay-unsent-texts"));
 
 async function newProject() {
   const { api } = await workspace();
@@ -139,6 +141,7 @@ test.describe("two people editing one project", () => {
         .poll(stored)
         .toMatchObject({ description: "Count the pallets." });
       await expect(newer).toHaveCount(0);
+      await expect.poll(() => storedTexts(teammate)).toBeNull();
       await teammate.reload();
       await expect(description(teammate)).toHaveText("Count the pallets.");
       await description(page).fill("Leave the pallets outside.");
@@ -253,6 +256,7 @@ for (const result of [
         name: "Winter warehouse",
         description: "Make room for the pallets.",
       });
+      await expect.poll(() => storedTexts(page)).toBeNull();
       await api.request(updateOutcomeRoute, {
         params,
         body: { name: "Warehouse ready", description: "The pallets arrived." },
