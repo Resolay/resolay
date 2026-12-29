@@ -1082,37 +1082,37 @@ type BranchCopy = ReturnType<typeof useBranchCopy>;
 
 function useArchive(task: TaskDetail) {
   const { id, identifier, archivedAt } = task;
-  const restore = archivedAt !== null;
   const queryClient = useQueryClient();
   const notice = useContext(UndoNotice);
   const { mutateAsync, error } = useMutation({
     onMutate: () => captureSession(queryClient),
-    mutationFn: ({ restore }: { restore: boolean }) =>
+    mutationFn: (archivedAt: TaskDetail["archivedAt"]) =>
       inTurn(id, async () => {
         const params = { ref: identifier };
         const key = taskQuery(identifier).queryKey;
         const before = queryClient.getQueryData(key) ?? task;
-        if (!restore) return { before, ...(await saveArchived(before, true)) };
+        if (!archivedAt)
+          return { before, ...(await saveArchived(before, true)) };
         const restored = await api.request(restoreTaskRoute, { params });
         return { before, task: restored, changed: true };
       }),
-    onSuccess: ({ task: saved }, { restore }, session) => {
+    onSuccess: ({ task: saved }, archivedAt, session) => {
       showSavedTask(queryClient, saved, session);
-      if (restore) notice?.forgetArchive(id);
+      if (archivedAt) notice?.forgetArchive(id);
     },
     onSettled: (_saved, _error, _, session) => {
       if (session?.isCurrent())
         void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
-  const label = restore ? "Restore task" : "Archive task";
+  const label = archivedAt ? "Restore task" : "Archive task";
   const run = () => {
-    const sent = mutateAsync({ restore }).then(
+    const sent = mutateAsync(archivedAt).then(
       ({ before, task: saved, changed }) =>
         changed ? [{ before, saved }] : [],
       () => [],
     );
-    if (!restore) void notice?.record("archivedAt", sent);
+    if (!archivedAt) void notice?.record("archivedAt", sent);
   };
   const command = { id: "archive", label, run };
   const stale = isProblem(error, "precondition-failed");

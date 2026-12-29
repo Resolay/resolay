@@ -352,11 +352,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       : undefined;
   const archive = useMutation({
     onMutate: () => ({ session: captureSession(queryClient) }),
-    mutationFn: () =>
-      api.request(
-        outcome.archivedAt ? restoreOutcomeRoute : archiveOutcomeRoute,
-        { params: { id: outcome.id } },
-      ),
+    mutationFn: (archivedAt: Outcome["archivedAt"]) =>
+      api.request(archivedAt ? restoreOutcomeRoute : archiveOutcomeRoute, {
+        params: { id: outcome.id },
+      }),
     onSuccess: (next, _, { session }) =>
       showSavedOutcome(queryClient, session, outcome.id, next, leave),
     onError: async (error, _, context) => {
@@ -498,7 +497,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 </Button>
               </MenuTrigger>
               <MenuContent align="end">
-                <MenuItem onSelect={() => archive.mutate()}>
+                <MenuItem onSelect={() => archive.mutate(outcome.archivedAt)}>
                   {outcome.archivedAt ? "Restore" : "Archive"}
                 </MenuItem>
               </MenuContent>

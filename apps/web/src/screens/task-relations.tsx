@@ -168,7 +168,6 @@ export function useRelations(task: TaskDetail) {
             <CommandPalette
               title={picker.title}
               groups={() => []}
-              availableTeamIds={[]}
               onOpenTask={(ref) => {
                 setPicker(null);
                 mutate(() => picker.change(ref));

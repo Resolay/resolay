@@ -78,6 +78,13 @@ async function removeReaderFromTeam(
   await expect(remove).toHaveCount(0);
 }
 
+async function refreshTeamsOnReturn(page: Page) {
+  const refreshed = answered(page, "GET", /\/api\/v1\/projects$/);
+  await page.clock.fastForward(31_000);
+  await returnToWindow(page);
+  expect((await refreshed).ok()).toBe(true);
+}
+
 async function newTask(
   api: Client,
   project: Project,
@@ -170,6 +177,7 @@ test("an open command menu removes entries for a team no longer in the list", as
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   const other = await elsewhere.newPage();
   try {
+    await page.clock.install();
     await openSignedIn(page, reader.api);
     await openSignedIn(other, api, `/teams/${first.key}/settings#members`);
 
@@ -222,7 +230,7 @@ test("an open command menu removes entries for a team no longer in the list", as
       await expect(entry).toBeVisible();
 
     await removeReaderFromTeam(other, api, first, reader);
-    await returnToWindow(page);
+    await refreshTeamsOnReturn(page);
 
     for (const entry of [firstEntry, firstViews, firstSavedView, firstProject])
       await expect(entry).toHaveCount(0);
@@ -233,7 +241,7 @@ test("an open command menu removes entries for a team no longer in the list", as
   }
 });
 
-test("a vanished default or arrow-selected team command leaves Enter inactive until another arrow", async ({
+test("a vanished default or arrow-selected team command leaves Enter inactive until an arrow or typing", async ({
   page,
   browser,
 }) => {
@@ -245,6 +253,7 @@ test("a vanished default or arrow-selected team command leaves Enter inactive un
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   const other = await elsewhere.newPage();
   try {
+    await page.clock.install();
     await openSignedIn(page, reader.api);
     await openSignedIn(other, api, `/teams/${first.key}/settings#members`);
 
@@ -268,7 +277,7 @@ test("a vanished default or arrow-selected team command leaves Enter inactive un
     await expect(secondEntry).toBeVisible();
 
     await removeReaderFromTeam(other, api, first, reader);
-    await returnToWindow(page);
+    await refreshTeamsOnReturn(page);
     await expect(firstEntry).toHaveCount(0);
     await expect(secondEntry).toBeVisible();
     await expect(search).not.toHaveAttribute("aria-activedescendant");
@@ -280,14 +289,14 @@ test("a vanished default or arrow-selected team command leaves Enter inactive un
     await page.keyboard.press("ArrowDown");
     await expect(secondEntry).toHaveAttribute("aria-selected", "true");
     await removeReaderFromTeam(other, api, second, reader);
-    await returnToWindow(page);
+    await refreshTeamsOnReturn(page);
     await expect(secondEntry).toHaveCount(0);
     await expect(projects).toBeVisible();
     await expect(search).not.toHaveAttribute("aria-activedescendant");
     const unchanged = page.url();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(unchanged);
-    await page.keyboard.press("ArrowDown");
+    await search.fill("go to projects");
     await expect(projects).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL("/projects");
@@ -1759,6 +1768,38 @@ test("the command menu puts a numbered task from the current or only joined team
 
 test.describe("search answers arriving at different times", () => {
   test.use({ serviceWorkers: "block" });
+
+  for (const enter of ["immediately", "while task search is pending"]) {
+    test(`Enter opens Inbox ${enter}`, async ({ page }) => {
+      const { api } = await workspace();
+      const team = await newProject(api, "Garden");
+      const reader = await newReader(api, team);
+      await openSignedIn(page, reader.api);
+      const held = Promise.withResolvers<void>();
+      const requested = Promise.withResolvers<void>();
+      await page.route(
+        (url) =>
+          url.pathname === "/api/v1/tasks" &&
+          url.searchParams.get("q") === "inbox",
+        async (route) => {
+          requested.resolve();
+          await held.promise;
+          await route.fallback();
+        },
+      );
+      try {
+        await page.keyboard.press("Control+k");
+        const search = commandMenu(page).getByRole("combobox");
+        await search.fill("inbox");
+        if (enter === "while task search is pending") await requested.promise;
+        await search.press("Enter");
+        await expect(page).toHaveURL("/inbox");
+      } finally {
+        held.resolve();
+      }
+    });
+  }
+
   for (const early of ["text", "exact"]) {
     test(`the command menu keeps the chosen entry when the ${early} search answer arrives first`, async ({
       page,

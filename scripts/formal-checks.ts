@@ -152,6 +152,10 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "command-highlight": {
+    actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
+    invariants: ["lostHighlightStaysCleared"],
+  },
   "compose-holder": {
     actions: [
       "chooseAssignee",
@@ -868,6 +872,11 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/command-highlight.tla.ts": {
+    inventory: inventory["command-highlight"],
+    minimumStates: 12,
+    singleWorker: true,
+  },
   "formal/compose-holder.tla.ts": {
     inventory: inventory["compose-holder"],
     minimumStates: 12,
@@ -1570,6 +1579,12 @@ export const checks = {
     "focusFollowsTheLatestAction",
     "focusTitle",
     valueIs("focus", "target"),
+  ),
+  "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
+    "command-highlight",
+    "lostHighlightStaysCleared",
+    "loseTeam receiveTasks",
+    valueIs("chosen", "default"),
   ),
   "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
     "compose-holder",

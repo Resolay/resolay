@@ -1,7 +1,6 @@
 import {
   getTaskRoute,
   listTasksRoute,
-  type ProjectId,
   type ProjectKey,
   type Task,
   TaskIdentifier,
@@ -14,7 +13,7 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
-  useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -147,7 +146,6 @@ function Marked({ text, query }: { text: string; query: string }) {
 export function CommandPalette({
   title = "Command menu",
   groups,
-  availableTeamIds,
   views = [],
   outcomes = [],
   people = [],
@@ -158,7 +156,6 @@ export function CommandPalette({
 }: {
   title?: string;
   groups: (online: boolean) => CommandGroup[];
-  availableTeamIds: ProjectId[];
   views?: Command[];
   outcomes?: Command[] | undefined;
   people?: Command[];
@@ -168,38 +165,24 @@ export function CommandPalette({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const online = useOnline();
-  const [{ online: wasOnline, commands: snapshot }, setSnapshot] = useState(
-    () => ({
-      online,
-      commands: groups(online),
-    }),
-  );
+  const [{ online: wasOnline, commands }, setSnapshot] = useState(() => ({
+    online,
+    commands: groups(online),
+  }));
   const refresh = useEffectEvent((next: boolean) => {
     if (wasOnline !== next)
       setSnapshot({ online: next, commands: groups(next) });
   });
   useEffect(() => refresh(online), [online]);
-  const onlyTasks = snapshot.length === 0;
+  const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const listId = useId();
   const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const currentTeams = useMemo(
-    () => new Set(availableTeamIds),
-    [availableTeamIds],
-  );
-  const commands = useMemo(
-    () =>
-      snapshot.map((group) => ({
-        ...group,
-        commands: group.commands.filter(
-          ({ teamIds }) =>
-            teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
-        ),
-      })),
-    [currentTeams, snapshot],
-  );
+  const currentTeams = new Set(projects.map(({ id }) => id));
+  const available = ({ teamIds }: Pick<Command, "teamIds">) =>
+    teamIds === undefined || teamIds.some((id) => currentTeams.has(id));
   const tasks = search.exact ? [search.exact, ...search.tasks] : search.tasks;
   const statuses = useQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
@@ -210,7 +193,7 @@ export function CommandPalette({
       [
         {
           label: "",
-          commands: (outcomes ?? []).map((command) => ({
+          commands: outcomes.map((command) => ({
             ...command,
             label: command.label.replace(/^Go to project: /, ""),
           })),
@@ -218,30 +201,22 @@ export function CommandPalette({
         },
       ],
       query,
+      available,
     ).length > 0;
   const listed = [
     ...commands,
     { label: "Templates", commands: online ? templates : [] },
-    {
-      label: "Views",
-      commands: views.filter(
-        ({ teamIds }) =>
-          teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
-      ),
-    },
+    { label: "Views", commands: views },
     {
       label: "Find a project",
-      commands: (outcomes ?? []).filter(
-        ({ teamIds }) =>
-          teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
-      ),
+      commands: outcomes,
       searchOnly: true,
       afterTasks: !projectMatchesName,
     },
   ];
   const directory = { label: "People and agents", afterTasks: true };
   if (query.trim()) listed.push({ ...directory, commands: people });
-  const matches = matchingCommands(listed, query).map(
+  const matches = matchingCommands(listed, query, available).map(
     ({ label, commands, afterTasks }) => ({
       label,
       afterTasks,
@@ -284,19 +259,19 @@ export function CommandPalette({
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const active =
-    chosen === undefined
-      ? search.searching
-        ? undefined
-        : options[0]?.key
-      : chosen;
+  const active = chosen === undefined ? options[0]?.key : chosen;
   const activeIndex = options.findIndex(({ key }) => key === active);
+  const highlighted = useRef<Option | undefined>(undefined);
   useLayoutEffect(() => {
-    if (chosen === undefined && !search.searching && options.length)
-      setChosen(options[0]?.key ?? null);
-    else if (chosen !== undefined && chosen !== null && activeIndex < 0)
+    const previous = highlighted.current;
+    if (
+      previous &&
+      !available(previous) &&
+      !options.some(({ key }) => key === previous.key)
+    )
       setChosen(null);
-  }, [activeIndex, chosen, options, search.searching]);
+    highlighted.current = options[activeIndex];
+  });
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
@@ -364,7 +339,13 @@ export function CommandPalette({
             event.preventDefault();
             options[activeIndex]?.run();
           } else if (!event.shiftKey && /^Page(Up|Down)$/.test(event.key)) {
-            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (
+              chosen === null ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.altKey
+            )
+              return;
             const list = document.getElementById(listId);
             const next = pageOption(list, activeIndex, event.key);
             if (next === undefined) return;
@@ -399,7 +380,9 @@ export function CommandPalette({
                     event.preventDefault();
                     if (event.button === 0) option.run();
                   }}
-                  onMouseMove={() => setChosen(option.key)}
+                  onMouseMove={() => {
+                    if (chosen !== null) setChosen(option.key);
+                  }}
                   className="relative flex min-h-9 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
                   <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
