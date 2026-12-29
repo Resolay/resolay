@@ -1300,15 +1300,16 @@ test("an empty Active or Backlog view says so, New task in Active starts with th
   await expect(page.getByText("No backlog tasks")).toBeVisible();
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
   const chosen = propertyChip(dialog, "Status");
-  await page.getByRole("button", { name: "Create task", exact: true }).click();
+  const taskList = page.locator("[data-task-rows]");
+  await taskList.getByRole("button", { name: "New task", exact: true }).click();
   await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
   await page.keyboard.press("Escape");
 
   await teamTab(page, "Active").click();
   await expect(page.getByText("No active tasks")).toBeVisible();
-  for (const name of ["Create task", "New task"]) {
+  for (const area of [taskList, main(page).locator("header")]) {
     await page.reload();
-    await main(page).getByRole("button", { name, exact: true }).click();
+    await area.getByRole("button", { name: "New task", exact: true }).click();
     await expect(chosen).toHaveAccessibleName("Status: Todo");
   }
 
@@ -1408,8 +1409,13 @@ test("a closed draft comes back elsewhere with the status that Active, a board c
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
   const title = dialog.getByRole("textbox", { name: "Title" });
   const chosen = propertyChip(dialog, "Status");
-  const newTaskIn = (name: string) =>
-    main(page).getByRole("button", { name, exact: true }).click();
+  const newTask = main(page)
+    .locator("header")
+    .getByRole("button", { name: "New task", exact: true });
+  const inProgress = board(page).getByRole("button", {
+    name: "New task in In Progress",
+    exact: true,
+  });
   async function switchTo(name: string) {
     const tab = teamTab(page, name);
     await tab.click();
@@ -1442,16 +1448,16 @@ test("a closed draft comes back elsewhere with the status that Active, a board c
   await layoutButton(page, "Board").click();
   for (const end of ["created", "discarded"] as const) {
     await switchTo("Active");
-    await newTaskIn("New task");
+    await newTask.click();
     await leaveAndReturn("Status: Todo", end);
 
     await switchTo("All");
-    await newTaskIn("New task in In Progress");
+    await inProgress.click();
     await leaveAndReturn("Status: In Progress", end);
   }
 
   await switchTo("Active");
-  await newTaskIn("New task");
+  await newTask.click();
   await expect(chosen).toHaveAccessibleName("Status: Todo");
   await chooseFromChip(chosen, "Done");
   await leaveAndReturn("Status: Done", "created");
@@ -1470,7 +1476,9 @@ test("at 390 pixels the longest team name without a break wraps in an empty view
   for (const view of ["", "/active", "/backlog"]) {
     await page.goto(`/teams/${project.key}${view}`);
     await expect(
-      page.getByRole("button", { name: "Create task", exact: true }),
+      page
+        .locator("[data-task-rows]")
+        .getByRole("button", { name: "New task", exact: true }),
     ).toBeVisible();
     await expectNoHorizontalScroll(page);
   }

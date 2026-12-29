@@ -219,7 +219,10 @@ test("a member without teams can create the first team and then create tasks", a
   await expect(
     page.getByRole("button", { name: "Create new task" }),
   ).toBeDisabled();
-  await page.getByRole("button", { name: "Create team" }).click();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("button", { name: "Create team" })
+    .click();
   const dialog = page.getByRole("dialog", { name: "Create team" });
   const fresh = key();
   await dialog.getByLabel("Name").fill("First team");

@@ -322,9 +322,11 @@ test("no matching tasks shows the filter empty state and offers Clear filters on
   await open(page, `/teams/${project.key}?priority=4`);
 
   await expect(page.getByText("No tasks match these filters")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create task" })).toHaveCount(
-    0,
-  );
+  await expect(
+    page
+      .locator("[data-task-rows]")
+      .getByRole("button", { name: "New task", exact: true }),
+  ).toHaveCount(0);
   await page
     .getByRole("main")
     .getByRole("button", { name: "Clear filters" })
