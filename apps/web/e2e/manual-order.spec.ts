@@ -73,6 +73,61 @@ const handle = (page: Page, task: Task) =>
 const titles = (page: Page) => page.locator("[data-task-rows] [id$=title]");
 const ids = (tasks: readonly { id: string }[]) => tasks.map(({ id }) => id);
 
+test("manual order keys move the focused row within its group and can be undone", async ({
+  page,
+}) => {
+  const { api, path, task, manual } = await setup();
+  const a = await task("Plan A");
+  const b = await task("Plan B");
+  const c = await task("Plan C");
+  await task("Other group", true);
+  await openSignedIn(page, api, path);
+  const link = page.getByRole("link", { name: b.identifier });
+  const writes: unknown[] = [];
+  await page.route(patch, (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.continue();
+  });
+  await link.press("Alt+ArrowUp");
+  await expect(handle(page, b)).toHaveCount(0);
+
+  await manual("status");
+  await page.reload();
+  await expect(handle(page, b)).toBeVisible();
+  await link.press("x");
+  await expect(handle(page, b)).toHaveCount(0);
+  await link.press("Alt+ArrowDown");
+  await link.press("Escape");
+  const group = page.getByRole("region", { name: "Todo", exact: true });
+  const groupTitles = group.locator("[id$=title]");
+  await expect(groupTitles).toHaveText([a.title, b.title, c.title]);
+  await link.press("Alt+ArrowDown");
+  await expect(
+    page.getByRole("status").filter({
+      hasText: `${b.identifier} moved after ${c.identifier}`,
+    }),
+  ).toBeVisible();
+  await expect(groupTitles).toHaveText([a.title, c.title, b.title]);
+  await expect(link).toBeFocused();
+  await link.press("Alt+ArrowDown");
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(groupTitles).toHaveText([a.title, b.title, c.title]);
+  await expect(link).toBeFocused();
+  await link.press("Alt+Shift+ArrowUp");
+  await expect(
+    page.getByRole("status").filter({
+      hasText: `${b.identifier} moved before ${a.identifier}`,
+    }),
+  ).toBeVisible();
+  await expect(groupTitles).toHaveText([b.title, a.title, c.title]);
+  expect(writes).toEqual([
+    { taskId: b.id, after: c.id },
+    { taskId: b.id, before: c.id },
+    { taskId: b.id, before: a.id },
+  ]);
+});
+
 for (const refused of [false, true]) {
   test(`pending moves are sent in order when the first ${refused ? "is refused" : "succeeds"}`, async ({
     page,

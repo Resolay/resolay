@@ -6,7 +6,14 @@ import {
 } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { type QueryFilters, useQueryClient } from "@tanstack/react-query";
-import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../api.ts";
 import { connectivity } from "../connectivity.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -109,14 +116,60 @@ export function useManualOrder(team: ProjectKey, rows: ListedTask[]) {
   };
 }
 
-type HandleProps = {
-  task: ListedTask;
+export type OrderGroup = {
   rows: ListedTask[];
   move: ReturnType<typeof useManualOrder>["move"];
-  freeze: () => () => void;
 };
 
-export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
+function placeAt(
+  { rows, move }: OrderGroup,
+  task: ListedTask,
+  at: number,
+  before: boolean,
+  focus: HTMLElement | null,
+) {
+  const index = rows.indexOf(task);
+  const anchor = rows[at];
+  if (
+    connectivity.current() === "offline" ||
+    !anchor ||
+    at === index ||
+    at === index + (before ? 1 : -1)
+  )
+    return;
+  const next = rows[index + 1];
+  const previous = rows[index - 1];
+  const inverse =
+    next || !previous ? { before: next?.id ?? null } : { after: previous.id };
+  void move(task, { taskId: task.id, ...inverse }, anchor, before);
+  whenNothingHasFocus(() =>
+    focus?.isConnected ? focus.focus() : focusPageHeading(),
+  );
+}
+
+export function orderByKey(
+  order: OrderGroup,
+  task: ListedTask,
+  event: KeyboardEvent<HTMLElement>,
+) {
+  const step = event.key.startsWith("Arrow") && rowSteps[event.key];
+  if (event.defaultPrevented || !event.altKey || !step) return;
+  event.preventDefault();
+  const edge = step < 0 ? 0 : order.rows.length - 1;
+  const at = event.shiftKey ? edge : order.rows.indexOf(task) + step;
+  placeAt(order, task, at, step < 0, event.currentTarget);
+}
+
+export function OrderHandle({
+  task,
+  order,
+  freeze,
+}: {
+  task: ListedTask;
+  order: OrderGroup;
+  freeze: () => () => void;
+}) {
+  const { rows } = order;
   const [open, setOpen] = useState(false);
   const online = useOnline();
   const button = useRef<HTMLButtonElement>(null);
@@ -125,20 +178,8 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
     finish: (drop: boolean) => void;
   }>(null);
   const index = rows.indexOf(task);
-  const placeAt = (at: number, before: boolean) => {
-    const anchor = rows[at];
-    if (!online || !anchor || at === index || at === index + (before ? 1 : -1))
-      return;
-    const next = rows[index + 1];
-    const previous = rows[index - 1];
-    const inverse =
-      next || !previous ? { before: next?.id ?? null } : { after: previous.id };
-    void move(task, { taskId: task.id, ...inverse }, anchor, before);
-    const handle = button.current;
-    whenNothingHasFocus(() =>
-      handle?.isConnected ? handle.focus() : focusPageHeading(),
-    );
-  };
+  const place = (at: number, before: boolean) =>
+    placeAt(order, task, at, before, button.current);
   const cancel = () => pointer.current?.finish(false);
   const cleaned = useEffectEvent(cancel);
   useEffect(() => () => cleaned(), []);
@@ -153,17 +194,10 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
       <MenuTrigger
         ref={button}
         aria-label={`Move ${task.identifier}`}
-        className="absolute left-6 z-10 grid h-11 w-8 touch-none select-none place-items-center rounded text-ink-muted hover:bg-tint focus-visible:outline-focus md:h-9 cursor-grab aria-disabled:cursor-default aria-disabled:opacity-50"
+        className="absolute left-6 z-10 grid h-11 w-8 touch-none select-none place-items-center rounded text-ink-muted hover:bg-tint focus-visible:outline-focus md:h-9 any-pointer-coarse:top-0 any-pointer-coarse:left-11 any-pointer-coarse:h-11 cursor-grab aria-disabled:cursor-default aria-disabled:opacity-50"
         onKeyDown={(event) => {
           if (event.key === "Escape") cancel();
-          if (pointer.current) return;
-          const step = rowSteps[event.key];
-          if (!event.altKey || !event.key.startsWith("Arrow") || !step) return;
-          event.preventDefault();
-          placeAt(
-            event.shiftKey ? (step < 0 ? 0 : rows.length - 1) : index + step,
-            step < 0,
-          );
+          if (!pointer.current) orderByKey(order, task, event);
         }}
         onPointerDown={(event) => {
           const handle = event.currentTarget;
@@ -181,8 +215,7 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
           handle.focus({ preventScroll: true });
           handle.setPointerCapture(event.pointerId);
           const release = freeze();
-          const { clientY: startY, clientX: startX, pointerType } = event;
-          const ready = performance.now() + (pointerType === "touch" ? 250 : 0);
+          const { clientY: startY, clientX: startX } = event;
           let x = startX,
             y = startY,
             frame = 0;
@@ -202,17 +235,14 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
             if (hit?.parentElement !== group) return;
             if (!dragging && !moved()) return setOpen(!open);
             const id = rowLinkAt<HTMLElement>(hit)?.dataset.row;
-            placeAt(
+            place(
               rows.findIndex((task) => task.id === id),
               before(hit.getBoundingClientRect()),
             );
           };
           const track = () => {
             if (connectivity.current() === "offline") return finish(false);
-            if (
-              performance.now() >= ready &&
-              (pointerType === "touch" || moved() || dragging)
-            ) {
+            if (moved() || dragging) {
               dragging = true;
               row.dataset.dragging = "";
               const hit = under();
@@ -237,7 +267,6 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
             update: (nextX, nextY) => {
               x = nextX;
               y = nextY;
-              if (performance.now() < ready && moved()) finish(false);
             },
             finish,
           };
@@ -261,7 +290,7 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
           <MenuItem
             key={label}
             disabled={!rows[at] || at === index}
-            onSelect={() => placeAt(at, before)}
+            onSelect={() => place(at, before)}
           >
             {label}
           </MenuItem>
