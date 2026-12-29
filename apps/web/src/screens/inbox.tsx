@@ -114,6 +114,7 @@ export type Undo = {
   problem?: string | null;
   waiting?: "pending" | "refused" | undefined;
   replaces?: boolean;
+  scope?: string;
 };
 
 type Opened = { id: NotificationId; tab: InboxTab; showSnoozed?: boolean };
@@ -1122,7 +1123,8 @@ export function useInboxUndo(
     },
     onSettled: (_, error, step, start) => {
       void refreshInbox(queryClient);
-      if (step.waiting === "refused") return;
+      if (step.waiting === "refused" || (step.scope && !steps.includes(step)))
+        return;
       if (error) step.sent = false;
       if (start?.session !== currentSession()) return;
       if (error) return setMessage({ step, error: problemMessage(error) });
@@ -1243,10 +1245,21 @@ export function useInboxUndo(
             : value,
         );
       },
+      forgetScope: (scope: string) => {
+        for (let index = steps.length - 1; index >= 0; index--)
+          if (steps[index]?.scope === scope) steps.splice(index, 1);
+        setMessage((value) =>
+          typeof value === "object" && value?.step.scope === scope
+            ? null
+            : value,
+        );
+      },
       record: async (
         change: UndoChange,
         sent: Promise<Written[]>,
         asked = 1,
+        scope?: string,
+        statusName?: string,
       ) => {
         const step = undoOf(queryClient, change, sent, asked);
         const modal =
@@ -1258,9 +1271,18 @@ export function useInboxUndo(
             "removeRelated" in change);
         const show = asked > 1 || told || typeof change === "string" || modal;
         if (!step) return;
+        if (scope) step.scope = scope;
         steps.push(step);
         await step.settled;
-        if (!show || step.waiting || step.sent) return;
+        if (
+          !(show || statusName) ||
+          step.waiting ||
+          step.sent ||
+          !steps.includes(step)
+        )
+          return;
+        if (statusName)
+          step.done = `${step.task.identifier} moved to ${statusName}.`;
         setMessage((value) => {
           const old = typeof value === "object" ? value?.step : undefined;
           if (old && steps.indexOf(old) > steps.indexOf(step)) return value;

@@ -71,6 +71,10 @@ import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { loadProject, loadTeam, ProjectScreen } from "./screens/team.tsx";
 import { TeamsScreen } from "./screens/teams.tsx";
 import { ViewsScreen } from "./screens/views.tsx";
+import {
+  type WorkspaceSearch,
+  WorkspaceViews,
+} from "./screens/workspace-views.tsx";
 import { settings, settingsScreen } from "./settings-chunk.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
 import {
@@ -345,6 +349,16 @@ const activityRoute = createRoute({
   component: function ActivityRoute() {
     return <ActivityScreen search={activityRoute.useSearch()} />;
   },
+});
+
+const workspaceViewsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/views",
+  validateSearch: (search): WorkspaceSearch => ({
+    ...(search.layout === "list" && { layout: "list" }),
+    ...(search.group === "team" && { group: "team" }),
+  }),
+  component: () => <WorkspaceViews search={workspaceViewsRoute.useSearch()} />,
 });
 
 const outcomesRoute = createRoute({
@@ -797,6 +811,7 @@ const routeTree = rootRoute.addChildren([
     agentWorkRoute,
     inboxRoute,
     activityRoute,
+    workspaceViewsRoute,
     outcomesRoute,
     outcomeRoute,
     teamsRoute,

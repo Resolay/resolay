@@ -570,6 +570,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         label: "Navigate",
         commands: [
           ...navigation,
+          goTo("views", "Views", "/views"),
           goTo("agents", "Agents", "/agents"),
           goTo("activity", "Activity", "/activity"),
           ...projects.map((project) => ({
