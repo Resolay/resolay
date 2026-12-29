@@ -378,9 +378,9 @@ test.describe(`by keyboard alone at ${smallerZoom.id}`, () => {
     await expectFocusShown(page, menu.getByRole("combobox"));
     await page.keyboard.type("go to");
     const active = menu.getByRole("option", { selected: true });
-    await expect(active).toHaveText("Go to Inbox");
+    await expect(active).toContainText("Go to Inbox");
     await page.keyboard.press("ArrowDown");
-    await expect(active).toHaveText("Go to My tasks");
+    await expect(active).toContainText("Go to My tasks");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
   });

@@ -326,17 +326,32 @@ test.describe("at 390 pixels", () => {
       .poll(() => region.evaluate((node) => node.scrollTop))
       .toBeGreaterThan(before);
 
-    const firstItem = dialog.getByRole("listitem").first();
-    await firstItem.scrollIntoViewIfNeeded();
+    const commandMenuItem = dialog
+      .getByRole("listitem")
+      .filter({ hasText: "Open command menu" });
+    await commandMenuItem.scrollIntoViewIfNeeded();
     const [kbdBox, actionBox] = await boxesOf(
-      firstItem.locator("kbd").first(),
-      firstItem.getByText("Open command menu"),
+      commandMenuItem.locator("kbd").first(),
+      commandMenuItem.getByText("Open command menu"),
     );
     expect(kbdBox).not.toBeNull();
     expect(actionBox).not.toBeNull();
     expect((kbdBox?.y ?? 0) + (kbdBox?.height ?? 0)).toBeLessThanOrEqual(
       (actionBox?.y ?? 0) + 1,
     );
+
+    const inboxItem = dialog
+      .getByRole("listitem")
+      .filter({ hasText: "Go to Inbox" });
+    await inboxItem.scrollIntoViewIfNeeded();
+    const [chordBox, inboxActionBox] = await boxesOf(
+      inboxItem.locator("span[aria-hidden]").first(),
+      inboxItem.getByText("Go to Inbox", { exact: true }),
+    );
+    expect((chordBox?.y ?? 0) + (chordBox?.height ?? 0)).toBeLessThanOrEqual(
+      (inboxActionBox?.y ?? 0) + 1,
+    );
+    await expectNoHorizontalScroll(page);
 
     await dialog.getByRole("button", { name: "Close" }).click();
     await expect(dialog).toHaveCount(0);

@@ -12,6 +12,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -36,6 +37,7 @@ import {
 } from "../screens/inbox.tsx";
 import { currentSession, onSessionChange } from "../session-tabs.ts";
 import {
+  goToChordOf,
   setSingleKeyShortcuts,
   shellKeyOf,
   singleKeyShortcutsOn,
@@ -260,6 +262,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: overlay.kind === "commandMenu",
   });
   const current = useRef(overlay);
+  const goToChord = useRef<number | null>(null);
   const invoker = useRef<HTMLElement | null>(null);
   const closing = useRef<Closing | null>(null);
   const pageCommands = useRef(new Set<PageCommands>());
@@ -276,6 +279,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const canCreateTeam = isAdmin || workspace?.teamCreation === "everyone";
 
   function show(next: Overlay, opener?: HTMLElement | null) {
+    goToChord.current = null;
     if (current.current.kind === "closed") {
       const focused = opener === undefined ? document.activeElement : opener;
       if (focused instanceof HTMLElement && focused !== document.body)
@@ -342,14 +346,14 @@ export function CommandHost({ children }: { children: ReactNode }) {
     return registered ?? null;
   }
 
+  const pageTeam = projects.find(
+    ({ id, key }) => key === routeKey || id === pageContext()?.projectId,
+  );
   function searchTeam() {
-    const projectId = pageContext()?.projectId;
-    const pageTeam = projects.find(
-      ({ id, key }) => key === routeKey || id === projectId,
-    );
     const joined = projects.filter(({ myRole }) => myRole !== null);
     return pageTeam ?? (joined.length === 1 ? joined[0] : undefined);
   }
+  const team = searchTeam();
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
     reportRefusal,
@@ -374,37 +378,69 @@ export function CommandHost({ children }: { children: ReactNode }) {
     },
   }));
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (current.current.kind !== "closed") return;
-      const key = shellKeyOf(event, singleKeyShortcutsOn);
-      if (
-        key !== "commandMenu" &&
-        key !== "createTask" &&
-        key !== "shortcutHelp"
-      )
-        return;
-      if (key === "createTask" && !canCreate) return;
-      event.preventDefault();
-      if (key === "commandMenu") host.openCommandMenu();
-      else if (key === "shortcutHelp") host.openShortcutHelp();
-      else host.openComposer();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [host, canCreate]);
-
   const value = useMemo(
     () => ({ ...host, canCreate, canCreateTeam }),
     [host, canCreate, canCreateTeam],
   );
 
   const closeAndNavigate = (go: () => Promise<void>) => {
-    const row = invoker.current?.closest<HTMLAnchorElement>("a[data-row]");
+    const row = (
+      current.current.kind === "closed"
+        ? document.activeElement
+        : invoker.current
+    )?.closest<HTMLAnchorElement>("a[data-row]");
     const identifier = row?.pathname.split("/").pop();
     if (identifier) saveRow(entryOf(router.state.location), identifier);
+    if (current.current.kind === "closed")
+      return void go().then(() => whenNothingHasFocus(focusPageHeading));
     close({ kind: "navigated", navigate: go });
   };
+
+  const onGlobalKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (current.current.kind !== "closed") {
+      goToChord.current = null;
+      return;
+    }
+    const chord = goToChordOf(
+      event,
+      goToChord.current,
+      Date.now(),
+      singleKeyShortcutsOn,
+      pageTeam !== undefined,
+    );
+    goToChord.current = chord.state;
+    if (chord.kind !== "ignored") {
+      event.preventDefault();
+      if (chord.kind === "completed") {
+        event.stopImmediatePropagation();
+        const href =
+          chord.destination &&
+          {
+            inbox: "/inbox",
+            myTasks: "/my-tasks/assigned",
+            active: pageTeam ? `/teams/${pageTeam.key}/active` : undefined,
+            backlog: pageTeam ? `/teams/${pageTeam.key}/backlog` : undefined,
+            projects: "/projects",
+            settings: "/settings/account/notifications",
+          }[chord.destination];
+        if (href) closeAndNavigate(() => navigate({ href }));
+      }
+      return;
+    }
+    const key = shellKeyOf(event, singleKeyShortcutsOn);
+    if (key !== "commandMenu" && key !== "createTask" && key !== "shortcutHelp")
+      return;
+    if (key === "createTask" && !canCreate) return;
+    event.preventDefault();
+    if (key === "commandMenu") host.openCommandMenu();
+    else if (key === "shortcutHelp") host.openShortcutHelp();
+    else host.openComposer();
+  });
+
+  useEffect(() => {
+    window.addEventListener("keydown", onGlobalKeyDown, true);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown, true);
+  }, []);
 
   const jump = (id: string, label: string, href: string): Command => ({
     id,
@@ -412,7 +448,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
     icon: <Chevron className="-rotate-90" />,
     run: () => closeAndNavigate(() => navigate({ href })),
   });
-  const team = searchTeam();
   const duplicates = duplicateNames(actors);
   const people = team
     ? actors.map(({ id, displayName, handle }) => {
@@ -442,11 +477,20 @@ export function CommandHost({ children }: { children: ReactNode }) {
     );
 
   function commandGroups(online: boolean): CommandGroup[] {
-    const goTo = (id: string, page: string, to: string) => ({
+    const shortcutsOn = singleKeyShortcutsOn();
+    const goTo = (
+      id: string,
+      page: string,
+      href: string,
+      shortcut?: string,
+      teamIds?: ProjectId[],
+    ) => ({
       id,
       label: `Go to ${page}`,
       icon: <Chevron className="-rotate-90" />,
-      run: () => closeAndNavigate(() => navigate({ href: to })),
+      ...(shortcutsOn && shortcut ? { shortcut } : {}),
+      ...(teamIds === undefined ? {} : { teamIds }),
+      run: () => closeAndNavigate(() => navigate({ href })),
     });
     const last = ({ label }: CommandGroup) => Number(label === "Relations");
     const first = ({ id }: Command) => Number(id === "rename");
@@ -467,7 +511,22 @@ export function CommandHost({ children }: { children: ReactNode }) {
         );
       group.commands.sort((a, b) => first(b) - first(a));
     }
-    const shortcutsOn = singleKeyShortcutsOn();
+    const navigation = [
+      goTo("inbox", "Inbox", "/inbox", "G I"),
+      goTo("my-tasks", "My tasks", "/my-tasks/assigned", "G M"),
+      ...(pageTeam
+        ? (["active", "backlog"] as const).map((page) =>
+            goTo(
+              `team-${page}-${pageTeam.id}`,
+              `${page === "active" ? "Active" : "Backlog"} in ${pageTeam.name}`,
+              `/teams/${pageTeam.key}/${page}`,
+              page === "active" ? "G A" : "G B",
+              [pageTeam.id],
+            ),
+          )
+        : []),
+      goTo("settings", "Settings", "/settings/account/notifications", "G S"),
+    ];
     return [
       ...fromPage,
       {
@@ -499,8 +558,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       {
         label: "Navigate",
         commands: [
-          goTo("inbox", "Inbox", "/inbox"),
-          goTo("my-tasks", "My tasks", "/my-tasks/assigned"),
+          ...navigation,
           goTo("agents", "Agents", "/agents"),
           goTo("activity", "Activity", "/activity"),
           ...projects.map((project) => ({
@@ -516,7 +574,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 }),
               ),
           })),
-          goTo("settings", "Settings", "/settings/account/notifications"),
         ],
       },
       {
@@ -587,7 +644,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
                 },
               ]
             : []),
-          goTo("projects", "Projects", "/projects"),
+          goTo("projects", "Projects", "/projects", "G P"),
         ],
       },
     ];

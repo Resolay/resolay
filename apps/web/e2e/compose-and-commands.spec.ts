@@ -361,11 +361,11 @@ test("the command menu opens from its button by pointer and by keyboard and with
   await expect(combobox).toBeFocused();
 
   await combobox.fill("go to");
-  await expect(activeOption(page)).toHaveText("Go to Inbox");
+  await expect(activeOption(page)).toContainText("Go to Inbox");
   await page.keyboard.press("ArrowDown");
-  await expect(activeOption(page)).toHaveText("Go to My tasks");
+  await expect(activeOption(page)).toContainText("Go to My tasks");
   await page.keyboard.press("ArrowUp");
-  await expect(activeOption(page)).toHaveText("Go to Inbox");
+  await expect(activeOption(page)).toContainText("Go to Inbox");
   const active = await activeOption(page).getAttribute("id");
   await expect(combobox).toHaveAttribute("aria-activedescendant", active ?? "");
   await page.keyboard.press("Enter");
