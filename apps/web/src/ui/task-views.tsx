@@ -908,7 +908,7 @@ function TaskRow(item: ItemProps) {
         params={{ identifier: task.identifier }}
         data-row={item.departed ? undefined : task.id}
         data-reveal-moved={write.revealMoved(task) || undefined}
-        aria-labelledby={`${ids.identifier} ${ids.title}`}
+        aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
         aria-describedby={
           handoff ? `${description} ${ids.handoff}` : description
         }
@@ -924,7 +924,7 @@ function TaskRow(item: ItemProps) {
           <span
             dir="auto"
             id={excerpt ? undefined : ids.title}
-            className={`min-w-0 max-w-full truncate max-md:@max-[20rem]/rows:whitespace-normal max-md:@max-[20rem]/rows:wrap-anywhere ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : "flex-1"} ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+            className={`min-w-0 max-w-full truncate max-md:@max-[20rem]/rows:whitespace-normal max-md:@max-[20rem]/rows:wrap-anywhere ${context ? "max-md:flex-1 md:@max-[44rem]/rows:flex-1 md:@min-[44rem]/rows:max-w-[min(100%,max(9.5rem,100%_-_10.5rem))]" : task.duplicateOf ? "" : "flex-1"} ${row.status?.type === "canceled" || task.duplicateOf ? "text-ink-muted line-through" : ""}`}
           >
             {excerpt ? <span id={ids.title}>{task.title}</span> : task.title}
             {excerpt && (
@@ -933,6 +933,14 @@ function TaskRow(item: ItemProps) {
               </small>
             )}
           </span>
+          {task.duplicateOf && (
+            <span
+              id={`${ids.title}-duplicate`}
+              className="ml-2 shrink-0 text-xs text-ink-muted"
+            >
+              Duplicate of {task.duplicateOf}
+            </span>
+          )}
           {context}
         </span>
         {handoff && (
@@ -1063,15 +1071,31 @@ function TaskCard(
         params={{ identifier: task.identifier }}
         data-row={props.departed ? undefined : task.id}
         data-reveal-moved={write.revealMoved(task) || undefined}
-        aria-labelledby={`${ids.identifier} ${ids.title}`}
+        aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={openOrSelect(props)}
         onKeyDown={peek.onRowKey(task.id)}
         className={stretchedLink}
       >
-        <span dir="auto" id={ids.title} className="line-clamp-2">
+        <span
+          dir="auto"
+          id={ids.title}
+          className={
+            task.duplicateOf
+              ? "line-clamp-2 text-ink-muted line-through"
+              : "line-clamp-2"
+          }
+        >
           {task.title}
         </span>
+        {task.duplicateOf && (
+          <span
+            id={`${ids.title}-duplicate`}
+            className="text-xs text-ink-muted"
+          >
+            Duplicate of {task.duplicateOf}
+          </span>
+        )}
         {context}
       </Link>
       {taskLabels(ids.labels, props)}

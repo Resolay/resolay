@@ -1,14 +1,15 @@
-import type {
-  ActorId,
-  CreateTask,
-  LabelId,
-  Outcome,
-  OutcomeId,
-  Priority,
-  ProblemSlug,
-  ProjectId,
-  Status,
-  StatusId,
+import {
+  type ActorId,
+  type CreateTask,
+  HandoffNote,
+  type LabelId,
+  type Outcome,
+  type OutcomeId,
+  type Priority,
+  type ProblemSlug,
+  type ProjectId,
+  type Status,
+  type StatusId,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { errorAt, fieldErrors } from "./forms.ts";
@@ -41,6 +42,7 @@ export type ComposeDraft = {
   priority: Priority;
   assigneeId: ActorId | null;
   delegateId: ActorId | null;
+  handoffNote: string;
   labelIds: LabelId[];
   dueOn: string | null;
   start?: ComposeStart | undefined;
@@ -48,7 +50,9 @@ export type ComposeDraft = {
   retry?: ComposeRetry | undefined;
 };
 
-export type ComposeStart = Partial<ComposeDraft> & { holderId?: ActorId };
+export type ComposeStart = Partial<Omit<ComposeDraft, "handoffNote">> & {
+  holderId?: ActorId;
+};
 export type ComposeContext = {
   projectId?: ProjectId;
   outcome?: Pick<Outcome, "id" | "name" | "teams">;
@@ -66,6 +70,7 @@ export const emptyDraft: ComposeDraft = {
   priority: 0,
   assigneeId: null,
   delegateId: null,
+  handoffNote: "",
   labelIds: [],
   dueOn: null,
 };
@@ -97,6 +102,7 @@ export function keptComposeDraft(userId: ActorId): ComposeDraft {
     title: typeof draft.title === "string" ? draft.title : "",
     titles: storedTitles(draft.titles),
     description: typeof draft.description === "string" ? draft.description : "",
+    handoffNote: typeof draft.handoffNote === "string" ? draft.handoffNote : "",
     labelIds: Array.isArray(draft.labelIds) ? draft.labelIds : [],
   };
 }
@@ -165,6 +171,7 @@ export const fieldOrder = [
   "delegateId",
   "labelIds",
   "dueOn",
+  "handoffNote",
 ] as const;
 
 export type ComposeField = (typeof fieldOrder)[number];
@@ -185,9 +192,13 @@ export function missingFields(draft: ComposeDraft): ComposeProblems {
           ? "Enter a title for every task."
           : long >= 0 &&
             `Title ${long + 1} is longer than ${maxTitleLength} characters.`;
+  const note = draft.delegateId && draft.handoffNote.trim();
+  const handoffError =
+    note && HandoffNote.safeParse(note).error?.issues[0]?.message;
   return {
     ...(draft.projectId === null && { projectId: "Choose a team." }),
     ...(title && { title }),
+    ...(handoffError && { handoffNote: handoffError }),
   };
 }
 
@@ -231,6 +242,7 @@ export function createBody(
   outcomes: readonly Pick<Outcome, "id">[],
 ): CreateTask {
   const outcomeId = eligibleOutcomeId(draft, outcomes);
+  const note = draft.delegateId && draft.handoffNote.trim();
   return {
     projectId: draft.projectId,
     title: draft.title,
@@ -241,6 +253,7 @@ export function createBody(
     ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
     ...(draft.delegateId && { delegateId: draft.delegateId }),
+    ...(note && { handoffNote: note }),
     ...(draft.dueOn === null ? {} : { dueOn: draft.dueOn }),
   };
 }

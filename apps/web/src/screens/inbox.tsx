@@ -81,6 +81,7 @@ export type Undo = {
   paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
+  onlineOnly?: boolean;
   problem?: string | null;
   waiting?: "pending" | "refused" | undefined;
 };
@@ -835,7 +836,7 @@ export function useInboxUndo(
       );
   }, [online, setMessage]);
   function takeBack(step: Undo) {
-    if (step.sent) return;
+    if (step.sent || (step.onlineOnly && !online)) return;
     step.sent = true;
     undoing.mutate(step);
   }
@@ -864,6 +865,7 @@ export function useInboxUndo(
   });
   return {
     takeBack,
+    online,
     context: {
       steps,
       restored,
@@ -885,7 +887,9 @@ export function useInboxUndo(
         const step = undoOf(queryClient, change, sent, asked);
         const modal =
           typeof change === "object" &&
-          ("dueOn" in change || "delegateId" in change);
+          ("dueOn" in change ||
+            "delegateId" in change ||
+            "duplicateOf" in change);
         const show = asked > 1 || told || typeof change === "string" || modal;
         if (!step) return;
         steps.push(step);
