@@ -20,10 +20,10 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { answered, stopFollowingChanges } from "./api.ts";
+import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { expectFocusOn } from "./focus.ts";
 import { confirmConversion } from "./input-method.ts";
-import { uniqueSuffix } from "./instance.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
@@ -123,6 +123,68 @@ test("enter on project opens the matching team before the Projects commands", as
   );
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/teams/${team.key}`);
+});
+
+test("an open command menu drops a team removed in another session without moving Enter to another command", async ({
+  page,
+  browser,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "Project Operations");
+  const reader = await newReader(api, team);
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const other = await elsewhere.newPage();
+  try {
+    await page.clock.install();
+    await openSignedIn(page, reader.api);
+    await openSignedIn(other, api, `/teams/${team.key}/settings#members`);
+
+    await page.keyboard.press("Control+k");
+    const menu = commandMenu(page);
+    const search = menu.getByRole("combobox");
+    await search.fill(team.name);
+    const entry = menu.getByRole("option", {
+      name: `Go to ${team.name}`,
+      exact: true,
+    });
+    await expect(entry).toBeVisible();
+    const entries = await menu.getByRole("option").allTextContents();
+    const selected = entries.findIndex((label) => label.includes(team.name));
+    expect(selected).toBeGreaterThanOrEqual(0);
+    await page.keyboard.press("ArrowUp");
+    for (let index = 0; index <= selected; index++)
+      await page.keyboard.press("ArrowDown");
+    await expect(entry).toHaveAttribute("aria-selected", "true");
+
+    const remove = other.getByRole("button", {
+      name: `Remove ${reader.user.displayName}`,
+      exact: true,
+    });
+    await remove.click();
+    const confirmation = other.getByRole("dialog", {
+      name: `Remove ${reader.user.displayName} from ${team.name}?`,
+    });
+    await confirmation
+      .getByRole("button", { name: "Remove", exact: true })
+      .click();
+    await expect(remove).toHaveCount(0);
+    const refreshed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/v1/projects",
+    );
+    await page.clock.fastForward(30_001);
+    await returnToWindow(page);
+    await refreshed;
+
+    await expect(entry).toHaveCount(0);
+    const address = page.url();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(address);
+    await expect(menu).toBeVisible();
+  } finally {
+    await elsewhere.close();
+  }
 });
 
 test("enter on project opens a matching task before the Projects commands", async ({
