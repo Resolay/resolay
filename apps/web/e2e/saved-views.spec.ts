@@ -1798,11 +1798,11 @@ test("the project filter is linked, works offline, and treats a lost project as 
   await expect(page).toHaveURL(address);
   await expect(taskLink(page, linked)).toBeVisible();
   await expect(conditions(page)).toContainText("Harbor, Estuary");
-  await page.context().setOffline(true);
+  await setWorkerOffline(page.context(), true);
   await button(page, "Project is, switch to is not").click();
   await expect(taskLink(page, plain)).toBeVisible();
   await expect(taskLink(page, linked)).toHaveCount(0);
-  await page.context().setOffline(false);
+  await setWorkerOffline(page.context(), false);
   await button(page, "Save view").click();
   await typeViewName(page, "Outside the projects");
   await page.keyboard.press("Enter");
