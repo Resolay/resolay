@@ -165,15 +165,22 @@ export function activitySentence(
   if (outcome) {
     for (const [verb, id, hidden, name] of [
       [
-        "removed from",
+        "removed the task from",
         outcome.from,
         outcome.fromHidden,
         entry.outcome?.from?.name,
       ],
-      ["added to", outcome.to, outcome.toHidden, entry.outcome?.to?.name],
+      [
+        "added the task to",
+        outcome.to,
+        outcome.toHidden,
+        entry.outcome?.to?.name,
+      ],
     ] as const) {
-      if (hidden) actions.push([`${verb} a shared project you cannot see`]);
-      else if (id) actions.push([`${verb} ${name ?? "a shared project"}`]);
+      if (hidden || id)
+        actions.push([
+          `${verb} ${!hidden && name ? `project ${name}` : "a project"}`,
+        ]);
     }
   }
   if (actions.length === 0) return ["updated"];
