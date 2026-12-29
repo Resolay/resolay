@@ -17,11 +17,17 @@ type CaseTask = {
   delegate?: (typeof people)[number];
   labels?: (typeof labelNames)[number][];
   dueOn?: string;
+  updatedAt?: string;
   pullRequest?: "open" | "draft" | "merged" | "closed" | "unknown";
 };
 
 export const caseTasks: CaseTask[] = [
-  { title: "triaged", statusType: "triage", priority: 0 },
+  {
+    title: "triaged",
+    statusType: "triage",
+    priority: 0,
+    updatedAt: "2026-09-25T10:00:00.000Z",
+  },
   {
     title: "eighth day",
     statusType: "backlog",
@@ -29,6 +35,7 @@ export const caseTasks: CaseTask[] = [
     assignee: "leaver",
     labels: ["docs"],
     dueOn: "2027-01-03",
+    updatedAt: "2026-10-26T14:59:59.000Z",
     pullRequest: "open",
   },
   {
@@ -38,6 +45,7 @@ export const caseTasks: CaseTask[] = [
     assignee: "reader",
     labels: ["bug"],
     dueOn: "2026-12-25",
+    updatedAt: "2026-10-26T15:00:00.000Z",
     pullRequest: "draft",
   },
   {
@@ -48,6 +56,7 @@ export const caseTasks: CaseTask[] = [
     delegate: "reader",
     labels: ["bug", "docs"],
     dueOn: "2027-01-02",
+    updatedAt: "2026-12-18T15:00:00.000Z",
     pullRequest: "merged",
   },
   {
@@ -174,6 +183,21 @@ export const cases: Case[] = [
   ...due("UTC", ["overdue"], []),
   ...due("UTC", ["soon"], ["yesterday", "today"]),
   ...due("UTC", ["overdue", "none"], ["triaged", "done undated"]),
+  ...both(
+    "updated",
+    ["last7"],
+    ["seventh day", "today", "done late", "canceled", "done undated"],
+  ).map((at) => ({ ...at, timeZone: "Asia/Tokyo" })),
+  ...both("updated", ["older30"], ["triaged", "eighth day", "yesterday"]),
+  ...both("updated", ["older60"], ["triaged"]).map((at) => ({
+    ...at,
+    timeZone: "UTC",
+  })),
+  ...both("updated", ["older60"], ["triaged", "eighth day"]).map((at) => ({
+    ...at,
+    timeZone: "Asia/Tokyo",
+  })),
+  ...both("updated", ["older90"], ["triaged"]),
   {
     viewType: "activeTasks",
     timeZone: "Asia/Tokyo",

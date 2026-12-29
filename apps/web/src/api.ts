@@ -704,7 +704,9 @@ export function viewTasksQuery(view: SavedView, day: string) {
   const display = displayOf(view);
   const sort = taskSort(display);
   const handoffLine = showsHandoffLine(display) ? "true" : undefined;
-  const byDay = view.filter.some(({ field }) => field === "due");
+  const byDay = view.filter.some(
+    ({ field }) => field === "due" || field === "updated",
+  );
   const q = viewTextOf(view);
   const key = ["tasks", "view", id, version, sort, byDay && day, handoffLine];
   return queryOptions({

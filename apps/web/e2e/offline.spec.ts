@@ -20,6 +20,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
+import { withDatabase } from "./acceptance/world.ts";
 import { returnToWindow, signedInApi, stopFollowingChanges } from "./api.ts";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
@@ -788,6 +789,12 @@ test("a team list that the server gives in three pages opens whole in a new tab 
 }) => {
   skipWhereTheWorkerCannotGoOffline(browserName);
   const project = await hullTeam();
+  await withDatabase((database) =>
+    database.query(
+      "UPDATE task SET updated_at = now() - interval '70 days' WHERE project_id = $1",
+      [project.id],
+    ),
+  );
   const { reader } = await readerOf([project]);
   await signInWithTheWorker(page, reader.credentials);
   const pagesAskedFor: (string | null)[] = [];
@@ -832,6 +839,14 @@ test("a team list that the server gives in three pages opens whole in a new tab 
   await tab.keyboard.press("Escape");
   await tab.keyboard.press("Escape");
   await expect(hullRows(tab, project)).toHaveText([/^Paint/]);
+
+  await tab.goto(`/teams/${project.key}?priority=1&updated=older60`);
+  await expect(offlineBanner(tab)).toBeVisible();
+  await expect(hullRows(tab, project)).toHaveText([/^Paint/]);
+  await tab.goto(`/teams/${project.key}?priority=1&updated=last7`);
+  await expect(
+    tab.getByText("No tasks match these filters", { exact: true }),
+  ).toBeVisible();
 
   for (const path of ["backlog", "views"]) {
     await tab.goto(`/teams/${project.key}/${path}`);

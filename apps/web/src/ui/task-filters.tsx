@@ -44,6 +44,12 @@ const dueText: Record<string, string> = {
   soon: "Next 7 days",
   none: "No due date",
 };
+const updatedText: Record<string, string> = {
+  last7: "In the last 7 days",
+  older30: "More than 30 days ago",
+  older60: "More than 60 days ago",
+  older90: "More than 90 days ago",
+};
 const pullRequestText: Record<string, string> = {
   open: "Open",
   draft: "Draft",
@@ -58,6 +64,7 @@ const fields: readonly [FilterKey, string][] = [
   ["priority", "Priority"],
   ["label", "Labels"],
   ["due", "Due date"],
+  ["updated", "Updated"],
   ["pullRequest", "Pull request"],
 ];
 type Props = {
@@ -153,6 +160,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       ...(labels ?? []).map((l): [string, string] => [l.id, l.name]),
     ],
     due: Object.entries(dueText),
+    updated: Object.entries(updatedText),
     pullRequest: Object.entries(pullRequestText),
   };
   return (
@@ -252,12 +260,20 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
                     key={v}
                     checked={filters[k].includes(v)}
                     disabled={full(k) && !filters[k].includes(v)}
-                    className="data-disabled:opacity-50"
+                    className={
+                      k === "updated"
+                        ? "max-md:h-auto max-md:min-h-8 max-md:py-1"
+                        : "data-disabled:opacity-50"
+                    }
                     onCheckedChange={() =>
                       onChange(toggleFilter(filters, k, v))
                     }
                   >
-                    <ClippedName label={text} />
+                    {k === "updated" ? (
+                      <span className="min-w-0 wrap-anywhere">{text}</span>
+                    ) : (
+                      <ClippedName label={text} />
+                    )}
                   </MenuCheckboxItem>
                 ))}
               </DropdownMenu.SubContent>
@@ -299,6 +315,7 @@ export function useFilterWords(
           ? labels.find((l) => l.id === v)?.name
           : "…",
     due: (v) => dueText[v] ?? v,
+    updated: (v) => updatedText[v],
     pullRequest: (v) => pullRequestText[v],
   };
   const valuesOf = (f: TaskFilters, k: FilterKey) =>

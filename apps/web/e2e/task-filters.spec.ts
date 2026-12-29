@@ -3,10 +3,12 @@ import {
   createLabelRoute,
   createProjectRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
   listStatusesRoute,
   setProjectMemberRoute,
   updateProjectRoute,
 } from "@resolay/schema";
+import { withDatabase } from "./acceptance/world.ts";
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -137,6 +139,7 @@ test("menu filters by status, assignee, priority, labels, and due date without e
     "Priority",
     "Labels",
     "Due date",
+    "Updated",
     "Pull request",
     "Text",
   ]);
@@ -769,6 +772,7 @@ test("switching a chip operator between is and is not updates tasks, status anno
     "Priority is not",
     "Labels",
     "Due date",
+    "Updated",
     "Pull request",
     "Text",
   ]);
@@ -811,6 +815,159 @@ test("switching a chip operator between is and is not updates tasks, status anno
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
 });
+
+for (const width of [1280, 390]) {
+  test(`Updated and reversed ordering work by keyboard at ${width} px and survive saving as a view`, async ({
+    page,
+  }) => {
+    const { project, reader, tasks } = await seedTeam();
+    await reader.api.request(createViewPreferencesRoute, {
+      body: {
+        type: "user",
+        viewType: "allTasks",
+        project: project.key,
+        preferences: {
+          viewOrdering: "dateUpdated",
+          viewOrderingDirection: "asc",
+        },
+      },
+    });
+    const now = Date.now();
+    await withDatabase(async (database) => {
+      for (const [task, days] of [
+        [tasks.overdue, 75],
+        [tasks.undated, 65],
+      ] as const) {
+        await database.query("UPDATE task SET updated_at = $1 WHERE id = $2", [
+          new Date(now - days * 86_400_000),
+          task.id,
+        ]);
+      }
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await stopFollowingChanges(page);
+    await installApiSession(page, reader.api);
+    await page.goto(`/teams/${project.key}`);
+    const titles = () =>
+      rowsOf(page).getByRole("link", {
+        name: new RegExp(`${project.key}-\\d+`),
+      });
+    const filter = page.getByRole("button", { name: "Filter", exact: true });
+    await expect(filter).toBeVisible();
+    await expect(
+      titles().filter({ hasText: tasks.undated.title }),
+    ).toBeVisible();
+    const taskReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/v1/tasks")
+        taskReads.push(request.url());
+    });
+    await page.keyboard.press("f");
+    const updated = page.getByRole("menuitem", {
+      name: "Updated",
+      exact: true,
+    });
+    await page.keyboard.press("u");
+    await expect(updated).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    const choices = page
+      .getByRole("menu", { name: "Updated" })
+      .getByRole("menuitemcheckbox");
+    await expect(choices).toHaveText([
+      "In the last 7 days",
+      "More than 30 days ago",
+      "More than 60 days ago",
+      "More than 90 days ago",
+    ]);
+    const longestWindow = choices.getByText("More than 60 days ago", {
+      exact: true,
+    });
+    await expect
+      .poll(() =>
+        longestWindow.evaluate(
+          (text) =>
+            text.scrollWidth <= text.clientWidth &&
+            text.scrollHeight <= text.clientHeight,
+        ),
+      )
+      .toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(activeFilters(page)).toContainText(
+      "Updated is In the last 7 days",
+    );
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(
+      choices.filter({ hasText: "In the last 7 days" }),
+    ).toHaveAttribute("aria-checked", "false");
+    await expect(
+      choices.filter({ hasText: "More than 60 days ago" }),
+    ).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\?updated=older60$/);
+    await expect(activeFilters(page).getByRole("status")).toHaveText("2 tasks");
+
+    const display = page.getByRole("button", { name: "Display options" });
+    const menu = page.getByRole("menu", { name: "Display options" });
+    await display.click();
+    await expect(
+      menu.getByRole("menuitemradio", { name: "Recently updated" }),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(titles()).toHaveText([
+      tasks.undated.title,
+      tasks.overdue.title,
+    ]);
+    const reverse = menu.getByRole("menuitem", { name: "Oldest first" });
+    await reverse.focus();
+    await page.keyboard.press("Enter");
+    await expect(display).toBeFocused();
+    await expect(titles()).toHaveText([
+      tasks.overdue.title,
+      tasks.undated.title,
+    ]);
+    expect(taskReads).toEqual([]);
+    await expectNoHorizontalScroll(page);
+
+    await page.getByRole("button", { name: "Save view" }).click();
+    const dialog = page.getByRole("dialog", { name: "Save view" });
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Older work");
+    await dialog
+      .getByRole("button", { name: "Save view", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Older work", exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(activeFilters(page)).toContainText(
+      "Updated is More than 60 days ago",
+    );
+    await expect(titles()).toHaveText([
+      tasks.overdue.title,
+      tasks.undated.title,
+    ]);
+
+    await display.click();
+    await menu.getByRole("menuitemradio", { name: "Manual" }).click();
+    const ungroup = menu.getByRole("menuitem", {
+      name: "No grouping",
+      exact: true,
+    });
+    await expect(ungroup).toHaveAccessibleDescription(
+      "Manual order applies within each group.",
+    );
+    await expect(
+      menu.getByRole("menuitem", { name: /^(Oldest|Newest) first$/ }),
+    ).toHaveCount(0);
+    await ungroup.focus();
+    await page.keyboard.press("Enter");
+    await display.click();
+    await expect(
+      menu.getByRole("menuitemradio", { name: "No grouping" }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+}
 
 test("Me, chosen by keyboard, shows each reader of the address their own tasks", async ({
   browser,
