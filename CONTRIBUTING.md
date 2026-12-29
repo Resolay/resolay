@@ -33,7 +33,7 @@ The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-r
 | `E2E_SHARDS`  | `1`     | The parts the tests are split into, which run at the same time |
 | `E2E_PART`    | `1/1`   | Which share of the tests to run, such as `2/4`                 |
 
-CI repeats changed browser tests in Chromium with three seeds that delay API responses. To repeat a run, copy the command printed in the job log, for example `E2E_DELAY_SEED=4 scripts/e2e.sh --project=workspace board-card-drag.spec.ts`.
+CI repeats changed browser tests in Chromium with three seeds that delay API responses. Copy the command from the job log to repeat a run, or choose a test by its first line with `E2E_DELAY_SEED=4 scripts/e2e.sh --project=workspace board-card-drag.spec.ts:289`.
 
 The `first run` tests set up the workspace through its setup page, so they run first. Every other project except `authentik checklist` starts after the `workspace setup` project, which creates the workspace and its first admin through the API when `first run` did not, and turns the admin's two-factor authentication off when `first run` stopped with it on. A failing first-run test therefore skips nothing else.
 

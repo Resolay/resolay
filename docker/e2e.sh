@@ -39,13 +39,13 @@ for pid in "${pids[@]}"; do
   wait "$pid" || { code=$?; [ "$status" -ne 0 ] || status=$code; }
 done
 
-if [[ $status == 0 && -n ${E2E_DELAY_FILES:-} ]]; then
+if [[ $status == 0 && -n ${E2E_DELAY_LINES:-} && -z ${E2E_DELAY_SEED:-} ]]; then
   export E2E_DELAY_SEED=${E2E_PART%/*}
   unset E2E_PART
   total=1
-  pattern=$(node -p 'JSON.parse(process.env.E2E_DELAY_FILES).map(file => RegExp.escape(file) + "$").join("|")') || exit 1
+  pattern=$(node -p 'JSON.parse(process.env.E2E_DELAY_LINES).map(([file]) => RegExp.escape(file) + "$").join("|")') || exit 1
   args=(--project="first run" --project=workspace --project=acceptance --project=captures --project="authentik checklist" "$pattern")
-  printf 'E2E_DELAY_SEED=%s scripts/e2e.sh' "$E2E_DELAY_SEED"
+  printf 'E2E_DELAY_SEED=%s E2E_DELAY_LINES=%q scripts/e2e.sh' "$E2E_DELAY_SEED" "$E2E_DELAY_LINES"
   printf ' %q' "${args[@]}"
   echo
   run_shard 1 "${args[@]}" || { status=$?; echo "Browser tests failed with E2E_DELAY_SEED=$E2E_DELAY_SEED"; }
