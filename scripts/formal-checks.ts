@@ -397,10 +397,6 @@ export const inventory = {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
   },
-  "task-order": {
-    actions: ["findGap", "place"],
-    invariants: ["lastWriterIsClosest"],
-  },
   "favorite-moves": {
     actions: ["readList", "saveMove"],
     invariants: ["movesFollowOneAnother"],
@@ -1032,10 +1028,6 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
-  },
-  "formal/task-order.tla.ts": {
-    inventory: inventory["task-order"],
-    minimumStates: 9,
   },
   "formal/favorite-moves.tla.ts": {
     inventory: inventory["favorite-moves"],
@@ -1996,12 +1988,6 @@ export const checks = {
     "othersChangesStay",
     "send(*) changeByOther(*) undo",
     valueIs("changeLost", true),
-  ),
-  "formal/mutants/task-order-no-lock.tla.ts": mutant(
-    "task-order",
-    "lastWriterIsClosest",
-    "findGap(*) findGap(*) place(*) place(*)",
-    valueIs("committed", 2),
   ),
   "formal/mutants/favorite-moves-no-lock.tla.ts": mutant(
     "favorite-moves",

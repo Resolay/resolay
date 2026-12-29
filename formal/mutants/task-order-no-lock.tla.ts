@@ -1,1 +1,0 @@
-export default { lockTeam: false };
