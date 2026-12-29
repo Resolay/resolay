@@ -44,6 +44,7 @@ test("every project operation has a Team twin with an independent operation ID",
       ...operations("/api/v1/projects"),
       "get /{key}/deletion-preview",
       "post /{key}/delete",
+      "patch /{key}/task-order",
     ].sort(),
   );
   const document = openApiDocument();
