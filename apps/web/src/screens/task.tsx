@@ -315,7 +315,8 @@ function useNames(task: TaskDetail): StatusNames {
     knownStatus: (id) => statusNames.get(id),
     label: (id) => labelNames.get(id) ?? "a deleted label",
     task: (id) => taskNames.get(id),
-    outcome: (id) => (pending.includes(id) ? "" : outcomeNames.get(id)),
+    outcome: (id) =>
+      outcomeNames.get(id) ?? (pending.includes(id) ? "" : undefined),
   };
 }
 

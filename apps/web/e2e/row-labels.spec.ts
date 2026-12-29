@@ -198,17 +198,15 @@ test("a pending project name stays blank while the task opens", async ({
     body: { outcomeId: outcome.id },
   });
   await openSignedIn(page, api);
-  const path = `/api/v1/outcomes/${outcome.id}`;
+  const isProjectRead = (url: URL) =>
+    url.pathname === `/api/v1/outcomes/${outcome.id}`;
   const requested = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await page.route(
-    (url) => url.pathname === path,
-    async (route) => {
-      requested.resolve();
-      await release.promise;
-      await route.fallback();
-    },
-  );
+  await page.route(isProjectRead, async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.fallback();
+  });
   try {
     await page.goto(`/tasks/${task.identifier}`);
     await requested.promise;
@@ -220,16 +218,34 @@ test("a pending project name stays blank while the task opens", async ({
   } finally {
     release.resolve();
   }
-  await expect(page.getByRole("link", { name: outcome.name })).toBeVisible();
-  await expect(
-    page.getByText(`Added to project ${outcome.name}`, { exact: true }),
-  ).toBeVisible();
+  const projectLink = page.getByRole("link", { name: outcome.name });
+  const projectAdded = page.getByText(`Added to project ${outcome.name}`, {
+    exact: true,
+  });
+  await expect(projectLink).toBeVisible();
+  await expect(projectAdded).toBeVisible();
 
-  await page.unroute((url) => url.pathname === path);
-  await page.route(
-    (url) => url.pathname === path,
-    (route) => route.fulfill({ status: 503 }),
-  );
+  await page.unroute(isProjectRead);
+  const refreshing = Promise.withResolvers<void>();
+  const finishRefresh = Promise.withResolvers<void>();
+  await page.route(isProjectRead, async (route) => {
+    refreshing.resolve();
+    await finishRefresh.promise;
+    await route.fallback();
+  });
+  try {
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await refreshing.promise;
+    await expect(projectLink).toBeVisible();
+    await expect(projectAdded).toBeVisible();
+  } finally {
+    finishRefresh.resolve();
+  }
+
+  await page.unroute(isProjectRead);
+  await page.route(isProjectRead, (route) => route.fulfill({ status: 503 }));
   await page.goto(`/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
   await expect(
