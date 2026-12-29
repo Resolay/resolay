@@ -334,7 +334,12 @@ test("a refused team edit shows its error when the project is still visible and 
 test("after a detail read fails, a new name shows at once and an added team stays while the teams wait for a read", async ({
   page,
   context,
+  browserName,
 }) => {
+  test.skip(
+    browserName !== "chromium",
+    "Only Chromium exposes the service worker's own requests for routing.",
+  );
   const { api, lead, reader, team, outcome } = await sharedProject();
   const added = await api.request(createProjectRoute, {
     body: { key: `A${team.key.slice(1)}`, name: `Added ${team.key}` },

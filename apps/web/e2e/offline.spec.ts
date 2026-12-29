@@ -1772,7 +1772,12 @@ test.describe("projects offline", () => {
     test(`a saved project ${screen} keeps the newer view when a read fails`, async ({
       page,
       context,
+      browserName,
     }) => {
+      test.skip(
+        browserName !== "chromium",
+        "Only Chromium exposes the service worker's own requests for routing.",
+      );
       const team = await hullTeam("private", []);
       const { api, reader } = await readerOf([team]);
       const outcome = await api.request(createOutcomeRoute, {
@@ -1858,7 +1863,12 @@ test.describe("projects offline", () => {
   test("a project update preview asks to retry when the current update cannot load", async ({
     page,
     context,
+    browserName,
   }) => {
+    test.skip(
+      browserName !== "chromium",
+      "Only Chromium exposes the service worker's own requests for routing.",
+    );
     const team = await hullTeam("private", []);
     const { api, reader } = await readerOf([team]);
     const outcome = await api.request(createOutcomeRoute, {
@@ -1890,9 +1900,18 @@ test.describe("projects offline", () => {
     );
     await context.route(
       (url) => url.pathname === address,
-      (route) => route.fulfill({ status: 503 }),
+      (route) =>
+        route.request().serviceWorker()
+          ? route.fulfill({ status: 503 })
+          : route.fallback(),
+    );
+    const fallback = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === address &&
+        response.headers()["resolay-saved-answer"] === "server",
     );
     await preview.click();
+    await (await fallback).finished();
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(page.getByText("Earlier preview")).toHaveCount(0);
   });

@@ -22,6 +22,8 @@ import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
+test.use({ serviceWorkers: "block" });
+
 async function tabTo(page: Page, target: Locator) {
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await target.evaluate((element) => element === document.activeElement))
@@ -572,7 +574,6 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
 });
 
 test.describe("Compose lookup failures", () => {
-  test.use({ serviceWorkers: "block" });
   const messageText =
     "Loading team options. Your task will be created when they finish.";
 
@@ -1064,8 +1065,6 @@ test("returning to a task hides the cached project until access is confirmed", a
 });
 
 test.describe("Requests held during task edits", () => {
-  test.use({ serviceWorkers: "block" });
-
   test("compose offers projects for the selected team and a move clears the link", async ({
     page,
   }) => {
