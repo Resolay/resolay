@@ -67,7 +67,10 @@ export default defineConfig({
           },
         },
       },
-      testMatch: [onEveryBrowser, /manual-order-pointer\.spec\.ts$/],
+      testMatch: [
+        onEveryBrowser,
+        /\/(editor-paste|manual-order-pointer)\.spec\.ts$/,
+      ],
       dependencies: ["workspace setup"],
     },
     {

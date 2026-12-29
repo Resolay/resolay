@@ -2,6 +2,8 @@ const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
 const resolutionBase = "https://relative.invalid/";
 
 export const addressWhitespace = /[ \t\r\n]/;
+export const mentionPattern =
+  /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})(?![a-z0-9_-]*\/[a-z0-9])/gi;
 
 export function safeHref(href: string): string | null {
   try {
