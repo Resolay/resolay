@@ -49,7 +49,7 @@ async function setup() {
       ).task,
     tasks: async () =>
       api.requestAll(listTasksRoute, {
-        query: { team: team.key, sort: "manual" },
+        query: { project: team.key, sort: "manual" },
       }),
     manual: (taskGrouping: "none" | "status" = "none") =>
       api.request(createViewPreferencesRoute, {
