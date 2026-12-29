@@ -21,6 +21,7 @@ import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { PeekIcon } from "./icons.tsx";
 import { Markdown } from "./markdown.tsx";
 import { StatusDot } from "./status-dot.tsx";
+import { taskCopyCommands } from "./task-copy.ts";
 import { useConnectivity } from "./use-online.ts";
 import type { useReturnFocus } from "./use-return-focus.ts";
 import { rowSteps } from "./use-row-navigation.ts";
@@ -188,6 +189,7 @@ export function TaskPeek({
     ...peekQuery(row?.task.identifier ?? ""),
     enabled: !!row && left,
   });
+  const [copied, setCopied] = useState({ taskId: "", text: "" });
   if (!row) return null;
   const task = left && data ? data : row.task;
   const sameActor =
@@ -217,6 +219,19 @@ export function TaskPeek({
           heading?.focus();
         }}
         onKeyDownCapture={(event) => {
+          const key = shellKeyOf(
+            event.nativeEvent,
+            singleKeyShortcutsOn,
+            event.currentTarget,
+          );
+          const copy = taskCopyCommands([task], (text) =>
+            setCopied({ taskId: task.id, text }),
+          ).find(({ id }) => id === key);
+          if (copy) {
+            event.preventDefault();
+            void copy.run();
+            return;
+          }
           if (event.altKey || event.ctrlKey || event.metaKey) return;
           if (event.shiftKey) return;
           const step = rowSteps[event.key];
@@ -272,6 +287,9 @@ export function TaskPeek({
           <p className="text-[13px] text-ink-muted">Description shortened</p>
         )}
         <LatestComment identifier={task.identifier} />
+        <p role="status" className="text-xs text-ink-muted empty:hidden">
+          {copied.taskId === task.id && copied.text}
+        </p>
         <div className="flex justify-end gap-2">
           <Button onClick={close}>Close</Button>
           <DialogClose asChild>

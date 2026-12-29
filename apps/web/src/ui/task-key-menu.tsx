@@ -15,13 +15,14 @@ import {
   membersQuery,
   meQuery,
   outcomeQuery,
+  outcomesQuery,
   projectById,
   projectsQuery,
 } from "../api.ts";
 import { shownName } from "../names.ts";
 import { HandoffForm, MoveTaskForm } from "../screens/task.tsx";
 import { useCommandHost, usePageCommands } from "../shell/command-host.tsx";
-import type { TaskKey } from "../shell-keys.ts";
+import type { CopyKey, TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
@@ -39,6 +40,7 @@ import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
 import { PriorityChoices } from "./priority.tsx";
 import { commandShortcut } from "./shortcut-help.tsx";
 import { StatusChoices } from "./status-dot.tsx";
+import { taskCopyCommands } from "./task-copy.ts";
 import {
   type TaskChange,
   type TaskWrite,
@@ -48,7 +50,7 @@ import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
 import { rowAt, type TaskSelection } from "./use-task-selection.ts";
 
-type Choice = Exclude<TaskKey, "take" | "comment"> | "move";
+type Choice = Exclude<TaskKey, "take" | "comment" | CopyKey>;
 
 type Opened = {
   key: Choice;
@@ -214,6 +216,20 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     const anchor = bar.current;
     setOpened({ key, anchor, from, draft, row, move });
   };
+  const selected = selection.rows.map(({ task }) => task);
+  const take = () => {
+    if (
+      write.available &&
+      selected.some(({ assigneeId }) => assigneeId !== me.id)
+    )
+      void selection.change(write, { assigneeId: me.id });
+  };
+  const copies = (tasks: ListedTask[]) =>
+    taskCopyCommands(tasks, (message) => announce(message, true));
+  usePageCommands("Task", (opener) => {
+    const row = rowAt(opener, all);
+    return count === 0 && row ? copies([row.task]) : [];
+  });
   const actions = (
     [
       ["status", "Status", oneTeam],
@@ -221,6 +237,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       ["assignee", "Assignee", true],
       ["labels", "Labels", oneTeam],
       ["due", "Due date", true],
+      ["project", "Project", true],
       ["delegate", "Delegate to…", true],
       ["move", "Move to team…", targets.length > 0],
     ] as const
@@ -235,7 +252,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
   const offered = actions.filter(({ on }) => on);
   const archive = () => void selection.change(write, "archive");
   usePageCommands("Selected tasks", () =>
-    count === 0 || !write.available
+    count === 0
       ? []
       : [
           ...offered.map(({ id, command, run }) => ({
@@ -244,21 +261,50 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             ...commandShortcut(id),
             run,
           })),
+          {
+            id: "selected-take",
+            label: "Assign to me",
+            ...commandShortcut("take"),
+            run: take,
+          },
           { id: "selected-archive", label: "Archive", run: archive },
+          ...copies(selected),
         ],
   );
   useTaskKeys((key, event) => {
     if (key === "comment") return;
-    if (count > 0 && key !== "take") {
-      offered.find(({ id }) => id === key)?.run();
+    const row = rowAt(event.target, all);
+    const copy = copies(count > 0 ? selected : row ? [row.task] : []).find(
+      ({ id }) => id === key,
+    );
+    if (copy) {
+      event.preventDefault();
+      return void copy.run();
+    }
+    if (key === "copyIdentifier" || key === "copyLink" || key === "copyBranch")
+      return;
+    if (count > 0) {
+      if (key === "take") take();
+      else offered.find(({ id }) => id === key)?.run();
       return event.preventDefault();
     }
     const link = rowLinkAt(event.target);
-    const row = rowAt(event.target, all);
     const team = row && projectById(projects, row.task.projectId);
     if (!link || !team || !write.available) return;
     if (row.task.archivedAt !== null) return;
     event.preventDefault();
+    if (key === "move") {
+      const targets = projects.filter(({ id }) => id !== team.id);
+      if (targets.length)
+        setOpened({
+          key,
+          row,
+          anchor: link,
+          from: link,
+          move: { tasks: [row.task], targets },
+        });
+      return;
+    }
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
       const from = key === "due" ? document.activeElement : link;
@@ -266,6 +312,10 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     }
     if (mayOwn(team) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });
+  });
+  const outcomes = useQuery({
+    ...outcomesQuery(me.id),
+    enabled: key === "project",
   });
   const assignable = key === "assignee" || key === "delegate" ? teams : [];
   const members = useQueries({
@@ -468,6 +518,25 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             current={(same("statusId") && task?.statusId) || null}
             onChoose={(statusId) => choose({ statusId })}
           />
+        ) : key === "project" ? (
+          <>
+            <MenuItem onSelect={() => choose({ outcomeId: null })}>
+              No project
+            </MenuItem>
+            {!outcomes.isFetching &&
+              !outcomes.isError &&
+              outcomes.data
+                ?.filter(({ teams }) =>
+                  rows.every(({ task }) =>
+                    teams.some(({ id }) => id === task.projectId),
+                  ),
+                )
+                .map(({ id, name }) => (
+                  <MenuItem key={id} onSelect={() => choose({ outcomeId: id })}>
+                    {name}
+                  </MenuItem>
+                ))}
+          </>
         ) : key === "priority" ? (
           <PriorityChoices
             current={same("priority") ? (task?.priority ?? null) : null}

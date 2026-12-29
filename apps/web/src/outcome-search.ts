@@ -84,6 +84,7 @@ export function projectTaskSearch(
     ...base,
     status: [],
     label: [],
+    project: [],
     pullRequest: [],
     not: base.not.filter((k) => projectFilterFields.includes(k)),
   };

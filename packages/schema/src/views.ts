@@ -7,6 +7,7 @@ import {
 } from "./auth.ts";
 import { TimeZone } from "./dates.ts";
 import { LabelId } from "./labels.ts";
+import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
@@ -85,6 +86,7 @@ export const ViewFilter = z
       condition("holder", z.union([z.enum(["me", "none"]), ActorId])),
       condition("priority", z.enum(["0", "1", "2", "3", "4"])),
       condition("label", z.union([z.literal("none"), LabelId])),
+      condition("project", z.union([z.literal("none"), OutcomeId])),
       condition("due", z.enum(["overdue", "soon", "none"])),
       z.strictObject({
         field: z.literal("updated"),
@@ -148,7 +150,7 @@ export const SavedView = z
     }),
     missing: z.array(z.string()).openapi({
       description:
-        "The fields of the filter that name a status, label, person or agent that is gone. Such a value matches no task.",
+        "The fields of the filter that name a status, label, person, agent or project that is gone. A project outside the team is also missing.",
     }),
     version: z.int().positive(),
     createdAt: z.iso.datetime(),

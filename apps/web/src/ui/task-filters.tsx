@@ -6,7 +6,13 @@ import {
 } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { everyActorQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
+import {
+  everyActorQuery,
+  labelsQuery,
+  membersQuery,
+  meQuery,
+  outcomesQuery,
+} from "../api.ts";
 import { commentSearchHint, taskSearchScope } from "../commands.ts";
 import { shownName } from "../names.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
@@ -63,6 +69,7 @@ const fields: readonly [FilterKey, string][] = [
   ["holder", "Holder"],
   ["priority", "Priority"],
   ["label", "Labels"],
+  ["project", "Project"],
   ["due", "Due date"],
   ["updated", "Updated"],
   ["pullRequest", "Pull request"],
@@ -102,6 +109,15 @@ const useLabels = (k?: ProjectKey) =>
 const useActors = (needed: boolean) =>
   useQueries({ queries: needed ? Array.of(everyActorQuery) : [] })[0]?.data;
 
+export function useFilterProjects(key?: ProjectKey) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const options = [false, true].map((archived) =>
+    outcomesQuery(me.id, key, undefined, archived),
+  );
+  const [active, archived] = useQueries({ queries: key ? options : [] });
+  return active?.data && archived?.data && [...active.data, ...archived.data];
+}
+
 export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const {
     projectKey,
@@ -129,6 +145,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const actors = useActors(needActors);
   const labels = useLabels(projectKey);
   const [open, setOpen] = useState(false);
+  const projects = useFilterProjects(open ? projectKey : undefined);
   const [editing, edit] = useState(false);
   const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
   const narrow =
@@ -177,6 +194,10 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     label: [
       ["none", "No label"],
       ...(labels ?? []).map((l): [string, string] => [l.id, l.name]),
+    ],
+    project: [
+      ["none", "No project"],
+      ...(projects ?? []).map(({ id, name }): [string, string] => [id, name]),
     ],
     due: Object.entries(dueText),
     updated: Object.entries(updatedText),
@@ -306,13 +327,21 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
 }
 
 export function useFilterWords(
-  key?: ProjectKey,
+  key: ProjectKey | undefined,
   statuses: readonly Status[] = [],
+  withProjects?: boolean,
   needActors = false,
 ) {
   const labels = useLabels(key);
+  const projects = useFilterProjects(withProjects ? key : undefined);
   const actors = useActors(Boolean(key || needActors));
   const dupes = duplicateNames(actors ?? []);
+  const named = (
+    v: string,
+    items: readonly { id: string; name: string }[] | undefined,
+    none: string,
+  ) =>
+    v === "none" ? none : items ? items.find(({ id }) => id === v)?.name : "…";
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
     status: (v) => statuses.find((s) => s.id === v)?.name,
     assignee: (v) =>
@@ -328,12 +357,8 @@ export function useFilterWords(
               ),
     holder: (v) => nameOf.assignee(v),
     priority: (v) => priorityOf(Number(v)).label,
-    label: (v) =>
-      v === "none"
-        ? "No label"
-        : labels
-          ? labels.find((l) => l.id === v)?.name
-          : "…",
+    label: (v) => named(v, labels, "No label"),
+    project: (v) => named(v, projects, "No project"),
     due: (v) => dueText[v] ?? v,
     updated: (v) => updatedText[v],
     pullRequest: (v) => pullRequestText[v],
@@ -360,9 +385,10 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
   const { valuesOf } = useFilterWords(
     projectKey,
     statuses,
+    !!filters.project.length,
     Boolean(availableFields?.some((k) => k === "assignee" || k === "holder")),
   );
-  if (!hasFilters(filters) && !p.start) return null;
+  if (!hasFilters(filters) && !p.start && !p.children) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
     focusFilterButton();
