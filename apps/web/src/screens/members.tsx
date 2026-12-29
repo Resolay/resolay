@@ -1,6 +1,7 @@
 import {
   createInviteRoute,
   deleteInviteRoute,
+  listOutcomesRoute,
   listTasksRoute,
   resetUserTotpRoute,
   type UpdateUser,
@@ -215,19 +216,28 @@ function keyOf(row: MemberRow): string {
 type OnSuspend = { onSuspend: (user: User) => void };
 
 function OpenAssignments({ user }: { user: User }) {
+  const suspended = user.deactivatedAt !== null;
   const { data: teams } = useQuery(projectsQuery);
   const { data, error } = useQuery({
     queryKey: ["tasks", "open-assignments", user.id, user.deactivatedAt],
     queryFn: ({ signal }) =>
-      api.requestAll(listTasksRoute, {
-        query: { assignee: user.id, open: "true", limit: 200 },
-        signal,
-      }),
+      Promise.all([
+        api.requestAll(listTasksRoute, {
+          query: { assignee: user.id, open: "true", limit: 200 },
+          signal,
+        }),
+        api.requestAll(listOutcomesRoute, {
+          query: { archived: "false", limit: 200 },
+          signal,
+        }),
+      ]),
   });
   if (error) return <ErrorAlert error={error} />;
-  if (!data) return <p role="status">Checking open assignments…</p>;
-  const byTeam = Map.groupBy(data, (task) => task.projectId);
-  const summary = `Still assigned to ${user.displayName} · ${data.length} open task${data.length === 1 ? "" : "s"} you can read.`;
+  if (!data) return <p role="status">Checking tasks and projects…</p>;
+  const [tasks, projects] = data;
+  const led = projects.filter(({ leadId }) => leadId === user.id).length;
+  const byTeam = Map.groupBy(suspended ? tasks : [], (task) => task.projectId);
+  const summary = `${suspended ? "Still assigned" : "Assigned"} to ${user.displayName} · ${tasks.length} open task${tasks.length === 1 ? "" : "s"} you can read. ${suspended ? "Still leads" : "Leads"} ${led} project${led === 1 ? "" : "s"} you can read.`;
   return (
     <div className="grid justify-items-start gap-1 text-[13px] [&_a]:underline">
       <p role="status">{summary}</p>
@@ -420,6 +430,9 @@ function RowActions({ row, onSuspend }: { row: MemberRow } & OnSuspend) {
               trigger.current?.focus();
             }}
           >
+            {acting?.kind === "suspend" && (
+              <OpenAssignments user={acting.user} />
+            )}
             {dialog.body}
           </DialogContent>
         )}

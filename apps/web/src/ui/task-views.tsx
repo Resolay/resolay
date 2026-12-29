@@ -698,7 +698,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow
-    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 lg:max-w-64"
+    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 lg:max-w-64 xl:shrink-0"
     : "min-w-12";
   return (
     <span id={id} className={`h-4 text-xs ${size}`}>
@@ -875,7 +875,7 @@ function TaskRow(item: ItemProps) {
         }
         onClick={openOrSelect(item)}
         onKeyDown={item.peek.onRowKey(task.id)}
-        className={`min-w-0 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
+        className={`min-w-0 xl:@min-[44rem]/rows:min-w-28 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
           className={
