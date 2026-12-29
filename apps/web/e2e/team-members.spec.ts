@@ -4,6 +4,7 @@ import {
   createTeamRoute,
   setProjectMemberRoute,
   type TeamVisibility,
+  updateAgentRoute,
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
@@ -131,11 +132,11 @@ test("a person who cannot open the team gets Not found at the address of its lis
   await expect(page.getByText(team.name)).toHaveCount(0);
 });
 
-test("the search finds a member by name or handle, and a suspended person is not in the list", async ({
+test("the search finds active and suspended members in their sections", async ({
   page,
 }) => {
   const { api, project, team, member, agent } = await teamWithAgent("private");
-  const suspended = await newReader(api, project);
+  const suspended = await newReader(api, project, "Suspended Person");
   await api.request(setProjectMemberRoute, {
     params: { key: team.key, actorId: suspended.user.id },
     body: { role: "member" },
@@ -144,10 +145,50 @@ test("the search finds a member by name or handle, and a suspended person is not
     params: { id: suspended.user.id },
     body: { deactivated: true },
   });
+  const suffix = uniqueSuffix(8);
+  const suspendedAgent = await api.request(createAgentRoute, {
+    body: {
+      handle: `suspended-agent-${suffix}`,
+      displayName: "Suspended Agent",
+    },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: suspendedAgent.id },
+    body: { role: "member" },
+  });
+  await api.request(updateAgentRoute, {
+    params: { id: suspendedAgent.id },
+    body: { deactivated: true },
+  });
   await openSignedIn(page, member.api, `/teams/${team.key}/members`);
   const { people, agents } = lists(page);
+  const suspendedList = page
+    .getByRole("main")
+    .getByRole("region", { name: "Suspended", exact: true })
+    .getByRole("listitem");
   const search = page.getByRole("searchbox", { name: "Search members" });
   await expect(agents).toHaveCount(1);
+  await expect(people.getByText(suspended.user.displayName)).toHaveCount(0);
+  await expect(agents.getByText(suspendedAgent.displayName)).toHaveCount(0);
+  await expect(suspendedList).toHaveText([
+    `${suspendedAgent.displayName} · agent of ${admin.displayName} @${suspendedAgent.handle}Member`,
+    `${suspended.user.displayName} @${suspended.user.handle}Member`,
+  ]);
+  await expect(
+    suspendedList.getByText(suspendedAgent.displayName, { exact: true }),
+  ).toHaveClass("text-ink-muted");
+  await expect(
+    suspendedList.getByText(suspended.user.displayName, { exact: true }),
+  ).toHaveClass("text-ink-muted");
+  await search.fill(suspendedAgent.handle);
+  await expect(people).toHaveCount(0);
+  await expect(agents).toHaveCount(0);
+  await expect(suspendedList).toContainText(suspendedAgent.displayName);
+  await expect(page.getByText("No members match.")).toHaveCount(0);
+  await search.fill(suspended.user.displayName.toUpperCase());
+  await expect(people).toHaveCount(0);
+  await expect(suspendedList).toContainText(suspended.user.displayName);
+  await expect(page.getByText("No members match.")).toHaveCount(0);
   await search.fill(`@${agent.handle}`);
   await expect(people).toHaveCount(0);
   await expect(agents).toHaveCount(1);
@@ -159,7 +200,13 @@ test("the search finds a member by name or handle, and a suspended person is not
   await search.fill("");
   await expect(agents).toHaveCount(1);
   await expect(people).toHaveCount(2);
-  await expect(people.getByText(suspended.user.displayName)).toHaveCount(0);
+  await expect(suspendedList).toHaveCount(2);
+
+  const ordinary = await teamWithAgent("private");
+  await openSignedIn(page, ordinary.api, `/teams/${ordinary.team.key}/members`);
+  await expect(
+    page.getByRole("region", { name: "Suspended", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("at 390 pixels the list opens from the team's page, and long names wrap beside the role without a sideways scroll", async ({

@@ -38,15 +38,32 @@ function TeamMembers({ project }: { project: Project }) {
       return deactivatedAt === null && text.includes(searched);
     })
     .sort((a, b) => a.actor.displayName.localeCompare(b.actor.displayName));
-  const listOf = (title: string, kind: "human" | "agent") => {
-    const listed = shown.filter(({ actor }) => actor.kind === kind);
+  const suspended = members
+    .filter(({ actor: { deactivatedAt, displayName, handle } }) => {
+      const text = `${displayName} @${handle}`.toLowerCase();
+      return deactivatedAt !== null && text.includes(searched);
+    })
+    .sort((a, b) => a.actor.displayName.localeCompare(b.actor.displayName));
+  const listOf = (
+    title: string,
+    kind: "human" | "agent" | null,
+    source: typeof shown = shown,
+    mutedNames = false,
+  ) => {
+    const listed = source.filter(
+      ({ actor }) => kind === null || actor.kind === kind,
+    );
     return listed.length === 0 ? null : (
       <Section title={title}>
         <ul className={rows}>
           {listed.map(({ actor, role }) => (
             <li key={actor.id} className={row}>
               <span className="min-w-0 flex-1 wrap-anywhere">
-                {actor.displayName}
+                {mutedNames ? (
+                  <span className="text-ink-muted">{actor.displayName}</span>
+                ) : (
+                  actor.displayName
+                )}
                 <span className="text-ink-muted">
                   {actor.ownerId &&
                     ` · agent of ${nameOf(actor.ownerId, "a former member")}`}
@@ -81,9 +98,12 @@ function TeamMembers({ project }: { project: Project }) {
             Manage members
           </Link>
         ) : null}
-        {shown.length === 0 ? <p>No members match.</p> : null}
+        {shown.length + suspended.length === 0 ? (
+          <p>No members match.</p>
+        ) : null}
         {listOf("People", "human")}
         {listOf("Agents", "agent")}
+        {listOf("Suspended", null, suspended, true)}
       </div>
     </div>
   );
