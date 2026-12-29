@@ -51,6 +51,7 @@ import {
   type ComposeDraft,
   type ComposeField,
   type ComposeProblems,
+  type ComposeTitle,
   createBody,
   defaultStatusOf,
   eligibleOutcomeId,
@@ -60,8 +61,11 @@ import {
   inProject,
   keepComposeDraft,
   keptComposeDraft,
+  maxTitleLength,
   missingFields,
+  parsePastedTitles,
   refusedFields,
+  stripTitleRetries,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
 import { duplicateNames, useTeamActors } from "../team-actors.ts";
@@ -168,7 +172,10 @@ export function TaskComposeDialog({
 }: {
   context: ComposeContext | null;
   fromTemplate: boolean;
-  onCreated: (identifier: string) => void;
+  onCreated: (
+    identifier: string,
+    batch?: { last: string; count: number },
+  ) => void;
   onDiscard: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
@@ -196,6 +203,11 @@ export function TaskComposeDialog({
   const [created, setCreated] = useState("");
   const [carriedAssignee, setCarriedAssignee] = useState<ActorId | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [pasted, setPasted] = useState<string[] | null>(null);
+  const [progress, setProgress] = useState("");
+  const justPasted = useRef(false);
+  const cancelled = useRef(false);
+  const pendingFocus = useRef<number | "title" | null>(null);
   const retry = useRef(ownDraft.retry ?? null);
   const projectFieldId = useId();
   const loadingMessageId = useId();
@@ -363,13 +375,42 @@ export function TaskComposeDialog({
     });
   }, [eligibleOutcomes, project?.id]);
 
+  useEffect(() => {
+    return () => {
+      cancelled.current = true;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null) return;
+    pendingFocus.current = null;
+    const el =
+      target === "title"
+        ? titleInput.current
+        : formRef.current?.querySelectorAll<HTMLInputElement>(
+            '[data-field="title"] input',
+          )[target];
+    el?.focus();
+    if (target === "title" && el)
+      el.setSelectionRange(el.value.length, el.value.length);
+  });
+
   function focusField(field: ComposeField) {
-    formRef.current
-      ?.closest('[role="dialog"]')
-      ?.querySelector<HTMLElement>(
+    const root = formRef.current?.closest('[role="dialog"]');
+    const bad = draft.titles?.findIndex(
+      (x) => !x.title.trim() || x.title.trim().length > maxTitleLength,
+    );
+    const el =
+      (field === "title" &&
+        bad !== undefined &&
+        root?.querySelectorAll<HTMLInputElement>('[data-field="title"] input')[
+          Math.max(0, bad)
+        ]) ||
+      root?.querySelector<HTMLElement>(
         `[data-field="${field}"] :is(input, textarea, select, [role="textbox"], [aria-haspopup="menu"])`,
-      )
-      ?.focus();
+      );
+    el?.focus();
   }
 
   function showProblems(found: ComposeProblems) {
@@ -394,20 +435,43 @@ export function TaskComposeDialog({
     if (create.isPending) return;
     setQueued(null);
     retry.current = null;
+    if ("title" in patch && !justPasted.current) setPasted(null);
     setEdited(true);
     if (patch.delegateId && !assigneeId) patch.assigneeId = me.id;
     if (patch.assigneeId === (draft.delegateId ?? holderId ?? null))
       patch.delegateId = null;
     setDraft(({ chosen = [], retry: _, ...current }) => {
       const fields = new Set([...chosen, ...Object.keys(patch)]);
-      return { ...current, ...patch, chosen: [...fields] };
+      const titles =
+        "titles" in patch ? patch.titles : stripTitleRetries(current.titles);
+      return { ...current, ...patch, titles, chosen: [...fields] };
     });
     clearProblems(Object.keys(patch));
   };
 
+  function updateTitles(
+    next: ComposeTitle[] | undefined,
+    focus: number | "title" | null = null,
+    joinedTitle?: string,
+  ) {
+    if (create.isPending) return;
+    setQueued(null);
+    setPasted(null);
+    setEdited(true);
+    setDraft((current) => ({
+      ...current,
+      ...(joinedTitle === undefined ? {} : { title: joinedTitle }),
+      titles: next,
+      retry: undefined,
+    }));
+    clearProblems(["title"]);
+    if (focus !== null) pendingFocus.current = focus;
+  }
+
   function applyTemplate(item: TaskTemplate) {
     const { title, description } = item;
-    edit({ title, description });
+    setPasted(null);
+    edit({ title, description, titles: undefined });
     lastTemplate.current = item;
     moveToTitle.current = true;
     setRevision((v) => v + 1);
@@ -436,21 +500,101 @@ export function TaskComposeDialog({
   }
 
   const create = useMutation({
-    mutationFn: ({ body }: { body: CreateTask; more: boolean }) => {
+    mutationFn: async ({
+      body,
+      items,
+    }: {
+      body: CreateTask;
+      more: boolean;
+      items?: readonly ComposeTitle[];
+    }) => {
       if (!session?.isCurrent())
         throw new Error("Reopen New task to continue.");
-      const payload = JSON.stringify(body);
-      if (retry.current?.body !== payload) {
-        retry.current = { body: payload, key: idempotencyKey() };
+      if (!items) {
+        const payload = JSON.stringify(body);
+        if (retry.current?.body !== payload)
+          retry.current = { body: payload, key: idempotencyKey() };
+        setDraftSaved(
+          keepComposeDraft(session.userId, {
+            ...ownDraft,
+            retry: retry.current,
+          }),
+        );
+        return {
+          task: (
+            await api.request(createTaskRoute, {
+              body,
+              headers: { "idempotency-key": retry.current.key },
+            })
+          ).task,
+        };
       }
-      setDraftSaved(
-        keepComposeDraft(session.userId, { ...ownDraft, retry: retry.current }),
-      );
-      const headers = { "idempotency-key": retry.current.key };
-      return api.request(createTaskRoute, { body, headers });
+      let remaining = [...items];
+      let working = ownDraft;
+      let first = "";
+      let last = "";
+      let done = 0;
+      const save = (titles: ComposeTitle[]) => {
+        working = { ...working, titles };
+        const saved = keepComposeDraft(session.userId, working);
+        if (!cancelled.current) {
+          setDraft(working);
+          setDraftSaved(saved);
+        }
+      };
+      try {
+        for (const current of items) {
+          if (!session.isCurrent())
+            throw new Error("Reopen New task to continue.");
+          if (!cancelled.current)
+            setProgress(`Creating task ${done + 1} of ${items.length}…`);
+          const itemBody: CreateTask = { ...body, title: current.title };
+          const payload = JSON.stringify(itemBody);
+          const itemRetry =
+            current.retry?.body === payload
+              ? current.retry
+              : { body: payload, key: idempotencyKey() };
+          remaining = [{ ...current, retry: itemRetry }, ...remaining.slice(1)];
+          save(remaining);
+          const { task } = await api.request(createTaskRoute, {
+            body: itemBody,
+            headers: { "idempotency-key": itemRetry.key },
+          });
+          first ||= task.identifier;
+          last = task.identifier;
+          done += 1;
+          remaining = remaining.slice(1);
+          if (session.isCurrent()) {
+            lastTeam(session.userId, task.projectId);
+            invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+            if (remaining.length) save(remaining);
+          }
+          if (remaining.length && cancelled.current) {
+            void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+            return { cancelled: true as const };
+          }
+        }
+      } catch (error) {
+        if (done) void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        throw error;
+      } finally {
+        if (!cancelled.current) setProgress("");
+      }
+      return { batch: { first, last, count: done } };
     },
-    onSuccess: async ({ task }, { body, more }) => {
-      if (!session?.isCurrent()) return;
+    onSuccess: async (result, { body, more }) => {
+      if ("cancelled" in result || !session?.isCurrent()) return;
+      if ("batch" in result) {
+        await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        if (!session.isCurrent()) return;
+        forgetComposeDraft();
+        if (!cancelled.current) {
+          const { first, last, count } = result.batch;
+          onCreated(first, count > 1 ? { last, count } : undefined);
+        }
+        return;
+      }
+      const { task } = result;
       lastTeam(session.userId, task.projectId);
       invalidateOutcomeProgress(queryClient, session, task.outcomeId);
       const tasks = queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -504,7 +648,7 @@ export function TaskComposeDialog({
         body.outcomeId,
         error,
       );
-      if (!session?.isCurrent()) return;
+      if (!session?.isCurrent() || cancelled.current) return;
       if (refused) {
         setDraft((current) =>
           current.projectId === body.projectId &&
@@ -579,13 +723,23 @@ export function TaskComposeDialog({
       return setQueued(loadingTeamOptions && !lookupFailed ? sent : null);
     setProblems({});
     create.mutate({
-      more: sent.submitter === moreButton.current,
+      more: !draft.titles && sent.submitter === moreButton.current,
       body: createBody(
         { ...resolved, projectId: project.id },
         eligibleOutcomes ?? [],
       ),
+      ...(draft.titles ? { items: draft.titles } : {}),
     });
   }
+
+  const inList = draft.titles !== undefined;
+  const taskCount = draft.titles?.length ?? 0;
+  const submitLabel = inList
+    ? `Create ${taskCount} ${taskCount === 1 ? "task" : "tasks"}`
+    : "Create task";
+  const statusText =
+    progress ||
+    (created ? `Created ${created}. Enter the next task title.` : "");
 
   return (
     <DialogContent
@@ -614,10 +768,10 @@ export function TaskComposeDialog({
         formRef.current?.requestSubmit(button ?? undefined);
       }}
       onEscapeKeyDown={(event) => {
-        if (create.isPending) event.preventDefault();
+        if (create.isPending && !inList) event.preventDefault();
       }}
       onInteractOutside={(event) => {
-        if (create.isPending) event.preventDefault();
+        if (create.isPending && !inList) event.preventDefault();
       }}
       titleStart={
         <span
@@ -674,46 +828,86 @@ export function TaskComposeDialog({
       >
         <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] scroll-py-2 gap-3 px-4 pb-1 not-in-data-low:overflow-y-auto [scrollbar-gutter:stable]">
           <div data-field="title" className="grid gap-1.5">
-            <label
-              htmlFor={`${projectFieldId}-title`}
-              className="text-[13px] font-medium text-ink"
-            >
-              Title
-            </label>
-            <div
-              data-value={`${draft.title} `}
-              className="grid min-w-0 text-sm wrap-anywhere *:[grid-area:1/1] after:invisible after:border after:px-2.5 after:py-1.75 after:whitespace-pre-wrap after:content-[attr(data-value)] after:[grid-area:1/1]"
-            >
-              <textarea
-                id={`${projectFieldId}-title`}
-                dir="auto"
-                ref={titleInput}
-                rows={1}
-                value={draft.title}
-                readOnly={create.isPending}
-                aria-invalid={problems.title ? true : undefined}
-                aria-describedby={
-                  problems.title ? `${projectFieldId}-err` : undefined
-                }
-                onChange={(e) => edit({ title: oneLine(e.target.value) })}
-                onPaste={(e) => {
-                  const text = e.clipboardData.getData("text");
-                  if (!/[\r\n]/.test(text)) return;
-                  e.preventDefault();
-                  document.execCommand("insertText", false, oneLine(text));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" || composing(e.nativeEvent)) return;
-                  e.preventDefault();
-                  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-                  if (!queued && !e.repeat) formRef.current?.requestSubmit();
-                }}
-                maxLength={500}
-                autoComplete="off"
-                className="min-w-0 resize-none overflow-hidden rounded-md border border-field-boundary bg-surface px-2.5 py-1.75 text-sm text-ink wrap-anywhere aria-invalid:border-danger"
+            {draft.titles ? (
+              <TitleList
+                titles={draft.titles}
+                pending={create.isPending}
+                errId={problems.title ? `${projectFieldId}-err` : undefined}
+                onChange={updateTitles}
               />
-            </div>
+            ) : (
+              <>
+                <label
+                  htmlFor={`${projectFieldId}-title`}
+                  className="text-[13px] font-medium text-ink"
+                >
+                  Title
+                </label>
+                <div
+                  data-value={`${draft.title} `}
+                  className="grid min-w-0 text-sm wrap-anywhere *:[grid-area:1/1] after:invisible after:border after:px-2.5 after:py-1.75 after:whitespace-pre-wrap after:content-[attr(data-value)] after:[grid-area:1/1]"
+                >
+                  <textarea
+                    id={`${projectFieldId}-title`}
+                    dir="auto"
+                    ref={titleInput}
+                    rows={1}
+                    value={draft.title}
+                    readOnly={create.isPending}
+                    aria-invalid={problems.title ? true : undefined}
+                    aria-describedby={
+                      problems.title ? `${projectFieldId}-err` : undefined
+                    }
+                    onChange={(e) => edit({ title: oneLine(e.target.value) })}
+                    onPaste={(e) => {
+                      const text = e.clipboardData.getData("text");
+                      if (!/[\r\n]/.test(text)) return;
+                      e.preventDefault();
+                      const lines =
+                        draft.title.trim() === ""
+                          ? parsePastedTitles(text)
+                          : [];
+                      justPasted.current = lines.length >= 2;
+                      document.execCommand("insertText", false, oneLine(text));
+                      justPasted.current = false;
+                      setPasted(lines.length >= 2 ? lines : null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || composing(e.nativeEvent)) return;
+                      e.preventDefault();
+                      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
+                        return;
+                      if (!queued && !e.repeat)
+                        formRef.current?.requestSubmit();
+                    }}
+                    maxLength={500}
+                    autoComplete="off"
+                    className="min-w-0 resize-none overflow-hidden rounded-md border border-field-boundary bg-surface px-2.5 py-1.75 text-sm text-ink wrap-anywhere aria-invalid:border-danger"
+                  />
+                </div>
+              </>
+            )}
             <div aria-live="polite" className="empty:sr-only">
+              {pasted && !inList && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                  <span>{pasted.length} lines pasted.</span>
+                  <Button
+                    type="button"
+                    className="h-7 px-2 text-xs"
+                    onClick={() =>
+                      updateTitles(
+                        pasted.map((title) => ({
+                          id: idempotencyKey(),
+                          title,
+                        })),
+                        0,
+                      )
+                    }
+                  >
+                    Create {pasted.length} tasks
+                  </Button>
+                </div>
+              )}
               {problems.title && (
                 <p id={`${projectFieldId}-err`} className="text-xs text-danger">
                   {problems.title}
@@ -883,10 +1077,11 @@ export function TaskComposeDialog({
                       ref={index === 0 ? focusMenuStart : undefined}
                       onSelect={() => {
                         const last = lastTemplate.current;
-                        const { title, description } = draft;
+                        const { title, description, titles } = draft;
                         if (
-                          (title || description) &&
-                          (title !== last?.title ||
+                          (title || description || titles?.length) &&
+                          (titles?.length ||
+                            title !== last?.title ||
                             description !== last.description)
                         )
                           setReplacement(item);
@@ -910,8 +1105,8 @@ export function TaskComposeDialog({
             }
           />
         </div>
-        <p role="status" className={created ? "px-4 text-xs" : "sr-only"}>
-          {created && `Created ${created}. Enter the next task title.`}
+        <p role="status" className={statusText ? "px-4 text-xs" : "sr-only"}>
+          {statusText}
         </p>
         {loadingTeamOptions ? (
           <p id={loadingMessageId} role="status" className="px-4 text-xs">
@@ -935,7 +1130,7 @@ export function TaskComposeDialog({
           ) : null}
           <div className="ml-auto flex flex-wrap justify-end gap-2">
             <DialogClose asChild>
-              <Button disabled={create.isPending}>Cancel</Button>
+              <Button disabled={create.isPending && !inList}>Cancel</Button>
             </DialogClose>
             <Button
               type="submit"
@@ -945,15 +1140,17 @@ export function TaskComposeDialog({
                 loadingTeamOptions ? loadingMessageId : undefined
               }
             >
-              Create task
+              {submitLabel}
             </Button>
-            <Button
-              ref={moreButton}
-              type="submit"
-              disabled={submissionPending || !sessionIsCurrent}
-            >
-              Create more
-            </Button>
+            {!inList && (
+              <Button
+                ref={moreButton}
+                type="submit"
+                disabled={submissionPending || !sessionIsCurrent}
+              >
+                Create more
+              </Button>
+            )}
           </div>
         </div>
       </form>
@@ -979,6 +1176,95 @@ export function TaskComposeDialog({
         </DialogContent>
       </Dialog>
     </DialogContent>
+  );
+}
+
+function TitleList({
+  titles,
+  pending,
+  errId,
+  onChange,
+}: {
+  titles: readonly ComposeTitle[];
+  pending: boolean;
+  errId: string | undefined;
+  onChange: (
+    next: ComposeTitle[] | undefined,
+    focus?: number | "title" | null,
+    joinedTitle?: string,
+  ) => void;
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[13px] font-medium text-ink">
+          Titles ({titles.length})
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={pending}
+          onClick={() =>
+            onChange(
+              undefined,
+              "title",
+              oneLine(titles.map((t) => t.title).join(" ")),
+            )
+          }
+        >
+          Use one title
+        </Button>
+      </div>
+      <ul className="grid gap-1.5">
+        {titles.map((item, i) => (
+          <li key={item.id} className="flex min-w-0 items-center gap-1.5">
+            <input
+              type="text"
+              dir="auto"
+              value={item.title}
+              readOnly={pending}
+              aria-label={`Task ${i + 1} title`}
+              aria-invalid={
+                (errId !== undefined &&
+                  (!item.title.trim() ||
+                    item.title.trim().length > maxTitleLength)) ||
+                undefined
+              }
+              aria-describedby={errId}
+              onChange={(e) =>
+                onChange(
+                  titles.map((t, j) =>
+                    j === i ? { id: t.id, title: oneLine(e.target.value) } : t,
+                  ),
+                )
+              }
+              autoComplete="off"
+              className="min-w-0 flex-1 rounded-md border border-field-boundary bg-surface px-2.5 py-1.5 text-sm text-ink aria-invalid:border-danger"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={pending}
+              aria-label={`Remove ${item.title || `task ${i + 1}`}`}
+              onClick={() => {
+                const next = titles.filter((_, j) => j !== i);
+                onChange(
+                  next.length ? next : undefined,
+                  next.length ? Math.min(i, next.length - 1) : "title",
+                  next.length ? undefined : "",
+                );
+              }}
+              className="h-8 w-8 shrink-0 px-0"
+            >
+              ×
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-ink-muted">
+        The team, description, and fields below apply to every task.
+      </p>
+    </>
   );
 }
 
