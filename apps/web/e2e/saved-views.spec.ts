@@ -488,6 +488,9 @@ test("Create more starts the next task with the values of the page that shows, n
 
   await main(page).getByRole("link", { name: "Backlog", exact: true }).click();
   await expect(page).toHaveURL(`/teams/${key}/backlog`);
+  await expect(
+    page.getByText("No backlog tasks", { exact: true }),
+  ).toBeVisible();
   await main(page).getByRole("button", { name: "Board", exact: true }).click();
   await page.getByRole("button", { name: "New task in Backlog" }).click();
   await expect(dialog.getByLabel("Title")).toHaveValue("Coil the rope");
@@ -1956,8 +1959,8 @@ for (const width of widths)
     await button(page, "Reset").focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(path);
-    await expect(board).toHaveCount(0);
     await expect(taskLink(page, low)).toBeVisible();
+    await expect(board).toHaveCount(0);
     await expect(bar(page)).toHaveCount(0);
     await expect(heading(page)).toBeFocused();
 

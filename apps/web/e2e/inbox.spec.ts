@@ -1019,10 +1019,9 @@ test.describe(() => {
       await page.route(
         restore,
         async (route) => {
-          const response = await route.fetch();
           held.resolve();
           await release.promise;
-          await route.fulfill({ response });
+          await route.fallback();
         },
         { times: 1 },
       );
@@ -3950,6 +3949,9 @@ test("Inbox flow previous and next stay in the tab and preserve notifications", 
   ).toBeFocused();
   await page.keyboard.press("j");
   await expect(page).toHaveURL(new RegExp(`/tasks/${older.identifier}$`));
+  await expect(
+    page.getByRole("heading", { name: older.title, exact: true, level: 1 }),
+  ).toBeVisible();
   await typeBelowTaskContext(page);
   await expect(page.locator("[data-task-context]")).toContainText(
     `${older.identifier} · First review`,
