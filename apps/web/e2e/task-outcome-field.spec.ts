@@ -294,7 +294,9 @@ test("set, change and clear the project with the keyboard, and remove an archive
   expect(await selectedRead).toMatchObject({ id: first.id });
   await expect(picker()).toBeFocused();
   await expect(page.getByRole("link", { name: first.name })).toBeVisible();
-  await expect(page.getByText(`Added to project ${first.name}`)).toBeVisible();
+  await expect(
+    page.getByText(`added the task to project ${first.name}`),
+  ).toBeVisible();
   const changeOptions = projectsAnswered(page, team.key);
   await page.keyboard.press("Enter");
   expect((await changeOptions).status()).toBe(200);
@@ -308,9 +310,11 @@ test("set, change and clear the project with the keyboard, and remove an archive
   await expect(picker()).toBeFocused();
   await expect(page.getByRole("link", { name: second.name })).toBeVisible();
   await expect(
-    page.getByText(`Removed from project ${first.name}`),
+    page.getByText(`removed the task from project ${first.name}`),
   ).toBeVisible();
-  await expect(page.getByText(`Added to project ${second.name}`)).toBeVisible();
+  await expect(
+    page.getByText(`added the task to project ${second.name}`),
+  ).toBeVisible();
   await page.keyboard.press("Enter");
   const cleared = answered(page, "PATCH", /\/api\/v1\/tasks\//);
   await page.keyboard.press("Home");
@@ -1164,7 +1168,7 @@ test.describe("Requests held during task edits", () => {
       page.getByRole("button", { name: "Project: No project" }),
     ).toBeVisible();
     await expect(
-      page.getByText(`Removed from project ${first.name}`),
+      page.getByText(`removed the task from project ${first.name}`),
     ).toBeVisible();
     const afterMove = projectsAnswered(page, other.key);
     await page.getByRole("button", { name: "Project: No project" }).click();

@@ -81,12 +81,18 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
     if (fromHidden || (from && names.outcome(from) !== "")) {
       const name = from && names.outcome(from);
       sentences.push(
-        name ? `Removed from project ${name}` : "Removed from a project",
+        name
+          ? `removed the task from project ${name}`
+          : "removed the task from a project",
       );
     }
     if (toHidden || (to && names.outcome(to) !== "")) {
       const name = to && names.outcome(to);
-      sentences.push(name ? `Added to project ${name}` : "Added to a project");
+      sentences.push(
+        name
+          ? `added the task to project ${name}`
+          : "added the task to a project",
+      );
     }
   }
   if (changes.title && !created) {

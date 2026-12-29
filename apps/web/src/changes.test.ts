@@ -144,14 +144,17 @@ test("archive and restore read as such", () => {
 
 test("project history names visible projects and keeps hidden projects anonymous", () => {
   expect(describe({ outcomeId: { from: null, to: visibleOutcome } })).toEqual([
-    "Added to project Launch",
+    "added the task to project Launch",
   ]);
   expect(describe({ outcomeId: { from: visibleOutcome, to: null } })).toEqual([
-    "Removed from project Launch",
+    "removed the task from project Launch",
   ]);
   expect(
     describe({ outcomeId: { from: hiddenOutcome, to: visibleOutcome } }),
-  ).toEqual(["Removed from a project", "Added to project Launch"]);
+  ).toEqual([
+    "removed the task from a project",
+    "added the task to project Launch",
+  ]);
 });
 
 test("a dependency names a task the page knows by its identifier, and any other as a task", () => {

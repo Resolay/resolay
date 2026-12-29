@@ -215,14 +215,15 @@ test("a pending project name stays blank while the task opens", async ({
     await expect(
       page.getByRole("button", { name: "Project: loading", exact: true }),
     ).toHaveText("");
-    await expect(page.getByText("Added to a project")).toHaveCount(0);
+    await expect(page.getByText("added the task to a project")).toHaveCount(0);
   } finally {
     release.resolve();
   }
   const projectLink = page.getByRole("link", { name: outcome.name });
-  const projectAdded = page.getByText(`Added to project ${outcome.name}`, {
-    exact: true,
-  });
+  const projectAdded = page.getByText(
+    `added the task to project ${outcome.name}`,
+    { exact: true },
+  );
   await expect(projectLink).toBeVisible();
   await expect(projectAdded).toBeVisible();
 
@@ -253,6 +254,6 @@ test("a pending project name stays blank while the task opens", async ({
     page.getByRole("button", { name: "Project: Project", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("Added to a project", { exact: true }),
+    page.getByText("added the task to a project", { exact: true }),
   ).toBeVisible();
 });

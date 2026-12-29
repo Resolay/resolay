@@ -370,13 +370,13 @@ test("Activity names visible projects and keeps a project from the former team a
   expect(await history.text()).not.toContain(hidden.id);
   expect(project.ok()).toBe(true);
   await expect(
-    activity(page).getByText("Added to project Launch"),
+    activity(page).getByText("added the task to project Launch"),
   ).toBeVisible();
   await expect(
-    activity(page).getByText("Removed from project Launch"),
+    activity(page).getByText("removed the task from project Launch"),
   ).toBeVisible();
   await expect(
-    activity(page).getByText("Removed from a project"),
+    activity(page).getByText("removed the task from a project"),
   ).toBeVisible();
   await expect(activity(page)).not.toContainText(hidden.name);
   await expect(activity(page)).not.toContainText(hidden.id);
