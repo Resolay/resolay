@@ -1482,7 +1482,12 @@ describe("acknowledged breaking changes", () => {
   };
   const reason = "The route now redirects.";
   const entry = { ...finding, baseTag: "v0.2.0", reason };
-  const nothing = { applied: [], expired: [], matchingNothing: [] };
+  const nothing = {
+    applied: [],
+    expired: [],
+    outdated: [],
+    matchingNothing: [],
+  };
 
   test("an entry for the base tag acknowledges exactly its finding", () => {
     const other = { ...finding, at: "GET /api/v1/projects" };
@@ -1512,11 +1517,28 @@ describe("acknowledged breaking changes", () => {
     });
   });
 
-  test("an entry for another tag than the base acknowledges nothing and is reported as expired", () => {
-    expect(judged([finding], [entry], "v0.3.0")).toEqual({
+  test("an entry for an older release is ignored without acknowledging a finding", () => {
+    expect(judged([finding], [entry], "v0.3.0", ["v0.2.0", "v0.3.0"])).toEqual({
       ...nothing,
       breaking: [finding],
+      outdated: [entry],
+    });
+  });
+
+  test("an entry for an unknown release tag is reported", () => {
+    expect(judged([], [entry], "v0.3.0", ["v0.3.0"])).toEqual({
+      ...nothing,
+      breaking: [],
       expired: [entry],
+    });
+  });
+
+  test("an entry for a newer release tag is reported", () => {
+    const newer = { ...entry, baseTag: "v0.4.0" };
+    expect(judged([], [newer], "v0.3.0", ["v0.3.0", "v0.4.0"])).toEqual({
+      ...nothing,
+      breaking: [],
+      expired: [newer],
     });
   });
 
@@ -2306,7 +2328,7 @@ describe("the command in a repository", () => {
   );
 
   test(
-    "an acknowledged change exits 0 with a warning for each entry and does not report that nothing broke",
+    "an older acknowledgement is noticed and does not cover a finding against the present base",
     startingOasdiff,
     () => {
       const repository = repositoryAt(released);
@@ -2330,14 +2352,26 @@ describe("the command in a repository", () => {
           "::warning::Acknowledged breaking change since v0.3.0: packages/mcp/tools.json: whoami: removed the tool without deprecation (mcp-tool-removed). Reason: The tool never worked.\n1 acknowledged breaking API changes since v0.3.0, and no other.\n",
       });
 
-      commit(repository, {});
+      commit(repository, {
+        [toolsFile]: { tools: [{ name: "whoami", inputSchema: {} }] },
+      });
       git(repository, "tag", "v0.4.0");
       commit(repository, {});
-      const expired = check(repository);
-      expect(expired.status).toBe(1);
-      expect(expired.output).toContain(
-        "the entry is for v0.3.0, and the previous release is v0.4.0, remove it",
+      const beforeFinding = check(repository, { GITHUB_ACTIONS: "true" });
+      expect(beforeFinding).toEqual({
+        status: 0,
+        output:
+          "::notice::packages/schema/api-breaking-acknowledged.json: 1 earlier acknowledgement entries are ignored; remove them when adding the next entry.\nNo breaking API change since v0.4.0.\n",
+      });
+
+      commit(repository, { [toolsFile]: { tools: [] } });
+      const broken = check(repository, { GITHUB_ACTIONS: "true" });
+      expect(broken.status).toBe(1);
+      expect(broken.output).toContain(
+        "::notice::packages/schema/api-breaking-acknowledged.json: 1 earlier acknowledgement entries are ignored",
       );
+      expect(broken.output).toContain("Breaking API changes since v0.4.0.");
+      expect(broken.output).toContain("removed the tool without deprecation");
     },
   );
 

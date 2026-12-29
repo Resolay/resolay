@@ -88,7 +88,7 @@ While you plan a change, run `pnpm preflight --plan <file>...` to list the check
 
 To check your commits with `main` merged into them, run `git fetch origin main` and then `pnpm preflight --merged`. It names the files that conflict, or runs `pnpm typecheck` on the merged files in a temporary folder. It leaves your branch, index, and working tree as they are.
 
-In CI, `pnpm test` runs in two halves on two runners, and the second one also runs the other steps of the job. The check `check` passes only when both pass.
+To review new duration estimates for [the browser reporter](apps/web/scripts/shard.ts) and [the Vitest sequencer](vitest.config.ts), run `gh run list --workflow ci.yml --event pull_request --status success --limit 10 --json databaseId --jq '.[].databaseId' | xargs -I '{}' gh run view '{}' --log | node scripts/shard-weights.ts`. The output gives seconds per browser case and per server file.
 
 [Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 18:00 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
 
