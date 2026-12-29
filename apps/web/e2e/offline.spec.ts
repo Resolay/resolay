@@ -2230,13 +2230,24 @@ for (const large of [false, true])
         await expect.poll(() => storedLists(page)).toContainEqual([key, size]);
       }
       if (large) {
-        await page.reload();
-        await expect(hullRows(page, project)).toHaveCount(2);
-        await page.evaluate((key) => {
+        await page.goto(`/teams/${key}?priority=1`);
+        await expect(hullRows(page, project)).toHaveText(/^Paint/);
+        const refresh = await page.evaluateHandle((key) => {
           const send = window.fetch;
+          const held = Promise.withResolvers<void>();
+          const arrived = Promise.withResolvers<void>();
+          let changed = true;
           window.fetch = async (input, init) => {
             const request = new Request(input, init);
             const url = new URL(request.url);
+            if (
+              changed &&
+              url.pathname === "/api/v1/events" &&
+              url.searchParams.has("changesOnly")
+            ) {
+              changed = false;
+              return Response.json({ data: [], lastSeq: 0, changed: true });
+            }
             const response = await send(request);
             if (
               url.pathname !== "/api/v1/tasks" ||
@@ -2249,16 +2260,23 @@ for (const large of [false, true])
               ...data[0],
               id: crypto.randomUUID(),
               identifier: `${key}-${i + 1}`,
+              priority: i === 2000 ? 1 : 0,
+              title:
+                i === 2000 ? "Last task in the refreshed list" : data[0].title,
             }));
+            arrived.resolve();
+            await held.promise;
             return Response.json({ data: rows, nextCursor: null });
           };
+          return { arrived: arrived.promise, resume: held.resolve };
         }, key);
-        await choose("All");
+        await returnToWindow(page);
+        await refresh.evaluate(({ arrived }) => arrived);
+        expect(await storedLists(page)).toContainEqual([key, 3]);
+        await refresh.evaluate(({ resume }) => resume());
         await expect(
-          page
-            .getByRole("heading", { name: project.name, level: 1 })
-            .locator(".."),
-        ).toContainText("2001");
+          page.getByRole("link", { name: "Last task in the refreshed list" }),
+        ).toBeVisible();
         await expect.poll(() => storedLists(page)).not.toContainEqual([key, 3]);
       }
       await setWorkerOffline(context, true);
@@ -2269,10 +2287,14 @@ for (const large of [false, true])
         ["/backlog", 2],
         ["", 3],
       ] as const) {
-        if (large && !path) continue;
         await tab.goto(`/teams/${key}${path}`);
-        await expect(offlineBanner(tab)).toBeVisible();
-        await expect(hullRows(tab, project)).toHaveCount(size);
+        if (large && !path) {
+          await expect(notAvailable(tab)).toBeVisible();
+          await expect(hullRows(tab, project)).toHaveCount(0);
+        } else {
+          await expect(offlineBanner(tab)).toBeVisible();
+          await expect(hullRows(tab, project)).toHaveCount(size);
+        }
       }
     },
   );

@@ -196,7 +196,11 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   });
   const whole =
     !live && !filters.q && tasks.isSuccess && !tasks.isPlaceholderData;
-  useOfflineTeam({ viewType, project: project.key }, sort, whole);
+  useOfflineTeam(
+    { viewType, project: project.key },
+    sort,
+    whole ? tasks.data : undefined,
+  );
   return (
     <TeamTasks
       {...view}
