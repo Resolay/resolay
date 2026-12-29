@@ -14,6 +14,9 @@ export const rowSteps: Partial<Record<string, 1 | -1>> = {
   ArrowUp: -1,
 };
 
+export const edgeScroll = (before: number, after: number, margin = 72) =>
+  before < margin ? -12 : after < margin ? 12 : 0;
+
 export type RowScope = "list" | "column";
 
 export function rowsAround(region: HTMLElement | null): HTMLElement[] {
@@ -42,7 +45,13 @@ function cardBeside(from: HTMLElement, key: string): HTMLElement {
 }
 
 type Group = Omit<TaskGroup<{ task: { id: string } }>, "heading">;
-type Hold<G> = { key: string; groups: G[]; picture?: G[]; pointer?: boolean };
+type Hold<G> = {
+  key: string;
+  groups: G[];
+  picture?: G[];
+  pointer?: boolean;
+  locked?: boolean;
+};
 const pointerHoldMs = 15_000;
 const focusHoldMs = 3_000;
 
@@ -55,14 +64,27 @@ export function useRowOrder<G extends Group>(
   const saving = useIsMutating();
   const held = useRef<Hold<G>>(null);
   const [, redraw] = useState(0);
-  if (saving || held.current?.key !== key) held.current = null;
+  if ((saving && !held.current?.locked) || held.current?.key !== key)
+    held.current = null;
   const timer = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   function release() {
+    if (held.current?.locked) return;
     if (held.current) redraw((n) => n + 1);
     held.current = null;
   }
+  function freeze() {
+    clearTimeout(timer.current);
+    const snapshot = { key, groups, picture: shown, locked: true };
+    held.current = snapshot;
+    return () => {
+      if (held.current !== snapshot) return;
+      snapshot.locked = false;
+      release();
+    };
+  }
   function hold(e: React.SyntheticEvent) {
+    if (held.current?.locked) return;
     const pointer = "pointerType" in e;
     if (!pointer && held.current?.pointer) return;
     clearTimeout(timer.current);
@@ -93,7 +115,7 @@ export function useRowOrder<G extends Group>(
     : [groups];
   const picture = snapshot?.picture;
   const shown = picture ?? active;
-  return [events, shown, release, active, picture && departed] as const;
+  return [events, shown, release, active, picture && departed, freeze] as const;
 }
 
 export function rowsInPicture<G extends Group>(picture: G[], groups: G[]) {

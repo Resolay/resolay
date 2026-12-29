@@ -94,6 +94,7 @@ import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
 import {
+  edgeScroll,
   rowLinkAt,
   useRowNavigation,
   useRowOrder,
@@ -938,7 +939,7 @@ function TaskRow(item: ItemProps) {
       aria-posinset={item.set?.[0]}
       aria-setsize={item.set?.[1]}
       data-selected={selected || undefined}
-      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${item.handle ? "pl-16 md:pl-16 min-h-11" : ""} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${item.handle ? "pl-16 md:pl-16 min-h-11 data-dragging:opacity-50 data-[order-gap=before]:before:absolute data-[order-gap=before]:before:inset-x-0 data-[order-gap=before]:before:top-0 data-[order-gap=before]:before:border-t-2 data-[order-gap=before]:before:border-focus data-[order-gap=after]:after:absolute data-[order-gap=after]:after:inset-x-0 data-[order-gap=after]:after:bottom-0 data-[order-gap=after]:after:border-b-2 data-[order-gap=after]:after:border-focus" : ""} ${context ? "max-md:pb-5" : ""}`}
     >
       {axis ? (
         <div
@@ -1230,7 +1231,7 @@ export function TaskList({
   selected?: Parameters<typeof useTaskSelection>[2];
   move?: ReturnType<typeof useManualOrder>["move"] | undefined;
 }) {
-  const [events, groups, release, active, departed] = useRowOrder(
+  const [events, groups, release, active, departed, freeze] = useRowOrder(
     latest,
     presentation.fields,
     true,
@@ -1258,7 +1259,7 @@ export function TaskList({
     left -= group.rows.length;
     const movable =
       move && shown.length > 1 && selection.rows.length === 0
-        ? shown.map(({ task }) => task)
+        ? group.rows.map(({ task }) => task)
         : null;
     return (
       <ul
@@ -1287,6 +1288,7 @@ export function TaskList({
                   <OrderHandle
                     task={row.task}
                     rows={movable}
+                    freeze={freeze}
                     move={(...args) => {
                       release();
                       return move(...args);
@@ -1444,11 +1446,10 @@ export function TaskBoard({
           aria-label="Board"
           data-scroll-restoration-id="task-board"
           data-overflow={`${overflow.start ? "start" : ""} ${overflow.end ? "end" : ""}`.trim()}
-          onDragOver={(e) => {
+          onDragOver={({ clientX }) => {
             if (!dragging || !boardRef.current) return;
             const { left, right } = boardRef.current.getBoundingClientRect();
-            edgeSpeed.current =
-              e.clientX - left < 72 ? -12 : right - e.clientX < 72 ? 12 : 0;
+            edgeSpeed.current = edgeScroll(clientX - left, right - clientX);
           }}
           onDragLeave={(e) => {
             if (left(e)) edgeSpeed.current = 0;
