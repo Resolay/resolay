@@ -4051,6 +4051,21 @@
             "maximum": 1,
             "description": "Completed tasks plus one quarter of started tasks, divided by all counted tasks. Archived, triage and canceled tasks do not count. Null when no tasks count."
           },
+          "overdueCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Open visible tasks past their due date in the requested time zone."
+          },
+          "blockedCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Open visible tasks waiting on an unfinished blocker."
+          },
+          "completedLast7Days": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Visible tasks completed in the last seven days."
+          },
           "latestUpdate": {
             "type": [
               "object",
@@ -25618,6 +25633,16 @@
             "description": "Set to true for archived projects only.",
             "name": "archived",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "IANA time zone used to count overdue tasks. Defaults to UTC."
+            },
+            "required": false,
+            "description": "IANA time zone used to count overdue tasks. Defaults to UTC.",
+            "name": "timeZone",
+            "in": "query"
           }
         ],
         "responses": {
@@ -26374,6 +26399,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "IANA time zone used to count overdue tasks. Defaults to UTC."
+            },
+            "required": false,
+            "description": "IANA time zone used to count overdue tasks. Defaults to UTC.",
+            "name": "timeZone",
+            "in": "query"
           }
         ],
         "responses": {

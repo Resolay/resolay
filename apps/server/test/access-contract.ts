@@ -1808,7 +1808,7 @@ function requestFixtures(
       headers: { "if-match": '"1"' },
     },
     listOutcomes: { query: {} },
-    getOutcome: { params: { id: r.outcome.id } },
+    getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},
       body: { name: "Probe", leadTeamId: projectId },

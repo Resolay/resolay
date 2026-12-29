@@ -7,7 +7,7 @@ import {
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   api,
   meQuery,
@@ -16,6 +16,11 @@ import {
   projectsQuery,
   savedReads,
 } from "../api.ts";
+import {
+  type OutcomeSearch,
+  outcomeSearch,
+  visibleOutcomes,
+} from "../outcome-search.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
@@ -29,6 +34,7 @@ import {
   preserveOverlayFocus,
   trackOverlayFocus,
 } from "../ui/overlay-focus.ts";
+import { TextField } from "../ui/text-field.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 import { healthLabels } from "./outcome-updates.tsx";
@@ -41,21 +47,21 @@ export const stateLabels: Record<OutcomeState, string> = {
   completed: "Completed",
   canceled: "Canceled",
 };
-export type OutcomeSearch = {
-  team?: ProjectKey | undefined;
-  state?: OutcomeState | undefined;
-  archived?: boolean | undefined;
-};
-export function outcomeSearch(search: Record<string, unknown>): OutcomeSearch {
-  const team = ProjectKey.safeParse(search.team).data;
-  const state = OutcomeState.safeParse(search.state).data;
-  return {
-    ...(team ? { team } : {}),
-    ...(state ? { state } : {}),
-    ...(search.archived === true || search.archived === "true"
-      ? { archived: true }
-      : {}),
-  };
+function OutcomeAttention({ outcome }: { outcome: Outcome }) {
+  const overdue = outcome.overdueCount ?? 0;
+  const blocked = outcome.blockedCount ?? 0;
+  if (!overdue && !blocked) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 whitespace-nowrap">
+      {overdue > 0 && <span className="text-danger">{overdue} overdue</span>}
+      {overdue > 0 && blocked > 0 && (
+        <span aria-hidden className="text-ink-muted">
+          ·
+        </span>
+      )}
+      {blocked > 0 && <span>{blocked} blocked</span>}
+    </span>
+  );
 }
 export function ProgressExplanation() {
   return (
@@ -97,8 +103,38 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   const navigate = useNavigate();
   const { openOutcomeCreate } = useCommandHost();
   const offline = useWriteTrigger();
-  const change = (next: OutcomeSearch) =>
-    void navigate({ to: "/projects", search: { ...search, ...next } });
+  const change = (next: OutcomeSearch, replace = false) =>
+    void navigate({
+      to: "/projects",
+      search: outcomeSearch({ ...search, ...next }),
+      replace,
+    });
+  const urlQuery = search.q ?? "";
+  const [draft, setDraft] = useState(urlQuery);
+  const [seenUrl, setSeenUrl] = useState(urlQuery);
+  const composingRef = useRef(false);
+  const sentRef = useRef<string[]>([]);
+  if (urlQuery !== seenUrl) {
+    setSeenUrl(urlQuery);
+    const idx = sentRef.current.indexOf(urlQuery);
+    if (idx >= 0) {
+      sentRef.current.splice(0, idx + 1);
+    } else if (!composingRef.current) {
+      sentRef.current = [];
+      setDraft(urlQuery);
+    }
+  }
+  const commitQuery = (value: string) => {
+    const next = value || undefined;
+    sentRef.current.push(next ?? "");
+    change({ q: next }, true);
+  };
+  const clearSearch = () => {
+    sentRef.current = [];
+    setDraft("");
+    change({ q: undefined });
+  };
+  const shown = query.data ? visibleOutcomes(query.data, search) : undefined;
   return (
     <div className="mx-auto max-w-6xl px-4 py-6">
       <header className="flex items-center gap-2">
@@ -118,6 +154,34 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
         </Button>
       </header>
       <div className="my-4 flex flex-wrap items-end gap-3">
+        <div className="min-w-44 flex-1 sm:max-w-64">
+          <TextField
+            label="Search"
+            type="search"
+            placeholder="Search by name"
+            autoComplete="off"
+            spellCheck={false}
+            value={draft}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              const value = event.currentTarget.value;
+              setDraft(value);
+              commitQuery(value);
+            }}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setDraft(value);
+              if (
+                !composingRef.current &&
+                !(event.nativeEvent as InputEvent).isComposing
+              )
+                commitQuery(value);
+            }}
+          />
+        </div>
         <SelectField
           label="Team"
           value={search.team ?? ""}
@@ -146,6 +210,20 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
             </option>
           ))}
         </SelectField>
+        <SelectField
+          label="Order"
+          value={search.sort ?? ""}
+          onChange={(event) => {
+            const value = event.target.value;
+            change({
+              sort: value === "target" || value === "name" ? value : undefined,
+            });
+          }}
+        >
+          <option value="">Newest</option>
+          <option value="target">Target date</option>
+          <option value="name">Name</option>
+        </SelectField>
         <label className="flex h-9 items-center gap-2">
           <input
             type="checkbox"
@@ -157,12 +235,12 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
       </div>
       {query.isError && !(query.data && networkFailures.has(query.error)) ? (
         <LoadError error={query.error} onRetry={() => void query.refetch()} />
-      ) : query.data ? (
-        query.data.length ? (
+      ) : shown ? (
+        shown.length ? (
           <>
             <ProgressExplanation />
             <ul className="grid gap-3 sm:hidden">
-              {query.data.map((outcome) => (
+              {shown.map((outcome) => (
                 <li
                   key={outcome.id}
                   className="grid gap-2 rounded-lg border border-line p-3 text-sm"
@@ -192,6 +270,14 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                     <dd>
                       <Progress name={outcome.name} value={outcome.progress} />
                     </dd>
+                    {outcome.overdueCount || outcome.blockedCount ? (
+                      <>
+                        <dt className="text-ink-muted">Attention</dt>
+                        <dd>
+                          <OutcomeAttention outcome={outcome} />
+                        </dd>
+                      </>
+                    ) : null}
                     <dt className="text-ink-muted">Teams</dt>
                     <dd className="break-words">
                       {outcome.teams.map((team) => team.key).join(", ")}
@@ -205,28 +291,36 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                 <thead>
                   <tr className="border-line border-b text-ink-muted">
                     {[
-                      "Name",
-                      "State",
-                      "Latest update",
-                      "Lead",
-                      "Target date",
-                      "Progress",
-                      "Teams",
-                    ].map((name) => (
-                      <th className="p-2 font-medium" key={name}>
+                      ["Name", ""],
+                      ["State", ""],
+                      ["Latest update", ""],
+                      ["Lead", ""],
+                      ["Target date", ""],
+                      ["Progress", ""],
+                      ["Attention", "hidden lg:table-cell"],
+                      ["Teams", ""],
+                    ].map(([name, hide]) => (
+                      <th className={`p-2 font-medium ${hide}`} key={name}>
                         {name}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {query.data.map((outcome) => (
+                  {shown.map((outcome) => (
                     <OutcomeRow key={outcome.id} outcome={outcome} />
                   ))}
                 </tbody>
               </table>
             </div>
           </>
+        ) : search.q?.normalize("NFKC").trim() && query.data?.length ? (
+          <EmptyState
+            title="No matching projects"
+            action={<Button onClick={clearSearch}>Clear search</Button>}
+          >
+            No projects match "{search.q.trim()}".
+          </EmptyState>
         ) : (
           <EmptyState
             title="No projects yet"
@@ -301,6 +395,14 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
       <td className="p-2">{outcome.targetOn ?? "—"}</td>
       <td className="p-2">
         <Progress name={outcome.name} value={outcome.progress} />
+        {outcome.overdueCount || outcome.blockedCount ? (
+          <div className="mt-0.5 text-xs lg:hidden">
+            <OutcomeAttention outcome={outcome} />
+          </div>
+        ) : null}
+      </td>
+      <td className="hidden p-2 lg:table-cell">
+        <OutcomeAttention outcome={outcome} />
       </td>
       <td className="p-2">
         {outcome.teams.map((team) => team.key).join(", ")}

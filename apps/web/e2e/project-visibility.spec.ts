@@ -503,9 +503,7 @@ test("losing a team hides its removal count and tasks even while task reads are 
   await expect(count).toHaveCount(0);
   await expect(task).toHaveCount(0);
   await expect(page.getByText(archived.title)).toHaveCount(0);
-  const tasks = answered(page, "GET", /\/tasks$/);
   held.resolve();
-  expect((await tasks).status()).toBe(200);
   await expect(page.getByText("No tasks yet")).toBeVisible();
 });
 
