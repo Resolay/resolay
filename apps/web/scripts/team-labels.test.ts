@@ -43,16 +43,22 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Projects everyone can then read",
     "This team takes part in no project.",
   ],
-  "/shell-keys.ts": ["projects"],
+  "/shell-keys.ts": ["project", "projects"],
   "/screens/task.tsx": [
     "Project",
     "Project:",
+    "Change project…",
     "No project",
     "The task may leave its project if the destination team does not participate.",
     "The task leaves the project .",
   ],
+  "/task-undo.ts": ["project"],
   "/ui/task-filters.tsx": ["Project", "No project"],
-  "/ui/task-key-menu.tsx": ["Some tasks leave their project."],
+  "/ui/task-key-menu.tsx": [
+    "Some tasks leave their project.",
+    "Project",
+    "No project",
+  ],
   "/ui/task-compose-dialog.tsx": [
     "Project",
     "No project",
@@ -67,7 +73,11 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Go to project:",
     "Projects",
   ],
-  "/ui/shortcut-help.tsx": ["Go to Projects"],
+  "/ui/shortcut-help.tsx": [
+    "Go to Projects",
+    "Change project",
+    "Manual move, status, priority, assignee, delegate, due date, project or label change, marking a duplicate, archiving selected tasks, or Inbox archive or snooze",
+  ],
 };
 const visibleProperties = new Set([
   "label",

@@ -71,7 +71,10 @@ type PageCommand = Omit<Command, "icon" | "run"> & {
   run: (invoker: HTMLElement | null) => void | Promise<void>;
 };
 
-type PageCommands = { group: string; commands: () => PageCommand[] };
+type PageCommands = {
+  group: string;
+  commands: (invoker: HTMLElement | null) => PageCommand[];
+};
 
 type Closing =
   | { kind: "dismissed" }
@@ -104,14 +107,18 @@ export function useCommandHost(): Host {
   return host;
 }
 
-export function usePageCommands(group: string, commands: () => PageCommand[]) {
+export function usePageCommands(
+  group: string,
+  commands: PageCommands["commands"],
+) {
   const { addPageCommands } = useCommandHost();
   const latest = useRef(commands);
   useLayoutEffect(() => {
     latest.current = commands;
   });
   useEffect(
-    () => addPageCommands({ group, commands: () => latest.current() }),
+    () =>
+      addPageCommands({ group, commands: (opener) => latest.current(opener) }),
     [addPageCommands, group],
   );
 }
@@ -491,18 +498,19 @@ export function CommandHost({ children }: { children: ReactNode }) {
       ...(teamIds === undefined ? {} : { teamIds }),
       run: () => closeAndNavigate(() => navigate({ href })),
     });
-    const last = ({ label }: CommandGroup) => Number(label === "Relations");
+    const rank = ({ label }: CommandGroup) =>
+      Number(label === "Relations") - Number(label === "Selected tasks");
     const first = ({ id }: Command) => Number(id === "rename");
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
-        commands: commands().map((command) => ({
+        commands: commands(invoker.current).map((command) => ({
           ...command,
           icon: <MenuIcon />,
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
-    ).sort((a, b) => last(a) - last(b));
+    ).sort((a, b) => rank(a) - rank(b));
     for (const group of fromPage) {
       if (!online)
         group.commands = group.commands.filter(
