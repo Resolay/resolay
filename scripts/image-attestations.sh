@@ -9,8 +9,8 @@ image=$1
 commit=$2
 
 for platform in linux/amd64 linux/arm64; do
-  sbom=$(docker buildx imagetools inspect "$image" --format "{{ json (index .SBOM \"$platform\").SPDX }}")
-  provenance=$(docker buildx imagetools inspect "$image" --format "{{ json (index .Provenance \"$platform\").SLSA }}")
+  sbom=$("$(dirname "$0")/ci-download.sh" docker buildx imagetools inspect "$image" --format "{{ json (index .SBOM \"$platform\").SPDX }}")
+  provenance=$("$(dirname "$0")/ci-download.sh" docker buildx imagetools inspect "$image" --format "{{ json (index .Provenance \"$platform\").SLSA }}")
   node --input-type=module - "$image" "$platform" "$commit" 3<<<"$sbom" 4<<<"$provenance" <<'JS'
 import { readFileSync, writeSync } from "node:fs";
 

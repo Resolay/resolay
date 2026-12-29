@@ -645,6 +645,8 @@ test("the command menu and the bar set and clear the due date of the selected ta
     "Archive",
   ]);
   await page.keyboard.press("Escape");
+  await expect(commands).toHaveCount(0);
+  await expect(links(page).last()).toBeFocused();
 
   await runCommand(page, "Change due date…");
   const input = page.getByLabel("Due date", { exact: true });
