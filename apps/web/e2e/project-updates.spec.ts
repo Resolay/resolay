@@ -102,19 +102,33 @@ for (const width of [1280, 390]) {
   test(`post, edit and delete with the keyboard at ${width}px`, async ({
     page,
   }) => {
-    const { api, project, add, path } = await projectFixture();
+    const { api, lead, second, project, add, path } = await projectFixture();
+    const reader = await newReader(api, lead);
+    await api.request(setProjectMemberRoute, {
+      params: { key: lead.key, actorId: reader.user.id },
+      body: { role: "admin" },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: second.key, actorId: reader.user.id },
+      body: { role: "member" },
+    });
     const prior = await add("Earlier **progress**");
     await page.setViewportSize({ width, height: 850 });
-    await openWithoutChanges(page, api, "/projects");
+    await openWithoutChanges(page, reader.api, "/projects");
     const latestButton = page.getByRole("button", {
-      name: new RegExp(`^Latest update for ${project.name},`),
+      name: new RegExp(`, latest update for ${project.name},`),
     });
+    const shortDate = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(prior.createdAt));
     const fullDate = new Intl.DateTimeFormat("en-US", {
       dateStyle: "full",
       timeZone: "UTC",
     }).format(new Date(prior.createdAt));
     await expect(latestButton).toHaveAccessibleName(
-      `Latest update for ${project.name}, On track, ${fullDate}`,
+      `On track · ${shortDate}, latest update for ${project.name}, ${fullDate}`,
     );
     await expectNoHorizontalScroll(page);
     const skip = page.getByRole("link", { name: "Skip to main content" });
@@ -149,7 +163,7 @@ for (const width of [1280, 390]) {
     );
     const back = page.getByRole("link", { name: "All projects" });
     await activate(page, back);
-    await expect(latestButton).toHaveAccessibleName(/, At risk,/);
+    await expect(latestButton).toHaveAccessibleName(/^At risk · /);
     await expectNoHorizontalScroll(page);
     await activate(page, latestButton);
     await expect(page.getByText("Waiting for test samples")).toBeVisible();
@@ -175,7 +189,7 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
     await expect(updates(page).getByRole("status")).toHaveText("Update saved.");
     await activate(page, back);
-    await expect(latestButton).toHaveAccessibleName(/, Off track,/);
+    await expect(latestButton).toHaveAccessibleName(/^Off track · /);
     await activate(page, latestButton);
     await expect(page.getByText("Samples need a new supplier")).toBeVisible();
     await activate(page, page.getByRole("link", { name: "Open updates" }));
@@ -208,7 +222,7 @@ for (const width of [1280, 390]) {
         await expect(updates(page).getByText("No updates yet.")).toBeVisible();
       await activate(page, back);
       if (remaining) {
-        await expect(latestButton).toHaveAccessibleName(/, On track,/);
+        await expect(latestButton).toHaveAccessibleName(/^On track · /);
         await activate(page, latestButton);
         await expect(page.getByText("Earlier progress")).toBeVisible();
         await activate(page, page.getByRole("link", { name: "Open updates" }));
@@ -543,7 +557,7 @@ test("returning to the window refreshes the list and clears updates after access
   const reader = await newReader(api, second);
   await openWithoutChanges(page, reader.api, "/projects");
   const latest = page.getByRole("button", {
-    name: new RegExp(`^Latest update for ${project.name},`),
+    name: new RegExp(`, latest update for ${project.name},`),
   });
   await expect(page.getByRole("link", { name: project.name })).toBeVisible();
   await expect(latest).toHaveCount(0);
