@@ -520,7 +520,9 @@ async function runCommand(page: Page, name: string) {
   const menu = page.getByRole("dialog", { name: "Command menu" });
   await expect(menu.getByRole("option").first()).toBeVisible();
   await page.keyboard.type(name);
-  await expect(menu.getByRole("option", { selected: true })).toHaveText(name);
+  await expect(
+    menu.getByRole("option", { selected: true }),
+  ).toHaveAccessibleName(name);
   await page.keyboard.press("Enter");
 }
 
@@ -633,17 +635,22 @@ test("the command menu and the bar set and clear the due date of the selected ta
   await page.keyboard.press("ArrowDown");
   await expect(links(page).last()).toBeFocused();
   await page.keyboard.press("Control+k");
-  await expect(
-    commands.getByRole("group", { name: "Selected tasks" }).getByRole("option"),
-  ).toHaveText([
-    "Change status…",
-    "Change priority…",
-    "Change assignee…",
-    "Change labels…",
-    "Change due date…",
-    "Delegate to…",
-    "Archive",
-  ]);
+  const group = commands.getByRole("group", { name: "Selected tasks" });
+  const options = group.getByRole("option");
+  const keys = [
+    ["Change status…", "S"],
+    ["Change priority…", "P"],
+    ["Change assignee…", "A"],
+    ["Change labels…", "L"],
+    ["Change due date…", "Shift+D"],
+    ["Delegate to…", "D"],
+    ["Archive", ""],
+  ] as const;
+  await expect(options).toHaveCount(keys.length);
+  for (const [index, [name, key]] of keys.entries()) {
+    await expect(options.nth(index)).toHaveAccessibleName(name);
+    await expect(options.nth(index)).toHaveAccessibleDescription(key);
+  }
   await page.keyboard.press("Escape");
   await expect(commands).toHaveCount(0);
   await expect(links(page).last()).toBeFocused();
@@ -669,6 +676,15 @@ test("the command menu and the bar set and clear the due date of the selected ta
   await expect(input).toBeFocused();
   await page.getByRole("button", { name: "No due date" }).click();
   await expect.poll(days).toEqual([null, null]);
+
+  await runCommand(page, "Turn off single-key shortcuts");
+  await expect(commands).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  for (const [name] of keys) {
+    const option = group.getByRole("option", { name, exact: true });
+    await expect(option).toHaveAccessibleDescription("");
+    await expect(option.locator("kbd")).toHaveCount(0);
+  }
 });
 
 test("when the command menu opens again before it gave the focus back, a due date field opened from it still returns the focus to the row", async ({

@@ -437,3 +437,121 @@ test("a due date that fails validation shows the reason at its field", async ({
   await expect(dialog.getByRole("alert")).toHaveText(reason);
   await expect(dialog.getByLabel("Due date")).toBeFocused();
 });
+
+test("Shift+D on a task opens the date for typing, saves on Enter and cancels on Escape", async ({
+  page,
+}) => {
+  const { reader, newTask, stored } = await team();
+  const task = await newTask("Water the seedlings", null);
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+  const origin = page.getByRole("button", { name: "Task actions" });
+  await origin.focus();
+  await page.keyboard.press("Shift+D");
+  await expect(dueInput(page)).toBeFocused();
+  await page.keyboard.type("12152032");
+  await expect(dueInput(page)).toHaveValue("2032-12-15");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => stored(task.id)).toBe("2032-12-15");
+
+  await origin.focus();
+  await page.keyboard.press("Shift+D");
+  await expect(dueInput(page)).toBeFocused();
+  await page.keyboard.type("11162033");
+  await expect(dueInput(page)).toHaveValue("2033-11-16");
+  await page.keyboard.press("Escape");
+  await expect(origin).toBeFocused();
+  await expect(dueInput(page)).toHaveCount(0);
+  expect(await stored(task.id)).toBe("2032-12-15");
+
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await menu.getByRole("combobox").fill("due date");
+  await expect(
+    menu.getByRole("option", { name: "Change due date…" }),
+  ).toHaveAccessibleDescription("Shift+D");
+});
+
+for (const layout of ["list", "board"] as const) {
+  test(`Shift+D edits a focused task and then the selection in a ${layout}`, async ({
+    page,
+  }) => {
+    const { project, reader, newTask, stored } = await team();
+    const first = await newTask("Trim the hedge", null);
+    const second = await newTask("Sweep the steps", null);
+    await openSignedIn(
+      page,
+      reader.api,
+      `/teams/${project.key}?view=${layout}`,
+    );
+    const origin = page.getByRole("link", { name: first.identifier });
+    await origin.focus();
+    await page.keyboard.press("Shift+D");
+    await expect(dueInput(page)).toBeFocused();
+    await page.keyboard.type("12152032");
+    await expect(dueInput(page)).toHaveValue("2032-12-15");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => stored(first.id)).toBe("2032-12-15");
+    expect(await stored(second.id)).toBeNull();
+
+    await origin.focus();
+    await page.keyboard.press("Control+a");
+    await expect(page.getByText("2 selected")).toBeVisible();
+    await page.keyboard.press("Shift+D");
+    await expect(dueInput(page)).toBeFocused();
+    await expect(dueInput(page)).toHaveAccessibleDescription("Mixed");
+    await page.keyboard.type("11162033");
+    await expect(dueInput(page)).toHaveValue("2033-11-16");
+    await page.keyboard.press("Escape");
+    await expect(origin).toBeFocused();
+    await expect(page.getByText("2 selected")).toBeVisible();
+    expect(await stored(first.id)).toBe("2032-12-15");
+    expect(await stored(second.id)).toBeNull();
+
+    await page.keyboard.press("Shift+D");
+    await expect(dueInput(page)).toBeFocused();
+    await page.keyboard.type("11162033");
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(async () => [await stored(first.id), await stored(second.id)])
+      .toEqual(["2033-11-16", "2033-11-16"]);
+  });
+}
+
+test("M moves to the comment draft and single-key shortcuts can be turned off", async ({
+  page,
+}) => {
+  const { api, reader, newTask } = await team();
+  const task = await newTask("Check the garden gate", null);
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { description: "Check the hinges.\n\n".repeat(30) },
+  });
+  await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
+  const origin = page.getByRole("button", { name: "Task actions" });
+  const editor = page.getByRole("textbox", { name: "Comment", exact: true });
+  await editor.fill("A draft to finish");
+  await origin.focus();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(editor).not.toBeInViewport();
+  await page.keyboard.press("m");
+  await expect(editor).toBeFocused();
+  await expect(editor).toBeInViewport();
+  await expect(editor).toHaveText("A draft to finish");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+D");
+  await expect(editor).toBeFocused();
+  await expect(dueInput(page)).toHaveCount(0);
+
+  await origin.focus();
+  await page.keyboard.press("Control+k");
+  const command = page.getByRole("dialog", { name: "Command menu" });
+  await command.getByRole("combobox").fill("turn off single-key shortcuts");
+  await page.keyboard.press("Enter");
+  await expect(command).toHaveCount(0);
+  await origin.focus();
+  await page.keyboard.press("Shift+D");
+  await page.keyboard.press("m");
+  await expect(origin).toBeFocused();
+  await expect(dueInput(page)).toHaveCount(0);
+  await expect(editor).toHaveText("A draft to finishD");
+});

@@ -29,6 +29,7 @@ import {
 } from "./menu.tsx";
 import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
 import { PriorityChoices } from "./priority.tsx";
+import { commandShortcut } from "./shortcut-help.tsx";
 import { StatusChoices } from "./status-dot.tsx";
 import {
   type TaskChange,
@@ -39,7 +40,7 @@ import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
 import { rowAt, type TaskSelection } from "./use-task-selection.ts";
 
-type Choice = Exclude<TaskKey, "take"> | "due";
+type Choice = Exclude<TaskKey, "take" | "comment">;
 
 type Opened = {
   key: Choice;
@@ -175,12 +176,14 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           ...offered.map(({ id, command, run }) => ({
             id: `selected-${id}`,
             label: command,
+            ...commandShortcut(id),
             run,
           })),
           { id: "selected-archive", label: "Archive", run: archive },
         ],
   );
   useTaskKeys((key, event) => {
+    if (key === "comment") return;
     if (count > 0 && key !== "take") {
       offered.find(({ id }) => id === key)?.run();
       return event.preventDefault();
@@ -193,7 +196,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      return setOpened({ key, row, anchor: link.closest("li"), from: link });
+      const from = key === "due" ? document.activeElement : link;
+      return setOpened({ key, row, anchor: link.closest("li"), from });
     }
     if (mayOwn(team) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });

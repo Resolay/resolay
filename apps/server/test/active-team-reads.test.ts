@@ -37,6 +37,7 @@ const decisions = {
   getTeam: "read",
   getTeamDeletionPreview: "read",
   deleteTeam: "write",
+  reorderTask: "write",
   listProjectMembers: "read",
   listTeamMembers: "read",
   listStatuses: "read",
@@ -245,6 +246,13 @@ test("team reads match an unknown team during deletion and match the original re
   expect(joinableBefore.text).toContain(team.id);
   const ids = [team.id, open.id];
   await hidden(w, ids, true);
+  refused(
+    await send(w.app, "PATCH", `/api/v1/teams/${team.key}/task-order`, {
+      as: lead.credentials,
+      body: { taskId: task.id, before: null },
+    }),
+    "not-found",
+  );
   expect(webhookBefore.status).toBe(200);
   refused(await get(w.admin, webhookPath), "not-found");
   expect((await get(w.admin, "/api/v1/agent-task-counts")).body).toEqual({
