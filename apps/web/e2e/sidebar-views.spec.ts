@@ -12,7 +12,7 @@ import {
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { signedInApi } from "./api.ts";
 import { uniqueSuffix, workspaceName } from "./instance.ts";
-import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { openSignedIn, openWithoutChanges, signIn } from "./sign-in.ts";
@@ -355,6 +355,7 @@ for (const width of [1280, 390]) {
     const drawer = page.getByRole("dialog", { name: workspaceName });
     const nav = page.getByRole("navigation", { name: "Main" });
     const settings = nav.getByRole("link", { name: "Settings", exact: true });
+    const projects = nav.getByRole("link", { name: "Projects", exact: true });
     const menu = page.getByRole("menu");
     const openNavigation = async () => {
       await expect(
@@ -371,11 +372,11 @@ for (const width of [1280, 390]) {
       }
     };
     await openSignedIn(page, owner.api, taskPath);
-    let position: Awaited<ReturnType<Locator["boundingBox"]>>;
+    let positions: Awaited<ReturnType<typeof boxesOf>>;
     try {
       await openNavigation();
       await expect(settings).toBeInViewport({ ratio: 1 });
-      position = await settings.boundingBox();
+      positions = await boxesOf(settings, projects);
     } finally {
       release.resolve();
     }
@@ -392,7 +393,7 @@ for (const width of [1280, 390]) {
       }),
     ).toBeVisible();
     await expect(settings).toBeInViewport({ ratio: 1 });
-    expect(await settings.boundingBox()).toEqual(position);
+    expect(await boxesOf(settings, projects)).toEqual(positions);
     await moveFocusTo(page, width === 390 ? "Shift+Tab" : "Tab", settings);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL("/settings/account/preferences");

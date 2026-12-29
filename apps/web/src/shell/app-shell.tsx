@@ -368,7 +368,7 @@ function WorkspaceSidebar({
         {actions}
       </div>
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-2">
-        <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto [scrollbar-gutter:stable]">
           <InboxLink />
           <MyTasksLink />
           <h2 className={sidebarHeading}>Workspace</h2>
