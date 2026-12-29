@@ -90,6 +90,8 @@ const references = {
   "task_alias.project_id -> project.id": "remove aliases of current tasks",
   "task_change.actor_id -> actor.id": "keep target",
   "task_change.task_id -> task.id": "remove",
+  "task_duplicate.source_id -> task.id cascade": "remove link",
+  "task_duplicate.target_id -> task.id cascade": "remove link",
   "task_label.group_id -> label_group.id": "remove links",
   "task_label.label_id -> label.id": "remove links",
   "task_label.task_id -> task.id": "remove links",

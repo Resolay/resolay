@@ -204,6 +204,10 @@ The response is `{"changed":true}` or `{"changed":false}` if the task was alread
 
 ## Task list relationships
 
+To cancel a copy, send `{"duplicateOf":"ENG-41"}` alone to `PATCH /tasks/ENG-52` with the copy's `If-Match`. Choose an unarchived original that isn't canceled. Send `{"duplicateOf":null}` to restore the prior status, or the team's first unstarted status if the old one is gone. An already canceled copy keeps its status. Reopening the copy removes the link.
+
+Read `GET /tasks/{ref}` for the original (`duplicateOf`) and direct copies (`duplicates`) you can see. List rows include only `duplicateOf`. Both use current identifiers.
+
 `GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 
 `GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.

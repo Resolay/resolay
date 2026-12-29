@@ -443,6 +443,10 @@ export const inventory = {
     actions: ["addLabel", "send", "readLatest", "retry"],
     invariants: ["laterLabelsStay"],
   },
+  "task-duplicates": {
+    actions: ["checkOriginal", "markDuplicate"],
+    invariants: ["noOppositeMarks"],
+  },
   "archive-undo": {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
@@ -1113,6 +1117,10 @@ export const checks = {
   "formal/label-undo.tla.ts": {
     inventory: inventory["label-undo"],
     minimumStates: 15,
+  },
+  "formal/task-duplicates.tla.ts": {
+    inventory: inventory["task-duplicates"],
+    minimumStates: 5,
   },
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
@@ -2132,6 +2140,13 @@ export const checks = {
     "commentFollowsStatus",
     "callTool(*) loseAnswer(0) reachServer(1)",
     valueIs("saved", "comment", 0, "step"),
+  ),
+  "formal/mutants/task-duplicates-no-lock.tla.ts": mutant(
+    "task-duplicates",
+    "noOppositeMarks",
+    "checkOriginal(*) checkOriginal(*) markDuplicate(*) markDuplicate(*)",
+    valueIs("canceled", true, 0),
+    valueIs("canceled", true, 1),
   ),
   "formal/mutants/archive-undo-no-version.tla.ts": mutant(
     "archive-undo",

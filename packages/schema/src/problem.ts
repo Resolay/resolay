@@ -127,6 +127,10 @@ export const problemCatalog = {
     status: 409,
     title: "A request with this Idempotency-Key is still running",
   },
+  "invalid-duplicate": {
+    status: 422,
+    title: "Cannot change the duplicate link",
+  },
   "task-tree-cycle": {
     status: 409,
     title: "A task cannot be its own ancestor",

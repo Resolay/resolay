@@ -217,6 +217,8 @@ const fieldNotes = new Map(
       "reorder_task:taskId reorder_task:before reorder_task:after",
     "A task ID, or an identifier such as ENG-42.":
       "get_task:id save_task:id taskId parent parentId ancestor",
+    "Send the original task ID or identifier alone to cancel a copy, or null to undo.":
+      "duplicateOf",
     "Task IDs, or identifiers such as ENG-42.":
       "blocks blockedBy removeBlocks removeBlockedBy",
   }).flatMap(([note, keys]) =>

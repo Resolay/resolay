@@ -543,11 +543,23 @@ export const UpdateTask = z
         "Moves the task to this project, which the caller must be able to read. The task gets the project's next number and a new identifier, and the old identifier keeps resolving to it. Unless the request names them, the status becomes the project's status of the same name, else its first status of the same type, else its first status of the nearest type; labels of the old project are dropped; and an assignee or delegate who is not an active member of the project is cleared. When the request names no `statusId`, a completed or canceled task gets a completed or canceled status, and a caller who is not a member of the project moves an open task into its first `triage` status, when it has one. The parent and the dependencies stay. The sub-tasks move along when every sub-task that is not archived is in the task's project, and each moved sub-task applies the same rule to its own sub-tasks. A moved sub-task changes as if it moved alone, so the other fields of the request apply only to this task. This task takes the first new number, then its sub-tasks take the next ones, level by level in ID order. The answer is this task.",
     }),
     ...writableFields,
+    duplicateOf: z.union([TaskRef, z.null()]).openapi({
+      description:
+        "Send alone to mark this task as a duplicate and cancel it. Send null to remove the link and restore the prior status.",
+    }),
     ...dependencyRemovals,
     ...dependencyAdditions,
     ...pullRequestEdits,
   })
   .partial()
+  .refine(
+    (fields) =>
+      fields.duplicateOf === undefined || Object.keys(fields).length === 1,
+    {
+      path: ["duplicateOf"],
+      message: "Send duplicateOf on its own.",
+    },
+  )
   .openapi("UpdateTask", { description: "The fields to change." });
 export type UpdateTask = z.infer<typeof UpdateTask>;
 
@@ -795,6 +807,7 @@ export const TaskListInput = TaskListQuery.extend({
 });
 
 export const ListedTask = Task.extend({
+  duplicateOf: z.union([TaskIdentifier, z.null()]).optional(),
   lastHandoff: z
     .object({
       at: z.iso.datetime(),
@@ -949,6 +962,8 @@ export const TaskReadQuery = z.object({
 });
 
 export const TaskDetail = Task.extend({
+  duplicateOf: z.union([TaskIdentifier, z.null()]).optional(),
+  duplicates: z.array(TaskIdentifier).optional(),
   relay: z.array(ChangeTimelineItem).optional().openapi({
     description:
       "With `include=relay`: the relay trail, oldest first, each hand-off with its note.",
@@ -1054,7 +1069,7 @@ const keyReusedRefusal =
   "`idempotency-key-reused`: the key came with a different request.";
 const writeRefused = problemResponse(`${fieldRefusals} ${keyReusedRefusal}`);
 const updateRefused = problemResponse(
-  `${fieldRefusals} \`dependency-on-itself\`: \`blocks\` or \`blockedBy\` names the task itself. ${keyReusedRefusal}`,
+  `${fieldRefusals} \`invalid-duplicate\`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. \`dependency-on-itself\`: \`blocks\` or \`blockedBy\` names the task itself. ${keyReusedRefusal}`,
 );
 
 export const listTasksRoute = createRoute({
