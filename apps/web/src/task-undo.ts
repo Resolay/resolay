@@ -18,6 +18,7 @@ const words = {
   assigneeId: "assignee",
   dueOn: "due date",
   labelIds: "labels",
+  duplicateOf: "duplicate link",
 };
 const fields = Object.keys(words) as (keyof typeof words)[];
 const archive = "archivedAt";
@@ -53,6 +54,7 @@ export function undoOf(
       (field === "assigneeId" && delegateId !== saved.delegateId) ||
       (field === "delegateId" && assigneeId !== saved.assigneeId);
     const values = (latest: Task): UpdateTask => {
+      if (field === "duplicateOf") return { duplicateOf: null };
       if (field !== "labelIds")
         return {
           [field]: before[field],
@@ -65,7 +67,8 @@ export function undoOf(
         .union(old.difference(applied));
       return { labelIds: [...labelIds] };
     };
-    const retry = field === "delegateId" ? () => null : values;
+    const retry =
+      field === "delegateId" || field === "duplicateOf" ? () => null : values;
     const { task } = await saveChange(saved, values(saved), retry);
     showSavedTask(client, task, session, saved);
   };
@@ -74,9 +77,12 @@ export function undoOf(
     task: { identifier: "" },
     paths: [location.pathname],
     waiting: "pending",
+    onlineOnly: field === "duplicateOf",
     settled: sent.then((written) => {
-      left = written.filter(
-        ({ before, saved }) => value(before) !== value(saved),
+      left = written.filter(({ before, saved }) =>
+        field === "duplicateOf" && typeof change === "object"
+          ? before.duplicateOf !== change.duplicateOf
+          : value(before) !== value(saved),
       );
       undo.waiting = left[0] ? undefined : "refused";
       undo.task = left[0]?.saved ?? undo.task;
@@ -88,6 +94,8 @@ export function undoOf(
           asked > 1
             ? `Archived ${some} tasks`
             : `Task archived · ${undo.task.identifier}`;
+      else if (field === "duplicateOf")
+        undo.done = `Marked ${undo.task.identifier} as a duplicate`;
       else
         undo.done = `Changed ${words[field]} of ${left.length > 1 ? `${left.length} tasks` : undo.task.identifier}`;
     }),

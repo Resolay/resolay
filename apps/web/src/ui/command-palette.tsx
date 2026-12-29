@@ -147,10 +147,20 @@ function useTaskSearch(
   };
 }
 
-function Marked({ text, query }: { text: string; query: string }) {
+function Marked({
+  text,
+  query,
+  strike,
+}: {
+  text: string;
+  query: string;
+  strike?: boolean;
+}) {
   let start = 0;
   return (
-    <bdi className="min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text">
+    <bdi
+      className={`min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text${strike ? " text-ink-muted line-through" : ""}`}
+    >
       {splitAtMatches(text, query).map((part, index) => {
         const key = start;
         start += part.length;
@@ -256,7 +266,12 @@ export function CommandPalette({
         <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
           {task.identifier}
         </span>
-        <Marked text={task.title} query={query} />
+        <Marked text={task.title} query={query} strike={!!task.duplicateOf} />
+        {task.duplicateOf && (
+          <span className="shrink-0 text-xs text-ink-muted">
+            Duplicate of {task.duplicateOf}
+          </span>
+        )}
         {task.archivedAt !== null && (
           <span className="ml-auto shrink-0 text-xs text-ink-muted">
             Archived

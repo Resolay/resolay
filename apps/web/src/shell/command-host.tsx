@@ -625,7 +625,9 @@ export function CommandHost({ children }: { children: ReactNode }) {
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
-              disabled={message.step.sent}
+              disabled={
+                message.step.sent || (message.step.onlineOnly && !undo.online)
+              }
               onClick={() => undo.takeBack(message.step)}
             >
               {message.step.undoLabel ?? "Undo"}

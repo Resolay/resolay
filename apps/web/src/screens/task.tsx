@@ -529,6 +529,7 @@ function TaskDetailView({
             {...{ task, mentions, returned, onSent: notification.onGiveBack }}
           />
         </Suspense>
+        {relations.duplicateLink}
         <TaskDescription key={task.id} task={task} mentions={mentions} />
         <BlockerOpener value={relations.addBlocker}>
           <TaskRelations task={task} project={project} />
@@ -1231,6 +1232,16 @@ function TaskActions({
               {label}
             </MenuItem>
           ))}
+          {relations.duplicate && (
+            <MenuItem
+              disabled={!online}
+              title={reason}
+              aria-description={reason}
+              onSelect={defer(relations.duplicate.run)}
+            >
+              {relations.duplicate.label}
+            </MenuItem>
+          )}
         </MenuContent>
       </Menu>
       <Dialog open={open} onOpenChange={setOpen}>
