@@ -7,6 +7,7 @@ import {
   positiveSafeInteger,
 } from "./connection-budget.ts";
 import {
+  backendExitTimeoutMs,
   retainPermitUntilBackendExit,
   terminateBackends,
 } from "./connection-permits.ts";
@@ -123,18 +124,17 @@ async function drainPool(pool: TestPool) {
     }
     for (const request of pool._pendingQueue.splice(0)) request.callback(error);
     pool._pulseQueue();
+    const termination = terminateBackends(
+      pids,
+      AbortSignal.timeout(backendExitTimeoutMs),
+    ).then(backendExit.resolve, (terminateError) => {
+      backendExit.reject(terminateError);
+      throw terminateError;
+    });
+    void termination.catch(() => {});
     try {
       await withDeadline(
-        Promise.all([
-          ...sockets.values(),
-          terminateBackends(pids, AbortSignal.timeout(forcedPoolCloseMs)).then(
-            backendExit.resolve,
-            (terminateError) => {
-              backendExit.reject(terminateError);
-              throw terminateError;
-            },
-          ),
-        ]),
+        Promise.all([...sockets.values(), termination]),
         forcedPoolCloseMs,
         new Error(
           `Connections still open after ${forcedPoolCloseMs} ms of forced pool close`,

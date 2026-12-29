@@ -566,6 +566,58 @@ test("forced pool close removes unreleased clients and marks the pool ended", as
   expect(leakedPool?.ended).toBe(true);
 });
 
+test("a slow backend exit beyond two seconds still returns its permit without poisoning", async () => {
+  const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+  const held = Promise.withResolvers<void>();
+  const controlStarted = Promise.withResolvers<void>();
+  const originalQuery = pg.Client.prototype.query;
+  let heldOnce = false;
+  using _querySpy = vi
+    .spyOn(pg.Client.prototype, "query")
+    .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const result = (originalQuery as (...a: unknown[]) => unknown).apply(
+        this,
+        args,
+      );
+      if (
+        !heldOnce &&
+        typeof args[0] === "string" &&
+        args[0].includes("pg_terminate_backend")
+      ) {
+        heldOnce = true;
+        controlStarted.resolve();
+        return held.promise.then(() => result);
+      }
+      return result;
+    } as typeof pg.Client.prototype.query);
+  try {
+    const client = new pg.Client({
+      connectionString: inject("postgresAdminUrl"),
+      options: "-c client_connection_check_interval=0",
+    });
+    await client.connect();
+    const sleeping = client.query("SELECT pg_sleep(30)").catch(() => {});
+    const socketClosed = new Promise<void>((resolve) => {
+      client.connection.stream.once("close", resolve);
+    });
+    void client.end();
+    await socketClosed;
+    await controlStarted.promise;
+    expect(workerConnectionPermits().held).toBe(1);
+    expect(timeoutSpy).toHaveBeenCalled();
+    expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBeGreaterThan(2_000);
+    held.resolve();
+    await expect.poll(() => workerConnectionPermits().held).toBe(0);
+    const next = new pg.Client(inject("postgresAdminUrl"));
+    await next.connect();
+    await next.end();
+    await sleeping;
+  } finally {
+    held.resolve();
+    timeoutSpy.mockRestore();
+  }
+});
+
 test("poisoned permits reject waiting and future acquires with the cause", async () => {
   const permits = new ConnectionPermits(1);
   const cause = new Error("control connection refused");

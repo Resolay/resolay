@@ -9,7 +9,7 @@ import {
 const connectionPermitWaitMs = 1_000;
 export const connectionPermitTimeoutCode = "TEST_CONNECTION_PERMIT_TIMEOUT";
 const backendExitPollMs = 10;
-const backendExitTimeoutMs = 1_000;
+export const backendExitTimeoutMs = 30_000;
 const realSetTimeout = setTimeout;
 const realClearTimeout = clearTimeout;
 const realDelay = delay;
