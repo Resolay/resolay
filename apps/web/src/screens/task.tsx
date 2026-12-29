@@ -1255,16 +1255,17 @@ function TaskActions({
               {label}
             </MenuItem>
           ))}
-          {relations.duplicate && (
+          {relations.gated.map((item) => (
             <MenuItem
+              key={item.id}
               disabled={!online}
               title={reason}
               aria-description={reason}
-              onSelect={defer(relations.duplicate.run)}
+              onSelect={defer(item.run)}
             >
-              {relations.duplicate.label}
+              {item.label}
             </MenuItem>
-          )}
+          ))}
         </MenuContent>
       </Menu>
       <Dialog open={open} onOpenChange={setOpen}>

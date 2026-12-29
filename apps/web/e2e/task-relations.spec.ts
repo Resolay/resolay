@@ -670,6 +670,7 @@ test("by keyboard alone a parent, a blocker, a blocked task and a sub-task are a
     "Set parent…",
     "Add blocker…",
     "Add blocked task…",
+    "Add related task…",
     "Mark as duplicate of…",
   ]);
   await expect(page.getByRole("option", { selected: true })).toHaveText(
