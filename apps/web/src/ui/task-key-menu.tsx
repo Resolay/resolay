@@ -13,7 +13,7 @@ import {
 import { shownName } from "../names.ts";
 import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
-import { singleKeyShortcutsOn, type TaskKey } from "../shell-keys.ts";
+import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
@@ -29,6 +29,7 @@ import {
 } from "./menu.tsx";
 import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
 import { PriorityChoices } from "./priority.tsx";
+import { commandShortcut } from "./shortcut-help.tsx";
 import { StatusChoices } from "./status-dot.tsx";
 import {
   type TaskChange,
@@ -175,9 +176,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           ...offered.map(({ id, command, run }) => ({
             id: `selected-${id}`,
             label: command,
-            ...(id === "due" && singleKeyShortcutsOn()
-              ? { shortcut: "Shift+D" }
-              : {}),
+            ...commandShortcut(id),
             run,
           })),
           { id: "selected-archive", label: "Archive", run: archive },

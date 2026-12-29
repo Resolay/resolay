@@ -468,7 +468,7 @@ test("Shift+D on a task opens the date for typing, saves on Enter and cancels on
   await menu.getByRole("combobox").fill("due date");
   await expect(
     menu.getByRole("option", { name: "Change due date…" }),
-  ).toContainText("Shift+D");
+  ).toHaveAccessibleDescription("Shift+D");
 });
 
 for (const layout of ["list", "board"] as const) {

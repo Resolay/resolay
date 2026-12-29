@@ -148,6 +148,11 @@ export const shortcutEntries: readonly ShortcutEntry[] = catalog.flatMap(
   ({ entries }) => entries,
 );
 
+export function commandShortcut(key: string) {
+  const entry = shortcutEntries.find((entry) => entry.shellKey === key);
+  return entry && singleKeyShortcutsOn() ? { shortcut: entry.keys } : {};
+}
+
 const kbd =
   "inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-ink";
 

@@ -97,7 +97,7 @@ import {
   watchFocus,
   whenNothingHasFocus,
 } from "../shell/command-host.tsx";
-import { singleKeyShortcutsOn, type TaskKey } from "../shell-keys.ts";
+import type { TaskKey } from "../shell-keys.ts";
 import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
 import { becomesOwner, duplicateNames, useTeamActors } from "../team-actors.ts";
@@ -143,6 +143,7 @@ import {
 import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
+import { commandShortcut } from "../ui/shortcut-help.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { DueDate } from "../ui/task-views.tsx";
 import { UnsentTexts } from "../ui/unsent-texts.tsx";
@@ -705,6 +706,7 @@ function Properties({
       ?.focus({ preventScroll: true });
   };
   const take = () => set("assignee", { assigneeId: me.id });
+  const assign = { id: "take", label: "Assign to me", run: take };
   const openPicker = (name: Picker, scroll = true, event?: Event) => {
     if (pending.includes(name)) return;
     fromActions.current = !scroll;
@@ -737,12 +739,10 @@ function Properties({
       .map(([name, label]) => ({
         id: `change-${name}`,
         label,
-        ...(name === "due" && singleKeyShortcutsOn()
-          ? { shortcut: "Shift+D" }
-          : {}),
+        ...commandShortcut(name),
         run: () => openPicker(name),
       })),
-    ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
+    ...(canTake ? [{ ...assign, ...commandShortcut(assign.id) }] : []),
   ]);
   useTaskKeys((key, event) => {
     if (key === "comment" || !online || task.archivedAt !== null) return;
@@ -2412,6 +2412,7 @@ export function CommentForm({
           {
             id: "comment",
             label: "Write a comment",
+            ...commandShortcut("comment"),
             worksOffline: true,
             run: () => editor.current?.focus(),
           },

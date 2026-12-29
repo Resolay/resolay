@@ -88,7 +88,13 @@ async function commandsOf(page: Page, group: string) {
     .getByRole("group", { name: group })
     .getByRole("option");
   await expect(options.first()).toBeVisible();
-  const names = await options.allTextContents();
+  const names = await options.evaluateAll((items) =>
+    items.map((item) => {
+      const label = item.cloneNode(true) as Element;
+      label.querySelector("kbd")?.remove();
+      return label.textContent;
+    }),
+  );
   await page.keyboard.press("Escape");
   return names;
 }
