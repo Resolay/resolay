@@ -13,6 +13,7 @@ import {
   listAgentTasksRoute,
   listTaskSpansRoute,
   listTasksRoute,
+  reorderTaskRoute,
   restoreTaskRoute,
   setTaskArchiveStateRoute,
   Task,
@@ -34,6 +35,7 @@ import {
 } from "../../db/outcome-visibility.ts";
 import { callerInSnapshot } from "../../db/outcomes.ts";
 import { linksOf } from "../../db/pull-requests.ts";
+import { reorderTask } from "../../db/task-order.ts";
 import { listTaskSpans } from "../../db/task-spans.ts";
 import {
   agentTaskCounts,
@@ -146,6 +148,18 @@ export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, now }: AppDependencies,
 ): void {
+  app.openapi(reorderTaskRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { key } = c.req.valid("param");
+    const result = await db.transaction((tx) =>
+      reorderTask(tx, auth.caller, key, c.req.valid("json")),
+    );
+    return "problem" in result
+      ? problem(c, result.problem)
+      : c.json(result, 200);
+  });
+
   app.openapi(listAgentTasksRoute, async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;

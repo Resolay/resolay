@@ -163,6 +163,7 @@ import {
   taskPullRequest,
   taskSubscriber,
 } from "./schema.ts";
+import { manualKey } from "./task-order.ts";
 import { readableView } from "./views.ts";
 
 export type TaskWriteRefusal =
@@ -1911,7 +1912,7 @@ function sortKeyOf(
       };
     case "manual":
       return {
-        expression: sql`coalesce(${task.manualKey}, ${task.number}::numeric * 1000000000000000000)`,
+        expression: manualKey,
         cursorKey: z.string().regex(/^\d{1,28}$/),
         param: (key) => sql`${key}::numeric`,
       };
