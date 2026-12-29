@@ -6,15 +6,19 @@ import { handOverTeam } from "../api.ts";
 export function useOfflineTeam(
   view: Parameters<typeof handOverTeam>[1],
   sort: TaskSort,
-  whole: boolean,
+  overLimit: boolean | undefined,
 ): void {
   const client = useQueryClient();
   const { project, viewType } = view;
+  const whole = overLimit !== undefined;
+  useEffect(() => {
+    if (overLimit !== undefined)
+      handOverTeam(client, { project, viewType }, sort);
+  }, [client, project, viewType, sort, overLimit]);
   useEffect(() => {
     if (!whole) return;
     const handOver = () => handOverTeam(client, { project, viewType }, sort);
     const onHide = () => document.hidden && handOver();
-    handOver();
     document.addEventListener("visibilitychange", onHide);
     return () => {
       document.removeEventListener("visibilitychange", onHide);

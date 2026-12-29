@@ -7,6 +7,7 @@ import {
   type LabelId,
   type Project,
   type Status,
+  type StatusId,
   type TaskDetail,
   type TaskId,
   type TaskIdentifier,
@@ -47,6 +48,7 @@ import {
   keptCommentDraft,
   keptDetail,
 } from "../comment-draft.ts";
+import { memberStatusId } from "../compose-draft.ts";
 import { connectivity } from "../connectivity.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { useActorNames } from "../names.ts";
@@ -514,6 +516,7 @@ type Draft = { title: string; labelIds: LabelId[]; dueOn: string | null };
 type Submission = Draft & {
   key: string;
   parent?: TaskDetail;
+  statusId?: StatusId | null;
   retryKey?: string;
 };
 type Sent = Mutation<unknown, Error, Submission>;
@@ -551,6 +554,7 @@ function AddSubtask({ task, project }: Shown) {
   const { data: me } = useSuspenseQuery(meQuery);
   const slot = `sub-task/${task.id}` as const;
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const { data: teamStatuses } = useSuspenseQuery(statusesQuery(project.key));
   const [draft, setDraft] = useState<Draft | null>(() =>
     readDraft(keptCommentDraft(me.id, slot), labels),
   );
@@ -593,15 +597,38 @@ function AddSubtask({ task, project }: Shown) {
           task,
         );
         const parent = sent.parent ?? newest;
-        if (connectivity.current() !== "offline") sent.parent = parent;
         const { projectId, id: parentId, priority, outcomeId } = parent;
+        const team =
+          project.id === projectId
+            ? project
+            : queryClient
+                .getQueryData(projectsQuery.queryKey)
+                ?.find(({ id }) => id === projectId);
+        const statuses =
+          sent.statusId !== undefined || !team?.myRole
+            ? []
+            : team.id === project.id
+              ? teamStatuses
+              : await queryClient
+                  .ensureQueryData(statusesQuery(team.key))
+                  .catch(() => []);
+        const statusId = sent.statusId ?? memberStatusId(statuses, true);
+        if (connectivity.current() !== "offline")
+          Object.assign(sent, { parent, statusId });
         const me = captureSession(queryClient)?.userId;
         const assigneeId = parent.assigneeId === me ? me : null;
         const sub = { projectId, parentId, priority, outcomeId };
         const headers = { "idempotency-key": sent.retryKey ?? sent.key };
         const { labelIds, dueOn } = sent;
         const title = sent.title.trim();
-        const body = { ...sub, title, labelIds, dueOn, assigneeId };
+        const body = {
+          ...sub,
+          title,
+          labelIds,
+          dueOn,
+          assigneeId,
+          ...(statusId && { statusId }),
+        };
         return api.request(createTaskRoute, { headers, body });
       }),
     onMutate: () => captureSession(queryClient),
