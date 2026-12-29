@@ -159,7 +159,7 @@ function Marked({
   let start = 0;
   return (
     <bdi
-      className={`min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text${strike ? " text-ink-muted line-through" : ""}`}
+      className={`min-w-0 truncate [&>mark]:bg-transparent [&>mark]:font-semibold [&>mark]:text-accent-text ${strike ? "text-ink-muted line-through" : ""}`}
     >
       {splitAtMatches(text, query).map((part, index) => {
         const key = start;
