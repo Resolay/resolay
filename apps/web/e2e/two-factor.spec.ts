@@ -5,7 +5,7 @@ import { authenticatorFor, turnOnTwoFactor } from "./authenticator.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { signIn } from "./sign-in.ts";
+import { installApiSession, signIn } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
@@ -766,6 +766,60 @@ test("the break-glass admin without two-factor authentication sees a banner on e
   ).toHaveCount(0);
   expect(statusReads).toEqual([]);
   await elsewhere.close();
+});
+
+test("the break-glass banner appears with the first inbox content", async ({
+  page,
+}) => {
+  await installApiSession(page, await signedInApi(admin));
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
+  const bannerText = "Turn on two-factor authentication for this account.";
+  await page.addInitScript((text) => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector("main h1")?.textContent?.trim() !== "Inbox")
+        return;
+      document.documentElement.dataset.inboxFirstRender = String(
+        document.body.textContent?.includes(text) ?? false,
+      );
+      observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  }, bannerText);
+  const asked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/v1/me/totp", async (route) => {
+    asked.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  const reads = ["projects", "actors", "favorites", "notifications"].map(
+    (path) =>
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/v1/${path}` &&
+          response.ok(),
+      ),
+  );
+  const opening = page.goto("/inbox");
+  const heading = page.getByRole("heading", { name: "Inbox", exact: true });
+  await Promise.all([
+    asked.promise,
+    ...reads.map(async (read) => (await read).finished()),
+  ]);
+  try {
+    expect(await heading.count(), "Inbox before the TOTP answer").toBe(0);
+  } finally {
+    release.resolve();
+  }
+  await opening;
+  await expect(heading).toBeVisible();
+  await expect(page.getByText(bannerText)).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-inbox-first-render",
+    "true",
+  );
 });
 
 test.describe("sign-in request", () => {
