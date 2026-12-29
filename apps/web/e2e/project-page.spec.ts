@@ -395,3 +395,47 @@ test("a blank task uses a participating team and a resumed draft keeps its choic
     composer.getByRole("button", { name: "Create task", exact: true }),
   ).toBeDisabled();
 });
+
+test("a late missing project answer leaves the next project and its focus alone", async ({
+  page,
+}) => {
+  const { api, team, project, path } = await projectPage();
+  const next = await api.request(createOutcomeRoute, {
+    body: { leadTeamId: team.id, name: `Next project ${team.key}` },
+  });
+  await openSignedIn(page, api, path);
+  const name = page.getByRole("textbox", { name: "Project name" });
+  await expect(name).toBeVisible();
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/outcomes/${project.id}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      arrived.resolve();
+      await release.promise;
+    }
+    await route.fulfill({
+      status: 404,
+      json: {
+        type: "urn:resolay:problem:not-found",
+        title: "Not found",
+        status: 404,
+      },
+    });
+  });
+  await name.fill("Changed project");
+  await name.press("Enter");
+  await arrived.promise;
+  await page.getByRole("link", { name: "All projects" }).click();
+  await page.getByRole("link", { name: next.name, exact: true }).click();
+  const nextName = page.getByRole("textbox", { name: "Project name" });
+  await nextName.focus();
+  const read = answered(
+    page,
+    "GET",
+    new RegExp(`/api/v1/outcomes/${project.id}$`),
+  );
+  release.resolve();
+  await read;
+  await expect(page).toHaveURL(`/project/${next.id}`);
+  await expect(nextName).toBeFocused();
+});

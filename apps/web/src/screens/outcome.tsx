@@ -200,6 +200,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const mentions = useWorkspaceMentionSource();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const entry = useLocation({ select: ({ state }) => state.__TSR_key });
   const savedDisplay = useLocation({
     select: ({ state }) => state.outcomeDisplay,
   });
@@ -267,7 +268,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     queries: outcome.teams.map((team) => statusesQuery(team.key)),
   }).flatMap((result) => result.data ?? []);
   const leave = () => {
-    void navigate({ to: "/projects", search: {} });
+    if (history.state?.__TSR_key === entry)
+      void navigate({ to: "/projects", search: {} });
   };
   const edit = useMutation({
     scope: { id: outcome.id },
