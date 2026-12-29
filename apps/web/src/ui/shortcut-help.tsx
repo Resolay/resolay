@@ -89,11 +89,15 @@ const rawGroups: readonly [string, readonly Row[]][] = [
     "Team and Inbox",
     [
       ["F", "Open filters", "Team list or board", true],
-      ["Alt+Up / Alt+Down", "Move up or down", "Move handle in a manual list"],
+      [
+        "Alt+Up / Alt+Down",
+        "Move up or down",
+        "Focused row or move handle in a manual list",
+      ],
       [
         "Alt+Shift+Up / Alt+Shift+Down",
         "Move to top or bottom of group",
-        "Move handle in a manual list",
+        "Focused row or move handle in a manual list",
       ],
       ["Enter / Space", "Open move menu", "Move handle in a manual list"],
       ["Alt+V", "Save view", "Team list or board with filters"],

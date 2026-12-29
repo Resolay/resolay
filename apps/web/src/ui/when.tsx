@@ -7,6 +7,11 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+const longTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "long",
+});
+
 export function shownTime(at: string): string {
   return timeFormat.format(new Date(at));
 }
@@ -61,10 +66,7 @@ export function ShortWhen({ at }: { at: string }) {
   return (
     <time
       dateTime={at}
-      title={new Date(at).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "long",
-      })}
+      title={longTimeFormat.format(new Date(at))}
       className="shrink-0 text-ink-muted text-xs"
     >
       <span aria-hidden>{shown}</span>

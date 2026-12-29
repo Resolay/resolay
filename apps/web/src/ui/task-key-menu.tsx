@@ -148,6 +148,8 @@ function MoveWarnings({
 export function TaskKeyMenu({ groups, write, selection }: Props) {
   const { announce } = useCommandHost();
   const bar = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const submitted = useRef<Opened["move"]>(undefined);
   const [opened, setOpened] = useState<Opened | null>(null);
   const retry = useRef(new WeakMap<ReadonlySet<string>, UpdateTask>());
@@ -172,6 +174,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         ?.closest("li")
         ?.getBoundingClientRect();
       const over = entry?.target.getBoundingClientRect();
+      if (spacer.current && over)
+        spacer.current.style.height = `${over.height}px`;
       if (row && over && row.top < over.bottom && row.bottom > over.top)
         scrollBy(0, row.bottom - over.top + 4);
     });
@@ -225,6 +229,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     label,
     command: label.endsWith("…") ? label : `Change ${label.toLowerCase()}…`,
     on: write.available && fit,
+    onPhoneBar: id === "status" || id === "due",
     run: (from?: Element | null) => openForSelected(id, from),
   }));
   const offered = actions.filter(({ on }) => on);
@@ -374,7 +379,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         ref={bar}
         className={
           count > 0
-            ? "sticky bottom-4 z-20 mx-auto max-w-full rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg"
+            ? "sticky bottom-4 z-20 mx-auto max-w-full rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg any-pointer-coarse:[&_button]:h-11 max-md:any-pointer-coarse:fixed max-md:any-pointer-coarse:inset-x-0 max-md:any-pointer-coarse:bottom-0 max-md:any-pointer-coarse:rounded-none max-md:any-pointer-coarse:pb-[max(0.25rem,env(safe-area-inset-bottom))]"
             : "sr-only"
         }
       >
@@ -384,10 +389,16 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
         </span>
         {count > 0 && (
           <>
-            {actions.map(({ id, label, on, run }) => (
+            <Button variant="ghost" onClick={selection.selectAll}>
+              Select all
+            </Button>
+            {actions.map(({ id, label, on, onPhoneBar, run }) => (
               <Button
                 key={id}
                 variant="ghost"
+                className={
+                  onPhoneBar ? undefined : "max-md:any-pointer-coarse:hidden"
+                }
                 disabled={!on}
                 onClick={() => run()}
               >
@@ -401,6 +412,28 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             >
               Archive
             </Button>
+            <Menu modal={false}>
+              <span className="hidden max-md:any-pointer-coarse:contents">
+                <MenuTrigger asChild>
+                  <Button ref={more} variant="ghost">
+                    More actions
+                  </Button>
+                </MenuTrigger>
+              </span>
+              <MenuContent align="end" className="[&_[role=menuitem]]:h-11">
+                {actions
+                  .filter(({ onPhoneBar }) => !onPhoneBar)
+                  .map(({ id, label, on, run }) => (
+                    <MenuItem
+                      key={id}
+                      disabled={!on}
+                      onSelect={() => run(more.current)}
+                    >
+                      {label}
+                    </MenuItem>
+                  ))}
+              </MenuContent>
+            </Menu>
             <Button variant="ghost" onClick={selection.clear}>
               Clear selection
             </Button>
@@ -412,6 +445,11 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           </>
         )}
       </div>
+      <div
+        ref={spacer}
+        aria-hidden
+        className={count ? "hidden max-md:any-pointer-coarse:block" : "hidden"}
+      />
       <MenuTrigger
         hidden={!open}
         aria-label={opened?.from?.getAttribute("aria-label") ?? key}

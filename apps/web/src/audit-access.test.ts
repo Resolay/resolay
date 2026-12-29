@@ -62,6 +62,26 @@ for (const resource of ["audit-entries", "audit-entry-types"]) {
   });
 }
 
+test("reprocessing a denial leaves a newer filter read pending", async () => {
+  const client = new QueryClient();
+  const denial = new ProblemError({
+    type: "about:blank",
+    title: "Forbidden",
+    status: 403,
+    code: "forbidden",
+  });
+  handleAuditQueryError(client, denial, ["admin", "audit-entries"]);
+  const answer = Promise.withResolvers<string>();
+  const read = client.fetchQuery({
+    queryKey: ["admin", "audit-entries", { from: "2020-01-01" }],
+    queryFn: () => answer.promise,
+  });
+  handleAuditQueryError(client, denial, auditEntryTypesQuery.queryKey);
+  answer.resolve("fresh entries");
+  await expect(read).resolves.toBe("fresh entries");
+  client.clear();
+});
+
 test("a denial lets a loader finish when eviction cancels its pending filter request", async () => {
   const { loadAuditLog } = await import("./screens/audit-log.tsx");
   const client = new QueryClient({

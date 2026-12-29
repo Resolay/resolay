@@ -13,6 +13,12 @@ const store = createTabDraftStore<Record<string, string>>(
 
 const draftsOf = (user: ActorId) => store.read(user) ?? {};
 
+export function keptCommentDrafts(
+  user: ActorId,
+): Readonly<Record<string, string>> {
+  return draftsOf(user);
+}
+
 export function keptCommentDraft(user: ActorId, slot: DraftSlot): string {
   return draftsOf(user)[slot] ?? "";
 }

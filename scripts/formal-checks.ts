@@ -163,6 +163,15 @@ export const inventory = {
     ],
     invariants: ["returnRevalidatesAccess"],
   },
+  "audit-denial": {
+    actions: [
+      "receiveDenial",
+      "requestAnotherFilter",
+      "finishEarlierCheck",
+      "finishFilterRead",
+    ],
+    invariants: ["newerFilterReadCanFinish"],
+  },
   "lead-focus": {
     actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
     invariants: ["currentLeadFocus"],
@@ -956,6 +965,11 @@ export const checks = {
     minimumStates: 7,
     singleWorker: true,
   },
+  "formal/audit-denial.tla.ts": {
+    inventory: inventory["audit-denial"],
+    minimumStates: 7,
+    singleWorker: true,
+  },
   "formal/lead-focus.tla.ts": {
     inventory: inventory["lead-focus"],
     minimumStates: 6,
@@ -1709,6 +1723,12 @@ export const checks = {
     "checkWhileDenied restoreAccess returnToPage finishRead",
     valueIs("pending", "none"),
     valueIs("showingLog", false),
+  ),
+  "formal/mutants/audit-denial-replayed.tla.ts": mutant(
+    "audit-denial",
+    "newerFilterReadCanFinish",
+    "receiveDenial requestAnotherFilter finishEarlierCheck",
+    valueIs("filterRead", "canceled"),
   ),
   "formal/mutants/lead-focus-late-arrival.tla.ts": mutant(
     "lead-focus",
