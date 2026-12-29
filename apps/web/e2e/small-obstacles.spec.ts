@@ -626,6 +626,7 @@ test("New task from a filtered view shows and saves the filter values, leaves no
 
   await page.getByRole("button", { name: "Clear filters" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
+  await expect(page.getByText("No tasks yet", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await chips(["Default (Backlog)", "No priority", "Unassigned"]);
   await expect(labels).toHaveAccessibleName("Labels");
@@ -635,6 +636,9 @@ test("New task from a filtered view shows and saves the filter values, leaves no
 
   await page.goBack();
   await expect(page).toHaveURL(/label=/);
+  await expect(
+    page.getByRole("button", { name: "Remove Labels filter" }),
+  ).toBeVisible();
   await page.keyboard.press("c");
   await expect(dialog.getByLabel("Title")).toHaveValue("Fix the ladder");
   await chips(["Default (Backlog)", "No priority", "Unassigned"]);
@@ -835,12 +839,16 @@ test("an assignee chosen alone is a draft that a filter does not replace, and Di
   await page.goto(`/teams/${project.key}?assignee=${me.user.id}&priority=1`);
   await page.getByRole("button", { name: "Clear filters" }).first().click();
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
+  await expect(page.getByText("No tasks yet", { exact: true })).toBeVisible();
   await page.keyboard.press("c");
   await chooseFromChip(assignee, other.user.displayName);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(/assignee=/);
+  await expect(
+    page.getByRole("button", { name: "Remove Assignee filter" }),
+  ).toBeVisible();
   await page.keyboard.press("c");
   await shows(other.user.displayName);
   await expect(propertyChip(dialog, "Priority")).toHaveAccessibleName(

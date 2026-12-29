@@ -6,7 +6,7 @@ import {
   toggleMark,
   wrapIn,
 } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
+import { closeHistory, history, redo, undo } from "prosemirror-history";
 import {
   InputRule,
   inputRules,
@@ -30,7 +30,7 @@ import {
 import {
   type Command,
   EditorState,
-  type Plugin,
+  Plugin,
   Selection,
   type Transaction,
 } from "prosemirror-state";
@@ -40,6 +40,7 @@ import {
   isInTable,
   tableEditing,
 } from "prosemirror-tables";
+import { composing } from "../shell-keys.ts";
 import { marks, nodes } from "./schema.ts";
 
 function enclosingListItem(
@@ -51,7 +52,7 @@ function enclosingListItem(
   return { node: $pos.node(depth), pos: $pos.before(depth) };
 }
 
-function markListAsChecklist(tr: Transaction): Transaction {
+function markListAsChecklist(tr: Transaction, checked = false): Transaction {
   let anchor: ResolvedPos | null = null;
   const nearestList = ($pos: ResolvedPos) => {
     for (let depth = $pos.depth; depth > 0; depth--) {
@@ -88,8 +89,7 @@ function markListAsChecklist(tr: Transaction): Transaction {
     )
       positions.push(pos);
   });
-  for (const pos of positions)
-    tr.setNodeMarkup(pos, undefined, { checked: false });
+  for (const pos of positions) tr.setNodeMarkup(pos, undefined, { checked });
   return tr;
 }
 
@@ -121,6 +121,42 @@ export const toHeading = (level: number): Command =>
 export const toQuote: Command = wrapIn(nodes.blockquote);
 
 export const toCodeBlock: Command = setBlockType(nodes.codeBlock);
+
+const startCodeFence = new Plugin({
+  props: {
+    handleKeyDown(view, event) {
+      if (
+        event.key !== "Enter" ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        composing(event) ||
+        view.composing
+      )
+        return false;
+      const { state } = view;
+      const { $from, empty } = state.selection;
+      if (
+        !empty ||
+        $from.parent.type !== nodes.paragraph ||
+        $from.parentOffset !== $from.parent.content.size
+      )
+        return false;
+      const match = /^```[ \t]*([^\s`]+)?[ \t]*$/.exec(
+        $from.parent.textContent,
+      );
+      if (match?.[0].length !== $from.parentOffset) return false;
+      const tr = runAfter(
+        state.tr.delete($from.start(), $from.pos),
+        setBlockType(nodes.codeBlock, { params: match[1] ?? "" }),
+      );
+      if (tr === null) return false;
+      view.dispatch(closeHistory(tr).scrollIntoView());
+      return true;
+    },
+  },
+});
 
 function insertBlocks(blocks: Node[], cursorBlock: number): Command {
   return (state, dispatch) => {
@@ -215,7 +251,22 @@ function markRule(marker: string, type: MarkType): InputRule {
   return new InputRule(pattern, run, { inCodeMark: type !== marks.code });
 }
 
-export const markdownShortcuts: Plugin = inputRules({
+const checklistShortcuts = inputRules({
+  rules: [
+    new InputRule(/^(- )?\[([ xX]?)\]\s$/, (state, match, start, end) => {
+      const item = enclosingListItem(state.doc.resolve(start));
+      const checked = match[2]?.toLowerCase() === "x";
+      if (match[1] && item === null) return null;
+      const tr = state.tr.delete(start, end);
+      if (item !== null)
+        return tr.setNodeMarkup(item.pos, undefined, { checked });
+      const list = runAfter(tr, toBulletList);
+      return list === null ? null : markListAsChecklist(list, checked);
+    }),
+  ],
+});
+
+const markdownShortcuts = inputRules({
   rules: [
     markRule("**", marks.strong),
     markRule("*", marks.em),
@@ -235,7 +286,6 @@ export const markdownShortcuts: Plugin = inputRules({
       (match, node) =>
         node.childCount + Number(node.attrs.order) === Number(match[1]),
     ),
-    commandRule(/^\[ ?\]\s$/, toChecklist),
     wrappingInputRule(/^\s*>\s$/, nodes.blockquote),
     commandRule(/^___$/, insertDivider),
     commandRule(/^\|--$/, insertTable),
@@ -342,6 +392,8 @@ export function editingPlugins(
 ): Plugin[] {
   return [
     markdownShortcuts,
+    checklistShortcuts,
+    startCodeFence,
     history(),
     keymap({
       ...(onSubmit !== null
@@ -355,7 +407,10 @@ export function editingPlugins(
               "Mod-Shift-Enter": toggleChecklist(true),
             }
           : { "Mod-Enter": () => true }),
-      "Mod-z": undo,
+      "Mod-z": (state, dispatch) =>
+        (checklistShortcuts.getState(state) != null &&
+          undoInputRule(state, dispatch)) ||
+        undo(state, dispatch),
       "Shift-Mod-z": redo,
       "Mod-y": redo,
       Backspace: undoInputRule,

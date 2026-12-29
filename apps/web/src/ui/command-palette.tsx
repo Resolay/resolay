@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   api,
@@ -45,6 +46,12 @@ import { useOnline } from "./use-online.ts";
 
 export const taskSearchLimit = 10;
 
+const compactSearch = window.matchMedia("(width < 40rem)");
+
+function onCompactSearch(notify: () => void) {
+  compactSearch.addEventListener("change", notify);
+  return () => compactSearch.removeEventListener("change", notify);
+}
 type Option = Omit<Command, "id" | "label"> & {
   key: string;
   label: ReactNode;
@@ -169,6 +176,10 @@ export function CommandPalette({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const online = useOnline();
+  const compact = useSyncExternalStore(
+    onCompactSearch,
+    () => compactSearch.matches,
+  );
   const [{ online: wasOnline, commands }, setSnapshot] = useState(() => ({
     online,
     commands: groups(online),
@@ -240,7 +251,7 @@ export function CommandPalette({
     ),
     label: (
       <>
-        <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
+        <span className="min-w-20 shrink-0 font-mono text-xs text-ink-muted">
           {task.identifier}
         </span>
         <Marked text={task.title} query={query} strike={!!task.duplicateOf} />
@@ -349,7 +360,9 @@ export function CommandPalette({
         placeholder={
           onlyTasks
             ? `${title}…`
-            : "Commands or tasks by title, ID, description, or comment"
+            : compact
+              ? "Search commands or tasks…"
+              : "Commands or tasks by title, ID, description, or comment"
         }
         value={query}
         onChange={(event) => {
@@ -385,10 +398,13 @@ export function CommandPalette({
         id={listId}
         role="listbox"
         aria-label={onlyTasks ? "Tasks" : "Commands and tasks"}
-        className="min-h-0 overflow-y-auto p-1.5 empty:p-0"
+        className="min-h-0 overflow-x-hidden overflow-y-auto p-1.5 empty:p-0"
       >
         {shown.map((group) => (
-          <fieldset key={group.label} className="m-0 min-w-0 border-0 p-0">
+          <fieldset
+            key={group.label}
+            className="m-0 max-w-full min-w-0 border-0 p-0"
+          >
             <legend className="px-2 pt-2 pb-1 text-xs font-medium text-ink-muted">
               {group.label}
             </legend>
@@ -439,7 +455,10 @@ export function CommandPalette({
                     )}
                   </div>
                   {option.shortcut && (
-                    <kbd aria-hidden className="ml-auto text-xs text-ink-muted">
+                    <kbd
+                      aria-hidden
+                      className="ml-auto shrink-0 whitespace-nowrap text-xs text-ink-muted pointer-coarse:hidden"
+                    >
                       {option.shortcut}
                     </kbd>
                   )}

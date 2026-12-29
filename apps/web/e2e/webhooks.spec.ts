@@ -225,6 +225,9 @@ test("an admin creates a team webhook to a local receiver and sees its signing s
     await confirm.getByRole("button", { name: "Delete" }).click();
     await expect(page).toHaveURL("/settings/admin/webhooks");
     await expect(
+      page.getByRole("heading", { name: "Webhooks", exact: true, level: 1 }),
+    ).toBeVisible();
+    await expect(
       page.getByRole("listitem").filter({ hasText: label }),
     ).toHaveCount(0);
   } finally {
@@ -810,6 +813,7 @@ test("a team owner who is a member creates, sees the creator of, pings, edits, a
       .getByRole("button", { name: "Delete" })
       .click();
     await expect(page).toHaveURL(`/teams/${owned.key}/settings#webhooks`);
+    await expect(existingRow).toBeVisible();
     await expect(
       section.getByRole("listitem").filter({ hasText: label }),
     ).toHaveCount(0);
