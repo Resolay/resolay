@@ -806,14 +806,14 @@ describe("reactions", () => {
     expect(updatesAfter[0]?.reactions).toEqual([]);
   });
 
-  test("migration 0077 restores lock_timeout and keeps previous-version writes working", async () => {
+  test("migration 0078 restores lock_timeout and keeps previous-version writes working", async () => {
     const { pool } = await createDatabase("empty");
     const db = drizzle({ client: pool });
     await migrate(db, {
-      migrationsFolder: migrationsUpTo("0076_task_relation"),
+      migrationsFolder: migrationsUpTo("0077_outcome_notice"),
     });
     const migration = readFileSync(
-      join(migrationsFolder, "0077_reactions.sql"),
+      join(migrationsFolder, "0078_reactions.sql"),
       "utf8",
     );
     await db.transaction(async (tx) => {

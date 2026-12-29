@@ -23,6 +23,8 @@ import {
   OAuthAccess,
   OutcomeHealth,
   type OutcomeId,
+  type OutcomeNoticeId,
+  OutcomeNoticeKind,
   OutcomeState,
   type OutcomeUpdateId,
   type ProjectId,
@@ -1293,6 +1295,36 @@ export const outcomeUpdate = pgTable(
       table.createdAt.desc().nullsFirst(),
       table.id.desc().nullsFirst(),
     ),
+  ],
+);
+
+export const outcomeNotice = pgTable(
+  "outcome_notice",
+  {
+    id: uuidv7().primaryKey().$type<OutcomeNoticeId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    outcomeUpdateId: uuid()
+      .notNull()
+      .references(() => outcomeUpdate.id, { onDelete: "cascade" })
+      .$type<OutcomeUpdateId>(),
+    kind: text().notNull().$type<OutcomeNoticeKind>(),
+    createdAt: instant().notNull().default(sql`clock_timestamp()`),
+    readAt: instant(),
+    archivedAt: instant(),
+  },
+  (t) => [
+    unique("outcome_notice_user_update").on(t.userId, t.outcomeUpdateId),
+    check(
+      "outcome_notice_kind",
+      sql`${t.kind} IN (${literalList(OutcomeNoticeKind.options)})`,
+    ),
+    index("outcome_notice_user_active")
+      .on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.archivedAt} IS NULL`),
+    index("outcome_notice_update").on(t.outcomeUpdateId),
   ],
 );
 

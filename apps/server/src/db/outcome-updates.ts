@@ -1,7 +1,9 @@
 import {
+  type ActorId,
   type CreateOutcomeUpdate,
   type EditOutcomeUpdate,
   type OutcomeId,
+  type OutcomeNoticeKind,
   OutcomeUpdate,
   type OutcomeUpdateId,
   PageQuery,
@@ -9,6 +11,7 @@ import {
   type SetReaction,
 } from "@resolay/schema";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { mentionedHandles } from "../domain/tasks.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -19,6 +22,7 @@ import {
   readSnapshot,
   type Transaction,
 } from "./client.ts";
+import { canReadOutcome } from "./outcome-visibility.ts";
 import {
   callerInSnapshot,
   lockOutcomeWrite,
@@ -26,7 +30,15 @@ import {
 } from "./outcomes.ts";
 import { projectFor } from "./projects.ts";
 import { reactionsForOutcomeUpdates, toggleReaction } from "./reactions.ts";
-import { project, reaction, outcomeUpdate as update } from "./schema.ts";
+import {
+  actor,
+  appUser,
+  outcomeNotice,
+  project,
+  reaction,
+  outcomeUpdate as update,
+} from "./schema.ts";
+import { resolveMentions } from "./tasks.ts";
 
 function shown(
   row: typeof update.$inferSelect,
@@ -90,7 +102,39 @@ async function writable(tx: Transaction, authenticated: Caller, id: OutcomeId) {
   if (!access?.row) return { refusal: { problem: "not-found" } } as const;
   if (access.row.archivedAt)
     return { refusal: { problem: "outcome-archived" } } as const;
-  return { caller: access.caller, lead: access.row.leadTeamId };
+  return {
+    caller: access.caller,
+    lead: access.row.leadTeamId,
+    leadId: access.row.leadId,
+  };
+}
+
+async function notifyOutcomeUpdate(
+  tx: Transaction,
+  row: typeof update.$inferSelect,
+  leadId: ActorId | null,
+  previousBody?: string,
+) {
+  const earlier =
+    previousBody !== undefined ? new Set(mentionedHandles(previousBody)) : null;
+  const targets = new Map<ActorId, OutcomeNoticeKind>(
+    [...(await resolveMentions(tx, row.body))]
+      .filter(([h, u]) => u !== row.authorId && !earlier?.has(h))
+      .map(([, u]) => [u, "mention"]),
+  );
+  if (!earlier && leadId && leadId !== row.authorId && !targets.has(leadId))
+    targets.set(leadId, "posted");
+  if (!targets.size) return;
+  const pairs = [...targets].map(([u, k]) => sql`(${u}::uuid, ${k}::text)`);
+  await tx.execute(sql`
+    INSERT INTO ${outcomeNotice} (user_id, outcome_update_id, kind)
+    SELECT c.user_id, ${row.id}, c.kind FROM (VALUES ${sql.join(pairs, sql`, `)}) AS c(user_id, kind)
+    JOIN ${appUser} u ON u.actor_id = c.user_id
+    JOIN ${actor} a ON a.id = u.actor_id AND a.deactivated_at IS NULL
+    WHERE ${canReadOutcome({ account: sql`u.actor_id`, visits: true }, row.outcomeId)}
+    ON CONFLICT (user_id, outcome_update_id) DO UPDATE
+    SET id = uuidv7(), kind = 'mention', read_at = NULL, archived_at = NULL, created_at = clock_timestamp()
+    WHERE ${outcomeNotice.kind} = 'posted'`);
 }
 
 function current(id: OutcomeId, updateId: OutcomeUpdateId) {
@@ -121,6 +165,7 @@ export async function postOutcomeUpdate(
           })
           .returning();
   if (!row) return { refusal: { problem: "not-found" } };
+  if (!("id" in fields)) await notifyOutcomeUpdate(tx, row, access.leadId);
   const reactions =
     "id" in fields
       ? ((
@@ -164,20 +209,24 @@ export async function changeOutcomeUpdate(
       refusal: { problem: "precondition-failed", version: row.version },
     };
   const fields = patch ? { ...patch, editedAt: now } : { deletedAt: now };
-  const changed = await tx
-    .update(update)
-    .set({ ...fields, version: row.version + 1 })
-    .where(eq(update.id, row.id))
-    .returning();
+  const changed = one(
+    await tx
+      .update(update)
+      .set({ ...fields, version: row.version + 1 })
+      .where(eq(update.id, row.id))
+      .returning(),
+  );
   if (!patch) {
     await tx.delete(reaction).where(eq(reaction.outcomeUpdateId, row.id));
-    return { result: shown(one(changed)), events: [] };
+    return { result: shown(changed), events: [] };
   }
+  if (patch.body !== undefined)
+    await notifyOutcomeUpdate(tx, changed, access.leadId, row.body);
   const reactions =
     (await reactionsForOutcomeUpdates(tx, [row.id], caller.actor.id)).get(
       row.id,
     ) ?? [];
-  return { result: shown(one(changed), reactions), events: [] };
+  return { result: shown(changed, reactions), events: [] };
 }
 
 export async function setOutcomeUpdateReaction(

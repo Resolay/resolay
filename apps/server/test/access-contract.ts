@@ -504,6 +504,15 @@ export const accessContract = defineAccessContract({
     "post /api/v1/notifications/archive-read",
     peopleWriteTasks,
   ),
+  listOutcomeNotices: operation("get /api/v1/outcome-notices", peopleRead),
+  updateOutcomeNotice: operation(
+    "patch /api/v1/outcome-notices/{id}",
+    peopleWriteTasks,
+  ),
+  readAllOutcomeNotices: operation(
+    "post /api/v1/outcome-notices/read-all",
+    peopleWriteTasks,
+  ),
   getNotificationSettings: operation(
     "get /api/v1/me/notification-settings",
     peopleRead,
@@ -987,6 +996,20 @@ async function seedAccessResources(
   );
   await act(
     workspace,
+    member.credentials,
+    "POST",
+    `/api/v1/outcomes/${outcome.id}/updates`,
+    { health: "onTrack", body: "Ready for @operator" },
+  );
+  const outcomeNotices = await send(app, "GET", "/api/v1/outcome-notices", {
+    as: admin,
+  });
+  expect(outcomeNotices.status, outcomeNotices.text).toBe(200);
+  const [outcomeNotice] = (outcomeNotices.body as { data: { id: string }[] })
+    .data;
+  if (!outcomeNotice) throw new Error("Expected an outcome notice");
+  await act(
+    workspace,
     admin,
     "POST",
     `/api/v1/outcomes/${archivedOutcome.id}/archive`,
@@ -1338,6 +1361,7 @@ async function seedAccessResources(
     commentToDelete,
     inbox,
     archive,
+    outcomeNotice,
     readAllNotification,
     archiveReadNotification,
     status,
@@ -1901,6 +1925,12 @@ function requestFixtures(
       body: { upToId: r.archiveReadNotification.notification.id },
       query: {},
     },
+    listOutcomeNotices: {},
+    updateOutcomeNotice: {
+      params: { id: r.outcomeNotice.id },
+      body: { read: true },
+    },
+    readAllOutcomeNotices: { body: { through: r.outcomeNotice.id } },
     getNotificationSettings: {},
     updateNotificationSettings: {
       body: { notificationChannelPreferences: { email: true } },

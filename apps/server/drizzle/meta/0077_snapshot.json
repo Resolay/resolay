@@ -1,5 +1,5 @@
 {
-  "id": "063ff7a7-e9ec-45ca-8ee1-1bf34c563183",
+  "id": "10e7ed51-8693-4bf8-8f6d-282622ffc8f8",
   "prevId": "79657afa-3ed8-4c30-be60-15a7f14a4df9",
   "version": "7",
   "dialect": "postgresql",
@@ -4117,6 +4117,148 @@
       },
       "isRLSEnabled": false
     },
+    "public.outcome_notice": {
+      "name": "outcome_notice",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome_update_id": {
+          "name": "outcome_update_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "outcome_notice_user_active": {
+          "name": "outcome_notice_user_active",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"outcome_notice\".\"archived_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "outcome_notice_update": {
+          "name": "outcome_notice_update",
+          "columns": [
+            {
+              "expression": "outcome_update_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "outcome_notice_user_id_app_user_actor_id_fk": {
+          "name": "outcome_notice_user_id_app_user_actor_id_fk",
+          "tableFrom": "outcome_notice",
+          "tableTo": "app_user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "actor_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "outcome_notice_outcome_update_id_outcome_update_id_fk": {
+          "name": "outcome_notice_outcome_update_id_outcome_update_id_fk",
+          "tableFrom": "outcome_notice",
+          "tableTo": "outcome_update",
+          "columnsFrom": [
+            "outcome_update_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "outcome_notice_user_update": {
+          "name": "outcome_notice_user_update",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "outcome_update_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "outcome_notice_kind": {
+          "name": "outcome_notice_kind",
+          "value": "\"outcome_notice\".\"kind\" IN ('mention', 'posted')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.outcome_team": {
       "name": "outcome_team",
       "schema": "",
@@ -5366,163 +5508,6 @@
         "rate_limit_bucket_level_not_negative": {
           "name": "rate_limit_bucket_level_not_negative",
           "value": "\"rate_limit_bucket\".\"level\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.reaction": {
-      "name": "reaction",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "uuidv7()"
-        },
-        "comment_id": {
-          "name": "comment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "outcome_update_id": {
-          "name": "outcome_update_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "actor_id": {
-          "name": "actor_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "emoji": {
-          "name": "emoji",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "reaction_comment_actor_emoji": {
-          "name": "reaction_comment_actor_emoji",
-          "columns": [
-            {
-              "expression": "comment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "actor_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "emoji",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"reaction\".\"comment_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "reaction_outcome_update_actor_emoji": {
-          "name": "reaction_outcome_update_actor_emoji",
-          "columns": [
-            {
-              "expression": "outcome_update_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "actor_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "emoji",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"reaction\".\"outcome_update_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "reaction_comment_id_comment_id_fk": {
-          "name": "reaction_comment_id_comment_id_fk",
-          "tableFrom": "reaction",
-          "tableTo": "comment",
-          "columnsFrom": [
-            "comment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "reaction_outcome_update_id_outcome_update_id_fk": {
-          "name": "reaction_outcome_update_id_outcome_update_id_fk",
-          "tableFrom": "reaction",
-          "tableTo": "outcome_update",
-          "columnsFrom": [
-            "outcome_update_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "reaction_actor_id_actor_id_fk": {
-          "name": "reaction_actor_id_actor_id_fk",
-          "tableFrom": "reaction",
-          "tableTo": "actor",
-          "columnsFrom": [
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "reaction_emoji": {
-          "name": "reaction_emoji",
-          "value": "\"reaction\".\"emoji\" IN ('👍', '👀', '✅', '❤️', '🎉', '🚀')"
-        },
-        "reaction_target": {
-          "name": "reaction_target",
-          "value": "(\"reaction\".\"comment_id\" IS NOT NULL) <> (\"reaction\".\"outcome_update_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
