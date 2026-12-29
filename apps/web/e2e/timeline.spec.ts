@@ -18,7 +18,7 @@ import {
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
-import { stopFollowingChanges } from "./api.ts";
+import { stopFollowingChanges, watchReads } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -697,6 +697,10 @@ test("the last span grows without a request, and a task handed over while the ti
   const row = await task("Prune the pear trees", { assigneeId: mira.user.id });
   await page.clock.install({ time: Date.now() + 2 * day + 60_000 });
   const requests = spanRequests(page);
+  const spanReads = watchReads(
+    page,
+    (request) => new URL(request.url()).pathname === "/api/v1/task-spans",
+  );
   const followAgain = await stopFollowingChanges(page);
   await installApiSession(page, mira.api);
   await showTimeline(page, key);
@@ -704,8 +708,8 @@ test("the last span grows without a request, and a task handed over while the ti
     expect(link(page, row)).toHaveAccessibleDescription(words);
   await described(/ Waits for Mira Vane 2 days$/);
   await page.clock.fastForward(5_000);
-  await page.waitForLoadState("networkidle");
   await expect.poll(() => requests.length).toBeGreaterThan(0);
+  await spanReads.settled();
   const before = requests.length;
   await page.clock.fastForward(day);
   await described(/ Waits for Mira Vane 3 days$/);
