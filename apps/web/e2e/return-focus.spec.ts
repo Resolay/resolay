@@ -61,12 +61,14 @@ for (const view of ["list", "board", "Inbox"] as const) {
   });
 }
 
-for (const archive of [false, true]) {
-  test(`Back after two Inbox steps focuses ${archive ? "the next row if the last notification is archived" : "the last notification"}`, async ({
-    page,
-  }) => {
+for (const [archive, atEnd, expected] of [
+  [false, false, "the last notification"],
+  [true, false, "the next row if the last notification is archived"],
+  [true, true, "the previous row if the final notification is archived"],
+] as const) {
+  test(`Back after two Inbox steps focuses ${expected}`, async ({ page }) => {
     const { reader, assign } = await tasks();
-    const next = await assign("Order the desks");
+    const next = atEnd ? null : await assign("Order the desks");
     const last = await assign("Order the chairs");
     const second = await assign("Order the lights");
     const first = await assign("Order the shelves");
@@ -74,7 +76,7 @@ for (const archive of [false, true]) {
     const initial = row(page, first.identifier);
     await expect(
       page.getByRole("list", { name: "Notifications" }).getByRole("link"),
-    ).toHaveCount(4);
+    ).toHaveCount(atEnd ? 3 : 4);
     await initial.press("Enter");
     await expect(
       page.getByRole("heading", { name: first.title, exact: true }),
@@ -87,13 +89,19 @@ for (const archive of [false, true]) {
     }
     if (archive) {
       await page.getByRole("button", { name: "Archive notification" }).click();
-      await expect(
-        page.getByRole("heading", { name: next.title, exact: true }),
-      ).toBeVisible();
+      if (next) {
+        await expect(
+          page.getByRole("heading", { name: next.title, exact: true }),
+        ).toBeVisible();
+      } else {
+        await expect(page).toHaveURL("/inbox");
+      }
     }
     await page.goBack();
     await expect(page).toHaveURL("/inbox");
     if (archive) await expect(row(page, last.identifier)).toHaveCount(0);
-    await expectFocusOn(row(page, archive ? next.identifier : last.identifier));
+    await expectFocusOn(
+      row(page, archive ? (next ?? second).identifier : last.identifier),
+    );
   });
 }

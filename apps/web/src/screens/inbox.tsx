@@ -917,6 +917,8 @@ export function useOpenedNotification(
   const here = () =>
     history.state?.__TSR_key === entry && session === currentSession();
   const go = async (next?: Notification, focusStayed = watchFocus()) => {
+    if (next && opened?.from)
+      saveRow(opened.from, next.task.identifier, visible.indexOf(next));
     const inboxHref = tab === "other" ? "/inbox?tab=other" : "/inbox";
     const destination = next && taskHref(next);
     await navigate({
@@ -941,8 +943,6 @@ export function useOpenedNotification(
       return;
     if (command === "next" || command === "previous") {
       const next = neighbors[command === "previous" ? 0 : 1];
-      if (next && opened?.from)
-        saveRow(opened.from, next.task.identifier, visible.indexOf(next));
       if (next) void go(next);
     } else if (command === "snooze" || command === "archive") {
       from.current = document.activeElement as HTMLElement;
