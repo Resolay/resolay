@@ -3,6 +3,7 @@ import {
   createTaskRoute,
   getTaskRoute,
   listStatusesRoute,
+  problemType,
   type StatusType,
   type Task,
   type UpdateTask,
@@ -284,6 +285,36 @@ test("marking and undoing an already canceled copy updates both pages and search
   await expect(listedCopy).not.toContainText(badge(original));
   await row(page, original).click();
   await expect(duplicates).toBeHidden();
+});
+
+test("choosing a different original keeps the existing duplicate link", async ({
+  page,
+}) => {
+  const { reader, copy, original, add, stored } = await tasks();
+  const other = await add("Schedule the pickup");
+  await openSignedIn(page, reader.api, taskPath(copy));
+  await chooseOriginal(page, original);
+  await mark(page).click();
+  await expect(originalLink(page, original)).toBeVisible();
+  await expect(undo(page)).toBeVisible();
+
+  await chooseOriginal(page, other);
+  const patch = nextPatch(page, copy);
+  await mark(page).click();
+  const refusal = await patch;
+  expect(refusal.status()).toBe(422);
+  expect(await refusal.json()).toMatchObject({
+    type: problemType("invalid-duplicate"),
+  });
+  await expect(originalLink(page, original)).toBeVisible();
+  expect((await stored()).duplicateOf).toBe(original.identifier);
+
+  await undo(page).click();
+  await expect(originalLink(page, original)).toBeHidden();
+  expect(await stored()).toMatchObject({
+    duplicateOf: null,
+    statusId: copy.statusId,
+  });
 });
 
 test("saving a duplicate keeps its visible link offline and omits a private original for other readers", async ({
