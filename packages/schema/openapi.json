@@ -5605,6 +5605,13 @@
                   "$ref": "#/components/schemas/TaskIdentifier"
                 }
               },
+              "related": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                },
+                "description": "Tasks related to this task that the caller can read."
+              },
               "relay": {
                 "type": "array",
                 "items": {
@@ -5666,6 +5673,120 @@
               }
             }
           }
+        ]
+      },
+      "TaskSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "title": {
+            "type": "string"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "dueOn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DueOn"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "assigneeId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "delegateId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "holderId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "isBlocked": {
+            "type": "boolean"
+          },
+          "parentId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "projectId",
+          "title",
+          "statusType",
+          "assigneeId",
+          "delegateId",
+          "holderId",
+          "isBlocked",
+          "parentId"
         ]
       },
       "ChangeTimelineItem": {
@@ -5799,120 +5920,6 @@
           {
             "$ref": "#/components/schemas/HiddenTask"
           }
-        ]
-      },
-      "TaskSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          "identifier": {
-            "$ref": "#/components/schemas/TaskIdentifier"
-          },
-          "projectId": {
-            "$ref": "#/components/schemas/ProjectId"
-          },
-          "outcomeId": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OutcomeId"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "title": {
-            "type": "string"
-          },
-          "statusType": {
-            "$ref": "#/components/schemas/StatusType"
-          },
-          "dueOn": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DueOn"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "assigneeId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "delegateId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "holderId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "isBlocked": {
-            "type": "boolean"
-          },
-          "parentId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TaskId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
-          }
-        },
-        "required": [
-          "id",
-          "identifier",
-          "projectId",
-          "title",
-          "statusType",
-          "assigneeId",
-          "delegateId",
-          "holderId",
-          "isBlocked",
-          "parentId"
         ]
       },
       "HiddenTask": {
@@ -6408,6 +6415,36 @@
             },
             "maxItems": 50,
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 100,
+            "description": "Tasks to relate to this task, by UUID or identifier, in any project the caller can read. Symmetric and idempotent."
+          },
+          "removeRelated": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 100,
+            "description": "Related tasks to unlink, by UUID or identifier. Removals apply before additions."
           },
           "pullRequests": {
             "type": "array",
@@ -28505,7 +28542,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `invalid-duplicate`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `invalid-duplicate`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. `task-archived`: neither task may be archived when adding a related link. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {

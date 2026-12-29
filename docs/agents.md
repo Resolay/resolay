@@ -87,7 +87,7 @@ When a public pull request must keep the task identifier private, keep the ident
 
 ### Plan steps and find work that can start
 
-Use child tasks when several steps share a goal. Use a dependency when starting a step before another finishes would waste work or give a wrong result.
+Use child tasks when several steps share a goal. Use a dependency when starting a step before another finishes would waste work or give a wrong result. Use `related` on `save_task` when tasks share context without one waiting on the other.
 
 1. Create the parent with `save_task` and `{"teamId":"<Team ID>","title":"Prepare a rollout","idempotencyKey":"<new key>"}`. Use its `task.identifier` as `parentId` on each child. Take an `unstarted` status ID from `list_task_statuses` with `{"team":"ENG"}`.
 2. For a child with a prerequisite, call `save_task` with `{"teamId":"<Team ID>","parentId":"<parent>","title":"Run checks","statusId":"<unstarted status ID>","blockedBy":["<prerequisite>"],"idempotencyKey":"<new key>"}`. Check the returned `task.parentId`. For independent children, leave out `blockedBy` and put the preferred order in the parent's `description` with `save_task`, its `id`, current `ifMatch` and fresh `idempotencyKey`. Read back the description.

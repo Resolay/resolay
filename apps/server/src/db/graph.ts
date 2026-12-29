@@ -9,13 +9,20 @@ import {
   TaskIdentifier,
   type TaskSummary,
 } from "@resolay/schema";
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { Reader } from "../auth/scopes.ts";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
-import { activeProject, dependency, project, status, task } from "./schema.ts";
+import {
+  activeProject,
+  dependency,
+  project,
+  status,
+  task,
+  taskRelation,
+} from "./schema.ts";
 import {
   isBlockedColumn,
   isWaitingColumn,
@@ -156,6 +163,26 @@ export async function summaries(
       { ...row, identifier: TaskIdentifier.parse(`${key}-${number}`) },
     ]),
   );
+}
+
+export async function relatedTasksOf(
+  db: Queryable,
+  reader: TeamReader,
+  id: TaskId,
+): Promise<TaskSummary[]> {
+  const links = await db
+    .select({
+      other: sql<TaskId>`case when ${taskRelation.taskA} = ${id} then ${taskRelation.taskB} else ${taskRelation.taskA} end`,
+    })
+    .from(taskRelation)
+    .where(or(eq(taskRelation.taskA, id), eq(taskRelation.taskB, id)));
+  if (links.length === 0) return [];
+  const byId = await summaries(
+    db,
+    links.map((link) => link.other),
+    reader,
+  );
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 async function edgesAmong(
