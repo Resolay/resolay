@@ -1,5 +1,5 @@
 {
-  "id": "91af4344-3e94-4bc0-abce-b6c2fa5d7169",
+  "id": "f5f352ba-21f5-4fe6-9cfe-4bfa9701a50f",
   "prevId": "edde6129-ca64-40bc-921a-e2856c140c38",
   "version": "7",
   "dialect": "postgresql",
@@ -1354,6 +1354,38 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "comment_search_grams": {
+          "name": "comment_search_grams",
+          "columns": [
+            {
+              "expression": "resolay_search_grams(\"body\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"comment\".\"deleted_at\" IS NULL AND \"comment\".\"type\" <> 'agent_progress'",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "comment_search_words": {
+          "name": "comment_search_words",
+          "columns": [
+            {
+              "expression": "to_tsvector('simple', \"body\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"comment\".\"deleted_at\" IS NULL AND \"comment\".\"type\" <> 'agent_progress'",
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         }
       },
@@ -4331,12 +4363,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "next_number": {
           "name": "next_number",
           "type": "integer",
@@ -6230,6 +6256,21 @@
           "where": "\"task\".\"assignee_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "task_search_words": {
+          "name": "task_search_words",
+          "columns": [
+            {
+              "expression": "to_tsvector('simple', \"title\" || ' ' || \"description\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         }
       },

@@ -653,9 +653,19 @@ export function CommandHost({ children }: { children: ReactNode }) {
             people={people}
             templates={templates}
             teamKey={team?.key}
-            onOpenTask={(identifier) =>
+            onOpenTask={(identifier, commentId) =>
               closeAndNavigate(() =>
-                navigate({ to: "/tasks/$identifier", params: { identifier } }),
+                navigate({
+                  to: "/tasks/$identifier",
+                  params: { identifier },
+                  ...(commentId && {
+                    hash: `comment-${commentId}`,
+                    hashScrollIntoView: false,
+                    state: (previous) => ({
+                      commentVisit: (previous.commentVisit ?? 0) + 1,
+                    }),
+                  }),
+                }),
               )
             }
             onCloseAutoFocus={settleFocus}

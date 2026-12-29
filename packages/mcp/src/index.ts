@@ -455,6 +455,7 @@ export function createMcpServer(
     myActivityAt,
     parentIdentifier,
     holderActedAt,
+    matchedComment,
   }: ListedTask) => ({
     identifier,
     title,
@@ -467,6 +468,7 @@ export function createMcpServer(
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
     ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
     ...(holderActedAt !== undefined ? { holderActedAt } : {}),
+    ...(matchedComment !== undefined ? { matchedComment } : {}),
   });
 
   register(
@@ -525,14 +527,14 @@ export function createMcpServer(
     "list_tasks",
     {
       description:
-        "List tasks that match the filters; `statusType` accepts one or several types. Your own work, including tasks given back to you, is `holder` me with `open` true.",
+        "List tasks that match the filters; `statusType` accepts one or several types. Your own work, including tasks given back to you, is `holder` me with `open` true. Before you ask a person, pass `q` with `comments` true to search earlier tasks and comments.",
       inputSchema: TaskListInput.extend({
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting. Adds myActivityAt with activity, parentIdentifier with rowContext, holderActedAt with holderActivity, and id, version, holderId, assigneeId, lastHandoff, statusName, and statusType with handoffLine.",
+          "When true, return identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting. Adds myActivityAt with activity, parentIdentifier with rowContext, holderActedAt with holderActivity, matchedComment on comment matches with comments, and id, version, holderId, assigneeId, lastHandoff, statusName, and statusType with handoffLine.",
         ),
       }),
     },
@@ -545,6 +547,7 @@ export function createMcpServer(
       rowContext,
       holderActivity,
       handoffLine,
+      comments,
       ...query
     }) =>
       answer(async () => {
@@ -558,6 +561,7 @@ export function createMcpServer(
             rowContext: flag(rowContext),
             holderActivity: flag(holderActivity),
             handoffLine: flag(handoffLine),
+            comments: flag(comments),
           },
         });
         return {

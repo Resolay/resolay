@@ -57,7 +57,7 @@ describe("shellKeyOf", () => {
     ["k", { ctrlKey: true, isComposing: true }],
     ["c", { repeat: true }],
     ["k", { ctrlKey: true, repeat: true }],
-    ["c", { shiftKey: true }],
+    ["C", { shiftKey: true }],
     ["c", { altKey: true }],
     ["c", { ctrlKey: true }],
     ["k", { ctrlKey: true, shiftKey: true }],
@@ -101,6 +101,33 @@ describe("shellKeyOf", () => {
     expect(shellKeyOf(press("k", { ctrlKey: true }), off)).toBe("commandMenu");
   });
 
+  test.each([
+    ["D", { shiftKey: true }, "due"],
+    ["m", {}, "comment"],
+  ] as const)(
+    "%s with %o opens %s only when single-key shortcuts apply",
+    (key, modifiers, action) => {
+      expect(shellKeyOf(press(key, modifiers), on)).toBe(action);
+      expect(shellKeyOf(press(key, modifiers), off)).toBeNull();
+      for (const blocked of [
+        { repeat: true },
+        { isComposing: true },
+        { keyCode: 229 },
+        { defaultPrevented: true },
+        { altKey: true },
+        { ctrlKey: true },
+        { metaKey: true },
+        { target: inside("input") },
+        { target: inside('[role="menu"]') },
+        { target: inside('[role="dialog"]') },
+      ]) {
+        expect(
+          shellKeyOf(press(key, { ...modifiers, ...blocked }), on),
+        ).toBeNull();
+      }
+    },
+  );
+
   test("every shell-keys entry in shortcutEntries matches shellKeyOf", () => {
     const entries = shortcutEntries.filter((entry) => entry.shellKey);
     const keyPressFor = (keys: string): KeyPress => {
@@ -135,6 +162,8 @@ describe("shellKeyOf", () => {
         "labels",
         "delegate",
         "take",
+        "due",
+        "comment",
       ]),
     );
   });

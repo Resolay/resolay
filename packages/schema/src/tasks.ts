@@ -752,6 +752,12 @@ export const TaskListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description: "With true, include lastHandoff, statusName, and statusType.",
   }),
+  comments: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
+  }),
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
@@ -763,6 +769,12 @@ export const TaskListInput = TaskListQuery.extend({
     .optional()
     .describe(
       "One status type, or an array of status types to match any of them.",
+    ),
+  comments: z
+    .boolean()
+    .optional()
+    .describe(
+      "With q, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches, and comment matches include matchedComment.",
     ),
   handoffLine: z
     .boolean()
@@ -802,6 +814,16 @@ export const ListedTask = Task.extend({
     description:
       "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not.",
   }),
+  matchedComment: z
+    .object({
+      id: CommentId,
+      excerpt: z.string(),
+    })
+    .optional()
+    .openapi({
+      description:
+        "Present when `comments=true` matched the task only in a comment or hand-off note. Holds the comment ID and a plain-text excerpt around the match.",
+    }),
 });
 export type ListedTask = z.infer<typeof ListedTask>;
 
@@ -1121,6 +1143,7 @@ export const TaskSpansQuery = TaskListQuery.omit({
   rowContext: true,
   holderActivity: true,
   handoffLine: true,
+  comments: true,
 }).extend({
   limit: z.coerce.number().int().min(1).max(maxSpannedTasks).default(50),
   ids: z

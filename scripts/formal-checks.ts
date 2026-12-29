@@ -162,6 +162,10 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "comment-visit": {
+    actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
+    invariants: ["onlyCurrentVisitFocuses"],
+  },
   "command-highlight": {
     actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
     invariants: ["lostHighlightStaysCleared"],
@@ -908,6 +912,11 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/comment-visit.tla.ts": {
+    inventory: inventory["comment-visit"],
+    minimumStates: 7,
+    singleWorker: true,
+  },
   "formal/command-highlight.tla.ts": {
     inventory: inventory["command-highlight"],
     minimumStates: 12,
@@ -1632,6 +1641,12 @@ export const checks = {
     "focusFollowsTheLatestAction",
     "focusTitle",
     valueIs("focus", "target"),
+  ),
+  "formal/mutants/comment-visit-stale-answer.tla.ts": mutant(
+    "comment-visit",
+    "onlyCurrentVisitFocuses",
+    "chooseResult chooseResult receiveLiveComment",
+    valueIs("focused", true),
   ),
   "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
     "command-highlight",
