@@ -716,4 +716,84 @@ describe("view preferences", () => {
       { preferences: stored, updated_at: new Date(record.updatedAt) },
     ]);
   });
+
+  test("outcomeTasks stores personal and shared project task preferences without a team", async () => {
+    const { workspace, ada, bob } = await engWithMember();
+    const own = await created(workspace, ada.credentials, {
+      type: "user",
+      viewType: "outcomeTasks",
+      preferences: {
+        layout: "board",
+        taskGrouping: "assignee",
+        showCompletedTasks: "none",
+      },
+    });
+    expect(own).toEqual({
+      id: expect.any(String),
+      type: "user",
+      viewType: "outcomeTasks",
+      projectId: null,
+      teamId: null,
+      preferences: {
+        layout: "board",
+        taskGrouping: "assignee",
+        showCompletedTasks: "none",
+      },
+      createdAt: expect.any(String),
+      updatedAt: own.createdAt,
+    });
+    const shared = await created(workspace, bob.credentials, {
+      type: "workspace",
+      viewType: "outcomeTasks",
+      preferences: { taskGrouping: "priority" },
+    });
+    expect(
+      await records(workspace, ada.credentials, "viewType=outcomeTasks"),
+    ).toEqual([own, shared]);
+    expect(
+      await records(workspace, bob.credentials, "viewType=outcomeTasks"),
+    ).toEqual([shared]);
+
+    const patched = await patch(workspace, ada.credentials, own.id, {
+      layout: "list",
+      taskGrouping: "statusType",
+    });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect((patched.body as ViewPreferences).preferences).toEqual({
+      layout: "list",
+      taskGrouping: "statusType",
+    });
+
+    refused(
+      await create(workspace, ada.credentials, {
+        type: "user",
+        viewType: "outcomeTasks",
+        project: "ENG",
+        preferences: {},
+      }),
+      "validation",
+    );
+    refused(
+      await read(
+        workspace,
+        ada.credentials,
+        "viewType=outcomeTasks&project=ENG",
+      ),
+      "validation",
+    );
+    for (const invalid of [
+      { taskGrouping: "status" },
+      { orderManually: true },
+      { showTimeline: true },
+    ]) {
+      refused(
+        await create(workspace, ada.credentials, {
+          type: "user",
+          viewType: "outcomeTasks",
+          preferences: invalid,
+        }),
+        "validation",
+      );
+    }
+  });
 });

@@ -157,8 +157,35 @@ test("the active and backlog views of a team start grouped by status and ordered
 
 test("a board never shows a list without grouping: no grouping becomes status grouping, and the other groupings stay", () => {
   expect(boardGrouping("none")).toBe("status");
+  expect(boardGrouping("none", "statusType")).toBe("statusType");
   expect(boardGrouping("priority")).toBe("priority");
   expect(boardGrouping("assignee")).toBe("assignee");
+});
+
+test("outcomeTasks defaults to list grouped by statusType with all completed tasks and offers assignee grouping", () => {
+  expect(resolveDisplay("outcomeTasks", storedDisplay([]), untouched)).toEqual({
+    layout: "list",
+    taskGrouping: "statusType",
+    viewOrdering: "priority",
+    showCompletedTasks: "all",
+    fieldPriority: true,
+    fieldAssignee: true,
+    fieldLabels: true,
+    showEmptyGroupsList: false,
+    showEmptyGroupsBoard: true,
+    fieldTimeInStatus: true,
+    fieldTimeWithHolder: false,
+    fieldParent: true,
+    fieldSubTasks: true,
+    fieldLastHandoff: false,
+    orderManually: false,
+    orderByTimeInStatus: false,
+    orderByRecentlyFinished: false,
+    showTimeline: false,
+  });
+  expect(
+    displayViews.outcomeTasks.choices.taskGrouping.map((c) => c.value),
+  ).toEqual(["statusType", "priority", "assignee", "none"]);
 });
 
 test("team views offer assignee grouping and My tasks views do not", () => {

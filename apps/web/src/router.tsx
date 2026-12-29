@@ -32,6 +32,7 @@ import {
   projectsQuery,
   pushSubscriptionsQuery,
   signedInUser,
+  viewPreferencesQuery,
   viewQuery,
   viewsQuery,
 } from "./api.ts";
@@ -336,6 +337,10 @@ const outcomeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/project/$id",
   validateSearch: projectTaskSearch,
+  loader: ({ context: { queryClient } }) =>
+    void queryClient.prefetchQuery(
+      viewPreferencesQuery({ viewType: "outcomeTasks" }),
+    ),
   component: function OutcomeRoute() {
     return (
       <OutcomeScreen

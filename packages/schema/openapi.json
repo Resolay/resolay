@@ -7553,9 +7553,10 @@
           "myTasks",
           "myTasksCreatedByMe",
           "myTasksSubscribedTo",
-          "myTasksActivity"
+          "myTasksActivity",
+          "outcomeTasks"
         ],
-        "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks."
+        "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks and a project's tasks."
       },
       "ViewPreferencesValues": {
         "type": "object",
@@ -8360,6 +8361,103 @@
                   },
                   "fieldSubTasks": {
                     "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "outcomeTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "statusType",
+                      "priority",
+                      "assignee",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "orderReversed": {
+                    "type": "boolean",
+                    "description": "Reverses the chosen ordering when it is not manual."
+                  },
+                  "showCompletedTasks": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "none"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  },
+                  "fieldLabels": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeInStatus": {
+                    "type": "boolean"
+                  },
+                  "fieldTimeWithHolder": {
+                    "type": "boolean"
+                  },
+                  "orderByTimeInStatus": {
+                    "type": "boolean",
+                    "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+                  },
+                  "orderByRecentlyFinished": {
+                    "type": "boolean",
+                    "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+                  },
+                  "fieldParent": {
+                    "type": "boolean"
+                  },
+                  "fieldSubTasks": {
+                    "type": "boolean"
+                  },
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -31821,7 +31919,7 @@
               "$ref": "#/components/schemas/ViewType"
             },
             "required": true,
-            "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks.",
+            "description": "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks and a project's tasks.",
             "name": "viewType",
             "in": "query"
           },

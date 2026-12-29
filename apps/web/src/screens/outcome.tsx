@@ -17,13 +17,9 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import {
-  Link,
-  useLocation,
-  useNavigate,
-  useRouter,
-} from "@tanstack/react-router";
-import {
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -33,6 +29,7 @@ import {
 import {
   api,
   captureSession,
+  everyActorQuery,
   managesProject,
   membersQuery,
   meQuery,
@@ -44,14 +41,7 @@ import {
   readAfterConflict,
   statusesQuery,
 } from "../api.ts";
-import {
-  boardGrouping,
-  type Display,
-  resolveDisplay,
-  sortOf,
-  storedDisplay,
-  untouched,
-} from "../display-options.ts";
+import { boardGrouping, sortOf } from "../display-options.ts";
 import { fieldErrors } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import {
@@ -66,6 +56,7 @@ import {
   projectTaskSearch,
 } from "../outcome-search.ts";
 import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
+import { NewTask } from "../shell/list-header.tsx";
 import { composing } from "../shell-keys.ts";
 import {
   filtersFromSearch,
@@ -110,6 +101,7 @@ import { NewerVersion } from "../ui/newer-version.tsx";
 import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { TitleHeading, titleInputStyle } from "../ui/title-field.tsx";
+import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
 import { useToday } from "../ui/when.tsx";
 import {
@@ -120,18 +112,6 @@ import {
 import { NotFound } from "./not-found.tsx";
 import { OutcomeUpdates } from "./outcome-updates.tsx";
 import { Progress, ProgressExplanation, stateLabels } from "./outcomes.tsx";
-
-declare module "@tanstack/react-router" {
-  interface HistoryState {
-    outcomeDisplay?: { id: OutcomeId; value: Display };
-  }
-}
-
-const defaultDisplay: Display = {
-  ...resolveDisplay("myTasks", storedDisplay([]), untouched),
-  showCompletedTasks: "all",
-  fieldTimeWithHolder: false,
-};
 
 export function OutcomeScreen({
   id,
@@ -169,11 +149,13 @@ function LoadedOutcome({
     <>
       {outcomeNotFound(error) ? <NotFound /> : failure}
       {outcome && (
-        <OutcomeDetail
-          key={`${me.id}-${id}`}
-          outcome={outcome}
-          search={search}
-        />
+        <Suspense fallback={<LoadingRows />}>
+          <OutcomeDetail
+            key={`${me.id}-${id}`}
+            outcome={outcome}
+            search={search}
+          />
+        </Suspense>
       )}
       {!outcome && !failure && <LoadingRows />}
       {!outcome && error && (
@@ -398,11 +380,9 @@ function OutcomeDetail({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const router = useRouter();
-  const savedDisplay = useLocation({
-    select: ({ state }) => state.outcomeDisplay,
-  });
-  const display =
-    savedDisplay?.id === outcome.id ? savedDisplay.value : defaultDisplay;
+  const options = useDisplayOptions({ viewType: "outcomeTasks" });
+  const { display } = options;
+  const { data: directory } = useQuery(everyActorQuery);
   useComposeProject(undefined, outcome.archivedAt ? undefined : { outcome });
   const [removalError, setRemovalError] = useState<{
     count: number;
@@ -687,33 +667,23 @@ function OutcomeDetail({
   );
   const grouping =
     display.layout === "board"
-      ? boardGrouping(display.taskGrouping)
+      ? boardGrouping(display.taskGrouping, "statusType")
       : display.taskGrouping;
   const allGroups = groupRows(rows, grouping, {
+    finishedFirst: display.orderByRecentlyFinished,
     statuses,
     activityDate: localActivityDate,
+    assignee: { me: me.id, actors: directory ?? actors },
   });
   const groups =
     display.layout === "board" ? allGroups : withoutEmptyGroups(allGroups);
   const validation = [...fieldErrors(edit.error).values()][0];
   const TaskView = display.layout === "board" ? TaskBoard : TaskList;
-  const options = {
-    view: { viewType: "myTasks" as const },
-    display,
-    saved: true,
-    change: (changes: Partial<Display>) =>
-      void navigate({
-        to: ".",
-        search: true,
-        hash: true,
-        state: (state) => ({
-          ...state,
-          outcomeDisplay: { id: outcome.id, value: { ...display, ...changes } },
-        }),
-        replace: true,
-        resetScroll: false,
-      }),
-  };
+  const canCreateTask =
+    !outcome.archivedAt &&
+    teams.data.some(
+      ({ id, myRole }) => myRole !== null && visibleIds.includes(id),
+    );
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:gap-x-10">
       <div className="grid min-w-0 content-start gap-6 lg:col-start-1 lg:row-start-1">
@@ -763,6 +733,7 @@ function OutcomeDetail({
         <ErrorAlert error={archive.error} />
         <OutcomeUpdates
           id={outcome.id}
+          projectName={outcome.name}
           viewer={me.id}
           editable={!locked}
           managesLead={!!lead && !teams.isError && managesProject(lead, me)}
@@ -865,7 +836,8 @@ function OutcomeDetail({
               tasks={visibleTasks}
               onChange={setFilters}
             />
-            <DisplayMenu options={options} localOnly />
+            <DisplayMenu options={options} />
+            {canCreateTask ? <NewTask context={{ outcome }} /> : null}
             {taskTeam ? (
               <Link
                 className={buttonStyles("secondary")}

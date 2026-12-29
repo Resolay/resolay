@@ -183,6 +183,27 @@ export const displayViews: Record<ViewType, ViewDisplay> = {
       ],
     },
   },
+  outcomeTasks: {
+    builtIn: {
+      layout: "list",
+      taskGrouping: "statusType",
+      viewOrdering: "priority",
+      showCompletedTasks: "all",
+      ...commonDefaults,
+      fieldTimeWithHolder: false,
+    },
+    choices: {
+      layout: layoutChoices,
+      taskGrouping: [
+        { value: "statusType", label: "Status type" },
+        priorityGrouping,
+        { value: "assignee", label: "Assignee" },
+        noGrouping,
+      ],
+      viewOrdering: orderings,
+      showCompletedTasks: myTasksChoices.showCompletedTasks,
+    },
+  },
 };
 
 export const sortOf = {
@@ -195,8 +216,11 @@ export const sortOf = {
 export const taskSort = (display: Display) =>
   display.orderManually ? "manual" : sortOf[display.viewOrdering];
 
-export function boardGrouping(grouping: Grouping): Grouping {
-  return grouping === "none" ? "status" : grouping;
+export function boardGrouping(
+  grouping: Grouping,
+  fallback: Grouping = "status",
+): Grouping {
+  return grouping === "none" ? fallback : grouping;
 }
 
 export type StoredDisplay = {

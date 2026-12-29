@@ -18,15 +18,15 @@ A team cannot be removed while any of its tasks are linked to the Project, inclu
 
 ## Work on a Project
 
-Use **Filter** to narrow the Project's task list by assignee, holder, priority, due date, updated, or text; the filter stands in the page address and works with **Back**. Use **Display** to change how the Project's tasks are shown. Those choices survive a reload or a return with your browser's **Back** button. Opening the address in a new tab uses the default display.
+Use **Filter** to narrow the Project's task list by assignee, holder, priority, due date, updated, or text; the filter stands in the page address and works with **Back**. Use **Display** to change how the Project's tasks are shown, including grouping by assignee. Your display choices are saved for your account across all Projects, devices, and offline sessions.
 
-With single-key shortcuts on, press **C** on the Project page to start a task in the Project. The form keeps your usual team if it participates or selects another of your participating teams. You can clear **Project**. The form leaves it empty if none of your teams participate. A resumed draft keeps its own choices.
+Choose **New task** in **Tasks**, or press **C** with single-key shortcuts on, to start a task in the Project. The button appears when the Project is not archived and you belong to a participating team. The form keeps your usual team if it participates or selects another of your participating teams. You can clear **Project**. The form leaves it empty if none of your teams participate. A resumed draft keeps its own choices.
 
 ## Share a Project update
 
 Choose **Write update**, set the Project's health, and say what changed and what you need from others. Everyone who can open the Project can read its updates, including people who join later.
 
-On the Projects list, follow **Latest update** to open the newest update. Choose **Earlier updates** to see older posts. Use an update's menu to edit your own post or delete it. Managers of the lead team can also delete updates. Archived Projects keep their update history.
+On the Projects list, follow **Latest update** to open the newest update. Choose **Earlier updates** to see older posts. Use an update's menu to copy it as Markdown, or to edit or delete your own post. Managers of the lead team can also delete updates. Archived Projects keep their update history.
 
 ## Progress and visibility
 

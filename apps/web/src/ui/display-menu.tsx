@@ -1,3 +1,4 @@
+import { viewPreferencesOf } from "@resolay/schema";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode, Ref } from "react";
 import {
@@ -195,13 +196,7 @@ export function DisplayTrigger() {
   );
 }
 
-export function DisplayMenu({
-  options,
-  localOnly = false,
-}: {
-  options: DisplayOptions;
-  localOnly?: boolean;
-}) {
+export function DisplayMenu({ options }: { options: DisplayOptions }) {
   const { display, change } = options;
   const { viewOrdering } = display;
   const ordering = display.orderManually
@@ -211,170 +206,177 @@ export function DisplayMenu({
       : display.orderByTimeInStatus
         ? timeInStatus
         : viewOrdering;
-  const choices = localOnly
-    ? {
-        ...displayViews.allTasks.choices,
-        showCompletedTasks: displayViews.myTasks.choices.showCompletedTasks,
-        taskGrouping: [
-          { value: "statusType" as const, label: "Status type" },
-          ...displayViews.allTasks.choices.taskGrouping.filter(
-            ({ value }) => value !== "assignee" && value !== "holder",
-          ),
-        ],
-      }
-    : displayViews[options.view.viewType].choices;
+  const shape = viewPreferencesOf[options.view.viewType].shape;
+  const choices = displayViews[options.view.viewType].choices;
   const layout = shownLayout(display);
   const onBoard = choices.layout !== null && layout === "board";
+  const fallbackGrouping = choices.taskGrouping[0]?.value ?? "status";
   const emptyGroups = emptyGroupsKey[layout];
   const offersEmptyGroups =
-    !localOnly &&
-    choices.layout !== null &&
-    (onBoard || display.taskGrouping !== "none");
+    emptyGroups in shape && (onBoard || display.taskGrouping !== "none");
   const groupings = onBoard
     ? choices.taskGrouping.filter((choice) => choice.value !== "none")
     : choices.taskGrouping;
   return (
     <Menu modal={false}>
       <DisplayTrigger />
-      <MenuContent align="end" className="w-60">
-        {choices.layout === null ? null : (
+      <MenuContent
+        align="end"
+        className="w-60 sm:grid sm:w-120 sm:grid-cols-2 sm:gap-x-1 [&_[role^=menuitem]]:h-7"
+      >
+        <div>
+          {choices.layout === null ? null : (
+            <ChoiceGroup
+              label="Layout"
+              value={layout}
+              choices={"showTimeline" in shape ? teamLayouts : choices.layout}
+              onChoose={(chosen) => change(layoutChange(chosen, display))}
+            />
+          )}
           <ChoiceGroup
-            label="Layout"
-            value={layout}
-            choices={localOnly ? choices.layout : teamLayouts}
-            onChoose={(chosen) => change(layoutChange(chosen, display))}
+            label="Grouping"
+            value={
+              onBoard
+                ? boardGrouping(display.taskGrouping, fallbackGrouping)
+                : display.taskGrouping
+            }
+            choices={groupings}
+            onChoose={(grouping) => change({ taskGrouping: grouping })}
           />
-        )}
-        <ChoiceGroup
-          label="Grouping"
-          value={
-            onBoard ? boardGrouping(display.taskGrouping) : display.taskGrouping
-          }
-          choices={groupings}
-          onChoose={(grouping) => change({ taskGrouping: grouping })}
-        />
-        <ChoiceGroup
-          label="Ordering"
-          value={ordering}
-          choices={[
-            ...choices.viewOrdering,
-            ...(!localOnly && choices.layout !== null
-              ? [{ value: "manual" as const, label: "Manual" }]
-              : []),
-            { value: timeInStatus, label: "Time in status" },
-            { value: recentlyFinished, label: "Recently finished" },
-          ]}
-          onChoose={(chosen) =>
-            change({
-              viewOrdering:
-                chosen === timeInStatus ||
-                chosen === recentlyFinished ||
-                chosen === "manual"
-                  ? viewOrdering
-                  : chosen,
-              orderManually: chosen === "manual",
-              ...(display.orderReversed && { orderReversed: false }),
-              orderByTimeInStatus: chosen === timeInStatus,
-              orderByRecentlyFinished: chosen === recentlyFinished,
-              ...(chosen === recentlyFinished &&
-                display.showCompletedTasks === "none" && {
-                  showCompletedTasks: "all",
-                }),
-            })
-          }
-        />
-        {ordering !== "manual" && (
-          <MenuItem
-            onSelect={() => change({ orderReversed: !display.orderReversed })}
+          <ChoiceGroup
+            label="Ordering"
+            value={ordering}
+            choices={[
+              ...choices.viewOrdering,
+              ...("orderManually" in shape
+                ? [{ value: "manual" as const, label: "Manual" }]
+                : []),
+              { value: timeInStatus, label: "Time in status" },
+              { value: recentlyFinished, label: "Recently finished" },
+            ]}
+            onChoose={(chosen) =>
+              change({
+                viewOrdering:
+                  chosen === timeInStatus ||
+                  chosen === recentlyFinished ||
+                  chosen === "manual"
+                    ? viewOrdering
+                    : chosen,
+                orderManually: chosen === "manual",
+                ...(display.orderReversed && { orderReversed: false }),
+                orderByTimeInStatus: chosen === timeInStatus,
+                orderByRecentlyFinished: chosen === recentlyFinished,
+                ...(chosen === recentlyFinished &&
+                  display.showCompletedTasks === "none" && {
+                    showCompletedTasks: "all",
+                  }),
+              })
+            }
+          />
+          {ordering !== "manual" && (
+            <MenuItem
+              onSelect={() => change({ orderReversed: !display.orderReversed })}
+            >
+              {directionLabel(ordering, display.orderReversed)}
+            </MenuItem>
+          )}
+          {display.orderManually && (
+            <p className="px-2 py-1 text-xs text-ink-muted">
+              Moving a task changes the order for everyone on this team.
+            </p>
+          )}
+          {display.orderManually &&
+            layout === "list" &&
+            display.taskGrouping !== "none" && (
+              <>
+                <p className="px-2 py-1 text-xs text-ink-muted">
+                  {manualGroupNote}
+                </p>
+                <MenuItem
+                  aria-description={manualGroupNote}
+                  onSelect={() => change({ taskGrouping: "none" })}
+                >
+                  No grouping
+                </MenuItem>
+              </>
+            )}
+        </div>
+        <div>
+          {choices.showCompletedTasks === null ? null : (
+            <ChoiceGroup
+              label="Completed tasks"
+              value={display.showCompletedTasks}
+              choices={choices.showCompletedTasks}
+              onChoose={(completed) =>
+                change({ showCompletedTasks: completed })
+              }
+            />
+          )}
+          {offersEmptyGroups ? (
+            <CheckChoice
+              label="Show empty groups"
+              checked={display[emptyGroups]}
+              onChange={(shown) => change({ [emptyGroups]: shown })}
+            />
+          ) : null}
+          <DropdownMenu.Group
+            aria-label="Display properties"
+            className="py-0.5"
           >
-            {directionLabel(ordering, display.orderReversed)}
-          </MenuItem>
-        )}
-        {display.orderManually && (
-          <p className="px-2 py-1 text-xs text-ink-muted">
-            Moving a task changes the order for everyone on this team.
-          </p>
-        )}
-        {display.orderManually &&
-          layout === "list" &&
-          display.taskGrouping !== "none" && (
+            <MenuLabel>Display properties</MenuLabel>
+            {fields.map(({ key, label }) =>
+              display.showTimeline && notOnTimeline.includes(key) ? null : (
+                <CheckChoice
+                  key={key}
+                  label={label}
+                  checked={display[key]}
+                  onChange={(shown) => change({ [key]: shown })}
+                />
+              ),
+            )}
+            {"fieldLastHandoff" in shape && layout === "list" && (
+              <CheckChoice
+                label="Last hand-off"
+                checked={display.fieldLastHandoff}
+                onChange={(fieldLastHandoff) => change({ fieldLastHandoff })}
+              />
+            )}
+          </DropdownMenu.Group>
+          {options.resetToDefault && (
             <>
-              <p className="px-2 py-1 text-xs text-ink-muted">
-                {manualGroupNote}
-              </p>
+              <MenuSeparator />
+              {options.saved ? null : (
+                <p role="status" className="px-2 py-1.5 text-xs text-ink-muted">
+                  Not saved. These options apply to this page only.
+                </p>
+              )}
+              {options.setAsDefault && (
+                <MenuItem onSelect={options.setAsDefault}>
+                  Set as default
+                </MenuItem>
+              )}
+              {options.saveAsNew && (
+                <MenuItem onSelect={options.saveAsNew}>
+                  Save as new view
+                </MenuItem>
+              )}
+              {options.saveForEveryone && (
+                <MenuItem onSelect={options.saveForEveryone}>
+                  Save for everyone
+                </MenuItem>
+              )}
               <MenuItem
-                aria-description={manualGroupNote}
-                onSelect={() => change({ taskGrouping: "none" })}
+                disabled={!options.hasPersonal}
+                onSelect={options.resetToDefault}
+                className="data-disabled:text-ink-faint"
               >
-                No grouping
+                {options.setAsDefault
+                  ? "Reset to default"
+                  : "Reset to the view"}
               </MenuItem>
             </>
           )}
-        {choices.showCompletedTasks === null ? null : (
-          <ChoiceGroup
-            label="Completed tasks"
-            value={display.showCompletedTasks}
-            choices={choices.showCompletedTasks}
-            onChoose={(completed) => change({ showCompletedTasks: completed })}
-          />
-        )}
-        {offersEmptyGroups ? (
-          <CheckChoice
-            label="Show empty groups"
-            checked={display[emptyGroups]}
-            onChange={(shown) => change({ [emptyGroups]: shown })}
-          />
-        ) : null}
-        <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
-          <MenuLabel>Display properties</MenuLabel>
-          {fields.map(({ key, label }) =>
-            display.showTimeline && notOnTimeline.includes(key) ? null : (
-              <CheckChoice
-                key={key}
-                label={label}
-                checked={display[key]}
-                onChange={(shown) => change({ [key]: shown })}
-              />
-            ),
-          )}
-          {!localOnly && choices.layout !== null && layout === "list" && (
-            <CheckChoice
-              label="Last hand-off"
-              checked={display.fieldLastHandoff}
-              onChange={(fieldLastHandoff) => change({ fieldLastHandoff })}
-            />
-          )}
-        </DropdownMenu.Group>
-        {options.resetToDefault && !localOnly && (
-          <>
-            <MenuSeparator />
-            {options.saved ? null : (
-              <p role="status" className="px-2 py-1.5 text-xs text-ink-muted">
-                Not saved. These options apply to this page only.
-              </p>
-            )}
-            {options.setAsDefault && (
-              <MenuItem onSelect={options.setAsDefault}>
-                Set as default
-              </MenuItem>
-            )}
-            {options.saveAsNew && (
-              <MenuItem onSelect={options.saveAsNew}>Save as new view</MenuItem>
-            )}
-            {options.saveForEveryone && (
-              <MenuItem onSelect={options.saveForEveryone}>
-                Save for everyone
-              </MenuItem>
-            )}
-            <MenuItem
-              disabled={!options.hasPersonal}
-              onSelect={options.resetToDefault}
-              className="data-disabled:text-ink-faint"
-            >
-              {options.setAsDefault ? "Reset to default" : "Reset to the view"}
-            </MenuItem>
-          </>
-        )}
+        </div>
       </MenuContent>
     </Menu>
   );
