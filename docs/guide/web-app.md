@@ -63,7 +63,7 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 
 In a team list or saved view, choose **Display → Ordering → Manual**. The list keeps the team's order within each group. Choose **No grouping** to see one queue.
 
-Team members and workspace owners can open a row's **Move** menu to move the task up, down, to the top or to the bottom of its group. On the handle, press `Alt+↑` or `Alt+↓` to move one row. Hold `Shift` to move to either end of the group. Each move changes the order for everyone on the team. Use **Undo** or `Ctrl+Z` (`Command+Z` on macOS) to reverse the last move.
+Team members and workspace owners can open a row's **Move** menu to move the task up, down, to the top or to the bottom of its group. On the handle, press `Alt+↑` or `Alt+↓` to move one row. Hold `Shift` to move to either end of the group. Drag the handle with a mouse or hold it first on a touch screen, then drop the task within its group. Each move changes the order for everyone on the team. Use **Undo** or `Ctrl+Z` (`Command+Z` on macOS) to reverse the last move.
 
 ## Timeline
 
