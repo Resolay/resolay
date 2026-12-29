@@ -13,7 +13,7 @@ import {
 import { shownName } from "../names.ts";
 import { HandoffForm } from "../screens/task.tsx";
 import { usePageCommands } from "../shell/command-host.tsx";
-import type { TaskKey } from "../shell-keys.ts";
+import { singleKeyShortcutsOn, type TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
 import { ActorChoices } from "./actor-picker.tsx";
@@ -39,7 +39,7 @@ import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
 import { rowAt, type TaskSelection } from "./use-task-selection.ts";
 
-type Choice = Exclude<TaskKey, "take"> | "due";
+type Choice = Exclude<TaskKey, "take" | "comment">;
 
 type Opened = {
   key: Choice;
@@ -175,12 +175,16 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
           ...offered.map(({ id, command, run }) => ({
             id: `selected-${id}`,
             label: command,
+            ...(id === "due" && singleKeyShortcutsOn()
+              ? { shortcut: "Shift+D" }
+              : {}),
             run,
           })),
           { id: "selected-archive", label: "Archive", run: archive },
         ],
   );
   useTaskKeys((key, event) => {
+    if (key === "comment") return;
     if (count > 0 && key !== "take") {
       offered.find(({ id }) => id === key)?.run();
       return event.preventDefault();
@@ -193,7 +197,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     event.preventDefault();
     if (key !== "take") {
       link.scrollIntoView({ block: "nearest", inline: "nearest" });
-      return setOpened({ key, row, anchor: link.closest("li"), from: link });
+      const from = key === "due" ? document.activeElement : link;
+      return setOpened({ key, row, anchor: link.closest("li"), from });
     }
     if (mayOwn(team) && row.task.assigneeId !== me.id)
       void write.change([row.task], { assigneeId: me.id });

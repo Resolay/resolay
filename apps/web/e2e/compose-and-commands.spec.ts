@@ -2194,7 +2194,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
     "Add sub-task",
     "Change status…",
     "Change priority…",
-    "Change due date…",
+    /^Change due date…\s*Shift\+D$/,
     "Change assignee…",
     "Delegate to…",
     "Assign to me",

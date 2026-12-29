@@ -62,6 +62,8 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["P", "Change priority", taskOrSelected, "priority"],
       ["A", "Change assignee", taskOrSelected, "assignee"],
       ["L", "Change labels", taskOrSelected, "labels"],
+      ["Shift+D", "Change due date", taskOrSelected, "due"],
+      ["M", "Focus comment editor", "Task page", "comment"],
       ["D", "Delegate task", taskOrSelected, "delegate"],
       ["I", "Assign to me", "Task page or focused task", "take"],
       [

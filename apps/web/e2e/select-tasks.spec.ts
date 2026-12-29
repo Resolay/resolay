@@ -520,7 +520,9 @@ async function runCommand(page: Page, name: string) {
   const menu = page.getByRole("dialog", { name: "Command menu" });
   await expect(menu.getByRole("option").first()).toBeVisible();
   await page.keyboard.type(name);
-  await expect(menu.getByRole("option", { selected: true })).toHaveText(name);
+  await expect(
+    menu.getByRole("option", { selected: true }),
+  ).toHaveAccessibleName(name);
   await page.keyboard.press("Enter");
 }
 
@@ -640,7 +642,7 @@ test("the command menu and the bar set and clear the due date of the selected ta
     "Change priority…",
     "Change assignee…",
     "Change labels…",
-    "Change due date…",
+    /^Change due date…\s*Shift\+D$/,
     "Delegate to…",
     "Archive",
   ]);
