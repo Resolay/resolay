@@ -695,12 +695,13 @@ test("indexed comment search matches plain evaluation of the text condition acro
     "bar comment body",
   );
 
-  for (const skipped of ["z", "日", "İ", "ß", "%", "_", "\\"]) {
+  for (const skipped of ["z", "İ", "ß", "%", "_", "\\"]) {
     expect(
       await foundIds(workspace, workspace.admin, skipped),
       skipped,
     ).toEqual([]);
   }
+  expect(await foundIds(workspace, workspace.admin, "日")).toEqual([ids[4]]);
   expect(new Set(await foundIds(workspace, workspace.admin, "-foo"))).toEqual(
     new Set(ids),
   );
@@ -744,3 +745,161 @@ test("indexed comment search matches plain evaluation of the text condition acro
     "Open the release window.",
   );
 }, 30_000);
+
+test("single Han character searches comments with NFKC forms, private-team visibility, ranking, and limit while excluding single non-Han characters", async () => {
+  const workspace = await setUpWorkspace();
+  const member = await person(workspace, "hana");
+  const visitor = await person(workspace, "guest");
+  const pub = await createProject(workspace, workspace.admin, "PUBH");
+  const priv = await createProject(workspace, workspace.admin, "PRIVH");
+  expect(
+    (await changeVisibility(workspace, workspace.admin, "PUBH", "public"))
+      .status,
+  ).toBe(200);
+  await setMember(workspace, "PUBH", member.id);
+  await setMember(workspace, "PRIVH", member.id);
+  const createdAgent = await addAgentCreatedBy(workspace, member, "hanbot");
+  await setMember(workspace, "PUBH", createdAgent.id);
+  const agent = await agentToken(workspace, createdAgent);
+
+  const inCommentOnly = await newTask(workspace, member.credentials, {
+    projectId: pub.id,
+    title: "Invoice layout",
+    description: "Adjust footer margins.",
+  });
+  const sealComment = await commentOn(
+    workspace,
+    member.credentials,
+    inCommentOnly.id,
+    "請求書PDFの右上に角印の透過PNGを重ねる。あアｶ7!z",
+  );
+  const inDescription = await newTask(workspace, member.credentials, {
+    projectId: pub.id,
+    title: "PDF export",
+    description: "角印の位置を右上に固定する。",
+  });
+  const inTitle = await newTask(workspace, member.credentials, {
+    projectId: pub.id,
+    title: "角印テンプレート",
+  });
+  const inPrivateComment = await newTask(workspace, member.credentials, {
+    projectId: priv.id,
+    title: "Internal audit",
+  });
+  await commentOn(
+    workspace,
+    member.credentials,
+    inPrivateComment.id,
+    "機密の印を確認しました。",
+  );
+  const deletedAndProgress = await newTask(workspace, member.credentials, {
+    projectId: pub.id,
+    title: "Noise task",
+  });
+  const deleted = await commentOn(
+    workspace,
+    member.credentials,
+    deletedAndProgress.id,
+    "削除する印のコメント。",
+  );
+  await act(
+    workspace,
+    member.credentials,
+    "DELETE",
+    `/api/v1/comments/${deleted.id}`,
+  );
+  await act(
+    workspace,
+    agent,
+    "POST",
+    `/api/v1/tasks/${deletedAndProgress.id}/comments`,
+    {
+      type: "agent_progress",
+      body: "進捗ログの印。",
+    },
+  );
+  const nfkcCircled = await newTask(workspace, member.credentials, {
+    projectId: pub.id,
+    title: "Circled form",
+  });
+  await commentOn(
+    workspace,
+    member.credentials,
+    nfkcCircled.id,
+    "㊞を右下に配置。",
+  );
+  const nfkcCompat = await newTask(workspace, member.credentials, {
+    projectId: pub.id,
+    title: "Compat form",
+  });
+  await commentOn(
+    workspace,
+    member.credentials,
+    nfkcCompat.id,
+    "入力欄と㈱と𠮷野を確認。",
+  );
+
+  const page1 = await listTasks(
+    workspace,
+    visitor.credentials,
+    `q=${encodeURIComponent("印")}&comments=true&limit=2`,
+  );
+  expect(page1.data.map((row) => row.id)).toEqual([
+    inTitle.id,
+    inDescription.id,
+  ]);
+  expect(page1.nextCursor).not.toBeNull();
+
+  const page2 = await listTasks(
+    workspace,
+    visitor.credentials,
+    `q=${encodeURIComponent("印")}&comments=true&limit=2&cursor=${encodeURIComponent(page1.nextCursor ?? "")}`,
+  );
+  expect(new Set(page2.data.map((row) => row.id))).toEqual(
+    new Set([inCommentOnly.id, nfkcCircled.id]),
+  );
+  const commentRow = page2.data.find((row) => row.id === inCommentOnly.id);
+  expect(commentRow?.matchedComment?.id).toBe(sealComment.id);
+  expect(commentRow?.matchedComment?.excerpt).toContain("角印");
+  expect(page2.nextCursor).toBeNull();
+
+  const memberIds = new Set(
+    await foundIds(workspace, member.credentials, "印"),
+  );
+  expect(memberIds).toEqual(
+    new Set([
+      inTitle.id,
+      inDescription.id,
+      inCommentOnly.id,
+      nfkcCircled.id,
+      inPrivateComment.id,
+    ]),
+  );
+  const visitorIds = new Set(
+    await foundIds(workspace, visitor.credentials, "印"),
+  );
+  expect(visitorIds.has(inPrivateComment.id)).toBe(false);
+
+  expect(new Set(await foundIds(workspace, visitor.credentials, "㊞"))).toEqual(
+    new Set([inTitle.id, inDescription.id, inCommentOnly.id, nfkcCircled.id]),
+  );
+  expect(await foundIds(workspace, visitor.credentials, "欄")).toEqual([
+    nfkcCompat.id,
+  ]);
+  expect(await foundIds(workspace, visitor.credentials, "欄")).toEqual([
+    nfkcCompat.id,
+  ]);
+  expect(await foundIds(workspace, visitor.credentials, "株")).toEqual([
+    nfkcCompat.id,
+  ]);
+  expect(await foundIds(workspace, visitor.credentials, "𠮷")).toEqual([
+    nfkcCompat.id,
+  ]);
+
+  for (const excluded of ["z", "Ｚ", "あ", "ア", "ｶ", "7", "!"]) {
+    expect(
+      await foundIds(workspace, visitor.credentials, excluded),
+      excluded,
+    ).toEqual([]);
+  }
+}, 15_000);
