@@ -402,6 +402,9 @@ test("dismissing a changed draft asks before discarding it", async ({
   await expect(editor(edit)).toHaveText("Initial findings");
   await page.keyboard.press("Escape");
   await expect(edit).toBeHidden();
+  await expect(
+    updates(page).getByRole("button", { name: "Update actions" }),
+  ).toBeFocused();
 
   await (await actions(page)).getByRole("menuitem", editItem).press("Enter");
   await editor(edit).fill("Revised findings");
