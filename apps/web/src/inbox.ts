@@ -77,7 +77,6 @@ export function taskHref({
 }
 
 export type InboxCommand =
-  | "open"
   | "toggleRead"
   | "readAll"
   | "snooze"
@@ -85,7 +84,6 @@ export type InboxCommand =
   | "archiveRead";
 
 const inboxKeys: Partial<Record<string, InboxCommand>> = {
-  KeyO: "open",
   KeyU: "toggleRead",
   "Alt+KeyU": "readAll",
   KeyH: "snooze",

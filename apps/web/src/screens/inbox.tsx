@@ -5,7 +5,6 @@ import {
   type Notification,
   type NotificationId,
   type NotificationsUpTo,
-  type OutcomeHealth,
   type OutcomeNoticeId,
   readAllNotificationsRoute,
   readAllOutcomeNoticesRoute,
@@ -99,12 +98,6 @@ import { linkTo, saveRow, useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation, useRowOrder } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
 import { healthLabels } from "./outcome-updates.tsx";
-
-const healthDots: Record<OutcomeHealth, string> = {
-  onTrack: "bg-focus",
-  atRisk: "bg-star",
-  offTrack: "bg-danger",
-};
 
 export type Undo = {
   done: string;
@@ -522,9 +515,6 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const read = awake.filter(({ readAt }) => readAt !== null);
 
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
-    open: (focused) => {
-      focused?.row.click();
-    },
     toggleRead: (focused) => {
       if (focused === null) return;
       if (focused.entry.kind === "task") {
@@ -595,10 +585,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   useKeyDown((event) => {
     const command = inboxCommandOf(event);
     if (command === null) return;
-    const focused = focusedRow();
-    if (command === "open" && (focused === null || !singleKeyShortcutsOn()))
-      return;
-    commands[command](focused);
+    commands[command](focusedRow());
     event.preventDefault();
   });
 
@@ -684,7 +671,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       />
       <div className="mt-2 grid gap-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
-        {notices.isError && (
+        {notices.isLoadingError && (
           <FormAlert>
             <span className="flex flex-wrap items-center gap-2">
               <span>Project updates could not load.</span>
@@ -880,11 +867,7 @@ function InboxRow({
               )}
             </>
           ) : notice ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-              <span
-                aria-hidden
-                className={`size-2 shrink-0 rounded-full ${healthDots[notice.update.health]}`}
-              />
+            <span className="text-xs text-ink-muted">
               {healthLabels[notice.update.health]}
             </span>
           ) : null}

@@ -54,7 +54,7 @@ async function openInbox(page: Page, reader: Reader) {
 test.describe("project update notices in Inbox", () => {
   test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
 
-  test("mention and posted updates interleave with tasks by time, open folded updates with O or click, mark read, update the badge, and return focus on Back", async ({
+  test("mention and posted updates interleave with tasks by time, open folded updates with Enter or click, mark read, update the badge, and return focus on Back", async ({
     page,
   }) => {
     const { api, project } = await workspace();
@@ -161,7 +161,7 @@ test.describe("project update notices in Inbox", () => {
       "PATCH",
       /^\/api\/v1\/outcome-notices\/[^/]+$/,
     );
-    await page.keyboard.press("o");
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(
       `/project/${mentionOutcome.id}#project-update-${mentionUpdate.id}`,
     );
@@ -451,9 +451,24 @@ test.describe("project update notices in Inbox", () => {
     await alert.getByRole("button", { name: "Try again" }).click();
     expect((await retried).status()).toBe(200);
     await expect(alert).toHaveCount(0);
-    await expect(
-      list.getByRole("link", { name: new RegExp(outcome.name) }),
-    ).toBeVisible();
+    const noticeLink = list.getByRole("link", {
+      name: new RegExp(outcome.name),
+    });
+    await expect(noticeLink).toBeVisible();
+
+    await page.route("**/api/v1/outcome-notices", (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: problemMediaType,
+        json: { type: problemType("internal"), title: "Error", status: 500 },
+      }),
+    );
+    const failedPoll = answered(page, "GET", /^\/api\/v1\/outcome-notices$/);
+    await page.clock.fastForward("00:30");
+    expect((await failedPoll).status()).toBe(500);
+    await expect(alert).toHaveCount(0);
+    await expect(noticeLink).toBeVisible();
+    await page.unroute("**/api/v1/outcome-notices");
 
     await page.route("**/api/v1/outcome-notices", (route) =>
       route.fulfill({

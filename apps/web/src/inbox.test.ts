@@ -49,7 +49,6 @@ function inside(selector: string): EventTarget {
 
 describe("inboxCommandOf", () => {
   test.each<[string, Partial<KeyPress>, InboxCommand]>([
-    ["KeyO", {}, "open"],
     ["KeyU", {}, "toggleRead"],
     ["KeyU", { altKey: true }, "readAll"],
     ["KeyH", {}, "snooze"],
