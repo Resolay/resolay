@@ -123,6 +123,7 @@ import {
   savedAnswerReasonOf,
   sessionRefused,
   type TeamHandover,
+  teamListSaveLimit,
 } from "./offline.ts";
 import {
   outcomeDetailKey,
@@ -533,10 +534,11 @@ export function handOverTeam(
     undefined,
     viewType,
   );
-  const rows = client.getQueryData(queryKey);
+  const cached = client.getQueryData(queryKey);
   const reading = listReadings.get(hashKey(queryKey));
   const person = confirmedPerson();
-  if (!rows || !person || reading?.session !== currentSession()) return;
+  if (!cached || !person || reading?.session !== currentSession()) return;
+  const rows = withoutArchived(cached);
   const read = (query: { queryKey: QueryKey }): unknown =>
     client.getQueryData(query.queryKey);
   const ofTeam = `project=${team}`;
@@ -551,7 +553,7 @@ export function handOverTeam(
     person,
     began: reading.began,
     shown: [
-      [`/api/v1/tasks?${list}`, rows.length > 2000 ? null : rows],
+      [`/api/v1/tasks?${list}`, rows.length > teamListSaveLimit ? null : rows],
       [display, read(viewPreferencesQuery(view))],
     ],
     needed: [

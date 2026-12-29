@@ -608,11 +608,11 @@ test("newest 100 cap, cleanup retention, team purge cascade, query plan, and pre
   ).toEqual([{ c: 0 }]);
 });
 
-test("migration 0076 preserves existing rows and previous-version queries keep working alongside outcome notices", async () => {
+test("migration 0077 preserves existing rows and previous-version queries keep working alongside outcome notices", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0075_task_duplicate"),
+    migrationsFolder: migrationsUpTo("0076_task_relation"),
   });
   const {
     rows: [ada],

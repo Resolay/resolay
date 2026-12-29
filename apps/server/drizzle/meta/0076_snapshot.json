@@ -1,5 +1,5 @@
 {
-  "id": "bc6c9acf-619a-4d2d-9e51-f396564de60e",
+  "id": "79657afa-3ed8-4c30-be60-15a7f14a4df9",
   "prevId": "19a36a7d-cf19-486a-877f-8c4410aa6b19",
   "version": "7",
   "dialect": "postgresql",
@@ -4117,148 +4117,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.outcome_notice": {
-      "name": "outcome_notice",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "uuidv7()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "outcome_update_id": {
-          "name": "outcome_update_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "clock_timestamp()"
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "outcome_notice_user_active": {
-          "name": "outcome_notice_user_active",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": false,
-              "nulls": "first"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": false,
-              "nulls": "first"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"outcome_notice\".\"archived_at\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "outcome_notice_update": {
-          "name": "outcome_notice_update",
-          "columns": [
-            {
-              "expression": "outcome_update_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "outcome_notice_user_id_app_user_actor_id_fk": {
-          "name": "outcome_notice_user_id_app_user_actor_id_fk",
-          "tableFrom": "outcome_notice",
-          "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "outcome_notice_outcome_update_id_outcome_update_id_fk": {
-          "name": "outcome_notice_outcome_update_id_outcome_update_id_fk",
-          "tableFrom": "outcome_notice",
-          "tableTo": "outcome_update",
-          "columnsFrom": [
-            "outcome_update_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "outcome_notice_user_update": {
-          "name": "outcome_notice_user_update",
-          "nullsNotDistinct": false,
-          "columns": [
-            "user_id",
-            "outcome_update_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "outcome_notice_kind": {
-          "name": "outcome_notice_kind",
-          "value": "\"outcome_notice\".\"kind\" IN ('mention', 'posted')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.outcome_team": {
       "name": "outcome_team",
       "schema": "",
@@ -7139,6 +6997,113 @@
         "task_pull_request_title_length": {
           "name": "task_pull_request_title_length",
           "value": "char_length(\"task_pull_request\".\"title\") BETWEEN 1 AND 256"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.task_relation": {
+      "name": "task_relation",
+      "schema": "",
+      "columns": {
+        "task_a": {
+          "name": "task_a",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task_b": {
+          "name": "task_b",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by_id": {
+          "name": "created_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "task_relation_task_b": {
+          "name": "task_relation_task_b",
+          "columns": [
+            {
+              "expression": "task_b",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "task_relation_task_a_task_id_fk": {
+          "name": "task_relation_task_a_task_id_fk",
+          "tableFrom": "task_relation",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_a"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_relation_task_b_task_id_fk": {
+          "name": "task_relation_task_b_task_id_fk",
+          "tableFrom": "task_relation",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_b"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_relation_created_by_id_actor_id_fk": {
+          "name": "task_relation_created_by_id_actor_id_fk",
+          "tableFrom": "task_relation",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "created_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "task_relation_task_a_task_b_pk": {
+          "name": "task_relation_task_a_task_b_pk",
+          "columns": [
+            "task_a",
+            "task_b"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "task_relation_ordered": {
+          "name": "task_relation_ordered",
+          "value": "\"task_relation\".\"task_a\" < \"task_relation\".\"task_b\""
         }
       },
       "isRLSEnabled": false
