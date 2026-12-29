@@ -364,7 +364,7 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | `priority`    | `"0"` to `"4"`                                                                       |
 | `label`       | IDs of labels of the team or the workspace, `none`                                   |
 | `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
-| `updated`     | One of `last7`, `older30`, `older60`, or `older90`                                  |
+| `updated`     | One of `last7`, `older30`, `older60`, or `older90`                                   |
 | `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
 | `text`        | One search string with `is`, matched as in `GET /tasks?q=...`                        |
 
