@@ -4,6 +4,7 @@ import {
   NotificationSettings,
   NotificationType,
   notificationCategoryOf,
+  OutcomeNoticeKind,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -35,6 +36,16 @@ describe("delivery follows the preference grid", () => {
           NotificationChannel.options.filter(
             (each) =>
               !(notificationCategoryOf[type] === category && each === channel),
+          ),
+        );
+      }
+      const expectedCategory: Record<OutcomeNoticeKind, NotificationCategory> =
+        { mention: "mentions", posted: "statusChanges" };
+      for (const kind of OutcomeNoticeKind.options) {
+        expect(deliveryChannels(settings, kind, emailConfigured), kind).toEqual(
+          NotificationChannel.options.filter(
+            (each) =>
+              !(expectedCategory[kind] === category && each === channel),
           ),
         );
       }

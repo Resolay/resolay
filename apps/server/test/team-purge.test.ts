@@ -60,6 +60,9 @@ const references = {
   "outcome.id,lead_team_id -> outcome_team.outcome_id,team_id":
     "stop for shared lead, remove sole project",
   "outcome.lead_id -> actor.id": "keep target",
+  "outcome_notice.outcome_update_id -> outcome_update.id cascade":
+    "remove notices of removed updates",
+  "outcome_notice.user_id -> app_user.actor_id": "keep target",
   "outcome_team.outcome_id -> outcome.id": "remove participation",
   "outcome_team.team_id -> project.id": "remove participation",
   "outcome_update.outcome_id -> outcome.id cascade":

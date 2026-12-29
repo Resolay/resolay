@@ -5,6 +5,8 @@ import {
   type NotificationSettings,
   type NotificationType,
   notificationCategoryOf,
+  type OutcomeNoticeKind,
+  outcomeNoticeCategory,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 
@@ -119,12 +121,15 @@ export function effectiveSettings(
 
 export function deliveryChannels(
   stored: NotificationSettings,
-  type: NotificationType,
+  type: NotificationType | OutcomeNoticeKind,
   support: ChannelSupport,
 ): NotificationChannel[] {
   const settings = effectiveSettings(stored, support);
   const category =
-    settings.notificationCategoryPreferences[notificationCategoryOf[type]];
+    settings.notificationCategoryPreferences[
+      outcomeNoticeCategory[type as OutcomeNoticeKind] ??
+        notificationCategoryOf[type as NotificationType]
+    ];
   return NotificationChannel.options.filter(
     (channel) =>
       settings.notificationChannelPreferences[channel] && category[channel],

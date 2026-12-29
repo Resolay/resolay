@@ -9,6 +9,7 @@ import {
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
 import { Instant } from "./dates.ts";
+import { OutcomeHealth, OutcomeId, OutcomeUpdateId } from "./outcomes.ts";
 import { PageQuery, page } from "./pagination.ts";
 import {
   bodyTooLargeResponse,
@@ -572,4 +573,72 @@ export const updateNotificationSettingsRoute = createRoute({
     401: unauthenticatedResponse,
     403: humansOnlyResponse,
   },
+});
+
+export const OutcomeNoticeId = brandedId("OutcomeNoticeId");
+export type OutcomeNoticeId = z.infer<typeof OutcomeNoticeId>;
+export const OutcomeNoticeKind = z.enum(["mention", "posted"]);
+export type OutcomeNoticeKind = z.infer<typeof OutcomeNoticeKind>;
+export const outcomeNoticeCategory: Record<
+  OutcomeNoticeKind,
+  NotificationCategory
+> = { mention: "mentions", posted: "statusChanges" };
+export const OutcomeNotice = z
+  .object({
+    id: OutcomeNoticeId,
+    kind: OutcomeNoticeKind,
+    createdAt: z.iso.datetime(),
+    readAt: z.iso.datetime().nullable(),
+    archivedAt: z.iso.datetime().nullable(),
+    outcome: z.object({ id: OutcomeId, name: z.string() }),
+    update: z.object({
+      id: OutcomeUpdateId,
+      health: OutcomeHealth,
+      author: z.nullable(ActorRef),
+      excerpt: z.string(),
+      text: Excerpt,
+    }),
+  })
+  .openapi("OutcomeNotice");
+
+const noticePath = "/api/v1/outcome-notices";
+const patchNotice = z.strictObject({
+  read: z.boolean().optional(),
+  archived: z.boolean().optional(),
+});
+const throughNotice = z.strictObject({ through: OutcomeNoticeId });
+export const listOutcomeNoticesRoute = createRoute({
+  method: "get",
+  path: noticePath,
+  operationId: "listOutcomeNotices",
+  security: authenticated,
+  responses: {
+    ...listNotificationsRoute.responses,
+    200: {
+      description: "Project update notices.",
+      ...json(z.object({ data: z.array(OutcomeNotice) })),
+    },
+  },
+});
+export const updateOutcomeNoticeRoute = createRoute({
+  method: "patch",
+  path: `${noticePath}/{id}`,
+  operationId: "updateOutcomeNotice",
+  security: authenticated,
+  request: {
+    params: z.object({ id: OutcomeNoticeId }),
+    body: { required: true, ...json(patchNotice) },
+  },
+  responses: {
+    ...updateNotificationRoute.responses,
+    200: { description: "Updated notice.", ...json(OutcomeNotice) },
+  },
+});
+export const readAllOutcomeNoticesRoute = createRoute({
+  method: "post",
+  path: `${noticePath}/read-all`,
+  operationId: "readAllOutcomeNotices",
+  security: authenticated,
+  request: { body: { required: true, ...json(throughNotice) } },
+  responses: readAllNotificationsRoute.responses,
 });
