@@ -1,3 +1,4 @@
+import { TaskIdentifier } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   goToChordOf,
@@ -6,6 +7,7 @@ import {
   shellKeyOf,
 } from "./shell-keys.ts";
 import { shortcutEntries } from "./ui/shortcut-help.tsx";
+import { taskBranch } from "./ui/task-copy.ts";
 
 function press(key: string, modifiers: Partial<KeyPress> = {}): KeyPress {
   return {
@@ -109,6 +111,8 @@ describe("shellKeyOf", () => {
   test.each([
     ["D", { shiftKey: true }, "due"],
     ["m", {}, "comment"],
+    ["P", { shiftKey: true }, "project"],
+    ["V", { shiftKey: true }, "display"],
   ] as const)(
     "%s with %o opens %s only when single-key shortcuts apply",
     (key, modifiers, action) => {
@@ -129,6 +133,52 @@ describe("shellKeyOf", () => {
         expect(
           shellKeyOf(press(key, { ...modifiers, ...blocked }), on),
         ).toBeNull();
+      }
+    },
+  );
+
+  test.each([
+    [".", false, "copyIdentifier"],
+    [",", true, "copyLink"],
+    ["<", true, "copyLink"],
+    [".", true, "copyBranch"],
+    [">", true, "copyBranch"],
+    ["M", true, "move"],
+    ["b", false, "layout"],
+  ] as const)(
+    "%s with Mod and Shift=%s opens %s outside editors",
+    (key, shiftKey, action) => {
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+        const event = press(key, { ...modifier, shiftKey });
+        expect(shellKeyOf(event, off)).toBe(action);
+        for (const target of [
+          inside("input"),
+          inside('[contenteditable="true"]'),
+        ])
+          expect(shellKeyOf({ ...event, target }, on)).toBeNull();
+      }
+      expect(
+        shellKeyOf(press(key, { ctrlKey: true, metaKey: true, shiftKey }), on),
+      ).toBeNull();
+    },
+  );
+
+  test.each([
+    ["US", "<", ">", "copyLink", "copyBranch"],
+    ["Japanese", "<", ">", "copyLink", "copyBranch"],
+    ["German", ";", ":", "copyLink", "copyBranch"],
+    ["Russian", "Б", "Ю", null, null],
+  ] as const)(
+    "shifted copy shortcuts on a %s keyboard",
+    (_layout, comma, period, link, branch) => {
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+        const modifiers = { ...mod, shiftKey: true };
+        expect(
+          shellKeyOf({ ...press(comma, modifiers), code: "Comma" }, off),
+        ).toBe(link);
+        expect(
+          shellKeyOf({ ...press(period, modifiers), code: "Period" }, off),
+        ).toBe(branch);
       }
     },
   );
@@ -169,9 +219,27 @@ describe("shellKeyOf", () => {
         "take",
         "due",
         "comment",
+        "copyIdentifier",
+        "copyLink",
+        "copyBranch",
+        "display",
+        "layout",
+        "move",
+        "project",
       ]),
     );
   });
+});
+
+test("branch names keep the task identifier and a short ASCII suffix without other task numbers", () => {
+  const identifier = TaskIdentifier.parse("ENG-12");
+  expect(taskBranch({ identifier, title: "Follow up on WEB-44" })).toBe(
+    "eng-12-follow-up-on-web",
+  );
+  expect(taskBranch({ identifier, title: "日本語の題名" })).toBe("eng-12");
+  const long = taskBranch({ identifier, title: "A ".repeat(80) });
+  expect(long).toHaveLength(60);
+  expect(long).toMatch(/^eng-12(?:-a)+$/);
 });
 
 describe("goToChordOf", () => {
