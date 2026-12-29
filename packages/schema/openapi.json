@@ -7447,6 +7447,9 @@
             "type": "boolean",
             "description": "`true` shows the timeline instead of `layout`."
           },
+          "orderManually": {
+            "type": "boolean"
+          },
           "fieldTimeInStatus": {
             "type": "boolean"
           },
@@ -7540,6 +7543,9 @@
                   "showTimeline": {
                     "type": "boolean",
                     "description": "`true` shows the timeline instead of `layout`."
+                  },
+                  "orderManually": {
+                    "type": "boolean"
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -7652,6 +7658,9 @@
                     "type": "boolean",
                     "description": "`true` shows the timeline instead of `layout`."
                   },
+                  "orderManually": {
+                    "type": "boolean"
+                  },
                   "fieldTimeInStatus": {
                     "type": "boolean"
                   },
@@ -7762,6 +7771,9 @@
                   "showTimeline": {
                     "type": "boolean",
                     "description": "`true` shows the timeline instead of `layout`."
+                  },
+                  "orderManually": {
+                    "type": "boolean"
                   },
                   "fieldTimeInStatus": {
                     "type": "boolean"
@@ -8224,6 +8236,9 @@
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
               },
+              "orderManually": {
+                "type": "boolean"
+              },
               "fieldTimeInStatus": {
                 "type": "boolean"
               },
@@ -8381,6 +8396,9 @@
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
               },
+              "orderManually": {
+                "type": "boolean"
+              },
               "fieldTimeInStatus": {
                 "type": "boolean"
               },
@@ -8536,6 +8554,9 @@
             "type": "boolean",
             "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
           },
+          "orderManually": {
+            "type": "boolean"
+          },
           "showTimeline": {
             "type": "boolean",
             "description": "`true` shows the timeline instead of `layout`."
@@ -8638,6 +8659,9 @@
               "orderByRecentlyFinished": {
                 "type": "boolean",
                 "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "orderManually": {
+                "type": "boolean"
               },
               "showTimeline": {
                 "type": "boolean",
@@ -8769,6 +8793,9 @@
                 "type": "boolean",
                 "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
               },
+              "orderManually": {
+                "type": "boolean"
+              },
               "showTimeline": {
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
@@ -8835,6 +8862,9 @@
               "showTimeline": {
                 "type": "boolean",
                 "description": "`true` shows the timeline instead of `layout`."
+              },
+              "orderManually": {
+                "type": "boolean"
               },
               "fieldTimeInStatus": {
                 "type": "boolean"

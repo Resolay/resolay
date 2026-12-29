@@ -236,23 +236,31 @@ export function DisplayMenu({
         <ChoiceGroup
           label="Ordering"
           value={
-            display.orderByRecentlyFinished
-              ? recentlyFinished
-              : display.orderByTimeInStatus
-                ? timeInStatus
-                : viewOrdering
+            display.orderManually
+              ? "manual"
+              : display.orderByRecentlyFinished
+                ? recentlyFinished
+                : display.orderByTimeInStatus
+                  ? timeInStatus
+                  : viewOrdering
           }
           choices={[
             ...choices.viewOrdering,
+            ...(!localOnly && choices.layout !== null
+              ? [{ value: "manual" as const, label: "Manual" }]
+              : []),
             { value: timeInStatus, label: "Time in status" },
             { value: recentlyFinished, label: "Recently finished" },
           ]}
           onChoose={(chosen) =>
             change({
               viewOrdering:
-                chosen === timeInStatus || chosen === recentlyFinished
+                chosen === timeInStatus ||
+                chosen === recentlyFinished ||
+                chosen === "manual"
                   ? viewOrdering
                   : chosen,
+              orderManually: chosen === "manual",
               orderByTimeInStatus: chosen === timeInStatus,
               orderByRecentlyFinished: chosen === recentlyFinished,
               ...(chosen === recentlyFinished &&
@@ -262,6 +270,11 @@ export function DisplayMenu({
             })
           }
         />
+        {display.orderManually && (
+          <p className="px-2 py-1 text-xs text-ink-muted">
+            Moving a task changes the order for everyone on this team.
+          </p>
+        )}
         {choices.showCompletedTasks === null ? null : (
           <ChoiceGroup
             label="Completed tasks"

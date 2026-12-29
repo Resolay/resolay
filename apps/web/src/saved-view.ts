@@ -70,10 +70,12 @@ export const displayOf = ({ viewType, display }: SavedView) =>
   ({ ...displayViews[viewType].builtIn, ...display }) as Display;
 
 const shownDisplay = (view: SavedView) => {
-  const { viewOrdering, layout, ...shown } = displayOf(view);
-  const ordering = shown.orderByRecentlyFinished
-    ? "recentlyFinished"
-    : shown.orderByTimeInStatus || viewOrdering;
+  const { viewOrdering, layout, orderManually, ...shown } = displayOf(view);
+  const ordering = orderManually
+    ? "manual"
+    : shown.orderByRecentlyFinished
+      ? "recentlyFinished"
+      : shown.orderByTimeInStatus || viewOrdering;
   return JSON.stringify([shown, ordering, shownLayout({ ...shown, layout })]);
 };
 

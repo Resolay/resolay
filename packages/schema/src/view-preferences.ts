@@ -79,6 +79,7 @@ const preferenceValues = {
   showTimeline: z.boolean().openapi({
     description: "`true` shows the timeline instead of `layout`.",
   }),
+  orderManually: z.boolean(),
   ...times,
   ...rowFields,
 };
@@ -142,6 +143,7 @@ const teamView = z
     showEmptyGroupsList,
     showEmptyGroupsBoard,
     showTimeline,
+    orderManually: preferenceValues.orderManually,
     ...times,
     ...rowFields,
   })

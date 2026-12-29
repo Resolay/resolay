@@ -22,6 +22,7 @@ export const optionalDefaults = {
   fieldTimeWithHolder: true,
   orderByTimeInStatus: false,
   orderByRecentlyFinished: false,
+  orderManually: false,
   showTimeline: false,
 } as const;
 
@@ -43,6 +44,7 @@ const display = {
   fieldTimeWithHolder: options.fieldTimeWithHolder,
   orderByTimeInStatus: options.orderByTimeInStatus,
   orderByRecentlyFinished: options.orderByRecentlyFinished,
+  orderManually: options.orderManually,
   showTimeline: options.showTimeline,
   fieldParent: options.fieldParent,
   fieldSubTasks: options.fieldSubTasks,

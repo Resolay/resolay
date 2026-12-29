@@ -38,8 +38,8 @@ import {
   resolveDisplay,
   shownLayout,
   showsHandoffLine,
-  sortOf,
   storedDisplay,
+  taskSort,
   untouched,
 } from "../display-options.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
@@ -69,6 +69,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { useFavorite } from "../ui/favorite-button.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { useManualOrder } from "../ui/manual-order.tsx";
 import { SaveView } from "../ui/save-view.tsx";
 import { TaskAxis } from "../ui/task-axis.tsx";
 import {
@@ -121,12 +122,7 @@ export async function loadProject(
         if (d.fieldLabels) void queryClient.prefetchQuery(labels);
         if (d.fieldLastHandoff || (q && connectivity.current() === "offline"))
           return;
-        const tasks = projectTasksQuery(
-          project.key,
-          sortOf[d.viewOrdering],
-          false,
-          q,
-        );
+        const tasks = projectTasksQuery(project.key, taskSort(d), false, q);
         if (q) return void queryClient.prefetchQuery(tasks);
         return queryClient.ensureQueryData(tasks).catch(() => {});
       }),
@@ -185,7 +181,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       saved.change(changes);
     },
   };
-  const sort = sortOf[options.display.viewOrdering];
+  const sort = taskSort(options.display);
   const live = showsHandoffLine(options.display);
   const tasks = useQuery({
     ...projectTasksQuery(project.key, sort, live, filters.q),
@@ -301,6 +297,12 @@ export function TeamTasks({
         newTask={newTask}
       />
       {conditions(statuses, count)}
+      {results.display.orderManually &&
+        shownLayout(results.display) === "board" && (
+          <p className="mx-auto max-w-248 text-sm text-ink-muted">
+            Switch to List to reorder
+          </p>
+        )}
       {offlineSearch ? (
         <EmptyState title="Connect to search" />
       ) : tasks.data !== undefined ? (
@@ -446,7 +448,7 @@ function ProjectTaskResults({
   onLayout,
 }: TeamView &
   Results & {
-    tasks: readonly ListedTask[];
+    tasks: ListedTask[];
     q?: string | undefined;
     groupStatuses: readonly Status[];
     newTask: ComposeContext;
@@ -485,7 +487,13 @@ function ProjectTaskResults({
       {types ? "Create a task in" : "Create the first task of"} {project.name}.
     </EmptyState>
   );
-  const rows = taskRows(inDisplayOrder(tasks, display), statuses, me.id);
+  const order = useManualOrder(project.key, tasks);
+  const manual = display.orderManually;
+  const rows = taskRows(
+    manual ? order.rows : inDisplayOrder(tasks, display),
+    statuses,
+    me.id,
+  );
   const grouping = onBoard
     ? boardGrouping(display.taskGrouping)
     : display.taskGrouping;
@@ -529,7 +537,16 @@ function ProjectTaskResults({
           onList={() => onLayout(layoutChange("list", display))}
         />
       ) : (
-        <TaskList groups={groups} presentation={presentation} empty={empty} />
+        <TaskList
+          groups={groups}
+          presentation={presentation}
+          empty={empty}
+          move={
+            manual && (project.myRole !== null || me.workspaceRole === "owner")
+              ? order.move
+              : undefined
+          }
+        />
       )}
     </div>
   );

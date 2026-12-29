@@ -67,7 +67,7 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       [
         "Mod+Z",
         "Undo last change",
-        "Status, priority, assignee, delegate, due date or label change, archiving selected tasks, or Inbox archive or snooze",
+        "Manual move, status, priority, assignee, delegate, due date or label change, archiving selected tasks, or Inbox archive or snooze",
       ],
       ["Mod+Shift+.", "Copy git branch name", "Task page (HTTPS or localhost)"],
     ],
@@ -76,6 +76,13 @@ const rawGroups: readonly [string, readonly Row[]][] = [
     "Team and Inbox",
     [
       ["F", "Open filters", "Team list or board", true],
+      ["Alt+Up / Alt+Down", "Move up or down", "Move handle in a manual list"],
+      [
+        "Alt+Shift+Up / Alt+Shift+Down",
+        "Move to top or bottom of group",
+        "Move handle in a manual list",
+      ],
+      ["Enter / Space", "Open move menu", "Move handle in a manual list"],
       ["Alt+V", "Save view", "Team list or board with filters"],
       ["U", "Mark as read or unread", inboxItem],
       ["Alt+U", "Mark all in tab as read", "Inbox"],
