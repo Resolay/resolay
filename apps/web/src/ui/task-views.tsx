@@ -85,7 +85,7 @@ import {
   MenuIcon,
   PullRequestIcon,
 } from "./icons.tsx";
-import { OrderHandle, type useManualOrder } from "./manual-order.tsx";
+import { type OrderGroup, OrderHandle, orderByKey } from "./manual-order.tsx";
 import { useWriteTrigger } from "./menu.tsx";
 import { PriorityIcon, priorityOf } from "./priority.tsx";
 import { AxisMarks, RowSpans } from "./row-spans.tsx";
@@ -652,7 +652,7 @@ function rowContext(
   return (
     <span
       id={id}
-      className={`flex h-4 min-w-0 max-w-full shrink-0 flex-wrap content-start gap-2 overflow-hidden whitespace-nowrap text-xs text-ink-muted ${inRow ? "max-md:absolute max-md:inset-x-2 max-md:left-5 max-md:bottom-1 md:@max-[44rem]/rows:sr-only md:@min-[44rem]/rows:flex-row-reverse md:@min-[44rem]/rows:justify-end md:@min-[44rem]/rows:before:order-first md:@min-[44rem]/rows:before:h-4 md:@min-[44rem]/rows:before:w-px md:@min-[44rem]/rows:before:shrink-0 md:@min-[44rem]/rows:before:-mr-2 md:@min-[44rem]/rows:before:content-['']" : "absolute inset-x-2.5 bottom-2.5"}`}
+      className={`flex h-4 min-w-0 max-w-full shrink-0 flex-wrap content-start gap-2 overflow-hidden whitespace-nowrap text-xs text-ink-muted ${inRow ? "max-md:absolute max-md:inset-x-2 max-md:left-[var(--row-controls,1.25rem)] max-md:bottom-1 md:@max-[44rem]/rows:sr-only md:@min-[44rem]/rows:flex-row-reverse md:@min-[44rem]/rows:justify-end md:@min-[44rem]/rows:before:order-first md:@min-[44rem]/rows:before:h-4 md:@min-[44rem]/rows:before:w-px md:@min-[44rem]/rows:before:shrink-0 md:@min-[44rem]/rows:before:-mr-2 md:@min-[44rem]/rows:before:content-['']" : "absolute inset-x-2.5 bottom-2.5"}`}
     >
       {parent && <span className="shrink-0">Parent {parent}</span>}
       {fields.fieldSubTasks && total > 0 && (
@@ -707,7 +707,7 @@ type ItemProps = {
   peek: ReturnType<typeof useTaskPeek>;
   set?: readonly [number, number] | undefined;
   departed?: boolean | undefined;
-  handle?: ReactNode;
+  order?: OrderGroup | null;
 };
 
 function DepartedRow({ children, ...props }: ComponentProps<"li">) {
@@ -850,8 +850,8 @@ function HandoffLine({
   );
 }
 
-function TaskRow(item: ItemProps) {
-  const { row, presentation, write, selection, onOpen } = item;
+function TaskRow(item: ItemProps & { freeze: () => () => void }) {
+  const { row, presentation, write, selection, onOpen, order } = item;
   const Row = item.departed ? DepartedRow : "li";
   const { axis, q } = presentation;
   const selected = selection.ids?.has(row.task.id) ?? false;
@@ -871,6 +871,11 @@ function TaskRow(item: ItemProps) {
   const titleContext = context
     ? "md:@min-[44rem]/rows:flex-wrap md:@min-[44rem]/rows:gap-x-2"
     : "";
+  const touchInset = order
+    ? "any-pointer-coarse:[--row-controls:4.75rem]"
+    : task.archivedAt === null
+      ? "any-pointer-coarse:[--row-controls:2.75rem]"
+      : "";
   const contents = (
     <>
       {task.archivedAt === null && (
@@ -882,14 +887,14 @@ function TaskRow(item: ItemProps) {
             selection.extend(click.currentTarget);
           }}
           aria-label={`Select ${task.identifier}`}
-          className="absolute top-1 left-0 z-10 grid h-6 w-6 place-items-center md:top-0 md:w-5 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:opacity-100"
+          className="absolute top-1 left-0 z-10 grid h-6 w-6 place-items-center md:top-0 md:w-5 md:h-full opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 in-data-selecting:opacity-100 any-pointer-coarse:top-0 any-pointer-coarse:size-11 any-pointer-coarse:opacity-100"
         >
           <span className="grid size-3.5 place-items-center rounded border border-field-boundary bg-surface text-xs leading-none">
             <Checkbox.Indicator>✓</Checkbox.Indicator>
           </span>
         </Checkbox.Root>
       )}
-      {item.handle}
+      {order && <OrderHandle task={task} order={order} freeze={item.freeze} />}
       <span id={ids.selected} hidden>
         {selected && "Selected"}
       </span>
@@ -913,8 +918,16 @@ function TaskRow(item: ItemProps) {
           handoff ? `${description} ${ids.handoff}` : description
         }
         onClick={openOrSelect(item)}
-        onKeyDown={item.peek.onRowKey(task.id)}
-        className={`min-w-0 xl:@min-[44rem]/rows:min-w-28 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
+        onKeyDown={(event) => {
+          if (order && write.available) orderByKey(order, task, event);
+          if (!event.defaultPrevented) item.peek.onRowKey(task.id)(event);
+        }}
+        aria-keyshortcuts={
+          order && write.available
+            ? "Alt+ArrowUp Alt+ArrowDown Alt+Shift+ArrowUp Alt+Shift+ArrowDown"
+            : undefined
+        }
+        className={`after:left-[var(--row-controls,0px)] min-w-0 xl:@min-[44rem]/rows:min-w-28 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
           className={
@@ -982,7 +995,7 @@ function TaskRow(item: ItemProps) {
       aria-posinset={item.set?.[0]}
       aria-setsize={item.set?.[1]}
       data-selected={selected || undefined}
-      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${item.handle ? "pl-16 md:pl-16 min-h-11 data-dragging:opacity-50 data-[order-gap=before]:before:absolute data-[order-gap=before]:before:inset-x-0 data-[order-gap=before]:before:top-0 data-[order-gap=before]:before:border-t-2 data-[order-gap=before]:before:border-focus data-[order-gap=after]:after:absolute data-[order-gap=after]:after:inset-x-0 data-[order-gap=after]:after:bottom-0 data-[order-gap=after]:after:border-b-2 data-[order-gap=after]:after:border-focus" : ""} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${touchInset && `${touchInset} any-pointer-coarse:pl-(--row-controls) any-pointer-coarse:min-h-[45px]`} ${order ? "pl-16 md:pl-16 min-h-11 data-dragging:opacity-50 data-[order-gap=before]:before:absolute data-[order-gap=before]:before:inset-x-0 data-[order-gap=before]:before:top-0 data-[order-gap=before]:before:border-t-2 data-[order-gap=before]:before:border-focus data-[order-gap=after]:after:absolute data-[order-gap=after]:after:inset-x-0 data-[order-gap=after]:after:bottom-0 data-[order-gap=after]:after:border-b-2 data-[order-gap=after]:after:border-focus" : ""} ${context ? "max-md:pb-5" : ""}`}
     >
       {axis ? (
         <div
@@ -1288,7 +1301,7 @@ export function TaskList({
 }: Omit<ViewProps, "groups"> & {
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   selected?: Parameters<typeof useTaskSelection>[2];
-  move?: ReturnType<typeof useManualOrder>["move"] | undefined;
+  move?: OrderGroup["move"] | undefined;
 }) {
   const [events, groups, release, active, departed, freeze] = useRowOrder(
     latest,
@@ -1316,9 +1329,15 @@ export function TaskList({
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
     const shown = group.rows.slice(0, Math.max(0, left));
     left -= group.rows.length;
-    const movable =
+    const order: OrderGroup | null =
       move && shown.length > 1 && selection.rows.length === 0
-        ? group.rows.map(({ task }) => task)
+        ? {
+            rows: group.rows.map(({ task }) => task),
+            move: (...args) => {
+              release();
+              return move(...args);
+            },
+          }
         : null;
     return (
       <ul
@@ -1340,21 +1359,8 @@ export function TaskList({
               onOpen={onOpen}
               selection={selection}
               peek={peek}
-              handle={
-                movable &&
-                move &&
-                !departed?.(row.task.id) && (
-                  <OrderHandle
-                    task={row.task}
-                    rows={movable}
-                    freeze={freeze}
-                    move={(...args) => {
-                      release();
-                      return move(...args);
-                    }}
-                  />
-                )
-              }
+              order={departed?.(row.task.id) ? null : order}
+              freeze={freeze}
             />
           ))}
         </RowActorLookup>

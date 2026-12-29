@@ -74,6 +74,10 @@ export function useTaskSelection(
     range.current = { anchor, focus, base };
     setIds(base.union(new Set(added).intersection(idsOf(shown))));
   };
+  const selectAll = () => {
+    range.current = null;
+    setIds(idsOf(shown));
+  };
   const clear = () => {
     range.current = null;
     flushSync(() => setIds(new Set()));
@@ -108,10 +112,8 @@ export function useTaskSelection(
       event.metaKey !== event.ctrlKey &&
       !(event.shiftKey || event.altKey);
     if (event.key === "Escape" && rows.length > 0) clear();
-    else if (all && rowAt(event.target, every)) {
-      range.current = null;
-      setIds(idsOf(shown));
-    } else if (row && shellKeyOf(event, singleKeyShortcutsOn) === "select")
+    else if (all && rowAt(event.target, every)) selectAll();
+    else if (row && shellKeyOf(event, singleKeyShortcutsOn) === "select")
       toggle(row.task.id);
     else return;
     event.preventDefault();
@@ -120,7 +122,7 @@ export function useTaskSelection(
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
-  return { ids, rows, toggle, extend, clear, change };
+  return { ids, rows, toggle, extend, selectAll, clear, change };
 }
 
 export type TaskSelection = ReturnType<typeof useTaskSelection>;
