@@ -20,6 +20,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
+import { withDatabase } from "./acceptance/world.ts";
 import { returnToWindow, signedInApi, stopFollowingChanges } from "./api.ts";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
@@ -788,6 +789,12 @@ test("a team list that the server gives in three pages opens whole in a new tab 
 }) => {
   skipWhereTheWorkerCannotGoOffline(browserName);
   const project = await hullTeam();
+  await withDatabase((database) =>
+    database.query(
+      "UPDATE task SET updated_at = now() - interval '70 days' WHERE project_id = $1",
+      [project.id],
+    ),
+  );
   const { reader } = await readerOf([project]);
   await signInWithTheWorker(page, reader.credentials);
   const pagesAskedFor: (string | null)[] = [];
@@ -833,6 +840,14 @@ test("a team list that the server gives in three pages opens whole in a new tab 
   await tab.keyboard.press("Escape");
   await expect(hullRows(tab, project)).toHaveText([/^Paint/]);
 
+  await tab.goto(`/teams/${project.key}?priority=1&updated=older60`);
+  await expect(offlineBanner(tab)).toBeVisible();
+  await expect(hullRows(tab, project)).toHaveText([/^Paint/]);
+  await tab.goto(`/teams/${project.key}?priority=1&updated=last7`);
+  await expect(
+    tab.getByText("No tasks match these filters", { exact: true }),
+  ).toBeVisible();
+
   for (const path of ["backlog", "views"]) {
     await tab.goto(`/teams/${project.key}/${path}`);
     await expect(notAvailable(tab)).toBeVisible();
@@ -874,7 +889,16 @@ test("a list that was first read for the suggestions of an editor is stored when
   page,
 }) => {
   const project = await hullTeam("private", ["Sand"]);
-  const { reader } = await readerOf([project]);
+  const { reader, api } = await readerOf([project]);
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const done = data.find((s) => s.type === "completed");
+  if (!done) throw new Error("Missing completed status");
+  await api.request(updateTaskRoute, {
+    params: { ref: `${project.key}-1` },
+    body: { statusId: done.id },
+  });
   await signInWithTheWorker(page, reader.credentials);
   await stopFollowingChanges(page);
   const taskList = (url: string) =>
@@ -888,7 +912,28 @@ test("a list that was first read for the suggestions of an editor is stored when
     if (taskList(request.url())) lists += 1;
   });
   await page.goto(`/tasks/${project.key}-1`);
-  await (await listRead).finished();
+  const comment = page.getByRole("textbox", { name: "Comment", exact: true });
+  await comment.click();
+  expect(lists).toBe(0);
+  const release = await page.evaluateHandle((key) => {
+    const held = Promise.withResolvers<void>();
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const response = await send(request);
+      if (request.url.includes(`tasks?project=${key}`)) await held.promise;
+      return response;
+    };
+    return held.resolve;
+  }, project.key);
+  await page.keyboard.type("@");
+  await listRead;
+  await page.keyboard.type(`${project.key}-1`);
+  await release.evaluate((resume) => resume());
+  await expect(
+    page.getByRole("option", { name: /Sand the hull/ }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   expect(lists).toBe(1);
   expect(await storedLists(page)).toEqual([]);
 
@@ -2146,3 +2191,88 @@ test.describe("projects offline", () => {
     await expect(page.getByText(projectName)).toHaveCount(0);
   });
 });
+
+for (const large of [false, true])
+  test(
+    large
+      ? "Active and Backlog stay offline when All outgrows its saved copy"
+      : "All, Active and Backlog keep separate lists after the tab closes offline",
+    async ({ page, context, browserName }) => {
+      skipWhereTheWorkerCannotGoOffline(browserName);
+      const project = await hullTeam("private", ["Sand", "Paint"]);
+      const { reader, api } = await readerOf([project]);
+      const { key } = project;
+      const statuses = await api.request(listStatusesRoute, {
+        params: { key },
+      });
+      const todo = statuses.data.find((s) => s.type === "unstarted");
+      if (!todo) throw new Error("Missing Todo status");
+      await api.request(createTaskRoute, {
+        body: {
+          projectId: project.id,
+          statusId: todo.id,
+          title: `Launch the hull ${key.replace("HULL", "")}`,
+        },
+      });
+      await signInWithTheWorker(page, reader.credentials);
+      await openTheHull(page, project, 3);
+      const choose = (name: string) =>
+        page
+          .getByRole("group", { name: "Team views" })
+          .getByRole("link", { name, exact: true })
+          .click();
+      for (const [view, size] of [
+        ["Active", 1],
+        ["Backlog", 2],
+      ] as const) {
+        await choose(view);
+        await expect(hullRows(page, project)).toHaveCount(size);
+        await expect.poll(() => storedLists(page)).toContainEqual([key, size]);
+      }
+      if (large) {
+        await page.reload();
+        await expect(hullRows(page, project)).toHaveCount(2);
+        await page.evaluate((key) => {
+          const send = window.fetch;
+          window.fetch = async (input, init) => {
+            const request = new Request(input, init);
+            const url = new URL(request.url);
+            const response = await send(request);
+            if (
+              url.pathname !== "/api/v1/tasks" ||
+              url.searchParams.get("project") !== key ||
+              url.searchParams.has("statusType")
+            )
+              return response;
+            const { data } = await response.json();
+            const rows = Array.from({ length: 2001 }, (_, i) => ({
+              ...data[0],
+              id: crypto.randomUUID(),
+              identifier: `${key}-${i + 1}`,
+            }));
+            return Response.json({ data: rows, nextCursor: null });
+          };
+        }, key);
+        await choose("All");
+        await expect(
+          page
+            .getByRole("heading", { name: project.name, level: 1 })
+            .locator(".."),
+        ).toContainText("2001");
+        await expect.poll(() => storedLists(page)).not.toContainEqual([key, 3]);
+      }
+      await setWorkerOffline(context, true);
+      const tab = await context.newPage();
+      await page.close();
+      for (const [path, size] of [
+        ["/active", 1],
+        ["/backlog", 2],
+        ["", 3],
+      ] as const) {
+        if (large && !path) continue;
+        await tab.goto(`/teams/${key}${path}`);
+        await expect(offlineBanner(tab)).toBeVisible();
+        await expect(hullRows(tab, project)).toHaveCount(size);
+      }
+    },
+  );

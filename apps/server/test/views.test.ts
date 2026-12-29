@@ -1058,6 +1058,36 @@ test("a personal display survives equivalent defaults and hidden layout and orde
   }
 });
 
+test("a reader can reverse the saved ordering or keep the usual direction when the shared view is reversed", async () => {
+  const { lead, mia, eng } = await world();
+  const { id } = result(
+    await lead.create({
+      teamId: eng.id,
+      shared: true,
+      display: { viewOrdering: "dateUpdated", orderReversed: true },
+    }),
+    201,
+  );
+  expect(
+    result(await mia.edit(id, { personalDisplay: { orderReversed: false } })),
+  ).toMatchObject({
+    display: { viewOrdering: "dateUpdated", orderReversed: true },
+    personalDisplay: { orderReversed: false },
+  });
+  expect(
+    result(await lead.edit(id, { display: { viewOrdering: "dateUpdated" } }))
+      .display,
+  ).not.toHaveProperty("orderReversed");
+  expect(
+    result(await mia.edit(id, { personalDisplay: { orderReversed: true } }))
+      .personalDisplay,
+  ).toEqual({ orderReversed: true });
+  expect(
+    result(await mia.edit(id, { personalDisplay: { orderReversed: false } }))
+      .personalDisplay,
+  ).toEqual({});
+}, 30_000);
+
 test("a personal display keeps unrecognized choices when a different field changes", async () => {
   const { workspace, lead, mia, eng } = await world();
   const { id } = result(

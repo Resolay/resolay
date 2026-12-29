@@ -10,11 +10,14 @@ import type {
 } from "@resolay/schema";
 import { optionalDefaults, viewPreferencesOf } from "@resolay/schema";
 
-type Stored = Omit<ViewPreferencesValues, "viewOrderingDirection">;
+type Stored = Omit<
+  ViewPreferencesValues,
+  "viewOrderingDirection" | "orderReversed"
+>;
 
 export type Display = {
   [Key in keyof Stored]-?: Exclude<Stored[Key], undefined>;
-};
+} & Pick<ViewPreferencesValues, "orderReversed">;
 export type Layout = Display["layout"];
 export type ShownLayout = Layout | "timeline";
 export type Grouping = Display["taskGrouping"];
@@ -267,7 +270,10 @@ export function savable(
 }
 
 export function viewDisplay(viewType: ViewType, display: Display) {
-  const builtIn: Partial<Display> = optionalDefaults;
+  const builtIn: Partial<Display> = {
+    ...optionalDefaults,
+    orderReversed: false,
+  };
   return Object.fromEntries(
     Object.entries(savable(viewType, display)).filter(
       ([key, value]) => builtIn[key as keyof Display] !== value,

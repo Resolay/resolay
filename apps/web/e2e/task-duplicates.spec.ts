@@ -17,7 +17,7 @@ import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
-async function tasks(state: StatusType = "unstarted") {
+async function tasks(state: StatusType = "unstarted", subject = "delivery") {
   const { api } = await workspace();
   const team = (name: string) =>
     api.request(createProjectRoute, {
@@ -47,8 +47,8 @@ async function tasks(state: StatusType = "unstarted") {
         },
       })
     ).task;
-  const original = await add("Plan the delivery");
-  const copy = await add("Check the delivery", project.id, true);
+  const original = await add(`Plan the ${subject}`);
+  const copy = await add(`Check the ${subject}`, project.id, true);
   const stored = () => api.request(getTaskRoute, { params: { ref: copy.id } });
   const change = (body: UpdateTask) =>
     api.request(updateTaskRoute, { params: { ref: copy.id }, body });
@@ -101,7 +101,8 @@ function nextPatch(page: Page, task: Task) {
 test("at 390 pixels the keyboard confirms a duplicate and undoes it from the copy", async ({
   page,
 }, run) => {
-  const { reader, copy, original, stored } = await tasks();
+  const subject = `delivery${uniqueSuffix()}`;
+  const { reader, copy, original, stored } = await tasks("unstarted", subject);
   await page.setViewportSize({ width: 390, height: 844 });
   await openSignedIn(page, reader.api, taskPath(copy));
   await tabTo(page, actions(page));
@@ -123,7 +124,7 @@ test("at 390 pixels the keyboard confirms a duplicate and undoes it from the cop
   );
   await page.keyboard.press("Enter");
   await expect(picker(page)).toBeFocused();
-  await page.keyboard.insertText("delivery");
+  await page.keyboard.insertText(subject);
   const hit = page.getByRole("option", {
     name: `${original.identifier} ${original.title}`,
   });
@@ -132,6 +133,9 @@ test("at 390 pixels the keyboard confirms a duplicate and undoes it from the cop
   });
   await expect(hit).toBeVisible();
   await expect(otherHit).toBeVisible();
+  await expect(
+    hit.or(otherHit).and(page.getByRole("option", { selected: true })),
+  ).toBeVisible();
   if ((await hit.getAttribute("aria-selected")) === "true") {
     await page.keyboard.press("ArrowDown");
     await expect(otherHit).toHaveAttribute("aria-selected", "true");

@@ -54,7 +54,7 @@ const sortOrders: Record<LocalSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   myActivityAt: { keyOf: myActivityAt, direction: 1 },
   "-myActivityAt": { keyOf: myActivityAt, direction: -1 },
   statusSince: { keyOf: statusSince, direction: 1 },
-  "-statusSince": { keyOf: statusSince, direction: -1 },
+  "-statusSince": { keyOf: (task) => task.statusSince ?? "", direction: -1 },
   holderSince: { keyOf: holderSince, direction: 1 },
   "-holderSince": { keyOf: holderSince, direction: -1 },
   finishedAt: { keyOf: finishedAt("~"), direction: 1 },
@@ -81,15 +81,35 @@ export function mergeInSortOrder<Listed extends ListedTask>(
 export const inDisplayOrder = (
   tasks: readonly ListedTask[],
   {
+    viewOrdering,
+    orderReversed,
     orderByTimeInStatus,
     orderByRecentlyFinished,
-  }: Pick<Display, "orderByTimeInStatus" | "orderByRecentlyFinished">,
+  }: Pick<
+    Display,
+    | "viewOrdering"
+    | "orderReversed"
+    | "orderByTimeInStatus"
+    | "orderByRecentlyFinished"
+  >,
 ) =>
   orderByRecentlyFinished
-    ? mergeInSortOrder([tasks], "-finishedAt")
+    ? mergeInSortOrder([tasks], orderReversed ? "finishedAt" : "-finishedAt")
     : orderByTimeInStatus
-      ? mergeInSortOrder([tasks], "statusSince")
-      : tasks;
+      ? mergeInSortOrder(
+          [tasks],
+          orderReversed ? "-statusSince" : "statusSince",
+        )
+      : orderReversed
+        ? mergeInSortOrder([tasks], reverseSort[viewOrdering])
+        : tasks;
+
+const reverseSort = {
+  priority: "-priority",
+  dateUpdated: "updatedAt",
+  dateCreated: "createdAt",
+  dateMyActivity: "myActivityAt",
+} as const satisfies Record<Display["viewOrdering"], LocalSort>;
 
 export type GroupHeading =
   | { kind: "status"; status: Status }

@@ -5,6 +5,7 @@ import {
   displayViews,
   emptyGroupsKey,
   layoutChange,
+  type Ordering,
   shownLayout,
   teamLayouts,
 } from "../display-options.ts";
@@ -102,6 +103,18 @@ const notOnTimeline = ["fieldLabels", "fieldTimeInStatus"];
 
 const timeInStatus = "timeInStatus";
 const recentlyFinished = "recentlyFinished";
+const manualGroupNote = "Manual order applies within each group.";
+
+const directionLabel = (
+  ordering: Ordering | typeof timeInStatus | typeof recentlyFinished,
+  reversed: boolean | undefined,
+) => {
+  if (ordering === timeInStatus)
+    return reversed ? "Longest first" : "Shortest first";
+  if (ordering === "priority")
+    return reversed ? "Highest priority first" : "Lowest priority first";
+  return reversed ? "Newest first" : "Oldest first";
+};
 
 export function Segments<Value extends string | number>({
   label,
@@ -191,6 +204,13 @@ export function DisplayMenu({
 }) {
   const { display, change } = options;
   const { viewOrdering } = display;
+  const ordering = display.orderManually
+    ? "manual"
+    : display.orderByRecentlyFinished
+      ? recentlyFinished
+      : display.orderByTimeInStatus
+        ? timeInStatus
+        : viewOrdering;
   const choices = localOnly
     ? {
         ...displayViews.allTasks.choices,
@@ -235,15 +255,7 @@ export function DisplayMenu({
         />
         <ChoiceGroup
           label="Ordering"
-          value={
-            display.orderManually
-              ? "manual"
-              : display.orderByRecentlyFinished
-                ? recentlyFinished
-                : display.orderByTimeInStatus
-                  ? timeInStatus
-                  : viewOrdering
-          }
+          value={ordering}
           choices={[
             ...choices.viewOrdering,
             ...(!localOnly && choices.layout !== null
@@ -261,6 +273,7 @@ export function DisplayMenu({
                   ? viewOrdering
                   : chosen,
               orderManually: chosen === "manual",
+              ...(display.orderReversed && { orderReversed: false }),
               orderByTimeInStatus: chosen === timeInStatus,
               orderByRecentlyFinished: chosen === recentlyFinished,
               ...(chosen === recentlyFinished &&
@@ -270,11 +283,33 @@ export function DisplayMenu({
             })
           }
         />
+        {ordering !== "manual" && (
+          <MenuItem
+            onSelect={() => change({ orderReversed: !display.orderReversed })}
+          >
+            {directionLabel(ordering, display.orderReversed)}
+          </MenuItem>
+        )}
         {display.orderManually && (
           <p className="px-2 py-1 text-xs text-ink-muted">
             Moving a task changes the order for everyone on this team.
           </p>
         )}
+        {display.orderManually &&
+          layout === "list" &&
+          display.taskGrouping !== "none" && (
+            <>
+              <p className="px-2 py-1 text-xs text-ink-muted">
+                {manualGroupNote}
+              </p>
+              <MenuItem
+                aria-description={manualGroupNote}
+                onSelect={() => change({ taskGrouping: "none" })}
+              >
+                No grouping
+              </MenuItem>
+            </>
+          )}
         {choices.showCompletedTasks === null ? null : (
           <ChoiceGroup
             label="Completed tasks"

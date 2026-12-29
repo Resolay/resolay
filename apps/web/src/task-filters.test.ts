@@ -352,6 +352,7 @@ test.each([
       delegateId: at.delegate ? ActorId.parse(ids[at.delegate]) : null,
       labelIds: at.labels?.map((name) => LabelId.parse(ids[name])) ?? [],
       dueOn: at.dueOn ?? null,
+      updatedAt: at.updatedAt ?? instant,
       ...pullRequestIn(at.pullRequest),
     }),
   );
@@ -365,6 +366,7 @@ test.each([
       forReader(filtersFromSearch(Object.fromEntries(search)), reader),
       caseStatuses,
       calendarDay(new Date(instant), at.timeZone ?? "UTC"),
+      at.timeZone ?? "UTC",
     );
     return { ...at, shows: shows.map(({ title }) => title) };
   });
@@ -425,6 +427,16 @@ describe("Me in the assignee filter", () => {
 });
 
 describe("teamSearchOf and helpers", () => {
+  test("an Updated choice replaces the previous window and keeps its operator", () => {
+    const filters = filtersFromSearch({ updated: "!unknown,Older60,older90" });
+    expect(searchWithFilters(filters)).toEqual({ updated: "!older60" });
+    const next = toggleFilter(filters, "updated", "older90");
+    expect(searchWithFilters(next)).toEqual({ updated: "!older90" });
+    expect(searchWithFilters(toggleFilter(next, "updated", "older90"))).toEqual(
+      {},
+    );
+  });
+
   test("keeps valid values, deduplicates, preserves view, and ignores broken ones", () => {
     expect(
       teamSearchOf({

@@ -172,7 +172,7 @@ type Edit = {
   version?: number | undefined;
   focus?: FocusAfter | undefined;
   refocus?: "startOn" | "targetOn" | undefined;
-  retryVersion?: (error: unknown) => Promise<number>;
+  afterConflict?: (error: unknown) => Promise<Outcome | number>;
   session?: ReturnType<typeof captureSession>;
   finish?: (error: Error | null) => void;
 };
@@ -236,23 +236,27 @@ function useOutcomeText(
       body: { [field]: value },
       version: outcome.version,
       session,
-      retryVersion: async (error) => {
+      afterConflict: async (error) => {
         const latest = await readAfterConflict(error, () =>
           client.fetchQuery(outcomeQuery(person, outcome.id)),
         );
-        if (
-          !session?.isCurrent() ||
-          latest.archivedAt ||
-          latest[field] !== original
-        )
-          throw error;
+        if (!session?.isCurrent()) throw error;
+        if (latest[field] === value) return latest;
+        if (latest.archivedAt || latest[field] !== original) throw error;
         return latest.version;
       },
       finish: (error) => {
         sending.current = false;
-        setError(error?.message === offlineMessage ? null : error);
-        if (!error) keep();
-        if (error?.message === offlineMessage) keep(pending);
+        const disconnected = error?.message === offlineMessage;
+        setError(disconnected ? null : error);
+        if (error && !disconnected) return;
+        const next = disconnected ? pending : undefined;
+        const stored = projectDrafts(person).find(
+          (text) => text.projectSlot === projectSlot,
+        );
+        if (stored?.value === draft.value)
+          keepProjectDraft(person, projectSlot, next);
+        setDraft((now) => (now?.value === draft.value ? next : now));
       },
     });
   };
@@ -376,8 +380,8 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       setRemovalError(null);
       return { session: captureSession(queryClient) };
     },
-    mutationFn: ({ body, version, retryVersion, session }: Edit) => {
-      if (retryVersion && !session?.isCurrent())
+    mutationFn: ({ body, version, afterConflict, session }: Edit) => {
+      if (afterConflict && !session?.isCurrent())
         throw new Error("Sign in again to save the project.");
       const send = (expected = version) =>
         api.request(updateOutcomeRoute, {
@@ -388,11 +392,13 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           body,
         });
       return send().catch(async (error) => {
-        if (!retryVersion) throw error;
-        return send(await retryVersion(error));
+        if (!afterConflict) throw error;
+        const latest = await afterConflict(error);
+        return typeof latest === "number" ? send(latest) : latest;
       });
     },
     onSuccess: async (next, { finish, focus }, { session }) => {
+      const { id } = outcome;
       if (focus && session?.isCurrent()) setFocusAfter(focus);
       if (
         next &&
@@ -400,8 +406,9 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         (openPicker === "startOn" || openPicker === "targetOn")
       )
         setDateVersion(next.version);
-      await showSavedOutcome(queryClient, session, outcome.id, next, leave);
+      const shown = showSavedOutcome(queryClient, session, id, next, leave);
       if (session?.isCurrent()) finish?.(null);
+      await shown;
     },
     onError: async (error, { finish, refocus }, context) => {
       const session = context?.session;

@@ -436,6 +436,20 @@ export const inventory = {
     ],
     invariants: ["writesReplaceOnlyShownText"],
   },
+  "project-drafts": {
+    actions: [
+      "writeElsewhere",
+      "patch",
+      "readAfterRefusal",
+      "receiveSave",
+      "discard",
+      "loseSaveAnswer",
+    ],
+    invariants: [
+      "confirmedProjectTextsAreCleared",
+      "discardedProjectTextsStayCleared",
+    ],
+  },
   "task-updates": {
     actions: [
       "leaveStatusOut",
@@ -1131,6 +1145,11 @@ export const checks = {
   },
   "formal/project-text.tla.ts": {
     inventory: inventory["project-text"],
+    minimumStates: 20,
+    singleWorker: true,
+  },
+  "formal/project-drafts.tla.ts": {
+    inventory: inventory["project-drafts"],
     minimumStates: 20,
     singleWorker: true,
   },
@@ -2195,6 +2214,30 @@ export const checks = {
     "changeText save readAfterRefusal save",
     valueIs("shown", 0),
     valueIs("replaced", 1),
+  ),
+  "formal/mutants/project-drafts-ignore-matching-read.tla.ts": mutant(
+    "project-drafts",
+    "confirmedProjectTextsAreCleared",
+    "writeElsewhere(*,1) patch(*) readAfterRefusal(*)",
+    describes("a matching read leaves its draft queued", (last) =>
+      [0, 1].some(
+        (index) =>
+          at(field(last, "drafts"), index, "step") === "read" &&
+          at(field(last, "drafts"), index, "queued") === true,
+      ),
+    ),
+  ),
+  "formal/mutants/project-drafts-restore-discarded-text.tla.ts": mutant(
+    "project-drafts",
+    "discardedProjectTextsStayCleared",
+    "patch(*) discard(*) loseSaveAnswer(*)",
+    describes("a lost answer restores a discarded draft", (last) =>
+      [0, 1].some(
+        (index) =>
+          at(field(last, "drafts"), index, "discarded") === true &&
+          at(field(last, "drafts"), index, "queued") === true,
+      ),
+    ),
   ),
   "formal/mutants/task-updates-new-key.tla.ts": mutant(
     "task-updates",
