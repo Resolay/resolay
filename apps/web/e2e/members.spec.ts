@@ -290,7 +290,7 @@ test("the open assignments note follows the suspended person and goes away when 
   await chooseAction(page, firstRow, first.user.displayName, "Suspend user…");
   const firstDialog = page.getByRole("dialog", { name: "Suspend user" });
   await expect(firstDialog).toContainText("1 open task you can read.");
-  await expect(firstDialog).toContainText("Leads 2 projects you can read.");
+  await expect(firstDialog).toContainText("Leads 1 project you can read.");
   await firstDialog
     .getByRole("button", { name: "Suspend", exact: true })
     .click();
@@ -301,7 +301,7 @@ test("the open assignments note follows the suspended person and goes away when 
   ).toContainText("Suspended");
   await expect(note(first.user.displayName)).toBeVisible();
   await expect(
-    page.getByText("Still leads 2 projects you can read."),
+    page.getByText("Still leads 1 project you can read."),
   ).toBeVisible();
   releaseUsers();
   await expect(firstDialog).toHaveCount(0);

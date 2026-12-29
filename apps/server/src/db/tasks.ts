@@ -115,7 +115,7 @@ import {
   confirmTaskTeam,
   holdEachTeam,
   retryTaskMove,
-  TaskMoved as TaskChanged,
+  TaskMoved,
 } from "./held-teams.ts";
 import { holdCallerRole, lockTaskGraph, lockTeams } from "./locks.ts";
 import { readUndoneHandoffs } from "./notifications.ts";
@@ -1479,7 +1479,7 @@ async function attemptUpdate(
     return { refusal: { problem: "precondition-failed", version } };
   }
   if (assignee !== undefined && before.task.assigneeId !== assignee)
-    throw new TaskChanged();
+    throw new TaskMoved();
   const clearsSuspendedAssignee =
     assignee != null &&
     before.task.delegateId !== null &&

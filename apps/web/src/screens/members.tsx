@@ -226,18 +226,16 @@ function OpenAssignments({ user }: { user: User }) {
           query: { assignee: user.id, open: "true", limit: 200 },
           signal,
         }),
-        ...(["false", "true"] as const).map((archived) =>
-          api.requestAll(listOutcomesRoute, {
-            query: { archived, limit: 200 },
-            signal,
-          }),
-        ),
-      ] as const),
+        api.requestAll(listOutcomesRoute, {
+          query: { archived: "false", limit: 200 },
+          signal,
+        }),
+      ]),
   });
   if (error) return <ErrorAlert error={error} />;
   if (!data) return <p role="status">Checking tasks and projects…</p>;
-  const [tasks, ...projects] = data;
-  const led = projects.flat().filter(({ leadId }) => leadId === user.id).length;
+  const [tasks, projects] = data;
+  const led = projects.filter(({ leadId }) => leadId === user.id).length;
   const byTeam = Map.groupBy(suspended ? tasks : [], (task) => task.projectId);
   const summary = `${suspended ? "Still assigned" : "Assigned"} to ${user.displayName} · ${tasks.length} open task${tasks.length === 1 ? "" : "s"} you can read. ${suspended ? "Still leads" : "Leads"} ${led} project${led === 1 ? "" : "s"} you can read.`;
   return (
