@@ -6,13 +6,19 @@ export type TaskKey =
   | "due"
   | "comment"
   | "delegate"
-  | "take";
+  | "take"
+  | "project"
+  | "move"
+  | CopyKey;
+export type CopyKey = "copyIdentifier" | "copyLink" | "copyBranch";
 export type ShellKey =
   | "commandMenu"
   | "createTask"
   | "shortcutHelp"
   | "select"
   | "peek"
+  | "display"
+  | "layout"
   | TaskKey;
 
 const goToDestinations = {
@@ -45,6 +51,12 @@ const singleKeyActions: Partial<Record<string, ShellKey>> = {
   " ": "peek",
 };
 
+const shiftActions: Partial<Record<string, ShellKey>> = {
+  d: "due",
+  p: "project",
+  v: "display",
+};
+
 export type KeyPress = Pick<
   KeyboardEvent,
   | "key"
@@ -62,13 +74,14 @@ export type KeyPress = Pick<
 const ownsKeys =
   'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [role="toolbar"], [data-link-popover]';
 
-export function insideKeyOwner(target: EventTarget | null): boolean {
-  return (
-    target !== null &&
-    "closest" in target &&
-    typeof target.closest === "function" &&
-    target.closest(ownsKeys) !== null
-  );
+export function insideKeyOwner(
+  target: EventTarget | null,
+  scope?: Element,
+): boolean {
+  if (!target || !("closest" in target) || typeof target.closest !== "function")
+    return false;
+  const owner = target.closest(ownsKeys);
+  return owner !== null && owner !== scope;
 }
 
 export function composing(
@@ -137,15 +150,16 @@ export function setSingleKeyShortcuts(on: boolean): void {
 }
 
 export function shellKeyOf(
-  event: KeyPress,
+  event: KeyPress & Partial<Pick<KeyboardEvent, "code">>,
   singleKeys: () => boolean,
+  scope?: Element,
 ): ShellKey | null {
   if (
     event.defaultPrevented ||
     event.repeat ||
     composing(event) ||
     event.altKey ||
-    insideKeyOwner(event.target)
+    insideKeyOwner(event.target, scope)
   ) {
     return null;
   }
@@ -153,14 +167,23 @@ export function shellKeyOf(
     return singleKeys() ? "shortcutHelp" : null;
   }
   const key = event.key.toLowerCase();
-  if (event.shiftKey)
-    return key === "d" && !event.metaKey && !event.ctrlKey && singleKeys()
-      ? "due"
-      : null;
+  if (event.metaKey && event.ctrlKey) return null;
   if (event.metaKey || event.ctrlKey) {
-    return key === "k" && !(event.metaKey && event.ctrlKey)
-      ? "commandMenu"
-      : null;
+    if (event.shiftKey) {
+      if (key === "m") return "move";
+      if (key === "," || key === "<") return "copyLink";
+      if (key === "." || key === ">") return "copyBranch";
+      if (!/\p{L}/u.test(key)) {
+        if (event.code === "Comma") return "copyLink";
+        if (event.code === "Period") return "copyBranch";
+      }
+    } else {
+      if (key === "k") return "commandMenu";
+      if (key === "b") return "layout";
+      if (key === ".") return "copyIdentifier";
+    }
+    return null;
   }
+  if (event.shiftKey) return singleKeys() ? (shiftActions[key] ?? null) : null;
   return singleKeys() ? (singleKeyActions[key] ?? null) : null;
 }

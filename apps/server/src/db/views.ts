@@ -3,6 +3,7 @@ import {
   ActorId,
   type CreateView,
   type LabelId,
+  OutcomeId,
   optionalDefaults,
   type ProjectId,
   SavedView,
@@ -43,6 +44,7 @@ import { projectFor, projectKeyIs, readsTeam } from "./projects.ts";
 import {
   actor,
   label,
+  outcomeTeam,
   project,
   savedView,
   status,
@@ -83,6 +85,20 @@ async function loadReferences(
   hold = false,
 ) {
   const conditions = views.flatMap(({ filter }) => filter);
+  const ids = conditions.flatMap(({ field, values }) =>
+    field === "project"
+      ? values.flatMap((value) => OutcomeId.safeParse(value).data ?? [])
+      : [],
+  );
+  const memberships = ids.length
+    ? await db
+        .select()
+        .from(outcomeTeam)
+        .where(inArray(outcomeTeam.outcomeId, ids))
+    : [];
+  const projects = new Set(
+    memberships.map(({ outcomeId, teamId }) => `${outcomeId}:${teamId}`),
+  );
   const teams = new Map<string, Map<string, ProjectId | null>>();
   const tables = { label, status, assignee: actor, holder: actor };
   for (const [field, table] of Object.entries(tables)) {
@@ -112,7 +128,12 @@ async function loadReferences(
       const known = teams.get(field);
       return values.flatMap((value, index) => {
         const team = known?.get(value);
-        if (!known || team === null || team === projectId || !isId(value))
+        if (!isId(value)) return [];
+        if (
+          field === "project"
+            ? projects.has(`${value}:${projectId}`)
+            : !known || team === null || team === projectId
+        )
           return [];
         return [{ field, value, pointer: `/filter/${at}/values/${index}` }];
       });

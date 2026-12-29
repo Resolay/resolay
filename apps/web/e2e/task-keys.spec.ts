@@ -417,7 +417,7 @@ test("G then I opens Inbox without assigning a focused task, and I alone assigns
     .toBe(me.user.id);
 });
 
-test("on a task page S, P, A and L open their menus and I assigns the task, but not in a field, with a modifier, in a dialog or when single keys are off", async ({
+test("on a task page S, P, A, L and Shift+P open their menus, and I assigns the task when single-key shortcuts apply", async ({
   page,
 }) => {
   const { me, newTask, stored } = await team();
@@ -430,6 +430,7 @@ test("on a task page S, P, A and L open their menus and I assigns the task, but 
     ["p", "Priority"],
     ["a", "Assignee"],
     ["l", "Labels"],
+    ["Shift+p", "Project"],
   ] as const) {
     await page.keyboard.press(key);
     await expect(page.getByRole("menu", { name })).toBeVisible();
@@ -444,8 +445,11 @@ test("on a task page S, P, A and L open their menus and I assigns the task, but 
   await expect(comment).toHaveText("spali");
   await property(page, "Status").focus();
   for (const modifier of ["Shift", "Alt"])
-    for (const key of ["s", "p", "a", "l", "i"])
+    for (const key of ["s", "p", "a", "l", "i"]) {
+      if (modifier === "Shift" && key === "p") continue;
       await page.keyboard.press(`${modifier}+${key}`);
+      await expect(menu).toHaveCount(0);
+    }
   await runCommand(page, "Delegate to…");
   const dialog = page.getByRole("dialog", { name: "Delegate to…" });
   await dialog.getByRole("button", { name: "Delegate", exact: true }).focus();

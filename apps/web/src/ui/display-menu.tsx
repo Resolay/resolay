@@ -1,5 +1,5 @@
 import { DropdownMenu } from "radix-ui";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import {
   boardGrouping,
   displayViews,
@@ -23,6 +23,7 @@ import {
 } from "./menu.tsx";
 import type { TaskPresentation } from "./task-views.tsx";
 import type { DisplayOptions } from "./use-display-options.ts";
+import { useShellKeys } from "./use-task-keys.ts";
 
 function ChoiceGroup<Value extends string>({
   label,
@@ -43,9 +44,11 @@ function ChoiceGroup<Value extends string>({
         const choice = choices.find((each) => each.value === chosen);
         if (choice !== undefined) onChoose(choice.value);
       }}
-      className="py-0.5"
+      className="grid grid-cols-2 py-0.5"
     >
-      <MenuLabel>{label}</MenuLabel>
+      <MenuLabel className="col-span-2 px-2 py-1.5 text-xs text-ink-muted">
+        {label}
+      </MenuLabel>
       {choices.map((choice) => (
         <DropdownMenu.RadioItem
           key={choice.value}
@@ -224,6 +227,14 @@ export function DisplayMenu({
       }
     : displayViews[options.view.viewType].choices;
   const layout = shownLayout(display);
+  const [open, setOpen] = useState(false);
+  useShellKeys((key, event) => {
+    if (key === "display") setOpen(true);
+    else if (key === "layout" && choices.layout !== null)
+      change(layoutChange(layout === "board" ? "list" : "board", display));
+    else return;
+    event.preventDefault();
+  });
   const onBoard = choices.layout !== null && layout === "board";
   const emptyGroups = emptyGroupsKey[layout];
   const offersEmptyGroups =
@@ -234,9 +245,9 @@ export function DisplayMenu({
     ? choices.taskGrouping.filter((choice) => choice.value !== "none")
     : choices.taskGrouping;
   return (
-    <Menu modal={false}>
+    <Menu modal={false} open={open} onOpenChange={setOpen}>
       <DisplayTrigger />
-      <MenuContent align="end" className="w-60">
+      <MenuContent align="end" className="w-80">
         {choices.layout === null ? null : (
           <ChoiceGroup
             label="Layout"
@@ -325,8 +336,13 @@ export function DisplayMenu({
             onChange={(shown) => change({ [emptyGroups]: shown })}
           />
         ) : null}
-        <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
-          <MenuLabel>Display properties</MenuLabel>
+        <DropdownMenu.Group
+          aria-label="Display properties"
+          className="grid grid-cols-2 py-0.5"
+        >
+          <MenuLabel className="col-span-2 px-2 py-1.5 text-xs text-ink-muted">
+            Display properties
+          </MenuLabel>
           {fields.map(({ key, label }) =>
             display.showTimeline && notOnTimeline.includes(key) ? null : (
               <CheckChoice

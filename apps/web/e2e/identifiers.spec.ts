@@ -97,6 +97,8 @@ test("a task moved to another project takes that project's next number, and its 
     "Set parent…",
     "Add blocker…",
     "Add blocked task…",
+    "Copy identifier",
+    "Copy link",
     "Copy git branch name",
     "Archive task",
     "Add related task…",

@@ -3,6 +3,7 @@ import {
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  listOutcomesRoute,
   listStatusesRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
@@ -207,6 +208,11 @@ test("Project page links overdue, blocked, and weekly finished counts to filtere
   ).task;
 
   await page.setViewportSize({ width: 1440, height: 900 });
+  const projectListReads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === listOutcomesRoute.path)
+      projectListReads.push(request.url());
+  });
   await openSignedIn(page, reader.api, `/project/${project.id}`);
 
   const tasksSection = page.locator("#project-tasks");
@@ -277,6 +283,9 @@ test("Project page links overdue, blocked, and weekly finished counts to filtere
   await expect(tasksSection).toContainText(overdueTask.title);
 
   await page.getByRole("button", { name: "Filter" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Project", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Priority" }).hover();
   await page.getByRole("menuitemcheckbox", { name: "Urgent" }).click();
   await page.keyboard.press("Escape");
@@ -303,6 +312,8 @@ test("Project page links overdue, blocked, and weekly finished counts to filtere
   await expect(tasksSection.locator("li").first()).toContainText(
     finishedTask.title,
   );
+
+  expect(projectListReads).toEqual([]);
 
   if (process.env.CAPTURE_DIR) {
     await page.goto(`/teams/${teamA.key}`);
