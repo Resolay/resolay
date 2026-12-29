@@ -9,8 +9,6 @@ permissions:
 jobs:
   verify:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    outputs:
-      checklist: ${{ steps.checklist.outputs.result }}
     permissions:
       contents: read
       actions: read
@@ -43,31 +41,13 @@ jobs:
             exit 1
           fi
           scripts/highest-release-tag.sh
-      - id: ci
-        name: CI passed on the tagged commit's push to main
+      - name: CI and the Authentik checklist passed on the tagged commit's push to main
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/verify-release-ci.sh
-      - id: checklist
-        name: Find the Authentik checklist for the tagged commit
-        timeout-minutes: 45
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          result=$(scripts/verify-release-authentik.sh docs.yml push main)
-          echo "result=$result" >> "$GITHUB_OUTPUT"
-
-  authentik-checklist:
-    needs: verify
-    if: needs.verify.outputs.checklist == 'missing'
-    uses: ./.github/workflows/authentik-checklist.yml
 
   publish:
-    needs: [verify, authentik-checklist]
-    if: >-
-      ${{ !cancelled() && needs.verify.result == 'success' &&
-          (needs.authentik-checklist.result == 'success' ||
-           (needs.authentik-checklist.result == 'skipped' && needs.verify.outputs.checklist == 'success')) }}
+    needs: verify
     concurrency:
       group: release-publish
       cancel-in-progress: false
