@@ -22,6 +22,7 @@
 !apps/web/scripts
 !docker/e2e.sh
 !scripts/authentik-checklist*.ts
+!scripts/balance-shards.ts
 !scripts/clean-run*.ts
 **/*.test.ts
 **/.git
