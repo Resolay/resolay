@@ -365,6 +365,41 @@ test.describe("project update notices in Inbox", () => {
     await expect(noticeLink).toBeVisible();
     await expect(noticeLink).toBeFocused();
 
+    await taskLink.focus();
+    await page.keyboard.press("h");
+    await page
+      .getByRole("dialog", { name: "Snooze until" })
+      .getByRole("button", { name: "1 hour" })
+      .click();
+    await expect(taskLink).toHaveCount(0);
+    await expect(noticeLink).toBeFocused();
+    const undoStatus = page
+      .getByRole("status")
+      .filter({ has: page.getByRole("button", { name: "Undo" }) });
+    await expect(undoStatus).toContainText(`Snoozed ${task.identifier}`);
+
+    const heldArchive = Promise.withResolvers<void>();
+    const releaseArchive = Promise.withResolvers<void>();
+    await page.route("**/api/v1/outcome-notices/*", async (route) => {
+      if (route.request().method() === "PATCH") {
+        heldArchive.resolve();
+        await releaseArchive.promise;
+      }
+      await route.fallback();
+    });
+    await page.keyboard.press("Backspace");
+    await heldArchive.promise;
+    await expect(undoStatus).toHaveCount(0);
+    releaseArchive.resolve();
+    await page.unroute("**/api/v1/outcome-notices/*");
+    await expect(undoStatus).toContainText(
+      `Notification archived · ${mentionProject.name}`,
+    );
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(noticeLink).toBeVisible();
+    await page.keyboard.press("Control+z");
+    await expect(taskLink).toBeVisible();
+
     await page.getByRole("button", { name: "Inbox actions" }).click();
     await page.getByRole("menuitem", { name: /Mark all as read/ }).click();
     await expect(noticeLink).not.toContainText("Unread");
