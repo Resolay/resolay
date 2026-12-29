@@ -1231,6 +1231,7 @@ function MoveTaskForm({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [targetId, setTargetId] = useState("");
   const move = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: (form: FormData) => {
@@ -1262,7 +1263,7 @@ function MoveTaskForm({
     <DialogContent
       title={`Move ${task.identifier}`}
       onCloseAutoFocus={onCloseAutoFocus}
-      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
+      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member of that team is cleared. Its sub-tasks move with it when all of them are in ${project.name}, and the same happens to them.`}
     >
       <form
         className="grid gap-4"
@@ -1271,7 +1272,13 @@ function MoveTaskForm({
           move.mutate(new FormData(event.currentTarget), { onSuccess: onDone });
         }}
       >
-        <SelectField label="Team" name="projectId" required defaultValue="">
+        <SelectField
+          label="Team"
+          name="projectId"
+          required
+          value={targetId}
+          onChange={(event) => setTargetId(event.target.value)}
+        >
           <option value="" disabled>
             Choose a team
           </option>
@@ -1281,13 +1288,36 @@ function MoveTaskForm({
             </option>
           ))}
         </SelectField>
+        {task.outcomeId ? (
+          <MoveProjectWarning outcomeId={task.outcomeId} targetId={targetId} />
+        ) : null}
         <ErrorAlert error={move.error} />
-        <Button type="submit" variant="primary" disabled={move.isPending}>
-          Move
-        </Button>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onDone}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={move.isPending}>
+            Move
+          </Button>
+        </div>
       </form>
     </DialogContent>
   );
+}
+
+type WarningProps = { outcomeId: OutcomeId; targetId: string };
+function MoveProjectWarning({ outcomeId, targetId }: WarningProps) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const outcome = useQuery(outcomeQuery(me.id, outcomeId));
+  const project = outcome.isError ? undefined : outcome.data;
+  const warning = !targetId
+    ? ""
+    : outcome.isError
+      ? "The task may leave its project if the destination team does not participate."
+      : project && !project.teams.some((team) => team.id === targetId)
+        ? `The task leaves the project ${project.name}.`
+        : "";
+  return <p role="status">{warning}</p>;
 }
 
 type OpenState = { open: boolean; onOpenChange: (open: boolean) => void };
