@@ -1855,6 +1855,11 @@ function instantKey(expression: SQL): SortKey {
 
 const holderSinceKey = sql`coalesce(${task.holderSince}, ${task.statusSince})`;
 
+const cursorInstant = (key: SQLWrapper) =>
+  sql<string>`coalesce(to_char(${key} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${key}::text)`;
+
+const statusHolderSinceKey = sql`((case ${status.type} when 'started' then '0' when 'unstarted' then '1' else '2' end) || ${cursorInstant(holderSinceKey)}) collate "C"`;
+
 type SortName = Exclude<TaskSort, `-${string}`>;
 
 function sortKeyOf(
@@ -1886,6 +1891,16 @@ function sortKeyOf(
       return instantKey(sql`${task.statusSince}`);
     case "holderSince":
       return held ? instantKey(holderSinceKey) : null;
+    case "statusHolderSince":
+      return held
+        ? {
+            expression: statusHolderSinceKey,
+            cursorKey: z
+              .string()
+              .regex(/^[0-2]\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/),
+            param: (key) => sql`${key}::text collate "C"`,
+          }
+        : null;
     case "finishedAt": {
       const none = descending ? "-infinity" : "infinity";
       const expression = sql`coalesce(${task.completedAt}, ${task.canceledAt}, ${sql.raw(`'${none}'::timestamptz`)})`;
@@ -1959,9 +1974,6 @@ function taskCursor(
     JSON.stringify({ sort, key: row.cursorValue, id: row.id, view }),
   ).toString("base64url");
 }
-
-const cursorInstant = (key: SQLWrapper) =>
-  sql<string>`coalesce(to_char(${key} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ${key}::text)`;
 
 const parentIdentifierOf = (caller: Caller) =>
   sql<
@@ -2234,8 +2246,8 @@ export async function listAgentTasks(
     const view = query.view && (await readView(tx, current, query.view, now));
     if (view?.problem) return { problem: view.problem };
     const page = sql`(select id, agent_id, sort_key from (
-      select ${task.id}, ${task.holderId} as agent_id, ${holderSinceKey} as sort_key,
-        row_number() over (partition by ${task.holderId} order by ${holderSinceKey}, ${task.id}) as rank
+      select ${task.id}, ${task.holderId} as agent_id, ${statusHolderSinceKey} as sort_key,
+        row_number() over (partition by ${task.holderId} order by ${statusHolderSinceKey}, ${task.id}) as rank
       from ${task} join ${actor} on ${actor.id} = ${task.holderId} and ${actor.kind} = 'agent'
       join ${status} on ${status.id} = ${task.statusId}
       where ${visibleTo(current)} and ${openTasks} and ${unarchivedTasks}
@@ -2250,7 +2262,7 @@ export async function listAgentTasks(
         parentIdentifier: parentIdentifierOf(current),
         holderActivity,
         pullRequestState: pullRequestStateColumn(tx),
-        cursorValue: cursorInstant(sql`page.sort_key`),
+        cursorValue: sql<string>`page.sort_key`,
         myActivityAt: sql<null>`null`,
       },
       current,
@@ -2267,7 +2279,7 @@ export async function listAgentTasks(
         data: group.slice(0, 50).map((row) => withTeamId(toListedTask(row))),
         nextCursor:
           group.length > 50 && last
-            ? taskCursor("holderSince", last, view?.paged)
+            ? taskCursor("statusHolderSince", last, view?.paged)
             : null,
       };
     });
@@ -2327,7 +2339,7 @@ export async function taskPage(
         {
           in: "query",
           pointer: "/sort",
-          detail: `\`${query.sort}\` sorts only with ${query.sort.endsWith("holderSince") ? "`waiting=true` or `holder`" : "`activity`"}.`,
+          detail: `\`${query.sort}\` sorts only with ${query.sort === "myActivityAt" || query.sort === "-myActivityAt" ? "`activity`" : "`waiting=true` or `holder`"}.`,
         },
       ],
     };

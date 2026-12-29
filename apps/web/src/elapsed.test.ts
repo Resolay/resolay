@@ -37,13 +37,22 @@ test.each([
   [5 * hour, "Atlas", "no update yet, 5 h with Atlas"],
   [2 * day, "Atlas", "no update in 24 h, 2 days with Atlas"],
 ])(
-  "%i ms after the last write, or since %s got the task, a row says %s",
+  "%i ms after the last write, or since %s got the started task, a row says %s",
   (age, holder, words) => {
     vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
     const at = new Date(Date.now() - age).toISOString();
-    expect(lastUpdate(at, holder)).toBe(words);
+    expect(lastUpdate(at, holder, true)).toBe(words);
   },
 );
+
+test("a task that has not started has no stale update warning", () => {
+  vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
+  const at = new Date(Date.now() - 2 * day).toISOString();
+  expect(lastUpdate(at, "Atlas", false)).toBe(
+    "no update yet, 2 days with Atlas",
+  );
+  expect(lastUpdate(at, null, false)).toBe("last update 2 days ago");
+});
 
 test("a clock that is behind the server shows no negative time", () => {
   vi.useFakeTimers({ now: new Date("2026-12-26T10:00:00Z") });
