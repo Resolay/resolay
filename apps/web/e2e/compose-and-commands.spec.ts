@@ -2125,6 +2125,9 @@ test("each result starts with an icon outside its name, a command with a key des
   const word = `aster${suffix()}`;
   const todo = await newTask(api, garden, `Water (${word}) today`, "Todo");
   const done = await newTask(api, garden, `Cut ${word}`, "Done");
+  await api.request(createLabelRoute, {
+    body: { projectId: garden.id, name: "Garden work", color: "#aa5500" },
+  });
   await installApiSession(page, reader.api);
   await visit(page, `/tasks/${todo.identifier}`);
 
@@ -2148,12 +2151,22 @@ test("each result starts with an icon outside its name, a command with a key des
   ).toHaveText("G");
 
   const create = option("Create new task");
-  const shortcuts = option("Keyboard shortcuts");
-  await expect(create).toHaveAccessibleDescription("C");
-  await expect(create.locator("kbd")).toHaveText("C");
-  await expect(shortcuts).toHaveAccessibleDescription("?");
-  await expect(shortcuts.locator("kbd")).toHaveText("?");
-  await expect(menu.locator("kbd")).toHaveCount(2);
+  const keys = [
+    ["Create new task", "C"],
+    ["Keyboard shortcuts", "?"],
+    ["Change status…", "S"],
+    ["Change priority…", "P"],
+    ["Change due date…", "Shift+D"],
+    ["Change assignee…", "A"],
+    ["Change labels…", "L"],
+    ["Delegate to…", "D"],
+    ["Assign to me", "I"],
+    ["Write a comment", "M"],
+  ] as const;
+  for (const [name, key] of keys) {
+    await expect(option(name)).toHaveAccessibleDescription(key);
+    await expect(option(name).locator("kbd")).toHaveText(key);
+  }
 
   await menu.getByRole("combobox").fill("TASK new");
   await expect(create.locator("mark")).toHaveText(["new", "task"]);
@@ -2169,12 +2182,12 @@ test("each result starts with an icon outside its name, a command with a key des
   ).toBeVisible();
 
   await pressInTheMenu(page, "single-key", "Turn off single-key shortcuts");
+  await expect(menu).toHaveCount(0);
   await page.keyboard.press("Control+k");
-  await expect(create).toBeVisible();
-  await expect(create).toHaveAccessibleDescription("");
-  await expect(shortcuts).toBeVisible();
-  await expect(shortcuts).toHaveAccessibleDescription("");
-  await expect(menu.locator("kbd")).toHaveCount(0);
+  for (const [name] of keys) {
+    await expect(option(name)).toHaveAccessibleDescription("");
+    await expect(option(name).locator("kbd")).toHaveCount(0);
+  }
 });
 
 test("on a task, the command menu opens the status and priority pickers, subscribes and unsubscribes, and starts a task in the same project; each picker and dialog gives focus back when closed", async ({
@@ -2189,9 +2202,10 @@ test("on a task, the command menu opens the status and priority pickers, subscri
 
   await page.keyboard.press("Control+k");
   const menu = commandMenu(page);
-  await expect(
-    menu.getByRole("group", { name: task.identifier }).getByRole("option"),
-  ).toHaveText([
+  const options = menu
+    .getByRole("group", { name: task.identifier })
+    .getByRole("option");
+  const expected = [
     "Rename task",
     "Archive task",
     "Find in comments",
@@ -2207,7 +2221,10 @@ test("on a task, the command menu opens the status and priority pickers, subscri
     "Write a comment",
     "Copy git branch name",
     "Move to team…",
-  ]);
+  ];
+  await expect(options).toHaveCount(expected.length);
+  for (const [index, name] of expected.entries())
+    await expect(options.nth(index)).toHaveAccessibleName(name);
   await pressInTheMenu(page, "status", "Change status…");
   await expect(menu).toHaveCount(0);
   const statusMenu = page.getByRole("menu");

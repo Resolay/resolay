@@ -3,6 +3,8 @@ export type TaskKey =
   | "priority"
   | "assignee"
   | "labels"
+  | "due"
+  | "comment"
   | "delegate"
   | "take";
 export type ShellKey =
@@ -19,6 +21,7 @@ const singleKeyActions: Partial<Record<string, ShellKey>> = {
   p: "priority",
   a: "assignee",
   l: "labels",
+  m: "comment",
   d: "delegate",
   i: "take",
   x: "select",
@@ -88,8 +91,11 @@ export function shellKeyOf(
   if (event.key === "?" && !event.metaKey && !event.ctrlKey) {
     return singleKeys() ? "shortcutHelp" : null;
   }
-  if (event.shiftKey) return null;
   const key = event.key.toLowerCase();
+  if (event.shiftKey)
+    return key === "d" && !event.metaKey && !event.ctrlKey && singleKeys()
+      ? "due"
+      : null;
   if (event.metaKey || event.ctrlKey) {
     return key === "k" && !(event.metaKey && event.ctrlKey)
       ? "commandMenu"

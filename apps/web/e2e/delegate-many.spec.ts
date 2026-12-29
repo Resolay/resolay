@@ -146,9 +146,9 @@ test("selected tasks in a list and on a board delegate with one note from the ba
   await page.keyboard.press("Control+k");
   const commands = page.getByRole("dialog", { name: "Command menu" });
   await commands.getByRole("combobox").fill("Delegate to…");
-  await expect(commands.getByRole("option", { selected: true })).toHaveText(
-    "Delegate to…",
-  );
+  const command = commands.getByRole("option", { selected: true });
+  await expect(command).toHaveAccessibleName("Delegate to…");
+  await expect(command).toHaveAccessibleDescription("D");
   await page.keyboard.press("Enter");
   await expect(dialog).toBeVisible();
   await select.selectOption(agent.id);
