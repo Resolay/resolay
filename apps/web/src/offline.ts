@@ -3,6 +3,7 @@ import type { ProblemType } from "@resolay/schema";
 export const apiCacheName = "resolay-api-2";
 
 export const offlineTaskLimit = 50;
+export const teamListSaveLimit = 2000;
 
 export type TeamHandover = {
   team: string;

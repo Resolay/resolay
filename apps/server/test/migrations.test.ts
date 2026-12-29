@@ -53,6 +53,71 @@ test("the duplicate migration restores the lock timeout for later migrations", a
   });
 });
 
+test("the task relation migration restores lock timeout and works alongside older task writes", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0075_task_duplicate"),
+  });
+  const migration = readFileSync(
+    join(migrationsFolder, "0076_task_relation.sql"),
+    "utf8",
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+    const timeout = async () => (await tx.execute(sql`SHOW lock_timeout`)).rows;
+    const before = await timeout();
+    await tx.execute(sql.raw(migration));
+    expect(await timeout()).toEqual(before);
+  });
+  const {
+    rows: [creator],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  const teamId = randomUUID();
+  await pool.query(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', $1)",
+    [teamId],
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 3)",
+    [teamId],
+  );
+  const {
+    rows: [status],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Todo', 'unstarted', '#82868e', 0) RETURNING id",
+    [teamId],
+  );
+  const { rows: tasks } = await pool.query<{ id: string }>(
+    `WITH aliases AS (
+      INSERT INTO task_alias (project_id, number, task_id)
+      VALUES ($1, 1, uuidv7()), ($1, 2, uuidv7()) RETURNING *
+    )
+    INSERT INTO task (id, project_id, number, title, status_id, creator_id)
+    SELECT task_id, project_id, number, 'Task ' || number, $2, $3 FROM aliases
+    RETURNING id`,
+    [teamId, status?.id, creator?.id],
+  );
+  const [first = "", second = ""] = tasks.map((r) => r.id).sort();
+  await pool.query(
+    "INSERT INTO task_relation (task_a, task_b, created_by_id) VALUES ($1, $2, $3)",
+    [first, second, creator?.id],
+  );
+  await expect(
+    pool.query(
+      "INSERT INTO task_relation (task_a, task_b, created_by_id) VALUES ($1, $2, $3)",
+      [second, first, creator?.id],
+    ),
+  ).rejects.toMatchObject({
+    code: "23514",
+    constraint: "task_relation_ordered",
+  });
+  await pool.query("DELETE FROM task WHERE id = $1", [first]);
+  expect((await pool.query("SELECT * FROM task_relation")).rows).toEqual([]);
+});
+
 test("the team audit migration preserves released audit records and admits only known actions", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });

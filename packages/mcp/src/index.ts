@@ -223,7 +223,7 @@ const fieldNotes = new Map(
     "Send the original task ID or identifier alone to cancel a copy, or null to undo.":
       "duplicateOf",
     "Task IDs, or identifiers such as ENG-42.":
-      "blocks blockedBy removeBlocks removeBlockedBy",
+      "blocks blockedBy removeBlocks removeBlockedBy related removeRelated",
   }).flatMap(([note, keys]) =>
     keys.split(" ").map((key) => [key, note] as const),
   ),
@@ -443,6 +443,7 @@ export function createMcpServer(
         });
         return {
           ...withTeamId(task),
+          ...(task.related ? { related: task.related.map(withTeamId) } : {}),
           ...(task.graph ? { graph: withGraphTeamIds(task.graph) } : {}),
         };
       }),

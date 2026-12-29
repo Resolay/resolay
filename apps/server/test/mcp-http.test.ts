@@ -1078,6 +1078,57 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     ).toMatchObject({ duplicateOf: null, statusId: copy.statusId });
   });
 
+  test("save_task edits related tasks and get_task returns visible summaries", async () => {
+    const { workspace, asMia, project } = await team();
+    const client = await overHttp(await listen(workspace.app), asMia.secret);
+    const create = async (title: string) =>
+      TaskWriteResult.parse(
+        (await call(client, "save_task", { teamId: project.id, title }))
+          .structuredContent,
+      ).task;
+    const first = await create("First");
+    const second = await create("Second");
+    const added = await call(client, "save_task", {
+      id: first.identifier,
+      related: [second.identifier],
+      ifMatch: 1,
+      idempotencyKey: "relate-1",
+    });
+    expect(added.isError).toBeFalsy();
+    expect(
+      (await call(client, "get_task", { id: first.identifier }))
+        .structuredContent,
+    ).toMatchObject({
+      related: [
+        expect.objectContaining({
+          id: second.id,
+          identifier: second.identifier,
+          teamId: project.id,
+        }),
+      ],
+    });
+    expect(
+      (await call(client, "get_task", { id: second.id })).structuredContent,
+    ).toMatchObject({
+      related: [
+        expect.objectContaining({
+          id: first.id,
+          identifier: first.identifier,
+          teamId: project.id,
+        }),
+      ],
+    });
+    const removed = await call(client, "save_task", {
+      id: second.identifier,
+      removeRelated: [first.identifier],
+      ifMatch: 1,
+    });
+    expect(removed.isError).toBeFalsy();
+    expect(
+      (await call(client, "get_task", { id: first.id })).structuredContent,
+    ).toMatchObject({ related: [] });
+  });
+
   test.each<McpEndpoint>(["/mcp", "/mcp/readonly"])(
     "a POST to %s without an Authorization header gets 401 with a Bearer challenge that names the endpoint's resource metadata and scopes and no error",
     async (endpoint) => {
