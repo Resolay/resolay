@@ -1,30 +1,28 @@
-import type { ListedTask, TaskSort } from "@resolay/schema";
+import type { TaskSort } from "@resolay/schema";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useEffect } from "react";
 import { handOverTeam } from "../api.ts";
 
 export function useOfflineTeam(
   view: Parameters<typeof handOverTeam>[1],
   sort: TaskSort,
-  rows: readonly ListedTask[] | undefined,
+  overLimit: boolean | undefined,
 ): void {
   const client = useQueryClient();
   const { project, viewType } = view;
-  const handOver = useCallback(
-    () => handOverTeam(client, { project, viewType }, sort),
-    [client, project, viewType, sort],
-  );
-  const whole = rows !== undefined;
+  const whole = overLimit !== undefined;
   useEffect(() => {
-    if (rows) handOver();
-  }, [handOver, rows]);
+    if (overLimit !== undefined)
+      handOverTeam(client, { project, viewType }, sort);
+  }, [client, project, viewType, sort, overLimit]);
   useEffect(() => {
     if (!whole) return;
+    const handOver = () => handOverTeam(client, { project, viewType }, sort);
     const onHide = () => document.hidden && handOver();
     document.addEventListener("visibilitychange", onHide);
     return () => {
       document.removeEventListener("visibilitychange", onHide);
       handOver();
     };
-  }, [handOver, whole]);
+  }, [client, project, viewType, sort, whole]);
 }

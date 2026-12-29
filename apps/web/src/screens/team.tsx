@@ -42,6 +42,7 @@ import {
   taskSort,
   untouched,
 } from "../display-options.ts";
+import { teamListSaveLimit } from "../offline.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
@@ -199,7 +200,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   useOfflineTeam(
     { viewType, project: project.key },
     sort,
-    whole ? tasks.data : undefined,
+    whole ? tasks.data.length > teamListSaveLimit : undefined,
   );
   return (
     <TeamTasks

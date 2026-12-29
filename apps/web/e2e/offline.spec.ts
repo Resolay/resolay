@@ -2356,22 +2356,36 @@ for (const large of [false, true])
         await expect(hullRows(page, project)).toHaveText(/^Paint/);
         const refresh = await page.evaluateHandle((key) => {
           const send = window.fetch;
-          const held = Promise.withResolvers<void>();
-          const arrived = Promise.withResolvers<void>();
-          let changed = true;
+          const post = ServiceWorker.prototype.postMessage;
+          const sizes: (number | null)[] = [];
+          ServiceWorker.prototype.postMessage = function (...args) {
+            const [message] = args;
+            if (message?.team === key) {
+              const rows: { title: string }[] | null = message.shown[0][1];
+              if (
+                rows === null ||
+                rows.some(({ title }) => title === "Edited hull task")
+              )
+                sizes.push(rows?.length ?? null);
+            }
+            return Reflect.apply(post, this, args);
+          };
+          let large = false;
+          let changed = false;
           window.fetch = async (input, init) => {
             const request = new Request(input, init);
             const url = new URL(request.url);
             if (
-              changed &&
               url.pathname === "/api/v1/events" &&
               url.searchParams.has("changesOnly")
             ) {
+              const events = { data: [], lastSeq: 0, changed };
               changed = false;
-              return Response.json({ data: [], lastSeq: 0, changed: true });
+              return Response.json(events);
             }
             const response = await send(request);
             if (
+              !large ||
               url.pathname !== "/api/v1/tasks" ||
               url.searchParams.get("project") !== key ||
               url.searchParams.has("statusType")
@@ -2386,19 +2400,44 @@ for (const large of [false, true])
               title:
                 i === 2000 ? "Last task in the refreshed list" : data[0].title,
             }));
-            arrived.resolve();
-            await held.promise;
             return Response.json({ data: rows, nextCursor: null });
           };
-          return { arrived: arrived.promise, resume: held.resolve };
+          return {
+            sizes,
+            grow: (grown: boolean) => {
+              large = grown;
+              changed = true;
+              window.dispatchEvent(new Event("visibilitychange"));
+            },
+          };
         }, key);
-        await returnToWindow(page);
-        await refresh.evaluate(({ arrived }) => arrived);
+        const edited = page.getByRole("link", { name: "Edited hull task" });
+        const last = page.getByRole("link", {
+          name: "Last task in the refreshed list",
+        });
+        const {
+          data: [paint],
+        } = await api.request(listTasksRoute, {
+          query: { project: key, priority: 1 },
+        });
+        if (!paint) throw new Error("Missing Paint task");
+        await api.request(updateTaskRoute, {
+          params: { ref: paint.identifier },
+          body: { title: "Edited hull task" },
+        });
+        await refresh.evaluate(({ grow }) => grow(false));
+        await expect(edited).toBeVisible();
         expect(await storedLists(page)).toContainEqual([key, 3]);
-        await refresh.evaluate(({ resume }) => resume());
-        await expect(
-          page.getByRole("link", { name: "Last task in the refreshed list" }),
-        ).toBeVisible();
+        await refresh.evaluate(({ grow }) => grow(true));
+        await expect(last).toBeVisible();
+        await expect.poll(() => storedLists(page)).not.toContainEqual([key, 3]);
+        expect(await refresh.evaluate(({ sizes }) => sizes)).toEqual([null]);
+        await refresh.evaluate(({ grow }) => grow(false));
+        await expect(edited).toBeVisible();
+        await expect.poll(() => storedLists(page)).toContainEqual([key, 3]);
+        expect(await refresh.evaluate(({ sizes }) => sizes)).toEqual([null, 3]);
+        await refresh.evaluate(({ grow }) => grow(true));
+        await expect(last).toBeVisible();
         await expect.poll(() => storedLists(page)).not.toContainEqual([key, 3]);
       }
       await setWorkerOffline(context, true);
