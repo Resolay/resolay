@@ -104,8 +104,9 @@ import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
 import { becomesOwner, duplicateNames, useTeamActors } from "../team-actors.ts";
 import {
-  ACTIVITY_FOLD_LIMIT,
   ACTIVITY_HEAD_COUNT,
+  hiddenHasTarget,
+  initialHiddenCount,
   rowsOf,
   sliceActivity,
   type TimelineRow,
@@ -1841,9 +1842,19 @@ function Activity({
   } | null>(null);
   const rows = rowsOf(items, actors);
   const drafts = keptCommentDrafts(me.id);
-  const [expanded, setExpanded] = useState(
-    () => rows.length <= ACTIVITY_FOLD_LIMIT,
-  );
+  const targetCommentIds = [
+    anchor,
+    jump?.id,
+    byTask.get(taskId)?.commentId,
+  ].flatMap((id) => (id ? [id.replace(/^comment-/, "")] : []));
+  const [hiddenCount, setHiddenCount] = useState(() => {
+    const initial = initialHiddenCount(rows);
+    const initialSlice = sliceActivity(rows, initial);
+    return initialSlice.folded &&
+      hiddenHasTarget(initialSlice.hidden, targetCommentIds, drafts)
+      ? 0
+      : initial;
+  });
   const firstHiddenRef = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
     setChecked(null);
@@ -1868,22 +1879,18 @@ function Activity({
     hasLiveComment(items, anchor)
       ? checked
       : null;
-  const targetCommentIds = [
-    anchor,
-    jump?.id,
-    byTask.get(taskId)?.commentId,
-  ].flatMap((id) => (id ? [id.replace(/^comment-/, "")] : []));
-  const slice = sliceActivity(rows, {
-    expanded,
-    targetCommentIds,
-    drafts,
-  });
+  const candidate = sliceActivity(rows, hiddenCount);
+  const needsOpen =
+    candidate.folded &&
+    hiddenHasTarget(candidate.hidden, targetCommentIds, drafts);
+  if (needsOpen) setHiddenCount(0);
+  const slice = needsOpen ? { folded: false as const, rows } : candidate;
   useEffect(() => {
     if (!slice.folded) return;
-    const showAll = () => flushSync(() => setExpanded(true));
+    const showAll = () => flushSync(() => setHiddenCount(0));
     const media = window.matchMedia?.("print");
     if (media?.matches) {
-      setExpanded(true);
+      setHiddenCount(0);
       return;
     }
     const onMedia = (event: MediaQueryListEvent) => {
@@ -1899,7 +1906,7 @@ function Activity({
 
   const reveal = (button: HTMLButtonElement) => {
     const beforeTop = button.getBoundingClientRect().top;
-    flushSync(() => setExpanded(true));
+    flushSync(() => setHiddenCount(0));
     const first = firstHiddenRef.current;
     if (!first) return;
     const delta = first.getBoundingClientRect().top - beforeTop;

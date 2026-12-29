@@ -94,26 +94,38 @@ function rowHasDraft(
   );
 }
 
+export function initialHiddenCount(rows: readonly TimelineRow[]): number {
+  return rows.length > ACTIVITY_FOLD_LIMIT
+    ? rows.length - ACTIVITY_HEAD_COUNT - ACTIVITY_TAIL_COUNT
+    : 0;
+}
+
 export function sliceActivity(
   rows: readonly TimelineRow[],
-  options: {
-    expanded: boolean;
-    targetCommentIds: readonly string[];
-    drafts: Readonly<Record<string, string>>;
-  },
+  hiddenCount: number,
 ): ActivitySlice {
-  if (options.expanded || rows.length <= ACTIVITY_FOLD_LIMIT) {
-    return { folded: false, rows };
-  }
-  const tailStart = rows.length - ACTIVITY_TAIL_COUNT;
-  const head = rows.slice(0, ACTIVITY_HEAD_COUNT);
-  const hidden = rows.slice(ACTIVITY_HEAD_COUNT, tailStart);
-  const tail = rows.slice(tailStart);
-  const needsOpen = hidden.some(
-    (row) =>
-      options.targetCommentIds.some((id) => rowHasComment(row, id)) ||
-      rowHasDraft(row, options.drafts),
+  const count = Math.min(
+    hiddenCount,
+    Math.max(0, rows.length - ACTIVITY_HEAD_COUNT),
   );
-  if (needsOpen) return { folded: false, rows };
-  return { folded: true, head, hidden, tail };
+  if (count <= 0) return { folded: false, rows };
+  const tailStart = ACTIVITY_HEAD_COUNT + count;
+  return {
+    folded: true,
+    head: rows.slice(0, ACTIVITY_HEAD_COUNT),
+    hidden: rows.slice(ACTIVITY_HEAD_COUNT, tailStart),
+    tail: rows.slice(tailStart),
+  };
+}
+
+export function hiddenHasTarget(
+  hidden: readonly TimelineRow[],
+  targetCommentIds: readonly string[],
+  drafts: Readonly<Record<string, string>>,
+): boolean {
+  return hidden.some(
+    (row) =>
+      targetCommentIds.some((id) => rowHasComment(row, id)) ||
+      rowHasDraft(row, drafts),
+  );
 }

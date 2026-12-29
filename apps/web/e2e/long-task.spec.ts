@@ -250,3 +250,62 @@ test("new entries arrive while open, unread notifications clear, and printing sh
   ).toHaveCount(0);
   await expect(activity(page).locator("article")).toHaveCount(47);
 });
+
+test("saving an edit on a folded comment opened by its link keeps it visible", async ({
+  page,
+}) => {
+  const { reader, params, comments } = await seedLongTask(45);
+  const hiddenOwn = at(comments, 5);
+  await openSignedIn(page, reader.api);
+  await stopFollowingChanges(page);
+
+  await page.goto(`/tasks/${params.ref}#comment-${hiddenOwn}`);
+  const target = card(page, hiddenOwn);
+  await expect(target).toBeVisible();
+  await target.getByRole("button", { name: "Comment actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit…" }).click();
+  const editor = target.getByRole("textbox", { name: "Edit comment" });
+  await editor.fill("Edited hidden comment");
+  await target.getByRole("button", { name: "Save" }).click();
+  await expect(target).toContainText("Edited hidden comment");
+
+  await page.evaluate(() => {
+    location.hash = "";
+  });
+  await expect(target).toBeVisible();
+  await expect(
+    activity(page).getByRole("button", { name: /Show \d+ earlier/ }),
+  ).toHaveCount(0);
+});
+
+test("ten new comments arriving keep the first visible tail entry on the page", async ({
+  page,
+}) => {
+  const { reader, writer, params, comments } = await seedLongTask(45);
+  const firstTail = at(comments, 15);
+  await openSignedIn(page, reader.api);
+  await stopFollowingChanges(page);
+
+  await page.goto(`/tasks/${params.ref}`);
+  await expect(
+    activity(page).getByRole("button", { name: "Show 13 earlier entries" }),
+  ).toBeVisible();
+  await expect(card(page, firstTail)).toBeVisible();
+
+  for (let i = 1; i <= 10; i++) {
+    await writer.api.request(createCommentRoute, {
+      params,
+      body: { body: `Fresh arrival ${i}` },
+    });
+  }
+  await page
+    .getByRole("textbox", { name: "Comment", exact: true })
+    .fill("Trigger timeline update");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+
+  await expect(activity(page)).toContainText("Fresh arrival 10");
+  await expect(card(page, firstTail)).toBeVisible();
+  await expect(
+    activity(page).getByRole("button", { name: "Show 13 earlier entries" }),
+  ).toBeVisible();
+});
