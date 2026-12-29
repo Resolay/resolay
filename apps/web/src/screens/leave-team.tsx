@@ -14,8 +14,13 @@ import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 
-type Props = { team: Project; showPages?: boolean };
-export function LeaveTeam({ team, showPages }: Props) {
+type Props = {
+  team: Project;
+  showPages?: boolean;
+  sidebar?: { className: string; current: boolean };
+};
+
+export function LeaveTeam({ team, showPages, sidebar }: Props) {
   const { data: me } = useSuspenseQuery(meQuery);
   const [confirming, setConfirming] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -47,11 +52,17 @@ export function LeaveTeam({ team, showPages }: Props) {
       ? "You will no longer see its tasks, but you can join again."
       : "You will no longer see this team or its tasks, and you cannot come back unless someone adds you.";
   const base = `/teams/${team.key}`;
-  const pages = {
-    Members: `${base}/members`,
-    ...(managesProject(team, me) && { Settings: `${base}/settings` }),
-    Projects: `/projects?team=${team.key}`,
+  const settings = managesProject(team, me) && {
+    "Team settings": `${base}/settings`,
   };
+  const pages = sidebar
+    ? { ...settings, Members: `${base}/members`, Views: `${base}/views` }
+    : {
+        Members: `${base}/members`,
+        ...settings,
+        Projects: `/projects?team=${team.key}`,
+      };
+  const scope = sidebar ? "" : showPages ? " page" : " membership";
   return (
     <Dialog
       open={confirming}
@@ -66,16 +77,24 @@ export function LeaveTeam({ team, showPages }: Props) {
           <button
             ref={trigger}
             type="button"
-            className={`min-h-7 w-6 rounded-md text-ink-muted hover:bg-hover hover:text-ink ${team.myRole === null ? "md:hidden" : ""}`}
-            aria-label={`${team.name} actions`}
+            className={
+              sidebar?.className ??
+              `min-h-7 w-6 rounded-md text-ink-muted hover:bg-hover hover:text-ink ${team.myRole === null ? "md:hidden" : ""}`
+            }
+            aria-label={`${team.name}${scope} actions`}
+            aria-current={sidebar?.current ? "page" : undefined}
           >
             ⋯
           </button>
         </MenuTrigger>
         <MenuContent align="end">
-          {showPages &&
+          {(showPages || sidebar) &&
             Object.entries(pages).map(([name, to]) => (
-              <MenuItem asChild key={name} className="md:hidden">
+              <MenuItem
+                asChild
+                key={name}
+                className={sidebar ? "" : "md:hidden"}
+              >
                 <Link to={to}>{name}</Link>
               </MenuItem>
             ))}

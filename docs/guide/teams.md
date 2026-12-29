@@ -8,7 +8,7 @@ Select **+** beside Teams in the sidebar, or open the command menu and choose **
 
 When **My tasks** says **You are not in a team yet**, choose **Browse teams** to find a team to join. If you have permission, **My tasks** also offers **Create team**. **Teams** offers the same action when there are no other teams to join.
 
-Use the description to tell people what the team does. It appears in **Teams** and under the team's header for people who can open the team. Edit or clear it under **Settings > Your teams > [team] > General**.
+Use the description to tell people what the team does. It appears in **Teams** and under the team's header for people who can open the team. To edit or clear it, open **⋯** beside the team in the sidebar and choose **Team settings**. In **General**, edit the description.
 
 **Who can create teams** under **Settings > Administration > Workspace**, or `teamCreation` in `PATCH /api/v1/workspace`, is **Everyone** (`everyone`) by default. With **Admins only** (`admins`), only workspace admins create teams, and members see neither **+** nor the **Create team** command.
 

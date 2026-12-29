@@ -168,7 +168,7 @@ test("a member sees only account pages and administered projects, hides Administ
     "Sign out",
   ]);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(page).toHaveURL("/settings/account/preferences");
 
   const nav = page.getByRole("navigation", { name: "Settings" });
   await expect(nav).toMatchAriaSnapshot(`
@@ -176,6 +176,8 @@ test("a member sees only account pages and administered projects, hides Administ
       - link "Back to app"
       - heading "Account"
       - list:
+        - listitem:
+          - link "Preferences"
         - listitem:
           - link "Notifications"
         - listitem:
@@ -205,9 +207,10 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(
     page.getByRole("button", { name: "Create new task" }),
   ).toHaveCount(0);
-  await expect(
-    nav.getByRole("link", { name: "Notifications" }),
-  ).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Preferences" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 
   await nav.getByRole("link", { name: administered.name }).click();
   await expect(page).toHaveURL(`/teams/${administered.key}/settings/general`);
@@ -669,7 +672,7 @@ test("/settings opens the first visible settings page, and Settings in the works
     const opened = page.context().waitForEvent("page");
     await menu.getByRole("menuitem", { name: "Settings" }).click(clickOptions);
     const tab = await opened;
-    await expect(tab).toHaveURL("/settings/account/notifications");
+    await expect(tab).toHaveURL(firstPath);
     await tab.close();
     await expect(page).toHaveURL("/inbox");
     if (await menu.isVisible()) await page.keyboard.press("Escape");
@@ -677,5 +680,5 @@ test("/settings opens the first visible settings page, and Settings in the works
 
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(page).toHaveURL("/settings/account/preferences");
 });

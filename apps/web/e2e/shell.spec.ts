@@ -16,7 +16,7 @@ function suffix() {
   return uniqueSuffix().toUpperCase();
 }
 
-test("the sidebar lists Inbox, My tasks, Activity and the teams the person has joined, leaves out a team they have not joined, and reaches each page", async ({
+test("the sidebar lists personal and workspace links and the teams the person has joined, leaves out a team they have not joined, and reaches each page", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -31,11 +31,17 @@ test("the sidebar lists Inbox, My tasks, Activity and the teams the person has j
     - navigation "Main":
       - link "Inbox"
       - link "My tasks"
+      - heading "Workspace"
+      - link "Projects"
+      - link "Agents"
       - link "Activity"
       - button "Teams" [expanded]
       - list:
         - listitem:
           - link "${project.name}"
+          - button "${project.name} actions"
+      - link "Browse teams"
+      - link "Settings"
   `);
   await expect(nav.getByRole("link", { name: hidden.name })).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "My tasks" })).toHaveAttribute(
@@ -74,9 +80,9 @@ test("the sidebar lists Inbox, My tasks, Activity and the teams the person has j
   const menu = await openWorkspaceMenu(page);
   await expect(menu.getByText("Resolay", { exact: true })).toBeVisible();
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(page).toHaveURL("/settings/account/preferences");
   await expect(
-    page.getByRole("heading", { name: "Notifications", exact: true }),
+    page.getByRole("heading", { name: "Preferences", exact: true }),
   ).toBeVisible();
 });
 
@@ -184,7 +190,7 @@ test("below 768 pixels a drawer replaces the sidebar: focus stays inside it, Esc
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(drawer).toBeHidden();
-  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(page).toHaveURL("/settings/account/preferences");
 
   const settingsControl = page.getByRole("button", { name: "Settings" });
   await settingsControl.click();

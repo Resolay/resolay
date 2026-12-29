@@ -163,6 +163,10 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     await openSignedIn(page, api);
     const menu = await openWorkspaceMenu(page);
     await menu.getByRole("menuitem", { name: "Settings" }).click();
+    await page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("link", { name: "Notifications", exact: true })
+      .click();
     await expect(
       page.getByRole("heading", { name: "Notifications", exact: true }),
     ).toBeVisible();

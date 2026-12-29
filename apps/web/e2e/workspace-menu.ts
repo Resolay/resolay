@@ -9,6 +9,6 @@ export async function openWorkspaceMenu(page: Page) {
 export async function openSettings(page: Page) {
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(page).toHaveURL("/settings/account/preferences");
   return page.getByRole("navigation", { name: "Settings" });
 }
