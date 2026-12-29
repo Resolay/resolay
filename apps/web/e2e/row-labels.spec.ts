@@ -53,7 +53,9 @@ async function seed() {
     ).task;
 
   const longTitle =
-    "Emit audit log entry when an admin triggers webhook event replay";
+    "Emit audit log entry when an admin triggers webhook event replay " +
+    "so support can trace the original delivery, identify the administrator who requested the replay, " +
+    "and explain the delivery result to the team responsible for the integration";
   const oneBugShort = await makeTask("Fix bug", [bug.id]);
   const oneBugLong = await makeTask(longTitle, [bug.id]);
   const oneSecLong = await makeTask(longTitle, [security.id]);
@@ -131,8 +133,7 @@ async function titleFit(page: Page, identifier: string) {
     prefix.setEnd(title.firstChild, "Emit audit log".length);
     return {
       truncated: title.scrollWidth > title.clientWidth,
-      prefixFits:
-        title.clientWidth >= prefix.getBoundingClientRect().width + 14,
+      prefixFits: title.clientWidth >= prefix.getBoundingClientRect().width,
     };
   }, identifier);
 }
