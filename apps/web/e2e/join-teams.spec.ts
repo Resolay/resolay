@@ -17,6 +17,76 @@ import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
+test("Teams and the team page show public descriptions while the command menu leaves private teams out", async ({
+  page,
+}, testInfo) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const suffix = uniqueSuffix(8).toUpperCase();
+  const description =
+    "We look after community gardens, share tools and seeds, and help neighbors grow food across the city.";
+  const privateText = "Coordinate the orchard inventory";
+  const publicTeam = await api.request(createTeamRoute, {
+    body: {
+      key: `G${suffix}`,
+      name: "Community gardens",
+      description,
+      visibility: "public",
+    },
+  });
+  const privateTeam = await api.request(createTeamRoute, {
+    body: {
+      key: `P${suffix}`,
+      name: "Orchard inventory",
+      description: privateText,
+      visibility: "private",
+    },
+  });
+  await openSignedIn(page, reader.api, "/teams");
+  const joinable = page.getByRole("region", { name: "Teams you can join" });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/teams");
+    await expect(joinable.getByText(description)).toBeVisible();
+    await expect(page.getByText(privateText)).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`teams-${width}.png`) });
+    await joinable.getByRole("link", { name: publicTeam.name }).click();
+    const main = page.getByRole("main");
+    await expect(
+      main.getByRole("heading", { name: publicTeam.name }),
+    ).toBeVisible();
+    const purpose = main
+      .getByRole("paragraph")
+      .filter({ hasText: description });
+    await expect(purpose).toBeVisible();
+    const lineCount = () =>
+      purpose.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        return text.getClientRects().length;
+      });
+    if (width === 390) await expect.poll(lineCount).toBeGreaterThan(1);
+    else await expect.poll(lineCount).toBe(1);
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`team-${width}.png`) });
+  }
+  await page.keyboard.press("Control+k");
+  const command = page.getByRole("combobox", { name: "Command menu" });
+  await command.fill(publicTeam.name);
+  await expect(
+    page.getByRole("option", { name: `Go to ${publicTeam.name}` }),
+  ).toBeVisible();
+  await command.fill(privateTeam.name);
+  await expect(page.getByText("No results")).toBeVisible();
+  await expect(page.getByText(privateText)).toHaveCount(0);
+});
+
 function newTeam() {
   const suffix = uniqueSuffix(8).toUpperCase();
   return { key: `J${suffix}`, name: `Garden ${suffix}` };

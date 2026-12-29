@@ -522,6 +522,15 @@ export const inventory = {
     actions: ["beginPost", "loseAccessOrArchive", "lockProject", "commitPost"],
     invariants: ["projectWritableAtPost"],
   },
+  "joinable-team-description": {
+    actions: [
+      "beginRead",
+      "makePrivate",
+      "updatePrivateDescription",
+      "finishRead",
+    ],
+    invariants: ["privateDescriptionStaysPrivate"],
+  },
   "team-writes": {
     actions: [
       "beginWrite",
@@ -1148,6 +1157,11 @@ export const checks = {
   },
   "formal/project-updates.tla.ts": {
     inventory: inventory["project-updates"],
+    minimumStates: 8,
+    singleWorker: true,
+  },
+  "formal/joinable-team-description.tla.ts": {
+    inventory: inventory["joinable-team-description"],
     minimumStates: 8,
     singleWorker: true,
   },
@@ -2312,6 +2326,12 @@ export const checks = {
     "projectWritableAtPost",
     "beginPost loseAccessOrArchive lockProject commitPost",
     valueIs("postedAfterLoss", true),
+  ),
+  "formal/mutants/joinable-team-description-split-read.tla.ts": mutant(
+    "joinable-team-description",
+    "privateDescriptionStaysPrivate",
+    "beginRead makePrivate updatePrivateDescription finishRead",
+    valueIs("disclosedPrivateText", true),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
     "team-writes",

@@ -621,7 +621,13 @@ describe("agents in projects", () => {
       "comments:write",
     ]);
     const teams = [
-      { id: eng.id, key: "ENG", name: "ENG project", role: "member" },
+      {
+        id: eng.id,
+        key: "ENG",
+        name: "ENG project",
+        description: null,
+        role: "member",
+      },
     ];
     const response = await me(workspace, token);
     expect(response.body).toMatchObject({ projects: teams, teams });

@@ -324,6 +324,7 @@ export async function joinedProjects(
       id: project.id,
       key: project.key,
       name: project.name,
+      description: project.description,
       role: projectMember.role,
     })
     .from(projectMember)

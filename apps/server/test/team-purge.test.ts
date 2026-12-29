@@ -173,6 +173,14 @@ async function seed({ pool }: Workspace, id: string, owner: string, n: number) {
 test("each committed part survives a stop and only one worker finishes", async () => {
   const { workspace, pool, team, owner, expire, db, count, app, admin } =
     await setup();
+  expect(
+    (
+      await send(app, "PATCH", "/api/v1/teams/OLD", {
+        as: admin,
+        body: { description: "Work that will be removed" },
+      })
+    ).status,
+  ).toBe(200);
   await seed(workspace, team.id, owner, 251);
   await pool.query(
     `update task set parent_id=(select id from task where number=1) where number=251`,
@@ -239,6 +247,13 @@ test("each committed part survives a stop and only one worker finishes", async (
     (await pool.query("select from auth_audit where action='teamPurge'"))
       .rowCount,
   ).toBe(1);
+  expect(
+    (
+      await pool.query("select description from project where id = $1", [
+        team.id,
+      ])
+    ).rows,
+  ).toEqual([{ description: null }]);
 });
 
 test("a changed generation stops the next part and started teams resume first", async () => {

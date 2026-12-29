@@ -49,6 +49,48 @@ async function events(workspace: Workspace, types: string) {
 }
 
 describe("projects", () => {
+  test("team descriptions accept one trimmed paragraph and clear with blank text or null", async () => {
+    const { app, admin: as } = await setUpWorkspace();
+    const create = (description: unknown) =>
+      send(app, "POST", "/api/v1/teams", {
+        as,
+        body: { key: "PURPOSE", name: "Purpose", description },
+      });
+    const update = (body: object) =>
+      send(app, "PATCH", "/api/v1/teams/PURPOSE", { as, body });
+    const limit = "a".repeat(255);
+    for (const description of [`${limit}a`, "First\nSecond", 123]) {
+      const refused = await create(description);
+      expect([refused.status, refused.body]).toMatchObject([
+        400,
+        { errors: [{ pointer: "/description" }] },
+      ]);
+    }
+    const created = await create(`  ${limit}  `);
+    expect([created.status, created.body]).toMatchObject([
+      201,
+      { description: limit },
+    ]);
+    for (const description of [
+      `${limit}a`,
+      "First\r\nSecond",
+      "One\u2029Two",
+    ]) {
+      expect((await update({ description })).status).toBe(400);
+    }
+    expect((await update({ name: "Team purpose" })).body).toMatchObject({
+      description: limit,
+    });
+    for (const description of [" \t ", null]) {
+      expect(
+        (await update({ description: " <b>Plain text</b> " })).body,
+      ).toMatchObject({ description: "<b>Plain text</b>" });
+      expect((await update({ description })).body).toMatchObject({
+        description: null,
+      });
+    }
+  });
+
   test("a member leaves a team, and creates a task in one, with IDs in upper case", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
@@ -152,6 +194,7 @@ describe("projects", () => {
         id: created.id,
         key: "ENG",
         name: "ENG project",
+        description: null,
         mergedDefaultOnly: false,
         agentGuidance: null,
         createdAt: created.createdAt,
