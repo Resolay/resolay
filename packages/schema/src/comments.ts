@@ -7,6 +7,7 @@ import {
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
+import { SetReaction } from "./reactions.ts";
 import {
   Comment,
   CommentId,
@@ -201,3 +202,26 @@ export const reopenCommentRoute = resolutionRoute(
   "reopen",
   "The comment's ID with `resolvedById` and `resolvedAt` cleared. Idempotent.",
 );
+
+export const setCommentReactionRoute = createRoute({
+  method: "put",
+  path: "/api/v1/comments/{id}/reactions",
+  operationId: "setCommentReaction",
+  security: authenticated,
+  request: {
+    params: commentParams,
+    body: { required: true, ...json(SetReaction) },
+  },
+  responses: {
+    200: {
+      description:
+        "The comment with its current reactions. Repeating the same request changes nothing.",
+      ...json(Comment),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: commentNotFound,
+    409: problemResponse("The comment was deleted."),
+  },
+});

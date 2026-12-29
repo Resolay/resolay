@@ -7,6 +7,8 @@ import {
   OutcomeUpdate,
   type OutcomeUpdateId,
   PageQuery,
+  type ReactionSummary,
+  type SetReaction,
 } from "@resolay/schema";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { mentionedHandles } from "../domain/tasks.ts";
@@ -27,20 +29,26 @@ import {
   participatingTeams,
 } from "./outcomes.ts";
 import { projectFor } from "./projects.ts";
+import { reactionsForOutcomeUpdates, toggleReaction } from "./reactions.ts";
 import {
   actor,
   appUser,
   outcomeNotice,
   project,
+  reaction,
   outcomeUpdate as update,
 } from "./schema.ts";
 import { resolveMentions } from "./tasks.ts";
 
-function shown(row: typeof update.$inferSelect) {
+function shown(
+  row: typeof update.$inferSelect,
+  reactions: ReactionSummary[] = [],
+) {
   return OutcomeUpdate.parse({
     ...row,
     createdAt: row.createdAt.toISOString(),
     editedAt: row.editedAt?.toISOString() ?? null,
+    reactions,
   });
 }
 
@@ -76,7 +84,14 @@ export function listOutcomeUpdates(
       )
       .orderBy(desc(update.createdAt), desc(update.id))
       .limit(limit + 1);
-    return pageOf(rows, limit, shown);
+    const reactions = await reactionsForOutcomeUpdates(
+      tx,
+      rows.slice(0, limit).map((row) => row.id),
+      caller.actor.id,
+    );
+    return pageOf(rows, limit, (row) =>
+      shown(row, reactions.get(row.id) ?? []),
+    );
   }, readSnapshot);
 }
 
@@ -151,7 +166,13 @@ export async function postOutcomeUpdate(
           .returning();
   if (!row) return { refusal: { problem: "not-found" } };
   if (!("id" in fields)) await notifyOutcomeUpdate(tx, row, access.leadId);
-  return { result: shown(row), events: [] };
+  const reactions =
+    "id" in fields
+      ? ((
+          await reactionsForOutcomeUpdates(tx, [row.id], access.caller.actor.id)
+        ).get(row.id) ?? [])
+      : [];
+  return { result: shown(row, reactions), events: [] };
 }
 
 export type UpdateRefusal =
@@ -195,7 +216,37 @@ export async function changeOutcomeUpdate(
       .where(eq(update.id, row.id))
       .returning(),
   );
-  if (patch?.body !== undefined)
+  if (!patch) {
+    await tx.delete(reaction).where(eq(reaction.outcomeUpdateId, row.id));
+    return { result: shown(changed), events: [] };
+  }
+  if (patch.body !== undefined)
     await notifyOutcomeUpdate(tx, changed, access.leadId, row.body);
-  return { result: shown(changed), events: [] };
+  const reactions =
+    (await reactionsForOutcomeUpdates(tx, [row.id], caller.actor.id)).get(
+      row.id,
+    ) ?? [];
+  return { result: shown(changed, reactions), events: [] };
+}
+
+export async function setOutcomeUpdateReaction(
+  tx: Transaction,
+  authenticated: Caller,
+  { id, updateId }: { id: OutcomeId; updateId: OutcomeUpdateId },
+  request: SetReaction,
+): Promise<Refusable<OutcomeUpdate, AccessRefusal>> {
+  const access = await writable(tx, authenticated, id);
+  if (access.refusal) return { refusal: access.refusal };
+  const [row] = await tx
+    .select()
+    .from(update)
+    .where(current(id, updateId))
+    .for("share");
+  if (!row) return { refusal: { problem: "not-found" } };
+  const actorId = access.caller.actor.id;
+  await toggleReaction(tx, { outcomeUpdateId: updateId }, actorId, request);
+  const reactions =
+    (await reactionsForOutcomeUpdates(tx, [updateId], actorId)).get(updateId) ??
+    [];
+  return { result: shown(row, reactions), events: [] };
 }

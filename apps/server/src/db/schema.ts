@@ -35,6 +35,7 @@ import {
   PushChannel,
   type PushSubscriptionId,
   projectKeyPattern,
+  type ReactionEmoji,
   Scope,
   type StatusId,
   StatusType,
@@ -1715,6 +1716,41 @@ export const comment = pgTable(
       .where(
         sql`${table.deletedAt} IS NULL AND ${table.type} <> 'agent_progress'`,
       ),
+  ],
+);
+
+export const reaction = pgTable(
+  "reaction",
+  {
+    id: uuidv7().primaryKey(),
+    commentId: uuid()
+      .references(() => comment.id, { onDelete: "cascade" })
+      .$type<CommentId>(),
+    outcomeUpdateId: uuid()
+      .references(() => outcomeUpdate.id, { onDelete: "cascade" })
+      .$type<OutcomeUpdateId>(),
+    actorId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    emoji: text().notNull().$type<ReactionEmoji>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "reaction_emoji",
+      sql`${table.emoji} IN ('👍', '👀', '✅', '❤️', '🎉', '🚀')`,
+    ),
+    check(
+      "reaction_target",
+      sql`(${table.commentId} IS NOT NULL) <> (${table.outcomeUpdateId} IS NOT NULL)`,
+    ),
+    uniqueIndex("reaction_comment_actor_emoji")
+      .on(table.commentId, table.actorId, table.emoji)
+      .where(sql`${table.commentId} IS NOT NULL`),
+    uniqueIndex("reaction_outcome_update_actor_emoji")
+      .on(table.outcomeUpdateId, table.actorId, table.emoji)
+      .where(sql`${table.outcomeUpdateId} IS NOT NULL`),
   ],
 );
 

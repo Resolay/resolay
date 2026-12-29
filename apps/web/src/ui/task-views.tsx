@@ -304,6 +304,13 @@ function useTaskWrite(
       if (
         now === null ||
         target === task.projectId ||
+        (typeof now === "object" &&
+          (("assigneeId" in now &&
+            Object.keys(now).length === 1 &&
+            now.assigneeId === seen.assigneeId) ||
+            ("outcomeId" in now &&
+              Object.keys(now).length === 1 &&
+              now.outcomeId === seen.outcomeId))) ||
         (held && (seen.assigneeId === held || seen.delegateId === held))
       )
         return void changed.add(task.id);
@@ -695,7 +702,7 @@ function HeldTime({
 }
 
 const stretchedLink =
-  "outline-none in-data-selecting:scroll-mb-40 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
+  "outline-none in-data-selecting:scroll-mb-40 max-md:in-data-selecting:scroll-mb-48 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
 
 type ItemProps = {
   row: TaskRowData;

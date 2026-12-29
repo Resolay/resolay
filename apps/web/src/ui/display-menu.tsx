@@ -1,6 +1,6 @@
 import { viewPreferencesOf } from "@resolay/schema";
 import { DropdownMenu } from "radix-ui";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import {
   boardGrouping,
   displayViews,
@@ -24,6 +24,7 @@ import {
 } from "./menu.tsx";
 import type { TaskPresentation } from "./task-views.tsx";
 import type { DisplayOptions } from "./use-display-options.ts";
+import { useShellKeys } from "./use-task-keys.ts";
 
 function ChoiceGroup<Value extends string>({
   label,
@@ -209,6 +210,14 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
   const shape = viewPreferencesOf[options.view.viewType].shape;
   const choices = displayViews[options.view.viewType].choices;
   const layout = shownLayout(display);
+  const [open, setOpen] = useState(false);
+  useShellKeys((key, event) => {
+    if (key === "display") setOpen(true);
+    else if (key === "layout" && choices.layout !== null)
+      change(layoutChange(layout === "board" ? "list" : "board", display));
+    else return;
+    event.preventDefault();
+  });
   const onBoard = choices.layout !== null && layout === "board";
   const fallbackGrouping = choices.taskGrouping[0]?.value ?? "status";
   const emptyGroups = emptyGroupsKey[layout];
@@ -218,7 +227,7 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
     ? choices.taskGrouping.filter((choice) => choice.value !== "none")
     : choices.taskGrouping;
   return (
-    <Menu modal={false}>
+    <Menu modal={false} open={open} onOpenChange={setOpen}>
       <DisplayTrigger />
       <MenuContent
         align="end"

@@ -48,6 +48,7 @@ import {
   listCommentsRoute,
   reopenCommentRoute,
   resolveCommentRoute,
+  setCommentReactionRoute,
   updateCommentRoute,
 } from "./comments.ts";
 import { getActorRoute, listActorsRoute } from "./directory.ts";
@@ -132,6 +133,7 @@ import {
   listOutcomesRoute,
   listOutcomeUpdatesRoute,
   restoreOutcomeRoute,
+  setOutcomeUpdateReactionRoute,
   updateOutcomeRoute,
 } from "./outcomes.ts";
 import {
@@ -429,6 +431,7 @@ export const contractRoutes = [
   createOutcomeUpdateRoute,
   editOutcomeUpdateRoute,
   deleteOutcomeUpdateRoute,
+  setOutcomeUpdateReactionRoute,
   listOutcomeNoticesRoute,
   updateOutcomeNoticeRoute,
   readAllOutcomeNoticesRoute,
@@ -458,6 +461,7 @@ export const contractRoutes = [
   deleteCommentRoute,
   resolveCommentRoute,
   reopenCommentRoute,
+  setCommentReactionRoute,
   listTaskSubscribersRoute,
   subscribeToTaskRoute,
   unsubscribeFromTaskRoute,

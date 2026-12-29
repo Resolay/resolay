@@ -146,10 +146,11 @@ describe("comments", () => {
       "comment.created",
     );
     expect(created.map((event) => event.data.mentions)).toEqual([[bob.id], []]);
+    const { reactions: _, ...eventFirst } = first;
     expect(created[0]).toMatchObject({
       subject: { type: "comment", id: first.id },
       taskId: task.id,
-      data: { object: first },
+      data: { object: eventFirst },
     });
   });
 
@@ -266,10 +267,11 @@ describe("comments", () => {
     expect(Comment.parse(repeat.body)).toEqual(edited);
     const [updated, ...more] = await eventsAfter(workspace, from, "comment.*");
     expect(more).toEqual([]);
+    const { reactions: _, ...eventComment } = edited;
     expect(updated).toMatchObject({
       type: "comment.updated",
       data: {
-        object: edited,
+        object: eventComment,
         previous: { body: "First draft.", editedAt: null },
         mentions: [bob.id],
       },
