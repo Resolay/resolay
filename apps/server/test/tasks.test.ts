@@ -1005,7 +1005,7 @@ describe("hand-off rules", () => {
       201,
     );
     const change = created.change?.change;
-    expect(created.change?.handoff).toEqual({
+    const eventHandoff = {
       id: expect.any(String),
       taskId: created.task.id,
       authorId: alice.id,
@@ -1018,6 +1018,10 @@ describe("hand-off rules", () => {
       deletedAt: null,
       resolvedById: null,
       resolvedAt: null,
+    };
+    expect(created.change?.handoff).toEqual({
+      ...eventHandoff,
+      reactions: [],
     });
     const events = await eventsOf(workspace, created.task.id);
     expect(events.map((event) => event.type)).toEqual([
@@ -1031,7 +1035,7 @@ describe("hand-off rules", () => {
       type: "comment",
       id: created.change?.handoff?.id,
     });
-    expect(comment?.data.object).toEqual(created.change?.handoff);
+    expect(comment?.data.object).toEqual(eventHandoff);
     expect([...(comment?.data.mentions ?? [])].sort()).toEqual(
       [bob.id, coder.id].sort(),
     );
@@ -1074,10 +1078,14 @@ describe("task events", () => {
       object: inEvents(result.task),
       previous: { assigneeId: alice.id, delegateId: null, holderId: alice.id },
     });
+    expect(result.change?.handoff?.reactions).toEqual([]);
+    const eventHandoff = result.change?.handoff
+      ? (({ reactions: _, ...rest }) => rest)(result.change.handoff)
+      : null;
     const handOff = {
       object: inEvents(result.task),
       change: result.change?.change,
-      handoff: result.change?.handoff,
+      handoff: eventHandoff,
     };
     expect(eventsOfType(events, "task.assigned")[0]?.data).toEqual({
       ...handOff,
@@ -1095,7 +1103,7 @@ describe("task events", () => {
       assignee: human(bob.id, "bob"),
     });
     expect(eventsOfType(events, "comment.created")[0]?.data).toEqual({
-      object: result.change?.handoff,
+      object: eventHandoff,
       mentions: [],
     });
   });
