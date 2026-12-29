@@ -49,10 +49,10 @@ function leaveDialog(page: Page, name: string) {
   return page.getByRole("dialog", { name: `Leave ${name}?` });
 }
 
-async function openLeave(page: Page, name: string) {
+async function openLeave(page: Page, name: string, area = "page") {
   const actions = page
     .getByRole("main")
-    .getByRole("button", { name: `${name} actions` });
+    .getByRole("button", { name: `${name} ${area} actions`, exact: true });
   await actions.click();
   await page.getByRole("menuitem", { name: "Leave team…" }).click();
   return { actions, dialog: leaveDialog(page, name) };
@@ -104,7 +104,7 @@ test("leaving and joining a public team under Teams focuses the team's name in t
   await openSignedIn(page, member.api, "/teams");
   const yours = page.getByRole("region", { name: "Your teams" });
   const others = page.getByRole("region", { name: "Teams you can join" });
-  const { dialog } = await openLeave(page, team.name);
+  const { dialog } = await openLeave(page, team.name, "membership");
   await dialog.getByRole("button", { name: "Leave team" }).click();
   await expect(others.getByRole("link", { name: team.name })).toBeFocused();
   await expect(yours.getByText(team.name)).toHaveCount(0);
@@ -149,7 +149,7 @@ test("a refusal to leave shows in the dialog, and leaving a private team under T
     body: { role: "member" },
   });
   await openSignedIn(page, member.api, "/teams");
-  const { actions, dialog } = await openLeave(page, other.name);
+  const { actions, dialog } = await openLeave(page, other.name, "membership");
   const refused = (url: URL) =>
     url.pathname === `/api/v1/projects/${other.key}/members/${member.user.id}`;
   await page.route(refused, (route) =>
@@ -170,7 +170,7 @@ test("a refusal to leave shows in the dialog, and leaving a private team under T
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(actions).toBeFocused();
 
-  const again = await openLeave(page, team.name);
+  const again = await openLeave(page, team.name, "membership");
   await again.dialog.getByRole("button", { name: "Leave team" }).click();
   await expect(again.dialog).toHaveCount(0);
   await expect(

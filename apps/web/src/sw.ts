@@ -50,6 +50,8 @@ const teamsUrl = `${teamsPath}?limit=200`;
 const openedTeams = "/offline/opened-teams";
 const latestAnswers = new Map<string, Response>();
 const latestChecks = new Map<string, number>();
+const latestOrders = new Map<string, number>();
+const maxLatestOrders = 500;
 const refsToForget = new Set<string>();
 
 let requestNumber = 0;
@@ -79,6 +81,13 @@ async function asLatestAnswer(
       typeof body?.id === "string" && ["human", "agent"].includes(body.kind);
     if (!valid || order < (latestChecks.get(request.url) ?? 0)) return;
     latestChecks.set(request.url, order);
+  }
+  if (order < (latestOrders.get(request.url) ?? 0)) return;
+  latestOrders.delete(request.url);
+  latestOrders.set(request.url, order);
+  if (latestOrders.size > maxLatestOrders) {
+    const oldest = latestOrders.keys().next().value;
+    if (oldest !== undefined) latestOrders.delete(oldest);
   }
   latestAnswers.set(request.url, response);
   return save().finally(() => {
@@ -237,6 +246,7 @@ function endSession(event: ExtendableEvent): void {
   session += 1;
   personUnknown = false;
   latestChecks.clear();
+  latestOrders.clear();
   event.waitUntil(
     endPushIf(() => noSubscriptionOfTheSession(fetch).catch(() => true)),
   );

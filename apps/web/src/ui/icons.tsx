@@ -161,6 +161,24 @@ export function MyTasksIcon() {
   );
 }
 
+export const AgentsIcon = () => (
+  <LineIcon
+    className="mx-px"
+    d="M8 4V2m-1 0h2M4 4h8a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM6 8v1m4-1v1M1.5 8H3m10 0h1.5"
+  />
+);
+
+export const ActivityIcon = () => (
+  <LineIcon className="mx-px" d="M2 8h3l2-4 2.5 8L11 8h3" />
+);
+
+export const SettingsIcon = () => (
+  <LineIcon
+    className="mx-px"
+    d="M6.5 2h3l.35 1.65 1.35.8 1.6-.53 1.5 2.6L13 7.65v1.5l1.3 1.13-1.5 2.6-1.6-.53-1.35.8-.35 1.65h-3l-.35-1.65-1.35-.8-1.6.53-1.5-2.6L3 9.15v-1.5L1.7 6.52l1.5-2.6 1.6.53 1.35-.8L6.5 2ZM10 8.4a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z"
+  />
+);
+
 export function PrivateTeamIcon({ label }: { label?: string }) {
   return (
     <LineIcon

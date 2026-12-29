@@ -10,7 +10,7 @@ import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn, signIn } from "./sign-in.ts";
-import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
@@ -79,23 +79,48 @@ const goToMyTasks = (page: Page) =>
     .getByRole("link", { name: "My tasks" })
     .click();
 
-async function loseWrites(page: Page) {
-  let lost = true;
-  await page.route("**/api/v1/tasks/**", (route) =>
-    lost && route.request().method() !== "GET"
-      ? route.abort()
-      : route.fallback(),
-  );
-  return () => {
-    lost = false;
-    return page.evaluate(() => window.dispatchEvent(new Event("online")));
+async function loseWrites(page: Page, loseAnswerAt?: string) {
+  const key = "e2e-lose-task-writes";
+  const block = ({ key, allow }: { key: string; allow?: string }) => {
+    if (allow !== undefined) sessionStorage.setItem(key, allow);
+    const fetch = window.fetch;
+    window.fetch = async (input, init) => {
+      const allowed = sessionStorage.getItem(key);
+      const request = input instanceof Request ? input : null;
+      const url = new URL(request?.url ?? String(input), location.href);
+      const method = init?.method ?? request?.method ?? "GET";
+      if (
+        allowed === null ||
+        url.origin !== location.origin ||
+        !/^\/api\/v1\/tasks(?:\/|$)/.test(url.pathname) ||
+        method.toUpperCase() === "GET"
+      )
+        return fetch(input, init);
+      if (url.pathname === allowed) {
+        sessionStorage.setItem(key, "");
+        await fetch(input, init);
+      }
+      throw new TypeError("Failed to fetch");
+    };
   };
+  await page.addInitScript(block, { key });
+  await page.evaluate(block, { key, allow: loseAnswerAt ?? "" });
+  return () =>
+    page.evaluate((key) => {
+      sessionStorage.removeItem(key);
+      window.dispatchEvent(new Event("online"));
+    }, key);
 }
 
 test("texts that wait are counted in one line on every page, survive a reload, and are sent in the order written", async ({
   page,
 }) => {
   const { task, stored, comments } = await openedTask(page);
+  await expect
+    .poll(() =>
+      page.evaluate(() => navigator.serviceWorker.controller !== null),
+    )
+    .toBe(true);
   const connect = await loseWrites(page);
   await rename(page, "Mend the long fence");
   await comment(page, "Bring nails.");
@@ -116,6 +141,8 @@ test("texts that wait are counted in one line on every page, survive a reload, a
   await expect(
     page.getByRole("region", { name: "Unsent comment" }),
   ).toContainText(["Bring nails.", "And a hammer."]);
+  expect((await stored()).title).toBe(task.title);
+  expect(await comments()).toEqual([]);
 
   await connect();
   await expect(page.getByText("waiting for the connection")).toHaveCount(0);
@@ -161,21 +188,12 @@ for (const lostAnswer of [false, true]) {
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { task, api, params, newTeam, comments } = await openedTask(page);
-    const connect = await loseWrites(page);
+    const connect = await loseWrites(
+      page,
+      lostAnswer ? `/api/v1/tasks/${task.identifier}/comments` : undefined,
+    );
     const text = "Written before the move.";
-    if (lostAnswer) {
-      await page.route(
-        `**/api/v1/tasks/${task.identifier}/comments`,
-        async (route) => {
-          const answer = await fetchFromItsOwnAddress(route, context);
-          expect(answer.status()).toBe(201);
-          await route.abort("internetdisconnected");
-        },
-        { times: 1 },
-      );
-    } else {
-      await setWorkerOffline(context, true);
-    }
+    if (!lostAnswer) await setWorkerOffline(context, true);
     await comment(page, text);
     await expect(
       line(page, "1 change is waiting for the connection."),

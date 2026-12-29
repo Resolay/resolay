@@ -12,7 +12,8 @@ import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId } from "./status-id.ts";
-import { IdempotencyKey, TaskListQuery } from "./tasks.ts";
+import { StatusType } from "./statuses.ts";
+import { IdempotencyKey, listTasksRoute, TaskListQuery } from "./tasks.ts";
 import { ViewId } from "./view-id.ts";
 import { TeamViewType, viewPreferencesOf } from "./view-preferences.ts";
 
@@ -63,11 +64,12 @@ export type ViewDisplay = z.infer<typeof ViewDisplay>;
 const condition = <Field extends string, Value extends z.ZodType>(
   field: Field,
   value: Value,
+  max = 100,
 ) =>
   z.strictObject({
     field: z.literal(field),
     operator: z.enum(["is", "isNot"]),
-    values: z.array(value).min(1).max(100),
+    values: z.array(value).min(1).max(max),
   });
 
 export const UpdatedWindow = z.enum(["last7", "older30", "older60", "older90"]);
@@ -77,6 +79,10 @@ export const updatedDays = {
   older60: 60,
   older90: 90,
 } as const satisfies Record<z.infer<typeof UpdatedWindow>, number>;
+
+const uniqueFields = (filter: { field: string }[]) =>
+  new Set(filter.map(({ field }) => field)).size === filter.length;
+const uniqueMessage = "Each field appears at most once.";
 
 export const ViewFilter = z
   .array(
@@ -104,16 +110,33 @@ export const ViewFilter = z
       }),
     ]),
   )
-  .refine(
-    (filter) =>
-      new Set(filter.map(({ field }) => field)).size === filter.length,
-    "Each field appears at most once.",
-  )
+  .refine(uniqueFields, uniqueMessage)
   .openapi("ViewFilter", {
     description:
       "Conditions that all hold, each field at most once. `is` matches any of the values and `isNot` none of them. `me` is whoever reads the view. `soon` is today to 7 days ahead, and `overdue` and `soon` leave finished tasks out. `updated` compares one window with the task's update date: `last7` is today through 7 days ago, and `older30`, `older60` and `older90` are strictly before the date that many days ago. For `pullRequest`, `open` leaves drafts out, and a task whose linked pull requests show no details has none of the values.",
   });
 export type ViewFilter = z.infer<typeof ViewFilter>;
+
+const workspaceFields = ViewFilter.element.options.map(
+  ({ shape }) => shape.field.value,
+);
+export const WorkspaceViewFilter = z
+  .array(
+    z.union([
+      ViewFilter.element,
+      condition("team", ProjectId),
+      condition("statusType", StatusType),
+      condition("text", TaskListQuery.shape.q.unwrap(), 1),
+      z.strictObject({
+        field: z.enum([...workspaceFields, "team", "statusType"]),
+        operator: z.enum(["is", "isNot"]),
+        values: z.array(z.string()).max(0).pipe(z.tuple([])),
+      }),
+    ]),
+  )
+  .refine(uniqueFields, uniqueMessage)
+  .openapi("WorkspaceViewFilter");
+export type WorkspaceViewFilter = z.infer<typeof WorkspaceViewFilter>;
 
 export const ViewCondition = z
   .looseObject({
@@ -225,6 +248,29 @@ const writeErrors = {
   ),
 };
 const teamNotFound = problemResponse("No such team is visible to the caller.");
+
+const preview = PageQuery.extend({
+  filter: WorkspaceViewFilter,
+  timeZone: TimeZone,
+  statusType: TaskListQuery.shape.statusType,
+  sort: TaskListQuery.shape.sort
+    .unwrap()
+    .exclude(["manual"], {
+      error: "Choose one team's task list for manual order.",
+    })
+    .default("-updatedAt"),
+  handoffLine: z.boolean().optional(),
+}).strict();
+export type WorkspaceViewPreview = z.infer<typeof preview>;
+
+export const previewWorkspaceViewRoute = createRoute({
+  method: "post",
+  path: "/api/v1/workspace-views/preview",
+  operationId: "previewWorkspaceView",
+  security: authenticated,
+  request: { body: { required: true, ...json(preview) } },
+  responses: listTasksRoute.responses,
+});
 
 export const listViewsRoute = createRoute({
   method: "get",

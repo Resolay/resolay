@@ -2442,4 +2442,92 @@ describe("saved project answers", () => {
       index: 51,
     });
   });
+
+  test("an older answer is still given to the page without replacing a newer saved answer", async () => {
+    const device = await adaSignedIn();
+    const earlier = holdNext(device.answer, async () =>
+      Response.json({ name: "Old name" }),
+    );
+    const first = device.open(detailPath);
+    await earlier.reached;
+    device.answer.mockResolvedValueOnce(Response.json({ name: "New name" }));
+    expect(await (await device.open(detailPath)).json()).toEqual({
+      name: "New name",
+    });
+    await device.failures();
+
+    earlier.release();
+    expect(await (await first).json()).toEqual({ name: "Old name" });
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.shownOffline(detailPath)).toEqual({ name: "New name" });
+  });
+
+  test.each([
+    {
+      failure: "the network fails",
+      fail: () => Promise.reject(offline),
+    },
+    {
+      failure: "the server returns 503",
+      fail: async () => new Response(null, { status: 503 }),
+    },
+    {
+      failure: "the body breaks off",
+      fail: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(offline);
+            },
+          }),
+        ),
+    },
+  ])(
+    "an older good answer is saved when a newer request fails because $failure",
+    async ({ fail }) => {
+      const device = await adaSignedIn();
+      const earlier = holdNext(device.answer, async () =>
+        Response.json({ name: "Old name" }),
+      );
+      const first = device.open(detailPath);
+      await earlier.reached;
+      device.answer.mockImplementationOnce(fail);
+      await device.open(detailPath).catch(() => {});
+      await device.failures();
+
+      earlier.release();
+      expect(await (await first).json()).toEqual({ name: "Old name" });
+
+      expect(await device.failures()).toEqual([]);
+      expect(await device.shownOffline(detailPath)).toEqual({
+        name: "Old name",
+      });
+    },
+  );
+
+  test("the same address saves again after the session ends and ignores an answer from the ended session", async () => {
+    const device = await adaSignedIn();
+    const earlier = holdNext(device.answer, async () =>
+      Response.json({ name: "Old session" }),
+    );
+    const first = device.open(detailPath);
+    await earlier.reached;
+    device.answer.mockResolvedValueOnce(Response.json({ name: "Ada" }));
+    await device.open(detailPath);
+    await device.failures();
+
+    await device.signIn("grace");
+    await device.openTheApp();
+    earlier.release();
+    await first;
+    expect(await device.failures()).toEqual([]);
+    expect(await device.shownOffline(detailPath)).toBeNull();
+
+    device.answer.mockResolvedValueOnce(Response.json({ name: "Grace" }));
+    await device.open(detailPath);
+
+    expect(await device.failures()).toEqual([]);
+    expect(await device.shownOffline(detailPath)).toEqual({ name: "Grace" });
+  });
 });
