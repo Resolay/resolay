@@ -22,6 +22,17 @@ const inboxTask = "Task opened from Inbox";
 
 const rawGroups: readonly [string, readonly Row[]][] = [
   [
+    "Go to a page",
+    [
+      ["G I", "Go to Inbox", "Anywhere", true],
+      ["G M", "Go to My tasks", "Anywhere", true],
+      ["G A", "Go to Active", "Team page or task page", true],
+      ["G B", "Go to Backlog", "Team page or task page", true],
+      ["G P", "Go to Projects", "Anywhere", true],
+      ["G S", "Go to Settings", "Anywhere", true],
+    ],
+  ],
+  [
     "Anywhere and New task",
     [
       ["Mod+K", "Open command menu", outside, "commandMenu"],

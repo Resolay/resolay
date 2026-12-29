@@ -374,6 +374,49 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   expect(sent).toEqual([{ priority: 4 }]);
 });
 
+test("G then I opens Inbox without assigning a focused task, and I alone assigns it", async ({
+  page,
+}) => {
+  const { project, me, newTask, stored } = await team();
+  const task = await newTask("Load the unassigned crates");
+  await installApiSession(page, me.api);
+  await open(page, `/teams/${project.key}`);
+
+  await page.keyboard.press("Control+k");
+  const commandMenu = page.getByRole("dialog", { name: "Command menu" });
+  await expect(
+    commandMenu.getByRole("option", { name: "Go to Inbox" }).locator("kbd"),
+  ).toHaveText("G I");
+  await expect(
+    commandMenu
+      .getByRole("option", { name: `Go to Active in ${project.name}` })
+      .locator("kbd"),
+  ).toHaveText("G A");
+  await expect(
+    commandMenu
+      .getByRole("option", { name: `Go to Backlog in ${project.name}` })
+      .locator("kbd"),
+  ).toHaveText("G B");
+  await page.keyboard.press("Escape");
+
+  const row = page.getByRole("link", { name: task.identifier });
+  await expect(row).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("g");
+  await page.keyboard.press("i");
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  await expect.poll(async () => (await stored(task)).assigneeId).toBeNull();
+
+  await open(page, `/teams/${project.key}`);
+  await page.keyboard.press("j");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("i");
+  await expect
+    .poll(async () => (await stored(task)).assigneeId)
+    .toBe(me.user.id);
+});
+
 test("on a task page S, P, A and L open their menus and I assigns the task, but not in a field, with a modifier, in a dialog or when single keys are off", async ({
   page,
 }) => {
