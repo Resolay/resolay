@@ -117,6 +117,8 @@ for (const width of [1280, 390]) {
       `Latest update for ${project.name}, On track, ${fullDate}`,
     );
     await expectNoHorizontalScroll(page);
+    const skip = page.getByRole("link", { name: "Skip to main content" });
+    await activate(page, skip);
     await activate(page, latestButton);
     await expect(page.getByText("Earlier progress")).toBeVisible();
     await activate(page, page.getByRole("link", { name: "Open updates" }));
@@ -126,6 +128,7 @@ for (const width of [1280, 390]) {
       updates(page).getByRole("article").locator("strong").last(),
     ).toHaveText("progress");
 
+    await activate(page, skip);
     let dialog = await openPost(page);
     await expect(dialog.getByLabel("Health")).toBeFocused();
     await expect(dialog.getByLabel("Health")).toHaveValue("");

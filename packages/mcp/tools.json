@@ -753,6 +753,7 @@
               "-statusSince",
               "holderSince",
               "-holderSince",
+              "statusHolderSince",
               "finishedAt",
               "-finishedAt"
             ]

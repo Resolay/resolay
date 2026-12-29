@@ -13,12 +13,13 @@ import {
 } from "./fixtures.ts";
 import {
   newTask,
+  patchTask,
   person,
   projectStatuses,
   taskAction,
 } from "./task-fixtures.ts";
 
-async function oldUnion(
+async function perAgentUnion(
   app: Awaited<ReturnType<typeof setUpWorkspace>>["app"],
   as: Credentials,
   agentIds: string[],
@@ -30,7 +31,7 @@ async function oldUnion(
       const query = new URLSearchParams({
         holder: agentId,
         open: "true",
-        sort: "holderSince",
+        sort: "statusHolderSince",
         limit: "50",
         rowContext: "true",
         holderActivity: "true",
@@ -233,7 +234,7 @@ test("agent-tasks matches the union of per-agent task lists across callers and f
           `${caller.name} blocked=${blocked} view=${view}`,
         ).toBe(200);
         const actual = AgentTasksPage.parse(res.body);
-        const expected = await oldUnion(app, caller.creds, agentIds, {
+        const expected = await perAgentUnion(app, caller.creds, agentIds, {
           blocked,
           view,
         });
@@ -265,14 +266,25 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
   const agent = await addAgent(workspace, "pager");
   await setMember(workspace, team.key, agent.id);
 
-  const createdIds: string[] = [];
-  for (let i = 1; i <= 120; i++) {
+  const statuses = await projectStatuses(workspace, team.key);
+  const rankedStatuses = (["started", "unstarted", "backlog"] as const).map(
+    (type) => {
+      const found = statuses.find((status) => status.type === type);
+      if (!found) throw new Error(`Missing status ${type}`);
+      return found.id;
+    },
+  );
+  const expected = new Map(rankedStatuses.map((id) => [id, [] as string[]]));
+  for (let i = 0; i < 120; i++) {
+    const statusId = rankedStatuses[i % rankedStatuses.length];
+    if (!statusId) throw new Error("Missing status");
     const task = await newTask(workspace, admin, {
       projectId: team.id,
       title: `Task ${String(i).padStart(2, "0")}`,
       assigneeId: agent.id,
+      statusId,
     });
-    createdIds.push(task.id);
+    expected.get(statusId)?.push(task.id);
   }
 
   const firstRes = await send(app, "GET", "/api/v1/agent-tasks", { as: admin });
@@ -285,12 +297,14 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
   expect(group?.data).toHaveLength(50);
   expect(group?.nextCursor).not.toBeNull();
 
-  const secondRes = await send(
-    app,
-    "GET",
-    `/api/v1/tasks?holder=${agent.id}&open=true&sort=holderSince&limit=50&rowContext=true&holderActivity=true&cursor=${encodeURIComponent(group?.nextCursor ?? "")}`,
-    { as: admin },
-  );
+  const next = () =>
+    send(
+      app,
+      "GET",
+      `/api/v1/tasks?holder=${agent.id}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true&cursor=${encodeURIComponent(group?.nextCursor ?? "")}`,
+      { as: admin },
+    );
+  const secondRes = await next();
   expect(secondRes.status).toBe(200);
   const secondPage = TaskListPage.parse(secondRes.body);
   expect(secondPage.data).toHaveLength(50);
@@ -298,7 +312,7 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
   const thirdRes = await send(
     app,
     "GET",
-    `/api/v1/tasks?holder=${agent.id}&open=true&sort=holderSince&limit=50&rowContext=true&holderActivity=true&cursor=${secondPage.nextCursor}`,
+    `/api/v1/tasks?holder=${agent.id}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true&cursor=${secondPage.nextCursor}`,
     { as: admin },
   );
   expect(thirdRes.status).toBe(200);
@@ -311,8 +325,21 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
     ...secondPage.data,
     ...thirdPage.data,
   ].map((t) => t.id);
-  expect(new Set(combined).size).toBe(120);
-  expect(combined.sort()).toEqual([...createdIds].sort());
+  expect(combined).toEqual([...expected.values()].flat());
+  expect(firstPage).toEqual(await perAgentUnion(app, admin, [agent.id]));
+
+  const boundary = group?.data.at(-1);
+  if (!boundary) throw new Error("Missing cursor task");
+  expect(
+    (
+      await patchTask(workspace, admin, boundary.id, {
+        statusId: rankedStatuses[0],
+      })
+    ).status,
+  ).toBe(200);
+  const continued = await next();
+  expect(continued.status).toBe(200);
+  expect(TaskListPage.parse(continued.body)).toEqual(secondPage);
 
   const viewRes = await send(app, "POST", "/api/v1/views", {
     as: admin,
@@ -336,7 +363,7 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
   const scopedNext = await send(
     app,
     "GET",
-    `/api/v1/tasks?holder=${agent.id}&view=${view.id}&open=true&sort=holderSince&limit=50&rowContext=true&holderActivity=true&cursor=${encodeURIComponent(scopedCursor ?? "")}`,
+    `/api/v1/tasks?holder=${agent.id}&view=${view.id}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true&cursor=${encodeURIComponent(scopedCursor ?? "")}`,
     { as: admin },
   );
   expect(scopedNext.status).toBe(200);
@@ -353,7 +380,7 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
   const staleNext = await send(
     app,
     "GET",
-    `/api/v1/tasks?holder=${agent.id}&view=${view.id}&open=true&sort=holderSince&limit=50&rowContext=true&holderActivity=true&cursor=${encodeURIComponent(scopedCursor ?? "")}`,
+    `/api/v1/tasks?holder=${agent.id}&view=${view.id}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true&cursor=${encodeURIComponent(scopedCursor ?? "")}`,
     { as: admin },
   );
   expect(staleNext.status).toBe(400);
@@ -373,9 +400,13 @@ test("agent pages contain whole groups and one ranked statement regardless of ag
   const w = await setUpWorkspace();
   const team = await createProject(w, w.admin, "HOLD");
   const author = await adminId(w);
-  const status = (await projectStatuses(w, team.key)).find(
-    ({ type }) => type === "started",
-  );
+  const statusIds = (await projectStatuses(w, team.key))
+    .filter(
+      ({ type }) =>
+        type === "started" || type === "unstarted" || type === "backlog",
+    )
+    .map(({ id }) => id);
+  expect(statusIds).toHaveLength(3);
   const { rows: agents } = await w.pool.query<{ id: string }>(
     `insert into actor(kind, handle, display_name)
       select 'agent', 'worker-' || n, 'Worker ' || n from generate_series(1,200) n returning id`,
@@ -388,8 +419,8 @@ test("agent pages contain whole groups and one ranked statement regardless of ag
     )
     insert into task (id, project_id, number, creator_id, assignee_id, title, status_id)
     select task_id, project_id, number, $2, case when number <= 2000 then
-      ($4::uuid[])[(number - 1) / 10 + 1] end, 'Task ' || number, $3 from aliases`,
-    [team.id, author, status?.id, ids],
+      ($4::uuid[])[(number - 1) / 10 + 1] end, 'Task ' || number, ($3::uuid[])[number % 3 + 1] from aliases`,
+    [team.id, author, statusIds, ids],
   );
   await w.pool.query("analyze task; analyze actor");
   const path = "/api/v1/agent-tasks";

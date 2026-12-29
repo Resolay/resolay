@@ -303,3 +303,106 @@ test("guidance does not toggle a checklist with Control or Command Enter", async
     editor.getByRole("checkbox", { name: "Done" }),
   ).not.toBeChecked();
 });
+
+test("a reload warns while a workspace save is pending and succeeds after its answer", async ({
+  page,
+}) => {
+  await withDefaultsRestored(async (api) => {
+    await openWorkspaceSettings(page, api);
+    const form = page.getByRole("form", { name: "Name" });
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/workspace", async (route) => {
+      if (route.request().method() === "PATCH") {
+        arrived.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+    await form.getByLabel("Name").fill("Pending workspace");
+    await form.getByRole("button", { name: "Save" }).click();
+    await arrived.promise;
+    const leaving = Promise.race([
+      page.waitForEvent("dialog"),
+      page.waitForEvent("framenavigated").then(() => null),
+    ]);
+    void page.evaluate(() => location.reload()).catch(() => {});
+    const warning = await leaving;
+    await warning?.dismiss();
+    expect(warning?.type()).toBe("beforeunload");
+    const saved = answered(page, "PATCH", /^\/api\/v1\/workspace$/);
+    release.resolve();
+    expect((await saved).status()).toBe(200);
+    await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
+    const after = Promise.race([
+      page.waitForEvent("dialog"),
+      page.waitForEvent("framenavigated").then(() => null),
+    ]);
+    void page.evaluate(() => location.reload()).catch(() => {});
+    const unexpected = await after;
+    await unexpected?.dismiss();
+    expect(unexpected).toBeNull();
+    await expect(form.getByLabel("Name")).toHaveValue("Pending workspace");
+  });
+});
+
+test("a failed workspace save clears the reload warning", async ({ page }) => {
+  await withDefaultsRestored(async (api) => {
+    await openWorkspaceSettings(page, api);
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/workspace", async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      arrived.resolve();
+      await release.promise;
+      await route.fulfill({ status: 500 });
+    });
+    const form = page.getByRole("form", { name: "Name" });
+    await form.getByLabel("Name").fill("Pending change");
+    await form.getByRole("button", { name: "Save" }).click();
+    await arrived.promise;
+    release.resolve();
+    await expect(form.getByRole("alert")).toBeVisible();
+    await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
+    const reloading = Promise.race([
+      page.waitForEvent("dialog"),
+      page.waitForEvent("framenavigated").then(() => null),
+    ]);
+    void page.evaluate(() => location.reload()).catch(() => {});
+    const unexpected = await reloading;
+    await unexpected?.dismiss();
+    expect(unexpected).toBeNull();
+    await expect(form.getByLabel("Name")).toHaveValue(workspaceName);
+  });
+});
+
+test("a pending workspace save allows navigation inside the app", async ({
+  page,
+}) => {
+  await withDefaultsRestored(async (api) => {
+    const nav = await openWorkspaceSettings(page, api);
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/workspace", async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      arrived.resolve();
+      await release.promise;
+      await route.fulfill({ status: 500 });
+    });
+    const form = page.getByRole("form", { name: "Name" });
+    await form.getByLabel("Name").fill("Pending change");
+    await form.getByRole("button", { name: "Save" }).click();
+    await arrived.promise;
+    const leaving = Promise.race([
+      page.waitForEvent("dialog"),
+      page.waitForURL("/settings/admin/audit-log").then(() => null),
+    ]);
+    await nav.getByRole("link", { name: "Audit log" }).click();
+    const warning = await leaving;
+    await warning?.dismiss();
+    expect(warning).toBeNull();
+    const failed = answered(page, "PATCH", /^\/api\/v1\/workspace$/);
+    release.resolve();
+    expect((await failed).status()).toBe(500);
+  });
+});
