@@ -42,6 +42,7 @@ const draft: ComposeDraft & { projectId: ProjectId } = {
   priority: 2,
   assigneeId: ada,
   delegateId: null,
+  handoffNote: "",
   labelIds: [],
   dueOn: "2026-12-31",
 };

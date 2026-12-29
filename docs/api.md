@@ -408,6 +408,8 @@ The limit of 50 holds when you add a favorite, and only those that you can read 
 
 Resolving a thread marks the mentions of the caller in that thread as read, and nobody else's. Reopening it changes no notification.
 
+In `GET /api/v1/notifications` and the MCP tool `get_notifications`, `mentionPreview` gives the author (`actor`), `commentId`, and one-line `text` of the newest unread mention in a comment you can read. A change to Urgent puts its task group in the `priority` Inbox tab.
+
 In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
 
 ## Safe retries

@@ -75,3 +75,14 @@ export function useTeamActors(
   const team = members.map(({ actor }) => actor);
   return eligibleActors(project?.visibility ?? "private", team, actors, me.id);
 }
+
+export function delegateCandidates(
+  groups: ReturnType<typeof useTeamActors>,
+  ...excluded: (ActorId | null)[]
+) {
+  const canDelegate = ({ id }: EligibleActor) => !excluded.includes(id);
+  return {
+    members: groups.members.filter(canDelegate),
+    others: groups.others.filter(canDelegate),
+  };
+}
