@@ -7,6 +7,7 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { isInTable } from "prosemirror-tables";
 import { hits } from "../people-search.ts";
 import {
   insertDivider,
@@ -21,6 +22,7 @@ import {
 } from "./editing.ts";
 import { taskUrl } from "./links.ts";
 import { marks, nodes, schema } from "./schema.ts";
+import { tableActions } from "./table.ts";
 
 export type Trigger = {
   kind: "slash" | "mention";
@@ -91,8 +93,18 @@ export const slashItems: readonly SlashItem[] = [
 const matches = (query: string, ...fields: string[]) =>
   fields.some((field) => field.toLowerCase().includes(query.toLowerCase()));
 
-export function slashMatches(query: string): SlashItem[] {
-  return slashItems.filter((item) => matches(query, item.label, item.keywords));
+export function slashMatches(query: string, state?: EditorState): SlashItem[] {
+  const source =
+    state !== undefined && isInTable(state)
+      ? tableActions
+          .filter((action) => action.command(state))
+          .map((action) => ({
+            label: action.slashLabel ?? action.label,
+            keywords: action.keywords,
+            command: action.command,
+          }))
+      : slashItems;
+  return source.filter((item) => matches(query, item.label, item.keywords));
 }
 
 export type Person = { handle: string; name: string };
