@@ -1,11 +1,9 @@
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ListedTask } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
+import { commentBodyCondition } from "../src/db/tasks.ts";
 import { type Credentials, send } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import {
@@ -18,6 +16,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import { postMcp, toolCall } from "./mcp-client.ts";
+import { migrationsFolder, migrationsUpTo } from "./migrations-folder.ts";
 import {
   act,
   commentOn,
@@ -28,22 +27,6 @@ import {
   refused,
   written,
 } from "./task-fixtures.ts";
-
-const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
-
-function migrationsUpTo(lastTag: string): string {
-  const folder = mkdtempSync(join(tmpdir(), "resolay-migrations-"));
-  cpSync(migrationsFolder, folder, { recursive: true });
-  const journalPath = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-    entries: { tag: string }[];
-  };
-  const last = journal.entries.findIndex((entry) => entry.tag === lastTag);
-  expect(last).toBeGreaterThanOrEqual(0);
-  journal.entries = journal.entries.slice(0, last + 1);
-  writeFileSync(journalPath, JSON.stringify(journal));
-  return folder;
-}
 
 async function foundIds(
   workspace: Workspace,
@@ -144,27 +127,19 @@ test("comments=true enforces the same-comment or title-and-description union rul
     "DELETE",
     `/api/v1/comments/${doomed.id}`,
   );
-  await send(
-    workspace.app,
+  await act(
+    workspace,
+    agent,
     "POST",
     `/api/v1/tasks/${withDeletedAndResolved.id}/comments`,
     {
-      as: agent,
-      body: {
-        type: "agent_progress",
-        body: "Checking signing grace 72 hours in progress log.",
-      },
+      type: "agent_progress",
+      body: "Checking signing grace 72 hours in progress log.",
     },
   );
   expect(
-    await foundIds(workspace, member.credentials, "signing grace 72"),
-  ).toEqual(
-    expect.not.arrayContaining([
-      withDeletedAndResolved.id,
-      splitAcrossComments.id,
-      splitTitleAndComment.id,
-    ]),
-  );
+    new Set(await foundIds(workspace, member.credentials, "signing grace 72")),
+  ).toEqual(new Set([inTitleAndDesc.id, inOneComment.id, inHandoff.id]));
 
   const root = await commentOn(
     workspace,
@@ -172,16 +147,14 @@ test("comments=true enforces the same-comment or title-and-description union rul
     withDeletedAndResolved.id,
     "Thread about retention.",
   );
-  await send(
-    workspace.app,
+  await act(
+    workspace,
+    member.credentials,
     "POST",
     `/api/v1/tasks/${withDeletedAndResolved.id}/comments`,
     {
-      as: member.credentials,
-      body: {
-        parentId: root.id,
-        body: "Confirmed signing grace 72 hours in resolved reply.",
-      },
+      parentId: root.id,
+      body: "Confirmed signing grace 72 hours in resolved reply.",
     },
   );
   await act(
@@ -567,3 +540,167 @@ test("migration 0072 indexes existing comments without rewriting tables and keep
   );
   expect(afterDelete.data).toEqual([]);
 });
+
+test("indexed comment search matches plain evaluation of the text condition across Unicode normalization, operators, punctuation, emoji, and one- or two-character queries", async () => {
+  const workspace = await setUpWorkspace();
+  const eng = await createProject(workspace, workspace.admin, "PROP");
+  const bodies = [
+    "foo only here",
+    "def only here",
+    "Ａカ\u3099 combined voiced mark",
+    "Ａガ precomposed",
+    "日々是好日",
+    "72時間で決定しました",
+    "ｶｰﾄとｶﾞｲﾄﾞとﾊﾟｽﾜｰﾄﾞ",
+    "カートとガイドとパスワード",
+    "か\u3099き\u3099ぱ\u309A",
+    "ＡＢＣ１２３ fullwidth",
+    "İstanbul straße ﬁle ﬁnish",
+    "istanbul strasse file finish",
+    "Rate 100% on sync_token at C:\\work\\dir",
+    "Rate 1000 on synctoken at C:/work/dir",
+    "Line one\nLine two\r\nLine three",
+    "Ship 🧪🚀 today",
+    "Single 🧪 token",
+    "Embedded a🧪b emoji",
+    "z",
+    "zy",
+    `For this release, ${"some details. ".repeat(10)}Use cobalt.`,
+    `Release notes. ${"some details. ".repeat(10)}Open the release window.`,
+  ];
+
+  for (const [index, body] of bodies.entries()) {
+    const created = await newTask(workspace, workspace.admin, {
+      projectId: eng.id,
+      title: `Case ${index + 1}`,
+    });
+    await commentOn(workspace, workspace.admin, created.id, body);
+  }
+
+  const queries = [
+    '"foo"OR bar',
+    '"abc" OR"def"',
+    "foo OR def",
+    "Ａカ",
+    "aガ",
+    "日々",
+    "々々",
+    "決定",
+    "ｶﾞｲﾄﾞ",
+    "ガイド",
+    "ﾊﾟｽ",
+    "か\u3099",
+    "İ",
+    "İstanbul",
+    "ß",
+    "straße",
+    "ﬁ",
+    "ﬁle",
+    "file",
+    "100%",
+    "%",
+    "sync_token",
+    "_",
+    "C:\\work",
+    "\\",
+    "one Line",
+    "🧪🚀",
+    "🧪",
+    "z",
+    "zy",
+    "日",
+    "-foo",
+    "-foo -def",
+    '-"only here"',
+    "foo -only",
+    "violet OR cobalt",
+    '"release window"',
+  ];
+
+  const db = drizzle({ client: workspace.pool });
+  for (const q of queries) {
+    const indexedPage = await listTasks(
+      workspace,
+      workspace.admin,
+      `q=${encodeURIComponent(q)}&comments=true&limit=200`,
+    );
+    const indexedIds = new Set(indexedPage.data.map((row) => row.id));
+
+    const plainIds = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL enable_indexscan = off`);
+      await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
+      const { rows } = await tx.execute<{ task_id: string }>(
+        sql`SELECT DISTINCT task_id FROM comment WHERE deleted_at IS NULL AND type <> 'agent_progress' AND ${commentBodyCondition(sql`body`, q)}`,
+      );
+      return new Set(rows.map((r) => r.task_id));
+    });
+
+    const titleMatchedIds = new Set(
+      (
+        await listTasks(
+          workspace,
+          workspace.admin,
+          `q=${encodeURIComponent(q)}&limit=200`,
+        )
+      ).data.map((row) => row.id),
+    );
+    const expectedUnion = new Set([...titleMatchedIds, ...plainIds]);
+    expect(indexedIds, `query=${q}`).toEqual(expectedUnion);
+  }
+
+  const excludedTitleTask = await newTask(workspace, workspace.admin, {
+    projectId: eng.id,
+    title: "foo blocks match",
+  });
+  await commentOn(
+    workspace,
+    workspace.admin,
+    excludedTitleTask.id,
+    "bar comment body",
+  );
+
+  for (const skipped of ["z", "日", "İ", "ß", "%", "_", "\\"]) {
+    expect(
+      await foundIds(workspace, workspace.admin, skipped),
+      skipped,
+    ).toEqual([]);
+  }
+  expect(new Set(await foundIds(workspace, workspace.admin, "-foo"))).toEqual(
+    new Set(
+      (await listTasks(workspace, workspace.admin, "limit=200")).data
+        .map((row) => row.id)
+        .filter((id) => id !== excludedTitleTask.id),
+    ),
+  );
+  expect(
+    (await foundIds(workspace, workspace.admin, '"foo"OR bar')).length,
+  ).toBe(1);
+  expect(
+    (await foundIds(workspace, workspace.admin, '"abc" OR"def"')).length,
+  ).toBe(1);
+  expect((await foundIds(workspace, workspace.admin, "Ａカ")).length).toBe(1);
+  expect((await foundIds(workspace, workspace.admin, "日々")).length).toBe(1);
+  expect((await foundIds(workspace, workspace.admin, "ﬁ")).length).toBe(2);
+
+  const orRows = (
+    await listTasks(
+      workspace,
+      workspace.admin,
+      `q=${encodeURIComponent("violet OR cobalt")}&comments=true`,
+    )
+  ).data;
+  expect(orRows).toHaveLength(1);
+  expect(orRows[0]?.matchedComment?.excerpt).toContain("Use cobalt.");
+
+  const phraseRows = (
+    await listTasks(
+      workspace,
+      workspace.admin,
+      `q=${encodeURIComponent('"release window"')}&comments=true`,
+    )
+  ).data;
+  expect(phraseRows).toHaveLength(1);
+  expect(phraseRows[0]?.matchedComment?.excerpt).toContain(
+    "Open the release window.",
+  );
+}, 30_000);

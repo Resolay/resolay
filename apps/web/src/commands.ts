@@ -46,7 +46,7 @@ export function taskExcerpt(
   task: Pick<Task, "title" | "description">,
   q?: string,
 ) {
-  if (!q || excerptWindow(task.title, q, true)) return null;
+  if (!q || excerptWindow(task.title, q)) return null;
   return matchExcerpt(task.description, q);
 }
 

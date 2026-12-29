@@ -1,8 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Agent, EventsPage } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -23,6 +21,7 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { migrationsFolder, migrationsUpTo } from "./migrations-folder.ts";
 import {
   commentOn,
   listTasks,
@@ -33,8 +32,6 @@ import {
   statusIdOf,
   written,
 } from "./task-fixtures.ts";
-
-const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
 test("the team audit migration preserves released audit records and admits only known actions", async () => {
   const { pool } = await createDatabase("empty");
@@ -60,20 +57,6 @@ test("the team audit migration preserves released audit records and admits only 
     constraint: "auth_audit_known_action",
   });
 });
-
-function migrationsUpTo(lastTag: string): string {
-  const folder = mkdtempSync(join(tmpdir(), "resolay-migrations-"));
-  cpSync(migrationsFolder, folder, { recursive: true });
-  const journalPath = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-    entries: { tag: string }[];
-  };
-  const last = journal.entries.findIndex((entry) => entry.tag === lastTag);
-  expect(last).toBeGreaterThanOrEqual(0);
-  journal.entries = journal.entries.slice(0, last + 1);
-  writeFileSync(journalPath, JSON.stringify(journal));
-  return folder;
-}
 
 const rateLimitBucketTable = readFileSync(
   join(migrationsFolder, "0026_rate_limit_bucket.sql"),

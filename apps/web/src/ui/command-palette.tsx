@@ -8,9 +8,14 @@ import {
   TaskIdentifier,
 } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
-import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import {
   api,
   apiFetch,
@@ -61,6 +66,8 @@ function useSettled(value: string, delay: number): string {
   return settled;
 }
 
+const uncached = { retry: false, staleTime: 0, gcTime: 0 } as const;
+
 function useTaskSearch(
   query: string,
   onlyTasks: boolean,
@@ -89,23 +96,24 @@ function useTaskSearch(
       }
     },
     enabled: ref !== undefined,
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
+    ...uncached,
   });
-  const search = useQuery({
+  const search = useInfiniteQuery({
     queryKey: ["tasks", "search", me.id, searched],
-    queryFn: async ({ signal }) =>
-      (
-        await api.request(listTasksRoute, {
-          query: { q: searched, comments: "true", limit: taskSearchLimit },
-          signal,
-        })
-      ).data,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      api.request(listTasksRoute, {
+        query: {
+          q: searched,
+          comments: "true",
+          limit: taskSearchLimit,
+          ...(pageParam && { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (p) => p.nextCursor ?? undefined,
     enabled: searched !== "",
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
+    ...uncached,
   });
   const current = query !== "" && searched === query;
   const waitingForExact = ref !== undefined && exact.isPending;
@@ -114,12 +122,24 @@ function useTaskSearch(
     hit && (!number || (hit.identifier === ref && hit.archivedAt === null))
       ? hit
       : null;
-  const text = search.data ?? [];
+  const seen = new Set<string>(first ? [first.id] : []);
+  const tasks = current
+    ? (search.data?.pages.flatMap(({ data }) => data) ?? []).filter(
+        ({ id }) => !seen.has(id) && Boolean(seen.add(id)),
+      )
+    : [];
   return {
     exact: current ? first : null,
-    tasks: current ? text.filter(({ id }) => id !== first?.id) : [],
+    tasks,
+    hasMore: current && search.hasNextPage,
+    loadMore: async () => {
+      if (search.isFetchingNextPage) return;
+      const { data } = await search.fetchNextPage();
+      return data?.pages.flatMap((p) => p.data).find(({ id }) => !seen.has(id))
+        ?.id;
+    },
     searching:
-      query !== "" && (!current || search.isPending || waitingForExact),
+      query !== "" && (!current || search.isFetching || waitingForExact),
     error: current ? (search.error ?? exact.error) : null,
   };
 }
@@ -171,6 +191,10 @@ export function CommandPalette({
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const lastPointer = useRef("");
   const listId = useId();
   const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -221,26 +245,42 @@ export function CommandPalette({
     excerpt: task.matchedComment?.excerpt ?? taskExcerpt(task, query),
     run: () => onOpenTask(task.identifier, task.matchedComment?.id),
   });
+  const taskOptions = [
+    ...search.tasks.map(taskOption),
+    ...(search.hasMore
+      ? [
+          {
+            key: "tasks-more",
+            icon: null,
+            label: "Show more tasks",
+            run: () => {
+              const asked = query;
+              void search.loadMore()?.then((id) => {
+                if (queryRef.current === asked && id) setChosen(`task-${id}`);
+              });
+            },
+          },
+        ]
+      : []),
+  ];
   const shown: OptionGroup[] = [
     ...(search.exact
       ? [{ label: "Exact match", options: [taskOption(search.exact)] }]
       : []),
     ...matches.filter((group) => !group.afterTasks),
-    ...(search.tasks.length === 0
-      ? []
-      : [{ label: "Tasks", options: search.tasks.map(taskOption) }]),
+    ...(search.tasks.length ? [{ label: "Tasks", options: taskOptions }] : []),
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const active = chosen === null ? options[0]?.key : chosen;
-  const activeIndex = options.findIndex(({ key }) => key === active);
+  const found = options.findIndex(({ key }) => key === chosen);
+  const activeIndex = found >= 0 ? found : options.length > 0 ? 0 : -1;
+  const active = options[activeIndex]?.key;
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
   useEffect(() => {
-    if (activeId !== undefined) {
+    if (activeId)
       document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-    }
   }, [activeId]);
 
   function move(step: 1 | -1) {
@@ -273,6 +313,7 @@ export function CommandPalette({
       onCloseAutoFocus={onCloseAutoFocus}
     >
       <input
+        ref={inputRef}
         role="combobox"
         aria-label={title}
         aria-description={commandSearchScope}
@@ -334,10 +375,18 @@ export function CommandPalette({
                   aria-description={option.shortcut ?? option.note}
                   onMouseDown={(event) => {
                     event.preventDefault();
-                    if (event.button === 0) option.run();
+                    if (event.button === 0) {
+                      inputRef.current?.focus({ preventScroll: true });
+                      option.run();
+                    }
                   }}
-                  onMouseMove={() => setChosen(option.key)}
-                  className="relative flex min-h-9 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
+                  onMouseMove={(event) => {
+                    const at = `${event.clientX},${event.clientY}`;
+                    if (lastPointer.current === at) return;
+                    lastPointer.current = at;
+                    setChosen(option.key);
+                  }}
+                  className="relative flex min-h-9 any-pointer-coarse:min-h-11 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
                   <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
                     {option.icon}

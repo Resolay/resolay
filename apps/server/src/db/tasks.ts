@@ -2088,51 +2088,62 @@ function linksTo(url: string): SQL {
   );
 }
 
-function isWholeWordQuery(q: string, terms: readonly string[]): boolean {
-  return terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q);
+function queryParts(q: string) {
+  const terms = q.split(/\s+/);
+  const patterns = terms
+    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
+    .join(" ");
+  return {
+    terms,
+    joined: terms.join(""),
+    rawInput: sql`lower((${terms.join(" ")}) collate pg_c_utf8)`,
+    rawPatterns: sql`string_to_array(lower((${patterns}) collate pg_c_utf8), ' ')`,
+    normInput: sql`btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8))`,
+    normPatterns: sql`string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')`,
+    wholeWords: terms.length > 8 || /"|(^|[\s!&|()<])-|\sor[\s(]/i.test(q),
+    changedNfkc: q.normalize("NFKC") !== q,
+    tsq: sql`websearch_to_tsquery('simple', ${q})`,
+  };
 }
 
-function likeAllText(
-  rawText: SQL,
-  storedSearchText: SQL | undefined,
-  patterns: SQL,
-): SQL {
-  if (storedSearchText) return sql`${storedSearchText} like all (${patterns})`;
-  return sql`(lower((${rawText}) collate pg_c_utf8) like all (${patterns}) or (octet_length(${rawText}) <> char_length(${rawText}) and (lower((${rawText}) collate pg_c_utf8) || chr(10) || lower(normalize(${rawText}, NFKC) collate pg_c_utf8)) like all (${patterns})))`;
-}
+const dynamicSearchText = (raw: SQL, patterns: SQL) =>
+  sql`(lower((${raw}) collate pg_c_utf8) like all (${patterns}) or (octet_length(${raw}) <> char_length(${raw}) and (lower((${raw}) collate pg_c_utf8) || chr(10) || lower(normalize(${raw}, NFKC) collate pg_c_utf8)) like all (${patterns})))`;
 
 function textSearchCondition(
   rawText: SQL,
   storedSearchText: SQL | undefined,
   q: string,
+  forComment = false,
 ): SQL | undefined {
-  const terms = q.split(/\s+/);
-  const wholeWords = isWholeWordQuery(q, terms);
-  const patterns = terms
-    .map((term) => `%${term.replace(/[\\%_]/g, "\\$&")}%`)
-    .join(" ");
-  const normalized = q.normalize("NFKC");
-  const words = sql`to_tsvector('simple', ${rawText}) @@ websearch_to_tsquery('simple', ${q})`;
+  const p = queryParts(q);
+  const hasPos = sql`strpos(querytree(${p.tsq}), '''') > 0`;
+  const negated = sql`(select case when not (${hasPos}) and numnode(${p.tsq}) > 0 then ('(' || array_to_string(array(select case m[1] when '!' then '' when '&' then '|' when '|' then ') & (' when '(' then '((' when ')' then '))' else m[1] end from regexp_matches((${p.tsq})::text, '''(?:[^''\\\\]|''''|\\\\.)*''|[!&|()]|<[0-9-]+>', 'g') as m), ' ') || ')')::tsquery else ''::tsquery end)`;
+  const words = forComment
+    ? sql`(${hasPos} and to_tsvector('simple', ${rawText}) @@ ${p.tsq})`
+    : storedSearchText && p.wholeWords
+      ? sql`((${hasPos} and to_tsvector('simple', ${rawText}) @@ ${p.tsq}) or (not (${hasPos}) and numnode(${p.tsq}) > 0 and ${task.id} not in (select excluded.id from ${task} as excluded where not (${hasPos}) and numnode(${p.tsq}) > 0 and to_tsvector('simple', excluded.title || ' ' || excluded.description) @@ ${negated})))`
+      : sql`to_tsvector('simple', ${rawText}) @@ ${p.tsq}`;
+  const like = (input: SQL, patterns: SQL) => {
+    const matched = storedSearchText
+      ? sql`${storedSearchText} like all (${patterns})`
+      : dynamicSearchText(rawText, patterns);
+    return forComment
+      ? sql`(${input} ~ '[^[:space:]]{2}' and ${matched})`
+      : matched;
+  };
   return or(
-    wholeWords
+    p.wholeWords ? undefined : like(p.rawInput, p.rawPatterns),
+    p.wholeWords || !p.changedNfkc
       ? undefined
-      : likeAllText(
-          rawText,
-          storedSearchText,
-          sql`string_to_array(lower((${patterns}) collate pg_c_utf8), ' ')`,
-        ),
-    wholeWords || normalized === q
-      ? undefined
-      : sql`(normalize(${q}, NFKC) <> ${q} and ${likeAllText(
-          rawText,
-          storedSearchText,
-          sql`string_to_array('%' || regexp_replace(replace(replace(replace(btrim(lower(normalize(${q}, NFKC) collate pg_c_utf8)), '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '\\s+', '% %', 'g') || '%', ' ')`,
-        )})`,
-    wholeWords
+      : sql`(normalize(${q}, NFKC) <> ${q} and ${like(p.normInput, p.normPatterns)})`,
+    p.wholeWords
       ? words
-      : sql`(${terms.join("")} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
+      : sql`(${p.joined} ~* '[^[:alnum:]]|[0-9]e[0-9]' and ${words})`,
   );
 }
+
+export const commentBodyCondition = (body: SQL, q: string): SQL =>
+  textSearchCondition(body, undefined, q, true) ?? sql`false`;
 
 function taskDirectMatch(q: string): SQL | undefined {
   const identifier = TaskIdentifier.safeParse(q.normalize("NFKC"));
@@ -2162,50 +2173,25 @@ function titleSearchCondition(q: string): SQL {
   );
 }
 
-const safeGramRuns = /[a-z0-9\u3040-\u3096\u30a1-\u30fa\u30fc\u3400-\u9fff]+/gu;
-const splitScientificRuns =
-  /[a-z]+|[0-9]+|[\u3040-\u3096\u30a1-\u30fa\u30fc\u3400-\u9fff]+/gu;
-const halfWidthVoicedBase = /[\uff73\uff76-\uff84\uff8a-\uff8e]$/u;
-
-function searchGramsOf(q: string): string[] {
-  const terms = q.split(/\s+/);
-  const wholeWords = isWholeWordQuery(q, terms);
-  if (wholeWords && /\sor[\s(]|[()!]/i.test(q)) return [];
-  const chunks = wholeWords
-    ? [...q.matchAll(/-(?:"[^"]*"|\S+)|"([^"]+)"|(\S+)/g)].flatMap((m) =>
-        (m[1] ?? m[2]) ? [m[1] ?? m[2] ?? ""] : [],
-      )
-    : terms;
-  const runPattern = /[0-9]e[0-9]/i.test(q)
-    ? splitScientificRuns
-    : safeGramRuns;
-  const grams = new Set<string>();
-  for (const chunk of chunks) {
-    for (const part of chunk.split(/\s+/)) {
-      const trimmed = halfWidthVoicedBase.test(part)
-        ? [...part].slice(0, -1).join("")
-        : part;
-      for (const [run] of trimmed
-        .normalize("NFKC")
-        .toLowerCase()
-        .matchAll(runPattern)) {
-        const chars = [...run];
-        for (let i = 0; i + 1 < chars.length; i++) {
-          grams.add(`${chars[i]}${chars[i + 1]}`);
-        }
-      }
-    }
-  }
-  return [...grams];
-}
-
 function commentSearchCondition(q: string): SQL {
-  const grams = searchGramsOf(q);
-  const matched = textSearchCondition(sql`searched.body`, undefined, q);
-  return inArray(
-    task.id,
-    sql`(select searched.task_id from ${comment} as searched where searched.deleted_at is null and searched.type <> 'agent_progress' ${grams.length > 0 ? sql`and resolay_search_grams(searched.body) @> ${sql.param(grams)}::text[]` : sql``} and ${matched})`,
-  );
+  const p = queryParts(q);
+  const live = sql`searched.deleted_at is null and searched.type <> 'agent_progress'`;
+  const wordSelect = sql`select searched.task_id from ${comment} as searched where ${live} and strpos(querytree(${p.tsq}), '''') > 0 and to_tsvector('simple', searched.body) @@ ${p.tsq}`;
+  if (p.wholeWords) return inArray(task.id, sql`(${wordSelect})`);
+  const gramSelect = (input: SQL, patterns: SQL) => {
+    const grams = sql`resolay_cut_grams(${input} collate "default")`;
+    return sql`select searched.task_id from ${comment} as searched where ${live} and cardinality(${grams}) > 0 and resolay_search_grams(searched.body) @> ${grams} and ${dynamicSearchText(sql`searched.body`, patterns)}`;
+  };
+  const branches = [
+    gramSelect(p.rawInput, p.rawPatterns),
+    ...(p.changedNfkc
+      ? [
+          sql`${gramSelect(p.normInput, p.normPatterns)} and normalize(${q}, NFKC) <> ${q}`,
+        ]
+      : []),
+    sql`${wordSelect} and ${p.joined} ~* '[^[:alnum:]]|[0-9]e[0-9]'`,
+  ];
+  return inArray(task.id, sql`(${sql.join(branches, sql` union all `)})`);
 }
 
 function descendantsOf(ancestorId: TaskId): SQL {
@@ -2631,49 +2617,50 @@ export async function taskPage(
       : base;
   };
   const searchedQ = query.q;
-  const page = (() => {
-    if (!searchComments || searchedQ === undefined) {
-      return candidates(sql<number>`0`)
-        .where(
-          and(
-            baseWhere,
-            searchedQ === undefined ? undefined : searchCondition(searchedQ),
-            after === null ? undefined : afterKey(after),
-          ),
-        )
-        .orderBy(direction(key.expression), direction(task.id))
-        .limit(query.limit + 1)
-        .as("page");
-    }
-    const taskMatch = searchCondition(searchedQ) ?? sql`false`;
-    const rankExpr = sql<number>`case when ${titleSearchCondition(searchedQ)} then 0 else 1 end`;
-    const taskBranch = candidates(rankExpr)
+  const tier = (rank: 0 | 1 | 2, extra: SQL | undefined) =>
+    candidates(sql<number>`${sql.raw(String(rank))}`)
       .where(
         and(
           baseWhere,
-          taskMatch,
+          extra,
           after === null
             ? undefined
-            : after.rank === 2
+            : (after.rank ?? 0) > rank
               ? sql`false`
-              : sql`(${rankExpr} > ${after.rank ?? 0} or (${rankExpr} = ${after.rank ?? 0} and ${afterKey(after)}))`,
-        ),
-      )
-      .orderBy(asc(rankExpr), direction(key.expression), direction(task.id))
-      .limit(query.limit + 1);
-    const commentBranch = candidates(sql<number>`2`)
-      .where(
-        and(
-          baseWhere,
-          not(taskMatch),
-          commentSearchCondition(searchedQ),
-          after?.rank === 2 ? afterKey(after) : undefined,
+              : (after.rank ?? 0) === rank
+                ? afterKey(after)
+                : undefined,
         ),
       )
       .orderBy(direction(key.expression), direction(task.id))
       .limit(query.limit + 1);
-    return taskBranch
-      .unionAll(commentBranch)
+  const page = (() => {
+    if (!searchComments || searchedQ === undefined) {
+      return tier(
+        0,
+        searchedQ === undefined ? undefined : searchCondition(searchedQ),
+      ).as("page");
+    }
+    const taskMatch = searchCondition(searchedQ) ?? sql`false`;
+    const titleMatch = titleSearchCondition(searchedQ);
+    const qp = queryParts(searchedQ);
+    const hasPos = sql`strpos(querytree(${qp.tsq}), '''') > 0`;
+    const tier0Match = qp.wholeWords
+      ? and(taskMatch, or(sql`not (${hasPos})`, titleMatch))
+      : and(taskMatch, titleMatch);
+    const tier1Match = and(
+      qp.wholeWords ? hasPos : undefined,
+      taskMatch,
+      not(titleMatch),
+    );
+    return tier(0, tier0Match)
+      .unionAll(tier(1, tier1Match))
+      .unionAll(tier(2, and(not(taskMatch), commentSearchCondition(searchedQ))))
+      .orderBy(
+        asc(sql`match_rank`),
+        direction(sql`sort_key`),
+        direction(sql`id`),
+      )
       .limit(query.limit + 1)
       .as("page");
   })();
@@ -2704,7 +2691,7 @@ export async function taskPage(
       }),
       ...(searchComments &&
         searchedQ !== undefined && {
-          matchedComment: sql<MatchedComment | null>`case when ${page.matchRank} = 2 then (select json_build_object('id', searched.id, 'body', searched.body) from ${comment} as searched where searched.task_id = ${task.id} and searched.deleted_at is null and searched.type <> 'agent_progress' and ${textSearchCondition(sql`searched.body`, undefined, searchedQ)} order by searched.created_at desc, searched.id desc limit 1) end`,
+          matchedComment: sql<MatchedComment | null>`case when ${page.matchRank} = 2 then (select json_build_object('id', searched.id, 'body', searched.body) from ${comment} as searched where searched.task_id = ${task.id} and searched.deleted_at is null and searched.type <> 'agent_progress' and ${commentBodyCondition(sql`searched.body`, searchedQ)} order by searched.created_at desc, searched.id desc limit 1) end`,
         }),
       matchRank: sql<number>`${page.matchRank}`,
       pullRequestState,

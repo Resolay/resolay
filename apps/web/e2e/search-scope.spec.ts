@@ -236,6 +236,169 @@ test("the command menu ranks title and description before comments, shows the co
   await expect(handoffCard).toBeFocused();
 });
 
+test("command menu revalidates comment links on an open task and on repeated selection, skips a deleted comment while refresh is held, highlights positive terms and phrases, and loads more tasks by keyboard and phone", async ({
+  page,
+  browser,
+}) => {
+  const { api, team, reader, add } = await prepare(page);
+
+  const task = await add("Validate cached timeline");
+  const root = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Thread about rollout timing." },
+  });
+  const reply = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: {
+      parentId: root.id,
+      body: `For this release, ${"some details. ".repeat(10)}Use cobalt72 and open the **release72** window.`,
+    },
+  });
+  await api.request(resolveCommentRoute, { params: { id: root.id } });
+  const doomed = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Ephemeral deletehold72 note." },
+  });
+
+  await page.goto(`/tasks/${task.identifier}`);
+  const heading = page.getByRole("heading", { name: task.title, level: 1 });
+  await expect(heading).toBeVisible();
+
+  await openCommand(page, "violet72 OR cobalt72");
+  const orOption = command(page)
+    .getByRole("option")
+    .filter({ hasText: task.identifier });
+  await expect(orOption).toContainText("Use cobalt72");
+  await expect(orOption).not.toContainText("For this release");
+  await expect(orOption.locator("mark")).toHaveText(["cobalt72"]);
+
+  await command(page).getByRole("combobox").fill('"release72 window"');
+  await expect(orOption.locator("mark")).toHaveText(["release72 window"]);
+  await orOption.click();
+
+  const replyCard = page.locator(`#comment-${reply.id}`);
+  const details = replyCard.locator("xpath=ancestor::details[1]");
+  await expect(replyCard).toBeFocused();
+  await expect(details).toHaveAttribute("open", "");
+
+  await details.locator("summary").click();
+  await expect(details).not.toHaveAttribute("open", "");
+  await openCommand(page, "cobalt72");
+  await command(page)
+    .getByRole("option")
+    .filter({ hasText: task.identifier })
+    .click();
+  await expect(details).toHaveAttribute("open", "");
+  await expect(replyCard).toBeFocused();
+
+  const doomedAnchor = `comment-${doomed.id}`;
+  const doomedCard = page.locator(`#${doomedAnchor}`);
+  await expect(doomedCard).toBeVisible();
+  await openCommand(page, "deletehold72");
+  const doomedOption = command(page)
+    .getByRole("option")
+    .filter({ hasText: task.identifier });
+  await expect(doomedOption).toContainText("Ephemeral deletehold72 note.");
+  await api.request(deleteCommentRoute, { params: { id: doomed.id } });
+
+  await page.evaluate((id) => {
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof HTMLElement && event.target.id === id) {
+        document.body.dataset.deletedCommentFocused = "true";
+      }
+    });
+  }, doomedAnchor);
+  const timelinePath = `/api/v1/tasks/${task.identifier}/timeline`;
+  const release = Promise.withResolvers<void>();
+  await page.context().route(
+    (url) => url.pathname === timelinePath,
+    async (route) => {
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  try {
+    await doomedOption.click();
+    await expect(command(page)).toHaveCount(0);
+    await expect(doomedCard).toBeVisible();
+    await expect(doomedCard).not.toBeFocused();
+  } finally {
+    release.resolve();
+    await page.context().unroute((url) => url.pathname === timelinePath);
+  }
+  await expect(page.getByText("The comment was deleted.")).toBeVisible();
+  await expect(doomedCard).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveAttribute(
+    "data-deleted-comment-focused",
+    "true",
+  );
+
+  const word = "renewal72page";
+  for (let i = 1; i <= 10; i++) {
+    await add(`Title ${word} ${i}`);
+  }
+  const eleventh = await add("Comment match eleven");
+  await api.request(createCommentRoute, {
+    params: { ref: eleventh.identifier },
+    body: { body: `Decided ${word} eleven.` },
+  });
+  const twelfth = await add("Comment match twelve");
+  const twelfthComment = await api.request(createCommentRoute, {
+    params: { ref: twelfth.identifier },
+    body: { body: `Decided ${word} twelve.` },
+  });
+
+  await page.goto(`/teams/${team.key}`);
+  await page.keyboard.press("Control+k");
+  await command(page).getByRole("combobox").fill(word);
+  const more = command(page).getByRole("option", { name: "Show more tasks" });
+  await expect(more).toBeVisible();
+  await expect(command(page).getByRole("option")).toHaveCount(11);
+  await page.keyboard.press("ArrowUp");
+  await expect(more).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+
+  await expect(more).toHaveCount(0);
+  await expect(command(page).getByRole("option")).toHaveCount(12);
+  const selectedAfterMore = command(page).getByRole("option", {
+    selected: true,
+  });
+  await expect(selectedAfterMore).toContainText(twelfth.identifier);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(`#comment-${twelfthComment.id}`)).toBeFocused();
+
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  try {
+    const phonePage = await phone.newPage();
+    await openSignedIn(phonePage, reader.api);
+    await phonePage.goto(`/teams/${team.key}`);
+    await phonePage.getByRole("button", { name: "Command menu" }).tap();
+    await command(phonePage).getByRole("combobox").fill(word);
+    const phoneMore = command(phonePage).getByRole("option", {
+      name: "Show more tasks",
+    });
+    await expect(phoneMore).toBeVisible();
+    const box = await phoneMore.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await phoneMore.tap();
+    await expect(phoneMore).toHaveCount(0);
+    const phoneSelected = command(phonePage).getByRole("option", {
+      selected: true,
+    });
+    await expect(phoneSelected).toContainText(twelfth.identifier);
+    await phoneSelected.tap();
+    await expect(
+      phonePage.locator(`#comment-${twelfthComment.id}`),
+    ).toBeFocused();
+  } finally {
+    await phone.close();
+  }
+});
+
 test("the text filter shows the command excerpt only for a description match", async ({
   page,
 }) => {

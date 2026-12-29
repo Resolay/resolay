@@ -34,7 +34,12 @@ import {
   useSuspenseQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import {
   type ReactNode,
   Suspense,
@@ -1727,14 +1732,25 @@ function Activity({
     select: ({ data }) => data,
   });
   const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const router = useRouter();
   const hash = useLocation({ select: (location) => location.hash });
   const anchor = hash.startsWith("comment-") ? hash : null;
+  const [repeat, setRepeat] = useState(0);
   const [jump, setJump] = useState<{ id: string } | null>(null);
   const [checked, setChecked] = useState<{
     identifier: string;
     anchor: string;
+    repeat: number;
     focusStayed: () => boolean;
   } | null>(null);
+  useEffect(
+    () =>
+      router.subscribe("onResolved", ({ hrefChanged, toLocation }) => {
+        if (!hrefChanged && toLocation.hash.startsWith("comment-"))
+          setRepeat((n) => n + 1);
+      }),
+    [router],
+  );
   useLayoutEffect(() => {
     setChecked(null);
     setJump(null);
@@ -1743,17 +1759,18 @@ function Activity({
     let current = true;
     void refetch().then(({ isSuccess, data }) => {
       if (current && isSuccess && hasLiveComment(data, anchor)) {
-        setChecked({ identifier, anchor, focusStayed });
+        setChecked({ identifier, anchor, repeat, focusStayed });
       }
     });
     return () => {
       current = false;
     };
-  }, [anchor, identifier, refetch]);
+  }, [anchor, identifier, refetch, repeat]);
 
   const commentAnchor =
     checked?.identifier === identifier &&
     checked.anchor === anchor &&
+    checked.repeat === repeat &&
     hasLiveComment(items, anchor)
       ? checked
       : null;
@@ -1787,7 +1804,7 @@ function Activity({
               <CommentThread
                 first={row.comment}
                 replies={row.replies}
-                anchor={jump ?? anchor}
+                anchor={jump ?? commentAnchor?.anchor ?? null}
                 names={names}
                 mentions={mentions}
                 identifier={identifier}

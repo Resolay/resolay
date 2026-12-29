@@ -1,5 +1,5 @@
 {
-  "id": "f8be26e8-863a-475b-bfe7-ec8071cfd149",
+  "id": "248bd40f-8d6c-480b-919b-b8744f08f37c",
   "prevId": "a1f1a098-21c9-4b47-a938-39eb3ba05ecf",
   "version": "7",
   "dialect": "postgresql",
@@ -1361,6 +1361,22 @@
           "columns": [
             {
               "expression": "resolay_search_grams(\"body\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"comment\".\"deleted_at\" IS NULL AND \"comment\".\"type\" <> 'agent_progress'",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "comment_search_words": {
+          "name": "comment_search_words",
+          "columns": [
+            {
+              "expression": "to_tsvector('simple', \"body\")",
               "asc": true,
               "isExpression": true,
               "nulls": "last"
@@ -6213,6 +6229,21 @@
           "where": "\"task\".\"assignee_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "task_search_words": {
+          "name": "task_search_words",
+          "columns": [
+            {
+              "expression": "to_tsvector('simple', \"title\" || ' ' || \"description\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         }
       },

@@ -1,14 +1,21 @@
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const queryTokens =
+  /(?<=^|[\s!&|()<"])-(?:"[^"]*(?:"|$)|[^\s"]+)|"([^"]*)(?:"|$)|([^\s"]+)/g;
 
-function patternOf(query: string, keepPhrases = false): string {
-  const parts = keepPhrases ? /"[^"]*"|[^\s"]+/g : /[^\s"]+/g;
-  return (query.normalize("NFKC").match(parts) ?? [])
-    .map((term) => term.replaceAll('"', "").trim())
-    .filter(Boolean)
+function patternOf(query: string, markdown = false): string {
+  const normalized = query.normalize("NFKC");
+  const raw = [...normalized.matchAll(queryTokens)].flatMap((m) => {
+    const text = (m[1] ?? m[2] ?? "").trim();
+    return text ? [{ text, quoted: m[1] !== undefined }] : [];
+  });
+  const dropOr =
+    raw.length > 1 || /"|(^|[\s!&|()<"])-|\sor[\s("]|"or\s/i.test(normalized);
+  const space = markdown ? "[\\s*_`~]+" : "\\s+";
+  return raw
+    .filter((t) => t.quoted || !(dropOr && /^or$/i.test(t.text)))
+    .map((t) => t.text)
     .sort((a, b) => b.length - a.length)
-    .map((term) =>
-      term.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/\s+/g, "\\s+"),
-    )
+    .map((t) => t.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/\s+/g, space))
     .join("|");
 }
 
@@ -40,33 +47,31 @@ export function splitAtMatches(text: string, query: string): string[] {
   return [...parts, text.slice(cursor)];
 }
 
-export function excerptWindow(
-  markdown: string,
-  query: string,
-  keepPhrases = false,
-) {
-  const pattern = patternOf(query, keepPhrases);
+export function excerptWindow(markdown: string, query: string, from = 0) {
+  const pattern = patternOf(query, true);
   if (!pattern) return null;
-  const re = new RegExp(pattern, "iu");
-  let src = markdown;
-  let hit = re.exec(src)?.index;
-  if (hit === undefined) {
-    src = markdown.normalize("NFKC");
-    hit = re.exec(src)?.index;
-    if (hit === undefined) return null;
-  }
+  const step = (s: string, i: number) =>
+    i + (i + 1 < s.length && (s.charCodeAt(i) & 0xfc00) === 0xd800 ? 2 : 1);
+  const find = (s: string) => {
+    const re = new RegExp(pattern, "giu");
+    re.lastIndex = Math.min(from, s.length);
+    const m = re.exec(s);
+    return m && { src: s, hit: m.index };
+  };
+  const found = find(markdown) ?? find(markdown.normalize("NFKC"));
+  if (!found) return null;
+  const { src, hit } = found;
   let start = hit;
   for (let n = 300; n > 0 && start > 0; n--)
     start -=
       start > 1 && (src.charCodeAt(start - 1) & 0xfc00) === 0xdc00 ? 2 : 1;
   let end = hit;
-  for (let n = 600; n > 0 && end < src.length; n--)
-    end +=
-      end + 1 < src.length && (src.charCodeAt(end) & 0xfc00) === 0xd800 ? 2 : 1;
+  for (let n = 600; n > 0 && end < src.length; n--) end = step(src, end);
   return {
     text: src.slice(start, end),
     cutStart: start > 0,
     cutEnd: end < src.length,
+    next: step(src, hit),
   };
 }
 
@@ -75,32 +80,35 @@ export function matchExcerpt(
   query: string,
   limit = 90,
 ): string | null {
-  const win = excerptWindow(markdown, query);
-  if (!win) return null;
-  const plain = win.text
-    .replace(
-      /```[^\n]*\n?|~~~[^\n]*\n?|^[ \t]*(?:\|?(?:[ \t]*:?-+:?[ \t]*\|)+|(?:[-*_][ \t]*){3,})[ \t]*$/gm,
-      " ",
-    )
-    .replace(/!?\[([^[\]]*)\]\([^)]*\)/g, "$1")
-    .replace(
-      /^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]*|(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?)|[*`~]|(?<!\w)_+|_+(?!\w)/gm,
-      "",
-    )
-    .replace(/\\([\\`*{}[\]()#+\-.!_>~|])/g, "$1")
-    .replace(/[|\s]+/g, " ")
-    .trim();
-  const parts = splitAtMatches(plain, query);
-  if (parts.length < 2) return null;
-  const units = [...graphemes.segment(plain)].map(({ segment }) => segment);
-  const before = [...graphemes.segment(parts[0] ?? "")].length;
-  const start =
-    units.length <= limit
-      ? 0
-      : Math.max(
-          0,
-          Math.min(before - Math.floor(limit / 3), units.length - limit),
-        );
-  const end = Math.min(units.length, start + limit);
-  return `${win.cutStart || start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${win.cutEnd || end < units.length ? "…" : ""}`;
+  for (let from = 0; ; ) {
+    const win = excerptWindow(markdown, query, from);
+    if (!win) return null;
+    const plain = win.text
+      .replace(
+        /```[^\n]*\n?|~~~[^\n]*\n?|^[ \t]*(?:\|?(?:[ \t]*:?-+:?[ \t]*\|)+|(?:[-*_][ \t]*){3,})[ \t]*$/gm,
+        " ",
+      )
+      .replace(/!?\[([^[\]]*)\]\([^)]*\)/g, "$1")
+      .replace(
+        /^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]*|(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?)|[*`~]|(?<!\w)_+|_+(?!\w)/gm,
+        "",
+      )
+      .replace(/\\([\\`*{}[\]()#+\-.!_>~|])/g, "$1")
+      .replace(/[|\s]+/g, " ")
+      .trim();
+    const parts = splitAtMatches(plain, query);
+    if (parts.length < 2) {
+      if (!win.cutEnd) return null;
+      from = win.next;
+      continue;
+    }
+    const units = [...graphemes.segment(plain)].map(({ segment }) => segment);
+    const before = [...graphemes.segment(parts[0] ?? "")].length;
+    const start = Math.max(
+      0,
+      Math.min(before - Math.floor(limit / 3), units.length - limit),
+    );
+    const end = Math.min(units.length, start + limit);
+    return `${win.cutStart || start > 0 ? "…" : ""}${units.slice(start, end).join("").trim()}${win.cutEnd || end < units.length ? "…" : ""}`;
+  }
 }
