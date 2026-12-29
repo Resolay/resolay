@@ -187,46 +187,49 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
             y = startY,
             frame = 0;
           let gap: HTMLLIElement | null = null;
-          const hitRow = () => document.elementFromPoint(x, y)?.closest("li");
+          const moved = () => Math.hypot(x - startX, y - startY) >= 5;
+          const under = () => document.elementFromPoint(x, y);
+          const before = ({ top, height }: DOMRect) => y < top + height / 2;
+          let dragging = false;
           const finish = (drop: boolean) => {
             pointer.current = null;
             cancelAnimationFrame(frame);
-            const dragging =
-              row.hasAttribute("data-dragging") ||
-              Math.hypot(x - startX, y - startY) >= 5;
             delete row.dataset.dragging;
             delete gap?.dataset.orderGap;
             release();
             if (!drop || connectivity.current() === "offline") return;
-            const hit = hitRow();
+            const hit = under()?.closest("li");
             if (hit?.parentElement !== group) return;
-            if (!dragging) return setOpen(!open);
+            if (!dragging && !moved()) return setOpen(!open);
             const id = rowLinkAt<HTMLElement>(hit)?.dataset.row;
-            const { top, height } = hit.getBoundingClientRect();
             placeAt(
               rows.findIndex((task) => task.id === id),
-              y < top + height / 2,
+              before(hit.getBoundingClientRect()),
             );
           };
           const track = () => {
-            const hit = hitRow();
-            if (
-              hit?.parentElement !== group ||
-              connectivity.current() === "offline"
-            )
-              return finish(false);
+            if (connectivity.current() === "offline") return finish(false);
             if (
               performance.now() >= ready &&
-              (pointerType === "touch" ||
-                Math.hypot(x - startX, y - startY) >= 5 ||
-                gap)
+              (pointerType === "touch" || moved() || dragging)
             ) {
+              dragging = true;
               row.dataset.dragging = "";
+              const hit = under();
+              const target = hit?.closest("li");
               delete gap?.dataset.orderGap;
-              gap = hit;
-              const { top, height } = gap.getBoundingClientRect();
-              gap.dataset.orderGap = y < top + height / 2 ? "before" : "after";
-              window.scrollBy(0, edgeScroll(y, innerHeight - y, 48));
+              gap = target?.parentElement === group ? target : null;
+              if (gap)
+                gap.dataset.orderGap = before(gap.getBoundingClientRect())
+                  ? "before"
+                  : "after";
+              const speed = edgeScroll(y, innerHeight - y, 48);
+              const { top, bottom } = group.getBoundingClientRect();
+              const header = hit?.closest("header.sticky");
+              const inset = header?.getBoundingClientRect().bottom ?? 0;
+              const up = Math.min(0, top - inset);
+              const down = Math.max(0, bottom - innerHeight);
+              window.scrollBy(0, Math.max(up, Math.min(speed, down)));
             }
             frame = requestAnimationFrame(track);
           };
@@ -234,12 +237,7 @@ export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
             update: (nextX, nextY) => {
               x = nextX;
               y = nextY;
-              if (
-                hitRow()?.parentElement !== group ||
-                (performance.now() < ready &&
-                  Math.hypot(x - startX, y - startY) >= 5)
-              )
-                finish(false);
+              if (performance.now() < ready && moved()) finish(false);
             },
             finish,
           };

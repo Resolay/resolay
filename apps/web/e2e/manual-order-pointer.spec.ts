@@ -103,6 +103,11 @@ test.describe("mouse on a narrow list", () => {
   }, info) => {
     const { a, b, c, group, bodies } = await setup(page);
     await begin(page, handle(page, b), row(page, a));
+    const first = await point(row(page, a), 0);
+    await page.mouse.move(first.x, first.y - 3);
+    await expect(page.locator(gap)).toHaveCount(0);
+    await expect(page.locator(hold)).toBeVisible();
+    await page.mouse.move(first.x, first.y + 3);
     await expect(row(page, a)).toHaveAttribute("data-order-gap", "before");
     if (info.repeatEachIndex === 0)
       await group.screenshot({ path: info.outputPath("drag-390.png") });
@@ -123,8 +128,20 @@ test.describe("mouse on a narrow list", () => {
   });
 });
 
+test("releasing outside the group sends no move", async ({ page }) => {
+  const { a, b, c, outside, group, bodies } = await setup(page);
+  await begin(page, handle(page, b), row(page, a));
+  const other = await point(row(page, outside));
+  await page.mouse.move(other.x, other.y);
+  await expect(page.locator(gap)).toHaveCount(0);
+  await expect(page.locator(hold)).toBeVisible();
+  await page.mouse.up();
+  await expect(page.locator(hold)).toHaveCount(0);
+  await expect(orderOf(group)).toHaveText([a.title, b.title, c.title]);
+  expect(bodies).toEqual([]);
+});
+
 for (const cancel of [
-  "outside",
   "Escape",
   "pointercancel",
   "same place",
@@ -132,15 +149,9 @@ for (const cancel of [
   "selection",
 ]) {
   test(`sends no move when ending a drag with ${cancel}`, async ({ page }) => {
-    const { a, b, c, outside, group, bodies } = await setup(page);
+    const { a, b, c, group, bodies } = await setup(page);
     await begin(page, handle(page, b), row(page, a));
-    if (cancel === "outside") {
-      const other = await point(row(page, outside));
-      await page.mouse.move(other.x, other.y);
-      await expect(page.locator(hold)).toHaveCount(0);
-      const inside = await point(row(page, a), 0.25);
-      await page.mouse.move(inside.x, inside.y);
-    } else if (cancel === "Escape") {
+    if (cancel === "Escape") {
       await page.keyboard.press("Escape");
     } else if (cancel === "pointercancel") {
       await handle(page, b).dispatchEvent("pointercancel");
@@ -202,23 +213,71 @@ test("a server read during the drag keeps the pictured rows and their anchors", 
   expect(bodies).toEqual([{ taskId: b.id, before: a.id }]);
 });
 
-test("holding a row near either edge scrolls the window", async ({ page }) => {
-  const { a, b, group, bodies } = await setup(page, 24);
-  const { y: firstRow } = await point(row(page, a), 0);
-  await begin(page, handle(page, b), row(page, a));
-  const { x } = await point(group);
-  const edge = await page.evaluate(() => innerHeight - 12);
-  await page.mouse.move(x, edge);
-  await expect
-    .poll(() => page.evaluate(() => scrollY))
-    .toBeGreaterThan(firstRow);
-  const down = await page.evaluate(() => scrollY);
-  await page.mouse.move(x, 12);
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeLessThan(down);
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
-  expect(bodies).toEqual([]);
-});
+for (const width of [1280, 390]) {
+  test.describe(`edge scrolling at ${width}px`, () => {
+    test.use({ viewport: { width, height: 840 } });
+
+    test("scrolls in both directions and stops at the group edges", async ({
+      page,
+    }) => {
+      const { a, b, group, bodies } = await setup(page, 24);
+      const rows = group.locator("ul");
+      const bounds = () =>
+        rows.evaluate((list) => {
+          const { top, bottom } = list.getBoundingClientRect();
+          const inset =
+            document.querySelector("header.sticky")?.getBoundingClientRect()
+              .bottom ?? 0;
+          return { top: top - inset, bottom: bottom - innerHeight };
+        });
+      const atRest = () =>
+        page.evaluate(
+          () =>
+            new Promise<number>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve(scrollY)),
+              ),
+            ),
+        );
+      const initial = await bounds();
+      await begin(page, handle(page, b), row(page, a));
+      const { x } = await point(group);
+      const edge = await page.evaluate(() => innerHeight - 12);
+      await page.mouse.move(x, edge);
+      await expect
+        .poll(async () => Math.abs((await bounds()).bottom))
+        .toBeLessThan(1);
+      const down = await page.evaluate(() => scrollY);
+      expect(down).toBeGreaterThan(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollHeight - innerHeight,
+        ),
+      ).toBeGreaterThan(down);
+      expect(await atRest()).toBe(down);
+      await page.mouse.move(x, 12);
+      if (width === 390)
+        expect(
+          await page.evaluate(
+            (at) =>
+              !!document.elementFromPoint(at, 12)?.closest("header.sticky"),
+            x,
+          ),
+        ).toBe(true);
+      await expect
+        .poll(async () => Math.abs((await bounds()).top))
+        .toBeLessThan(1);
+      const up = await page.evaluate(() => scrollY);
+      expect(up).toBeLessThan(down);
+      expect(await atRest()).toBe(up);
+      expect(initial.top).toBeGreaterThan(0);
+      await expect(page.locator(hold)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      expect(bodies).toEqual([]);
+    });
+  });
+}
 
 test.describe("touch on a narrow list", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 840 } });
@@ -242,6 +301,7 @@ test.describe("touch on a narrow list", () => {
         touchPoints: [start],
       });
       await expect(page.locator(hold)).toBeVisible();
+      await expect(page.getByRole("menu")).toHaveCount(0);
       await session.send("Input.dispatchTouchEvent", {
         type: "touchMove",
         touchPoints: [end],
@@ -268,6 +328,7 @@ test.describe("touch on a narrow list", () => {
         clientY: start.y,
       });
       await expect(page.locator(hold)).toBeVisible();
+      await expect(page.getByRole("menu")).toHaveCount(0);
       await from.dispatchEvent("pointermove", {
         ...touch,
         clientX: end.x,
