@@ -70,13 +70,19 @@ export const displayOf = ({ viewType, display }: SavedView) =>
   ({ ...displayViews[viewType].builtIn, ...display }) as Display;
 
 const shownDisplay = (view: SavedView) => {
-  const { viewOrdering, layout, orderManually, ...shown } = displayOf(view);
+  const { viewOrdering, layout, orderManually, orderReversed, ...shown } =
+    displayOf(view);
   const ordering = orderManually
     ? "manual"
     : shown.orderByRecentlyFinished
       ? "recentlyFinished"
       : shown.orderByTimeInStatus || viewOrdering;
-  return JSON.stringify([shown, ordering, shownLayout({ ...shown, layout })]);
+  return JSON.stringify([
+    shown,
+    ordering,
+    !orderManually && !!orderReversed,
+    shownLayout({ ...shown, layout }),
+  ]);
 };
 
 const comparable = (filter: readonly ViewCondition[]) =>

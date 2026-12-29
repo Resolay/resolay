@@ -276,7 +276,8 @@ export function TeamTasks({
       const holderId = draft.delegateId ?? draft.assigneeId;
       const task = { ...draft, statusId, holderId };
       if (!shown.statuses.some((s) => s.id === statusId)) return true;
-      return !filterTasks([task], resolved, statuses, today).length;
+      return !filterTasks([task], resolved, statuses, today, results.timeZone)
+        .length;
     },
   };
   useComposeProject(project.id, newTask);
@@ -285,6 +286,7 @@ export function TeamTasks({
     forReader(shownFilters, me.id),
     statuses,
     today,
+    results.timeZone,
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (

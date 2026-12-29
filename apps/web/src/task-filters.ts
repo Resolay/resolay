@@ -6,6 +6,8 @@ import {
   type Status,
   StatusId,
   TaskListQuery,
+  UpdatedWindow,
+  updatedDays,
 } from "@resolay/schema";
 import type { ComposeDraft, ComposeStart } from "./compose-draft.ts";
 import type { Layout } from "./display-options.ts";
@@ -19,6 +21,7 @@ export const filterKeys = [
   "priority",
   "label",
   "due",
+  "updated",
   "pullRequest",
 ] as const;
 export type FilterKey = (typeof filterKeys)[number];
@@ -40,6 +43,7 @@ const valid: Record<FilterKey, (t: string) => boolean> = {
   priority: (t) => /^[0-4]$/.test(t) && Priority.safeParse(Number(t)).success,
   label: (t) => t === "none" || LabelId.safeParse(t).success,
   due: (t) => t === "overdue" || t === "soon" || t === "none",
+  updated: (t) => UpdatedWindow.safeParse(t).success,
   pullRequest: (t) => /^(open|draft|merged|closed|none)$/.test(t),
 };
 
@@ -47,16 +51,15 @@ export const filtersFromSearch = (s: Record<string, unknown>) => {
   const f = Object.fromEntries(
     filterKeys.map((k) => {
       const raw = typeof s[k] === "number" ? String(s[k]) : s[k];
-      return [
-        k,
+      const values =
         typeof raw === "string" && raw
           ? [
               ...new Set(
                 raw.replace(/^!/, "").toLowerCase().split(",").filter(valid[k]),
               ),
             ]
-          : [],
-      ];
+          : [];
+      return [k, k === "updated" ? values.slice(0, 1) : values];
     }),
   ) as Record<FilterKey, string[]>;
   const not = filterKeys.filter(
@@ -94,7 +97,11 @@ export const clearFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   not: f.not.filter((x) => x !== k),
 });
 export const toggleFilter = (f: TaskFilters, k: FilterKey, v: string) => {
-  const next = f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v];
+  const next = f[k].includes(v)
+    ? f[k].filter((x) => x !== v)
+    : k === "updated"
+      ? [v]
+      : [...f[k], v];
   return next.length ? { ...f, [k]: next } : clearFilter(f, k);
 };
 export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
@@ -138,9 +145,17 @@ export function filterTasks<T extends FilterTask>(
   f: TaskFilters,
   statuses: readonly Status[],
   today: string,
+  timeZone?: string,
 ): T[] {
   if (!hasFilters(f)) return [...tasks];
   const byId = f.due.length ? new Map(statuses.map((s) => [s.id, s])) : null;
+  const window = UpdatedWindow.safeParse(f.updated[0]).data;
+  const updated = window && {
+    cutoff: new Date(Date.parse(today) - updatedDays[window] * 86_400_000)
+      .toISOString()
+      .slice(0, 10),
+    format: new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }),
+  };
   return tasks.filter((t) => {
     const pr = "pullRequestCount" in t ? pullRequestOf(t) : "none";
     const ok =
@@ -156,6 +171,15 @@ export function filterTasks<T extends FilterTask>(
           ? t.labelIds.some((id) => f.label.includes(id))
           : f.label.includes("none"),
       );
+    if (ok && updated) {
+      const day =
+        "updatedAt" in t ? updated.format.format(new Date(t.updatedAt)) : today;
+      const hit =
+        window === "last7"
+          ? updated.cutoff <= day && day <= today
+          : day < updated.cutoff;
+      if (!pass(f, "updated", hit)) return false;
+    }
     if (!ok || !byId) return ok;
     const notDue = f.not.includes("due");
     if (t.dueOn === null) return f.due.includes("none") !== notDue;

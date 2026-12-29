@@ -10,6 +10,7 @@ import {
   type StatusType,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
+import type { Ordering } from "./display-options.ts";
 import {
   cardDropWrite,
   groupRows,
@@ -59,6 +60,7 @@ function task(
   listed: {
     priority?: Priority;
     myActivityAt?: string;
+    createdAt?: string;
     updatedAt?: string;
     holderSince?: string;
     statusSince?: string;
@@ -367,6 +369,27 @@ test("lists merged by the time with the holder put the longest first, as the ser
   expect(order("-holderSince")).toEqual(["ENG-1", "ENG-3", "ENG-2"]);
 });
 
+test("reversing each list ordering puts that ordering's other end first", () => {
+  const later = "2026-12-07T10:00:00.000Z";
+  const tasks = [
+    task(1, todo, mine, { priority: 1, updatedAt: later, myActivityAt: at }),
+    task(2, todo, mine, { createdAt: later, myActivityAt: later }),
+  ];
+  const firstIn = (viewOrdering: Ordering) =>
+    inDisplayOrder(tasks, {
+      viewOrdering,
+      orderReversed: true,
+      orderByTimeInStatus: false,
+      orderByRecentlyFinished: false,
+    })[0]?.number;
+  expect([
+    firstIn("priority"),
+    firstIn("dateUpdated"),
+    firstIn("dateCreated"),
+    firstIn("dateMyActivity"),
+  ]).toEqual([2, 2, 1, 1]);
+});
+
 test("time in status puts the longest first and a task without the time last, and the other orderings stay as loaded", () => {
   const since = (day: number) => ({
     statusSince: `2026-12-0${day}T10:00:00.000Z`,
@@ -376,12 +399,15 @@ test("time in status puts the longest first and a task without the time last, an
     task(2, todo, mine, since(3)),
     task(3, todo, mine, since(1)),
   ];
-  const order = (orderByTimeInStatus: boolean) =>
+  const order = (orderByTimeInStatus: boolean, orderReversed = false) =>
     inDisplayOrder(tasks, {
+      viewOrdering: "priority",
+      orderReversed,
       orderByTimeInStatus,
       orderByRecentlyFinished: false,
     }).map(({ identifier }) => identifier);
   expect(order(true)).toEqual(["ENG-3", "ENG-2", "ENG-1"]);
+  expect(order(true, true)).toEqual(["ENG-2", "ENG-3", "ENG-1"]);
   expect(order(false)).toEqual(["ENG-1", "ENG-2", "ENG-3"]);
 });
 
@@ -395,12 +421,18 @@ test("recently finished puts completed and canceled tasks newest first, unfinish
   ];
   expect(
     inDisplayOrder(tasks, {
+      viewOrdering: "priority",
       orderByTimeInStatus: false,
       orderByRecentlyFinished: true,
     }).map(({ identifier }) => identifier),
   ).toEqual(["ENG-4", "ENG-3", "ENG-2", "ENG-5", "ENG-1"]);
   expect(
-    mergeInSortOrder([tasks], "finishedAt").map(({ identifier }) => identifier),
+    inDisplayOrder(tasks, {
+      viewOrdering: "priority",
+      orderReversed: true,
+      orderByTimeInStatus: false,
+      orderByRecentlyFinished: true,
+    }).map(({ identifier }) => identifier),
   ).toEqual(["ENG-2", "ENG-3", "ENG-4", "ENG-1", "ENG-5"]);
 });
 

@@ -175,7 +175,7 @@ const orderOf = (d: Display) =>
 
 function choices(view: SavedView, changes: Display = {}, next: Display = {}) {
   if (!Object.keys(changes).length) return {};
-  const base = { ...optionalDefaults, ...view.display };
+  const base = { orderReversed: false, ...optionalDefaults, ...view.display };
   function apply(choice: Display, same: boolean) {
     const keys = Object.keys(choice) as (keyof Display)[];
     if (!keys.some((key) => key in changes)) return;
@@ -327,7 +327,11 @@ export async function updateView(
     return { refusal: { problem: "validation", errors: unknown } };
   const before = one(await shown(tx, [row]));
   if (patch.display) {
-    const display = { ...optionalDefaults, ...patch.display };
+    const display = {
+      orderReversed: false,
+      ...optionalDefaults,
+      ...patch.display,
+    };
     if (!Object.keys(choices(before, display)).length) delete patch.display;
   }
   if (personalDisplay || patch.display) {

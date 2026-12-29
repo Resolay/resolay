@@ -342,7 +342,7 @@ A saved view keeps a filter and display options of one team's task list under a 
 | `PATCH /views/{id}`     | Replaces any supplied `name`, `shared`, `filter` or `display` in full. Omitted display options take their defaults.                                                                                                                                      |
 | `DELETE /views/{id}`    | Deletes the view and returns `204`. Tasks stay as they are.                                                                                                                                                                                              |
 
-For a person, `GET` and `PATCH /views/{id}` also return `personalDisplay`. Apply these options over `display`. Send `{"personalDisplay":{"layout":"board","showTimeline":false}}` to change only your layout or `{"personalDisplay":{}}` to reset all your choices. Send `viewOrdering`, `orderByTimeInStatus` and `orderByRecentlyFinished` together to change the order. Each PATCH applies again on retry. Personal choices leave the view's version and edit time alone. A display change clears only the writer's personal choices. Sending the same effective display alone keeps those choices and the view's version.
+For a person, `GET` and `PATCH /views/{id}` also return `personalDisplay`. Apply these options over `display`. Send `{"personalDisplay":{"layout":"board","showTimeline":false}}` to change only your layout or `{"personalDisplay":{}}` to reset all your choices. Send `viewOrdering`, `orderByTimeInStatus` and `orderByRecentlyFinished` together to change the order. Set `orderReversed` on its own to reverse a non-manual ordering or restore its usual direction. Each PATCH applies again on retry. Personal choices leave the view's version and edit time alone. A display change clears only the writer's personal choices. Sending the same effective display alone keeps those choices and the view's version.
 
 | Action                                                    | Who                                                        |
 | --------------------------------------------------------- | ---------------------------------------------------------- |
@@ -364,12 +364,13 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | `priority`    | `"0"` to `"4"`                                                                       |
 | `label`       | IDs of labels of the team or the workspace, `none`                                   |
 | `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
+| `updated`     | One of `last7`, `older30`, `older60`, or `older90`                                  |
 | `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
 | `text`        | One search string with `is`, matched as in `GET /tasks?q=...`                        |
 
 A task whose linked pull requests show no `details` has no value of `pullRequest`, so `isNot` keeps it.
 
-A later version can add fields, operators, values and other keys of a condition. If you do not know every part of a condition, show no tasks instead of leaving the condition or that part out. `timeZone` is the IANA name of the zone whose days `due` uses, and it cannot be changed later.
+A later version can add fields, operators, values and other keys of a condition. If you do not know every part of a condition, show no tasks instead of leaving the condition or that part out. `timeZone` is the IANA name of the zone whose days `due` and `updated` use, and it cannot be changed later. For `updated`, `last7` includes today and the seven previous dates. The other values match dates strictly before the date that many days ago.
 
 An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
 
@@ -381,7 +382,7 @@ An `Idempotency-Key` on creation works for 24 hours. The server replays the save
 
 Each page names the view and the version whose filter it used, as `"view": { "id": "…", "version": 3 }`. Check that every page names the view you asked for. An older server ignores `view` and returns an ordinary page of tasks. An SDK that knows `view` in the answer makes this check and throws an error, and an older SDK does not.
 
-A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
+A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` or `updated` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
 
 ## Favorites
 

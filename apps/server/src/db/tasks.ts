@@ -31,6 +31,7 @@ import {
   taskIdentifierPattern,
   taskReportLimit,
   type UpdateTask,
+  updatedDays,
   type ValidationIssue,
   ViewFilter,
   type ViewId,
@@ -2342,6 +2343,7 @@ function meets(
   condition: ViewFilter[number],
   me: ActorId,
   today: string,
+  timeZone: string,
 ): SQL {
   switch (condition.field) {
     case "text":
@@ -2380,6 +2382,14 @@ function meets(
         condition.values,
       );
     }
+    case "updated": {
+      const [window] = condition.values;
+      const day = sql`(${task.updatedAt} at time zone ${timeZone})::date`;
+      const cutoff = sql`${today}::date - ${updatedDays[window]}::int`;
+      return window === "last7"
+        ? sql`${day} between ${cutoff} and ${today}::date`
+        : sql`${day} < ${cutoff}`;
+    }
     case "pullRequest":
       return inArray(
         sql`coalesce(${pullRequestStateColumn(db)}, case when ${taskColumns.pullRequestCount} = 0 then 'none' else 'unknown' end)`,
@@ -2396,11 +2406,13 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
   const { timeZone } = view;
   const today = now.toLocaleDateString("sv-SE", { timeZone });
   const conditions = filter.data.map((condition) => {
-    const met = meets(db, condition, caller.actor.id, today);
+    const met = meets(db, condition, caller.actor.id, today, timeZone);
     return condition.operator === "is" ? met : not(met);
   });
   const shown = { id: view.id, version: view.version };
-  const usesDay = filter.data.some(({ field }) => field === "due");
+  const usesDay = filter.data.some(
+    ({ field }) => field === "due" || field === "updated",
+  );
   return {
     name: view.name,
     projectId: view.projectId,
