@@ -2,6 +2,7 @@ import {
   createAgentRoute,
   createProjectRoute,
   createTaskRoute,
+  getAgentTaskCountsRoute,
   problemType,
   setProjectMemberRoute,
 } from "@resolay/schema";
@@ -30,7 +31,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   });
   const reader = await newReader(api, project);
   const agent = await api.request(createAgentRoute, {
-    body: { handle: `survey-${tag}`, displayName: "Survey agent" },
+    body: { handle: `survey-${tag}`, displayName: `Survey agent ${tag}` },
   });
   await api.request(setProjectMemberRoute, {
     params: { key: project.key, actorId: agent.id },
@@ -45,6 +46,7 @@ test("Assigned reads agent counts independently, only while visible and online",
         ...fields,
       },
     });
+  const base = await reader.api.request(getAgentTaskCountsRoute);
   const { task: first } = await give("Check the tide table");
   await give("Plot the survey route", {
     delegateId: agent.id,
@@ -97,8 +99,12 @@ test("Assigned reads agent counts independently, only while visible and online",
   const firstRow = page
     .getByRole("main")
     .getByText(first.title, { exact: true });
-  const fullLabel = "All agents, 2 open tasks";
-  const blockedLink = page.getByRole("link", { name: "1 blocked task" });
+  const open = base.open + 2;
+  const blocked = base.blocked + 1;
+  const fullLabel = `All agents, ${open} open ${open === 1 ? "task" : "tasks"}`;
+  const blockedLink = page.getByRole("link", {
+    name: `${blocked} blocked ${blocked === 1 ? "task" : "tasks"}`,
+  });
   const readAgain = async (advance: () => Promise<unknown>) => {
     const response = page.waitForResponse((sent) =>
       sent.url().endsWith("/agent-task-counts"),
@@ -139,8 +145,8 @@ test("Assigned reads agent counts independently, only while visible and online",
     release.resolve();
   }
   await expect(counts).toHaveAccessibleName(fullLabel);
-  await expect(counts).toHaveText("All agents · 2 open");
-  await expect(blockedLink).toHaveText("1 blocked");
+  await expect(counts).toHaveText(`All agents · ${open} open`);
+  await expect(blockedLink).toHaveText(`${blocked} blocked`);
   expect(await rowPosition()).toBe(wideBefore);
   await resizeApp(page, narrow);
   expect(await rowPosition()).toBeLessThanOrEqual(narrowBefore + 8);
@@ -210,7 +216,9 @@ test("Assigned reads agent counts independently, only while visible and online",
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/agents$/);
   await expect(
-    page.getByRole("heading", { name: "Survey agent, 2 visible open tasks" }),
+    page.getByRole("heading", {
+      name: `${agent.displayName}, 2 visible open tasks`,
+    }),
   ).toBeVisible();
   await expect(page.getByText("Plot the survey route")).toBeVisible();
   await expect(page.getByText("Label the sample bags")).toBeVisible();

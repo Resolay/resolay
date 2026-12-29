@@ -235,7 +235,7 @@ jobs:
         env:
           IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
         run: |
-          tagged=$(docker buildx imagetools inspect "$IMAGE" --format '{{ .Manifest.Digest }}')
+          tagged=$(scripts/ci-download.sh docker buildx imagetools inspect "$IMAGE" --format '{{ .Manifest.Digest }}')
           if [ "$tagged" != "$DIGEST" ]; then
             echo "::error::$IMAGE names $tagged, not the signed digest $DIGEST."
             exit 1
