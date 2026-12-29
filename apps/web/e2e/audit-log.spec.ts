@@ -585,8 +585,19 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
     const requestedTypes = new Promise<void>((resolve) => {
       typesStarted = resolve;
     });
+    const earlierTypes = Promise.withResolvers<void>();
+    const auditReads = watchReads(page, (request) => {
+      const path = new URL(request.url()).pathname;
+      return (
+        path === "/api/v1/audit-entries" || path === "/api/v1/audit-entry-types"
+      );
+    });
+    const deniedResponse = secondDeniedResponse(page, "/api/v1/audit-entries");
     await page.route("**/api/v1/audit-entry-types**", async (route) => {
-      if (denied) return route.fallback();
+      if (denied) {
+        earlierTypes.resolve();
+        return route.fallback();
+      }
       typesStarted();
       await blockedTypes;
       await route.fallback().catch(() => {});
@@ -605,11 +616,6 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
       deniedResponses += 1;
       if (deniedResponses >= 2) denialFinished();
     });
-    const entryReads = watchReads(
-      page,
-      (request) => new URL(request.url()).pathname === "/api/v1/audit-entries",
-    );
-    const deniedResponse = secondDeniedResponse(page, "/api/v1/audit-entries");
     const start = Date.now();
     await page.clock.setFixedTime(start + 31_000);
     await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
@@ -617,7 +623,8 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
       timeout: 15_000,
     });
     await denialSettled;
-    await entryReads.settled(deniedResponse);
+    await earlierTypes.promise;
+    await auditReads.settled(deniedResponse);
     denied = false;
     const recoveredEntries = page.waitForResponse(
       (response) =>
@@ -630,19 +637,81 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
         `window.dispatchEvent(new Event(${JSON.stringify(trigger)}))`,
       );
       await requestedTypes;
+      await recoveredEntries;
       await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(
         0,
       );
     } finally {
       releaseTypes();
     }
-    await recoveredEntries;
     const table = page.getByRole("table", { name: "Audit log" });
     await expect(table).toBeVisible();
     await expect(entriesIn(table).first()).toBeVisible();
     await expect(page).toHaveURL(/\/settings\/admin\/audit-log/);
   });
 }
+
+test("audit access returns when an earlier types denial answers after focus", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  await openAuditLog(page);
+  const entryPath = "/api/v1/audit-entries";
+  const entries = watchReads(
+    page,
+    (request) => new URL(request.url()).pathname === entryPath,
+  );
+  const role = watchReads(
+    page,
+    (request) => new URL(request.url()).pathname === "/api/v1/me",
+  );
+  const typeStarted = Promise.withResolvers<void>();
+  const releaseTypes = Promise.withResolvers<void>();
+  const denial = {
+    status: 403,
+    contentType: "application/problem+json",
+    json: {
+      type: "urn:resolay:problem:forbidden",
+      title: "Not allowed",
+      status: 403,
+    },
+  };
+  let denied = true;
+  await page
+    .context()
+    .route(`**${entryPath}**`, (route) =>
+      denied ? route.fulfill(denial) : route.fallback(),
+    );
+  await page.context().route("**/api/v1/audit-entry-types**", async (route) => {
+    if (!denied) return route.fallback();
+    typeStarted.resolve();
+    await releaseTypes.promise;
+    await route.fulfill(denial);
+  });
+  const refused = entries.next();
+  const start = Date.now();
+  try {
+    await page.clock.setFixedTime(start + 31_000);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+    await typeStarted.promise;
+    await entries.settled(refused);
+    await role.settled();
+    denied = false;
+    await page.clock.setFixedTime(start + 62_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  } finally {
+    releaseTypes.resolve();
+  }
+  const table = page.getByRole("table", { name: "Audit log" });
+  await expect(entriesIn(table).first()).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/admin\/audit-log/);
+});
 
 test("focus rechecks the user after demotion and restores access on the same route", async ({
   page,

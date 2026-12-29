@@ -154,6 +154,15 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
+  "audit-access": {
+    actions: [
+      "checkWhileDenied",
+      "restoreAccess",
+      "returnToPage",
+      "finishRead",
+    ],
+    invariants: ["returnRevalidatesAccess"],
+  },
   "lead-focus": {
     actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
     invariants: ["currentLeadFocus"],
@@ -934,6 +943,11 @@ export const checks = {
     minimumStates: 4,
     singleWorker: true,
   },
+  "formal/audit-access.tla.ts": {
+    inventory: inventory["audit-access"],
+    minimumStates: 7,
+    singleWorker: true,
+  },
   "formal/lead-focus.tla.ts": {
     inventory: inventory["lead-focus"],
     minimumStates: 6,
@@ -1670,6 +1684,13 @@ export const checks = {
     "closedMenuReturnsFocus",
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
+  ),
+  "formal/mutants/audit-access-shared-denial.tla.ts": mutant(
+    "audit-access",
+    "returnRevalidatesAccess",
+    "checkWhileDenied restoreAccess returnToPage finishRead",
+    valueIs("pending", "none"),
+    valueIs("showingLog", false),
   ),
   "formal/mutants/lead-focus-late-arrival.tla.ts": mutant(
     "lead-focus",
