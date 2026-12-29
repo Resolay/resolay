@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent, EventsPage } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
@@ -32,6 +33,25 @@ import {
   statusIdOf,
   written,
 } from "./task-fixtures.ts";
+
+test("the duplicate migration restores the lock timeout for later migrations", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0074_team_description"),
+  });
+  const migration = readFileSync(
+    join(migrationsFolder, "0075_task_duplicate.sql"),
+    "utf8",
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+    const timeout = async () => (await tx.execute(sql`SHOW lock_timeout`)).rows;
+    const before = await timeout();
+    await tx.execute(sql.raw(migration));
+    expect(await timeout()).toEqual(before);
+  });
+});
 
 test("the team audit migration preserves released audit records and admits only known actions", async () => {
   const { pool } = await createDatabase("empty");

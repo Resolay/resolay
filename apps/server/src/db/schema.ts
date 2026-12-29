@@ -1397,6 +1397,28 @@ export const task = pgTable(
   ],
 );
 
+export const taskDuplicate = pgTable(
+  "task_duplicate",
+  {
+    sourceId: uuid()
+      .primaryKey()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    targetId: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    previousStatusId: uuid().$type<StatusId>(),
+  },
+  (table) => [
+    check(
+      "task_duplicate_distinct",
+      sql`${table.sourceId} <> ${table.targetId}`,
+    ),
+    index("task_duplicate_target").on(table.targetId),
+  ],
+);
+
 export const dependency = pgTable(
   "dependency",
   {

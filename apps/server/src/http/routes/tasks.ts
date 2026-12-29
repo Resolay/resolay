@@ -47,6 +47,7 @@ import {
   locateTask,
   setTaskArchived,
   setTaskArchiveState,
+  taskDetail,
   updateTask,
 } from "../../db/tasks.ts";
 import {
@@ -95,10 +96,15 @@ function showWriteResult(
   caller: Caller,
   stored: TaskWriteResult,
   replayed: boolean,
+  original?: TaskRef | null,
 ): Promise<TaskWriteResult | null> {
   return db.transaction(async (tx) => {
     const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
-    if (!reader) return null;
+    if (
+      !reader ||
+      (replayed && original && !(await locateTask(tx, reader, original)))
+    )
+      return null;
     const { id, projectId } = stored.task;
     const current = await findTask(
       tx,
@@ -213,7 +219,7 @@ export function registerTaskRoutes(
   app.openapi(getTaskRoute, async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
-    const found = await findTask(db, auth.caller, c.req.valid("param").ref);
+    const found = await taskDetail(db, auth.caller, c.req.valid("param").ref);
     if (!found) return problem(c, "not-found");
     const include = new Set(c.req.valid("query").include);
     const relay = include.has("relay")
@@ -327,6 +333,7 @@ export function registerTaskRoutes(
       auth.caller,
       TaskWriteResult.parse(run.response.body),
       run.replayed,
+      patch.duplicateOf,
     );
     if (!body) return problem(c, "not-found");
     return c.json(body, 200, answerHeaders(body.task.version, run.replayed));

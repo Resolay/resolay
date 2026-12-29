@@ -95,7 +95,7 @@ Use child tasks when several steps share a goal. Use a dependency when starting 
 
 ### Look for a duplicate before filing
 
-When a finding may already have a task, call `list_tasks` with `{"team":"ENG","q":"export OR receipt OR sample"}`. Read the titles and descriptions of matching unarchived tasks in `data` and compare the actual request. For a new request, call `save_task` with `{"teamId":"<Team ID>","title":"Add a CSV export","idempotencyKey":"<new key>"}` and keep the returned `task.identifier`.
+When a finding may already have a task, call `list_tasks` with `{"team":"ENG","q":"export OR receipt OR sample"}`. Read the titles and descriptions of matching unarchived tasks in `data` and compare the actual request. Follow `duplicateOf` with `get_task` and reuse a match. If both tasks already exist, use [`save_task`](mcp.md) with `duplicateOf` on the copy to cancel it. For a new request, call `save_task` with `{"teamId":"<Team ID>","title":"Add a CSV export","idempotencyKey":"<new key>"}` and keep the returned `task.identifier`.
 
 ### Work through small review findings
 

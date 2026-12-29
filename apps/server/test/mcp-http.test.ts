@@ -1036,6 +1036,48 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
+  test("save_task links duplicates and get_task follows both directions", async () => {
+    const { workspace, asMia, project } = await team();
+    const client = await overHttp(await listen(workspace.app), asMia.secret);
+    const create = async (title: string) =>
+      TaskWriteResult.parse(
+        (await call(client, "save_task", { teamId: project.id, title }))
+          .structuredContent,
+      ).task;
+    const original = await create("Add export");
+    const copy = await create("Export files");
+    const id = copy.identifier;
+    const mark = await call(client, "save_task", {
+      id,
+      duplicateOf: original.identifier,
+      ifMatch: 1,
+      idempotencyKey: "export",
+    });
+    expect(mark.isError).toBeFalsy();
+    expect(
+      (await call(client, "get_task", { id })).structuredContent,
+    ).toMatchObject({ duplicateOf: original.identifier });
+    expect(
+      (await call(client, "get_task", { id: original.id })).structuredContent,
+    ).toMatchObject({ duplicates: [id] });
+    for (const compact of [true, false]) {
+      const result = await call(client, "list_tasks", { compact });
+      const page = result.structuredContent as {
+        data: { identifier: string }[];
+      };
+      const row = page.data.find((t) => t.identifier === id);
+      if (compact) expect(row).not.toHaveProperty("duplicateOf");
+      else expect(row).toHaveProperty("duplicateOf", original.identifier);
+    }
+    expect(
+      (await call(client, "save_task", { id, duplicateOf: null, ifMatch: 2 }))
+        .isError,
+    ).toBeFalsy();
+    expect(
+      (await call(client, "get_task", { id })).structuredContent,
+    ).toMatchObject({ duplicateOf: null, statusId: copy.statusId });
+  });
+
   test.each<McpEndpoint>(["/mcp", "/mcp/readonly"])(
     "a POST to %s without an Authorization header gets 401 with a Bearer challenge that names the endpoint's resource metadata and scopes and no error",
     async (endpoint) => {

@@ -115,6 +115,7 @@ import { editDependencies } from "./dependencies.ts";
 import {
   confirmTaskTeam,
   holdEachTeam,
+  holdTeams,
   retryTaskMove,
   TaskMoved,
 } from "./held-teams.ts";
@@ -160,6 +161,7 @@ import {
   task,
   taskAlias,
   taskChange,
+  taskDuplicate,
   taskLabel,
   taskPullRequest,
   taskSubscriber,
@@ -389,6 +391,40 @@ export async function readTasks(
     caller,
   ).where(and(condition, visibleTo(caller, project.id)));
   return rows.map(toReadTask);
+}
+
+function duplicateIdentifiers(caller: Caller, incoming = false) {
+  const { sourceId, targetId } = taskDuplicate;
+  return sql`select other_team.key || '-' || other.number from ${taskDuplicate}
+    join ${task} as other on other.id = ${incoming ? sourceId : targetId}
+    join ${project} as other_team on other_team.id = other.project_id
+    where ${incoming ? targetId : sourceId} = ${task.id}
+    and ${readsTeam(caller, sql`other.project_id`)}`;
+}
+
+const duplicateOf = (caller: Caller) =>
+  sql<TaskIdentifier | null>`(${duplicateIdentifiers(caller)})`;
+
+export async function taskDetail(db: Queryable, caller: Caller, ref: TaskRef) {
+  const [row] = await tasksQuery(
+    db,
+    {
+      pullRequestState: pullRequestStateColumn(db),
+      waitingSince: waitingSinceColumn,
+      duplicateOf: duplicateOf(caller),
+      duplicates: sql<
+        TaskIdentifier[]
+      >`array(${duplicateIdentifiers(caller, true)} order by other.id)`,
+    },
+    caller,
+  ).where(and(refCondition(ref), visibleTo(caller, project.id)));
+  return (
+    row && {
+      ...toReadTask(row),
+      duplicateOf: row.duplicateOf,
+      duplicates: row.duplicates,
+    }
+  );
 }
 
 export async function findTask(
@@ -1370,6 +1406,97 @@ export async function createTask(
   return withDependencyEdits(tx, caller, ids.task, located, written);
 }
 
+type UpdateRefusal =
+  | TaskWriteRefusal
+  | { problem: "invalid-duplicate" }
+  | { problem: "precondition-failed"; version: number };
+
+async function editDuplicate(
+  tx: Transaction,
+  authenticated: Caller,
+  ref: TaskRef,
+  original: TaskRef | null,
+  expected: number | null,
+): Promise<Refusable<TaskWrite, UpdateRefusal>> {
+  const caller = await holdCallerRole(tx, authenticated);
+  await lockTaskGraph(tx);
+  const source = await locateTask(tx, caller, ref);
+  const target = original ? await locateTask(tx, caller, original) : null;
+  const missing = { refusal: { problem: "not-found" } } as const;
+  if (!source || (original && !target)) return missing;
+  const { id, projectId } = source;
+  const [link] = await tx
+    .select({
+      targetId: taskDuplicate.targetId,
+      previous: taskDuplicate.previousStatusId,
+      team: task.projectId,
+    })
+    .from(taskDuplicate)
+    .innerJoin(task, eq(task.id, taskDuplicate.targetId))
+    .where(eq(taskDuplicate.sourceId, id));
+  const teams = [projectId];
+  if (target) teams.push(target.projectId);
+  if (link) teams.push(link.team);
+  const held = await holdTeams(tx, caller, teams);
+  if (
+    !held?.reached.has(projectId) ||
+    (target && !held.reached.has(target.projectId))
+  )
+    return missing;
+  const current = link && held.reached.has(link.team) ? link : null;
+  await lockTaskRows(tx, target && !current ? [id, target.id] : [id], "update");
+  const before = await loadTask(tx, id);
+  const { version, archivedAt, canceledAt, statusId } = before.task;
+  if (expected !== null && expected !== version)
+    return { refusal: { problem: "precondition-failed", version } };
+  const invalid = { refusal: { problem: "invalid-duplicate" } } as const;
+  if (archivedAt) return invalid;
+  const unchanged: TaskWrite = {
+    task: before.task,
+    standing: before.standing,
+    change: null,
+    handoff: null,
+    events: [],
+  };
+  if (current?.targetId === target?.id)
+    return { result: unchanged, events: [] };
+  let restore: StatusId | null = null;
+  if (target) {
+    if (current || target.id === id) return invalid;
+    const other = await loadTask(tx, target.id);
+    if (other.task.archivedAt || other.task.canceledAt) return invalid;
+    const values = {
+      sourceId: id,
+      targetId: target.id,
+      previousStatusId: canceledAt ? null : statusId,
+    };
+    await tx
+      .insert(taskDuplicate)
+      .values(values)
+      .onConflictDoUpdate({ target: taskDuplicate.sourceId, set: values });
+  } else if (current) {
+    restore = current.previous;
+    await tx.delete(taskDuplicate).where(eq(taskDuplicate.sourceId, id));
+  }
+  if (restore || !canceledAt) {
+    const statuses = await statusesOf(tx, projectId);
+    const next =
+      statuses.find((s) => s.id === restore) ??
+      statuses.find((s) => s.type === (restore ? "unstarted" : "canceled"));
+    if (!next) return invalid;
+    return writeTask(
+      tx,
+      before,
+      { statusId: StatusId.parse(next.id) },
+      caller.actor,
+      held.membersOf(projectId),
+      new Map(),
+      { handoffMentions: [], newDescriptionMentions: [] },
+    );
+  }
+  return { result: unchanged, events: [] };
+}
+
 export function updateTask(
   tx: Transaction,
   authenticated: Caller,
@@ -1377,6 +1504,14 @@ export function updateTask(
   request: UpdateTask,
   expectedVersion: number | null,
 ) {
+  if (request.duplicateOf !== undefined)
+    return editDuplicate(
+      tx,
+      authenticated,
+      ref,
+      request.duplicateOf,
+      expectedVersion,
+    );
   return retryTaskMove(tx, (attempt) =>
     attemptUpdate(attempt, authenticated, ref, request, expectedVersion),
   );
@@ -1863,6 +1998,7 @@ type HandoffLine = { at: string; actorId: ActorId; body: string | null };
 type MatchedComment = { id: CommentId; body: string };
 
 type ListedRow = ReadTaskRow & {
+  duplicateOf?: TaskIdentifier | null;
   myActivityAt: Date | null;
   parentIdentifier?: string | null;
   holderActivity?: { at: string | null } | null;
@@ -2033,6 +2169,7 @@ function toListedTask(row: ListedRow, q?: string): ListedTask {
   const { lastHandoff, matchedComment, statusName, statusType } = row;
   return {
     ...toReadTask(row),
+    ...(row.duplicateOf !== undefined && { duplicateOf: row.duplicateOf }),
     ...(row.myActivityAt !== null && {
       myActivityAt: row.myActivityAt.toISOString(),
     }),
@@ -2670,6 +2807,7 @@ export async function taskPage(
     db,
     {
       waitingSince: waitingSinceColumn,
+      duplicateOf: duplicateOf(caller),
       ...(query.rowContext && {
         parentIdentifier: parentIdentifierOf(caller),
       }),

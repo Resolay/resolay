@@ -50,6 +50,8 @@ To catch up on work assigned to you, call `list_tasks` with `{"handoffLine":true
 
 Use `list_tasks` with `team: "ENG"` and `sort: "manual"` to read the [shared team order](api.md#manual-task-order). With team membership and `tasks:write`, pass `team`, `taskId` and either `before` or `after` to `reorder_task`. Use task UUIDs from full rows. Pass `before: null` to put the task last. If the answer is lost, read the list again before retrying.
 
+To mark a copy, call `save_task` with `{"id":"ENG-52","duplicateOf":"ENG-41","ifMatch":7,"idempotencyKey":"<new key>"}`. Send `duplicateOf: null` with the returned task version and a fresh key to undo. Read `get_task` for visible links in both directions. Full `list_tasks` rows include `duplicateOf`.
+
 In `save_task`, `pullRequests` adds pull request links and `removePullRequests` removes them, as [the task write](guide/tasks.md) does, while `labelIds` replaces the task's labels. `get_task` answers the links when `include` names `pullRequests`. `list_tasks` with `pullRequest` finds the tasks linked to an address, and with `pullRequestState` those whose pull requests are open, merged or closed.
 
 In `list_tasks`, join alternative words in `q` with uppercase `OR`. Each can match a whole word in a task's title or description. Before asking someone, search [comments and hand-off notes](api.md#task-list-relationships) with `q` and `"comments": true`. To find candidates for dispatch, combine `ancestor`, `open`, `blocked` and `statusType`. See [Coordinate work with MCP](agents.md#coordinate-work-with-mcp).

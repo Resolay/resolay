@@ -4319,6 +4319,16 @@
                       {
                         "type": "object",
                         "properties": {
+                          "duplicateOf": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/TaskIdentifier"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "lastHandoff": {
                             "type": [
                               "object",
@@ -5541,6 +5551,22 @@
           {
             "type": "object",
             "properties": {
+              "duplicateOf": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskIdentifier"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "duplicates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskIdentifier"
+                }
+              },
               "relay": {
                 "type": "array",
                 "items": {
@@ -6270,6 +6296,20 @@
             "minLength": 1,
             "maxLength": 20000,
             "description": "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one."
+          },
+          "duplicateOf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send alone to mark this task as a duplicate and cancel it. Send null to remove the link and restore the prior status."
           },
           "removeBlocks": {
             "type": "array",
@@ -27225,6 +27265,16 @@
                           {
                             "type": "object",
                             "properties": {
+                              "duplicateOf": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/TaskIdentifier"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "lastHandoff": {
                                 "type": [
                                   "object",
@@ -28329,7 +28379,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `invalid-duplicate`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
