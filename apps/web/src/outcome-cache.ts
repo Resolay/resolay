@@ -96,6 +96,15 @@ function seenThrough(outcome: Outcome, visible: Outcome): ShownOutcome {
     teamsUnread: true,
     taskCounts: visible.taskCounts,
     progress: visible.progress,
+    ...(visible.overdueCount !== undefined && {
+      overdueCount: visible.overdueCount,
+    }),
+    ...(visible.blockedCount !== undefined && {
+      blockedCount: visible.blockedCount,
+    }),
+    ...(visible.completedLast7Days !== undefined && {
+      completedLast7Days: visible.completedLast7Days,
+    }),
     leadTeamId: visible.teams.some((team) => team.id === outcome.leadTeamId)
       ? outcome.leadTeamId
       : null,
