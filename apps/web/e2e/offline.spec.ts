@@ -2352,15 +2352,40 @@ for (const large of [false, true])
         await expect.poll(() => storedLists(page)).toContainEqual([key, size]);
       }
       if (large) {
-        await page.reload();
-        await expect(hullRows(page, project)).toHaveCount(2);
-        await page.evaluate((key) => {
+        await page.goto(`/teams/${key}?priority=1`);
+        await expect(hullRows(page, project)).toHaveText(/^Paint/);
+        const refresh = await page.evaluateHandle((key) => {
           const send = window.fetch;
+          const post = ServiceWorker.prototype.postMessage;
+          const sizes: (number | null)[] = [];
+          ServiceWorker.prototype.postMessage = function (...args) {
+            const [message] = args;
+            if (message?.team === key) {
+              const rows: { title: string }[] | null = message.shown[0][1];
+              if (
+                rows === null ||
+                rows.some(({ title }) => title === "Edited hull task")
+              )
+                sizes.push(rows?.length ?? null);
+            }
+            return Reflect.apply(post, this, args);
+          };
+          let large = false;
+          let changed = false;
           window.fetch = async (input, init) => {
             const request = new Request(input, init);
             const url = new URL(request.url);
+            if (
+              url.pathname === "/api/v1/events" &&
+              url.searchParams.has("changesOnly")
+            ) {
+              const events = { data: [], lastSeq: 0, changed };
+              changed = false;
+              return Response.json(events);
+            }
             const response = await send(request);
             if (
+              !large ||
               url.pathname !== "/api/v1/tasks" ||
               url.searchParams.get("project") !== key ||
               url.searchParams.has("statusType")
@@ -2371,16 +2396,48 @@ for (const large of [false, true])
               ...data[0],
               id: crypto.randomUUID(),
               identifier: `${key}-${i + 1}`,
+              priority: i === 2000 ? 1 : 0,
+              title:
+                i === 2000 ? "Last task in the refreshed list" : data[0].title,
             }));
             return Response.json({ data: rows, nextCursor: null });
           };
+          return {
+            sizes,
+            grow: (grown: boolean) => {
+              large = grown;
+              changed = true;
+              window.dispatchEvent(new Event("visibilitychange"));
+            },
+          };
         }, key);
-        await choose("All");
-        await expect(
-          page
-            .getByRole("heading", { name: project.name, level: 1 })
-            .locator(".."),
-        ).toContainText("2001");
+        const edited = page.getByRole("link", { name: "Edited hull task" });
+        const last = page.getByRole("link", {
+          name: "Last task in the refreshed list",
+        });
+        const {
+          data: [paint],
+        } = await api.request(listTasksRoute, {
+          query: { project: key, priority: 1 },
+        });
+        if (!paint) throw new Error("Missing Paint task");
+        await api.request(updateTaskRoute, {
+          params: { ref: paint.identifier },
+          body: { title: "Edited hull task" },
+        });
+        await refresh.evaluate(({ grow }) => grow(false));
+        await expect(edited).toBeVisible();
+        expect(await storedLists(page)).toContainEqual([key, 3]);
+        await refresh.evaluate(({ grow }) => grow(true));
+        await expect(last).toBeVisible();
+        await expect.poll(() => storedLists(page)).not.toContainEqual([key, 3]);
+        expect(await refresh.evaluate(({ sizes }) => sizes)).toEqual([null]);
+        await refresh.evaluate(({ grow }) => grow(false));
+        await expect(edited).toBeVisible();
+        await expect.poll(() => storedLists(page)).toContainEqual([key, 3]);
+        expect(await refresh.evaluate(({ sizes }) => sizes)).toEqual([null, 3]);
+        await refresh.evaluate(({ grow }) => grow(true));
+        await expect(last).toBeVisible();
         await expect.poll(() => storedLists(page)).not.toContainEqual([key, 3]);
       }
       await setWorkerOffline(context, true);
@@ -2391,10 +2448,14 @@ for (const large of [false, true])
         ["/backlog", 2],
         ["", 3],
       ] as const) {
-        if (large && !path) continue;
         await tab.goto(`/teams/${key}${path}`);
-        await expect(offlineBanner(tab)).toBeVisible();
-        await expect(hullRows(tab, project)).toHaveCount(size);
+        if (large && !path) {
+          await expect(notAvailable(tab)).toBeVisible();
+          await expect(hullRows(tab, project)).toHaveCount(0);
+        } else {
+          await expect(offlineBanner(tab)).toBeVisible();
+          await expect(hullRows(tab, project)).toHaveCount(size);
+        }
       }
     },
   );
