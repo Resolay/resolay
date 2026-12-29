@@ -2833,6 +2833,48 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(item?.readAt).toBeNull();
   });
 
+  test("the timeline lastSeq ignores events on unrelated tasks", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Focused task",
+      assigneeId: bob.id,
+    });
+    const before = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(before.status).toBe(200);
+    const { lastSeq: beforeSeq } = before.body as { lastSeq: number };
+    await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Unrelated task",
+    });
+    const afterUnrelated = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(afterUnrelated.status).toBe(200);
+    expect((afterUnrelated.body as { lastSeq: number }).lastSeq).toBe(
+      beforeSeq,
+    );
+    await comment(workspace, ada.credentials, task.id, "Activity on this task");
+    const afterComment = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(afterComment.status).toBe(200);
+    expect((afterComment.body as { lastSeq: number }).lastSeq).toBeGreaterThan(
+      beforeSeq,
+    );
+  });
+
   test.each([false, true])(
     "a task visit preserves a snoozed mention unless explicitly read (%s)",
     async (read) => {
