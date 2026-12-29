@@ -657,6 +657,7 @@ test("Projects list reads the latest update on demand via click or Enter and ret
   await expect(popover).toContainText("Hardware arrived today.");
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
+  await expect(healthButton).toBeFocused();
 
   await setWorkerOffline(page.context(), true);
   await page.keyboard.press("Enter");
