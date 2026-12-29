@@ -33,6 +33,7 @@ import {
   projectsQuery,
   pushSubscriptionsQuery,
   signedInUser,
+  totpQuery,
   viewPreferencesQuery,
   viewQuery,
   viewsQuery,
@@ -216,16 +217,24 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: signInFirst,
-  loader: ({ context: { queryClient }, location }) => {
+  loader: ({ context: { queryClient }, location, cause }) => {
     const aside = !location.pathname.startsWith("/settings");
     const people =
       aside && queryClient.prefetchQuery({ ...actorsQuery, retry: false });
+    const readTotp =
+      cause === "enter" &&
+      queryClient.getQueryData(meQuery.queryKey)?.breakGlass;
     return Promise.all([
       queryClient.ensureQueryData(projectsQuery),
       !location.pathname.startsWith("/teams/") && people,
-      aside &&
+      (aside || readTotp) &&
         Promise.race([
-          queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
+          Promise.all([
+            aside &&
+              queryClient.prefetchQuery({ ...favoritesQuery, retry: false }),
+            readTotp &&
+              queryClient.prefetchQuery({ ...totpQuery, retry: false }),
+          ]),
           new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
         ]),
     ]);
