@@ -10,6 +10,8 @@ import {
   type NotificationSettings,
   NotificationType,
   notificationCategoryOf,
+  OutcomeNotice,
+  type OutcomeNoticeId,
   TaskId,
   type UpdateNotification,
   type UpdateNotificationSettings,
@@ -42,6 +44,7 @@ import { addressOf } from "../domain/pull-requests.ts";
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
+import { canReadOutcome } from "./outcome-visibility.ts";
 import {
   actor,
   comment,
@@ -49,6 +52,9 @@ import {
   notification,
   notificationEmail,
   notificationSettings,
+  outcome,
+  outcomeNotice,
+  outcomeUpdate,
   status,
   task,
   taskChange,
@@ -718,4 +724,76 @@ export async function mergeSettings(
       .where(eq(notificationSettings.userId, userId));
     return merged;
   });
+}
+
+const liveUpdate = (caller: Reader) =>
+  sql`EXISTS (SELECT 1 FROM ${outcomeUpdate} u WHERE u.id = ${outcomeNotice.outcomeUpdateId} AND u.deleted_at IS NULL AND ${canReadOutcome(caller, sql`u.outcome_id`)})`;
+const iso = (col: string) =>
+  sql`to_char(${sql.raw(col)} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+async function readNotices(db: Queryable, query: SQL) {
+  const { rows } = await db.execute<{ i: object; u: object; b: string }>(query);
+  return rows.map(({ i, u, b }) => {
+    const update = {
+      ...u,
+      excerpt: b.slice(0, commentExcerptLength),
+      text: lineExcerpt(b),
+    };
+    return OutcomeNotice.parse({ ...i, update });
+  });
+}
+
+const noticeSelect = (from: SQL, where: SQL) => sql`
+  SELECT jsonb_build_object('id', n.id, 'kind', n.kind, 'createdAt', ${iso("n.created_at")},
+      'readAt', ${iso("n.read_at")}, 'archivedAt', ${iso("n.archived_at")},
+      'outcome', jsonb_build_object('id', o.id, 'name', o.name)) AS i,
+    jsonb_build_object('id', u.id, 'health', u.health, 'author',
+      CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id', a.id, 'kind', a.kind, 'handle', a.handle, 'displayName', a.display_name) END) AS u,
+    u.body AS b
+  FROM ${from}
+  JOIN ${outcomeUpdate} u ON u.id = n.outcome_update_id AND u.deleted_at IS NULL
+  JOIN ${outcome} o ON o.id = u.outcome_id
+  LEFT JOIN ${actor} a ON a.id = u.author_id AND a.kind <> 'system'
+  ${where}`;
+
+export const listOutcomeNotices = (db: Queryable, caller: Reader) =>
+  readNotices(
+    db,
+    noticeSelect(
+      sql`${outcomeNotice} n`,
+      sql`WHERE n.user_id = ${caller.actor.id} AND n.archived_at IS NULL AND (SELECT ${canReadOutcome(caller, sql`o.id`)}) ORDER BY n.created_at DESC, n.id DESC LIMIT 100`,
+    ),
+  );
+
+export async function updateOutcomeNotice(
+  db: Queryable,
+  caller: Reader,
+  id: OutcomeNoticeId,
+  p: { read?: boolean | undefined; archived?: boolean | undefined },
+) {
+  const set = (v: boolean | undefined, c: string) =>
+    v ? sql`coalesce(${sql.raw(c)}, now())` : sql.raw(v === false ? "NULL" : c);
+  const [row] = await readNotices(
+    db,
+    sql`WITH n AS (
+      UPDATE ${outcomeNotice} SET read_at = ${set(p.read, "read_at")}, archived_at = ${set(p.archived, "archived_at")}
+      WHERE id = ${id} AND user_id = ${caller.actor.id} AND ${liveUpdate(caller)}
+      RETURNING *
+    ) ${noticeSelect(sql`n`, sql``)}`,
+  );
+  return row ?? null;
+}
+
+export async function readAllOutcomeNotices(
+  db: Queryable,
+  caller: Reader,
+  through: OutcomeNoticeId,
+) {
+  const { rows } = await db.execute<{ found: boolean }>(sql`
+    WITH b AS (SELECT created_at, id FROM ${outcomeNotice} WHERE id = ${through} AND user_id = ${caller.actor.id} AND ${liveUpdate(caller)}),
+    m AS (UPDATE ${outcomeNotice} SET read_at = now() FROM b
+      WHERE user_id = ${caller.actor.id} AND archived_at IS NULL AND read_at IS NULL
+        AND (${outcomeNotice.createdAt}, ${outcomeNotice.id}) <= (b.created_at, b.id) AND ${liveUpdate(caller)})
+    SELECT EXISTS (SELECT 1 FROM b) AS found`);
+  return rows[0]?.found === true;
 }

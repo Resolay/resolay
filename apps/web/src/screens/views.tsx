@@ -48,6 +48,7 @@ import {
   filtersOfView,
   isChanged,
   isKnownDraft,
+  sameDisplay,
   sameFilter,
   type ViewDraft,
   viewFilterOf,
@@ -70,6 +71,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { goneText, SaveView, ViewForm } from "../ui/save-view.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import {
+  focusFilterButton,
   TaskFilterChips,
   TaskFilterMenu,
   useFilterWords,
@@ -109,13 +111,15 @@ const stops = (error: unknown) =>
 function ViewsPage({
   project,
   children,
+  controls,
 }: {
   project: Project;
   children: React.ReactNode;
+  controls?: React.ReactNode;
 }) {
   return (
     <div className="px-4 py-6">
-      <ProjectTaskHeader project={project} />
+      <ProjectTaskHeader project={project} controls={controls} />
       <div className="mx-auto mt-4 grid max-w-248 gap-6">{children}</div>
     </div>
   );
@@ -163,10 +167,13 @@ function NotShown({
   );
 }
 
-function useViewWords(project: Project) {
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { conditionsOf } = useFilterWords(project.key, statuses);
-  return ({ viewType, filter }: SavedView) => {
+const namesProject = ({ filter }: Pick<SavedView, "filter">) =>
+  filter.some(({ field }) => field === "project");
+
+function useViewWords({ key }: Project, withProjects?: boolean) {
+  const { data: statuses } = useSuspenseQuery(statusesQuery(key));
+  const { conditionsOf, goneIn } = useFilterWords(key, statuses, withProjects);
+  const wordsOf = ({ viewType, filter }: SavedView) => {
     const filters = filtersOfView(filter);
     if (filters === null) return [new ReloadNeeded().message];
     const conditions = conditionsOf(filters);
@@ -174,6 +181,7 @@ function useViewWords(project: Project) {
       ? conditions
       : [teamViews[viewType].label, ...conditions];
   };
+  return { wordsOf, goneIn, statuses };
 }
 
 function useLinkCopy({ key }: Project) {
@@ -241,7 +249,7 @@ function ViewList({ project }: { project: Project }) {
     if (changed) whenNothingHasFocus(() => focusView(changed));
   }, [changed]);
   const views = useQuery(viewsQuery(project.key));
-  const wordsOf = useViewWords(project);
+  const { wordsOf } = useViewWords(project, views.data?.some(namesProject));
   const actorName = useActorNames();
   const today = calendarDay(new Date());
   const { key } = project;
@@ -326,23 +334,25 @@ function ViewList({ project }: { project: Project }) {
       : error && problemMessage(error);
   const byName = views.data.toSorted((a, b) => a.name.localeCompare(b.name));
   return (
-    <ViewsPage project={project}>
+    <ViewsPage
+      project={project}
+      controls={
+        <Link
+          to="/teams/$key"
+          params={{ key }}
+          search={{ newView: true }}
+          className={buttonStyles("secondary")}
+        >
+          New view
+        </Link>
+      }
+    >
       <output className="wrap-anywhere empty:absolute">{said}</output>
       {!target && alert && <FormAlert>{alert}</FormAlert>}
       {byName.length === 0 && (
-        <EmptyState
-          title="No views yet."
-          action={
-            <Link
-              to="/teams/$key"
-              params={{ key }}
-              className={buttonStyles("secondary")}
-            >
-              All tasks
-            </Link>
-          }
-        >
-          Filter the team's tasks, then choose Save view.
+        <EmptyState title="No views yet.">
+          Choose New view to filter or change how the team's tasks are
+          displayed.
         </EmptyState>
       )}
       {["Shared", "Personal"].map((title) => {
@@ -413,9 +423,10 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
   const navigate = useNavigate();
   const actorName = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { goneIn } = useFilterWords(project.key, statuses);
-  const wordsOf = useViewWords(project);
+  const { goneIn, wordsOf, statuses } = useViewWords(
+    project,
+    namesProject(view) || (!!draft && namesProject(draft)),
+  );
   const { copyLink, said } = useLinkCopy(project);
   const save = useViewChange(view.id);
   const personal = useViewChange(view.id);
@@ -441,13 +452,11 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
       : { ...view.personalDisplay, ...local };
   const sent = isProblem(save.error, "precondition-failed") && save.variables;
   const asks = !!change && !!sent && sent.view.version !== view.version;
+  const personalDisplay = { ...view.display, ...withOrdering(preferences) };
   const own = {
     ...view,
     filter: change?.filter ?? view.filter,
-    display: change?.display ?? {
-      ...view.display,
-      ...withOrdering(preferences),
-    },
+    display: change?.display ?? personalDisplay,
   };
   const shown = asks ? view : own;
   const display = displayOf(shown);
@@ -523,7 +532,10 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
       else remember(changes);
     },
     ...(!legacy && {
-      hasPersonal: !!Object.keys(preferences).length,
+      hasPersonal: !sameDisplay(
+        displayOf(view),
+        displayOf({ ...view, display: personalDisplay }),
+      ),
       resetToDefault: () => remember(),
     }),
   };
@@ -613,6 +625,37 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
                 Agents
               </Link>
             </span>
+          )}
+          {view.shared && options.hasPersonal && (
+            <fieldset
+              className="flex flex-wrap items-center gap-1.5 text-xs"
+              aria-label="Your display"
+            >
+              <span>Your display</span>
+              <Button
+                variant="ghost"
+                className={small}
+                aria-label="Reset your display"
+                onClick={() => {
+                  options.resetToDefault?.();
+                  focusFilterButton();
+                }}
+              >
+                Reset
+              </Button>
+              {options.saveForEveryone && (
+                <Button
+                  variant="ghost"
+                  className={small}
+                  onClick={() => {
+                    options.saveForEveryone?.();
+                    focusFilterButton();
+                  }}
+                >
+                  Save for everyone
+                </Button>
+              )}
+            </fieldset>
           )}
           {!change && options.hasPersonal && <div hidden>{saveAsNew}</div>}
         </>

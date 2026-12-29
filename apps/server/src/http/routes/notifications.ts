@@ -6,8 +6,10 @@ import {
   archiveReadNotificationsRoute,
   getNotificationSettingsRoute,
   listNotificationsRoute,
+  listOutcomeNoticesRoute,
   listTaskSubscribersRoute,
   readAllNotificationsRoute,
+  readAllOutcomeNoticesRoute,
   readTaskNotificationsRoute,
   restoreNotificationRoute,
   subscribeToTaskRoute,
@@ -15,6 +17,7 @@ import {
   unsubscribeFromTaskRoute,
   updateNotificationRoute,
   updateNotificationSettingsRoute,
+  updateOutcomeNoticeRoute,
 } from "@resolay/schema";
 import { and, eq } from "drizzle-orm";
 import { holdTask } from "../../db/held-teams.ts";
@@ -22,14 +25,17 @@ import {
   archiveGroup,
   archiveReadUpTo,
   inboxGroups,
+  listOutcomeNotices,
   mergeSettings,
   namedNotification,
   ownNotificationSeq,
+  readAllOutcomeNotices,
   readAllUpTo,
   readTaskNotifications,
   restoreGroup,
   storedSettings,
   updateGroup,
+  updateOutcomeNotice,
 } from "../../db/notifications.ts";
 import { toActorSummary } from "../../db/projects.ts";
 import { actor, appUser, taskSubscriber } from "../../db/schema.ts";
@@ -256,5 +262,32 @@ export function registerNotificationRoutes(
       notificationChannelPreferences: { email: false },
     });
     return c.body(null, 204);
+  });
+
+  const noStore = { "Cache-Control": "private, no-store" };
+  app.openapi(listOutcomeNoticesRoute, async (c) => {
+    const auth = await authorizeHumanVisit(c, db, "read");
+    if ("denied" in auth) return auth.denied;
+    const data = await listOutcomeNotices(db, auth.caller);
+    return c.json({ data }, 200, noStore);
+  });
+  app.openapi(updateOutcomeNoticeRoute, async (c) => {
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const item = await updateOutcomeNotice(
+      db,
+      auth.caller,
+      id,
+      c.req.valid("json"),
+    );
+    return item ? c.json(item, 200, noStore) : problem(c, "not-found");
+  });
+  app.openapi(readAllOutcomeNoticesRoute, async (c) => {
+    const auth = await authorizeHumanVisit(c, db, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { through } = c.req.valid("json");
+    const ok = await readAllOutcomeNotices(db, auth.caller, through);
+    return ok ? c.body(null, 204) : problem(c, "not-found");
   });
 }

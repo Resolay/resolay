@@ -20,6 +20,7 @@ const none = {
   holder: [],
   priority: [],
   label: [],
+  project: [],
   due: [],
   updated: [],
   pullRequest: [],
@@ -31,6 +32,7 @@ const fields = [
   ["holder", [other]],
   ["priority", ["0", "1", "2", "3", "4"]],
   ["label", ["none", id]],
+  ["project", ["none", id, other]],
   ["due", ["overdue", "soon", "none"]],
   ["updated", ["older60"]],
   ["pullRequest", ["open", "draft", "merged", "closed", "none"]],
@@ -68,6 +70,7 @@ describe("the filter of a view", () => {
       "is",
       "is",
       "is",
+      "is",
       "isNot",
       "is",
       "is",
@@ -84,7 +87,7 @@ describe("the filter of a view", () => {
     }));
     expect(filtersOfView(filter)).toEqual({
       ...Object.fromEntries(fields),
-      not: ["assignee", "priority", "due", "pullRequest"],
+      not: ["assignee", "priority", "project", "updated"],
     });
     expect(filtersOfView([])).toEqual(none);
   });

@@ -44,9 +44,11 @@ function ChoiceGroup<Value extends string>({
         const choice = choices.find((each) => each.value === chosen);
         if (choice !== undefined) onChoose(choice.value);
       }}
-      className="py-0.5"
+      className="grid grid-cols-2 py-0.5"
     >
-      <MenuLabel>{label}</MenuLabel>
+      <MenuLabel className="col-span-2 px-2 py-1.5 text-xs text-ink-muted">
+        {label}
+      </MenuLabel>
       {choices.map((choice) => (
         <DropdownMenu.RadioItem
           key={choice.value}
@@ -245,7 +247,7 @@ export function DisplayMenu({
   return (
     <Menu modal={false} open={open} onOpenChange={setOpen}>
       <DisplayTrigger />
-      <MenuContent align="end" className="w-60">
+      <MenuContent align="end" className="w-80">
         {choices.layout === null ? null : (
           <ChoiceGroup
             label="Layout"
@@ -334,8 +336,13 @@ export function DisplayMenu({
             onChange={(shown) => change({ [emptyGroups]: shown })}
           />
         ) : null}
-        <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
-          <MenuLabel>Display properties</MenuLabel>
+        <DropdownMenu.Group
+          aria-label="Display properties"
+          className="grid grid-cols-2 py-0.5"
+        >
+          <MenuLabel className="col-span-2 px-2 py-1.5 text-xs text-ink-muted">
+            Display properties
+          </MenuLabel>
           {fields.map(({ key, label }) =>
             display.showTimeline && notOnTimeline.includes(key) ? null : (
               <CheckChoice
