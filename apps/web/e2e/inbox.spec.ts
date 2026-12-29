@@ -3009,6 +3009,9 @@ test.describe(() => {
     );
     await page.goto(`/tasks/${task.identifier}`);
     await arrived.promise;
+    await page.evaluate(() => {
+      document.hasFocus = () => false;
+    });
     await api.request(createCommentRoute, {
       params: { ref: task.identifier },
       body: { body: "New detail after page load" },
