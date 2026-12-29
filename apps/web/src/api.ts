@@ -61,6 +61,7 @@ import {
   listWebhooksRoute,
   logoutRoute,
   meRoute,
+  type Notification,
   type OutcomeId,
   type OutcomeState,
   type Project,
@@ -1054,8 +1055,43 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
-type InboxReads = Map<string, { readAt: string | null }>;
-export const pendingInboxReads = new WeakMap<QueryClient, InboxReads>();
+export const inboxScope = { id: "notifications" };
+
+export function refreshInbox(client: QueryClient) {
+  if (
+    client.isMutating({
+      predicate: ({ options }) => options.scope?.id === inboxScope.id,
+    }) !== 1
+  )
+    return;
+  return client.invalidateQueries({ queryKey: [inboxScope.id] });
+}
+
+export type InboxEdit = (items: Notification[]) => Notification[];
+type InboxEdits = { base: Notification[] | undefined; pending: Set<InboxEdit> };
+const inboxEdits = new WeakMap<QueryClient, InboxEdits>();
+
+function previewInbox({ base, pending }: InboxEdits) {
+  return base && [...pending].reduce((items, edit) => edit(items), base);
+}
+
+export function editInbox(client: QueryClient, edit: InboxEdit) {
+  void client.cancelQueries(inboxQuery);
+  const edits = inboxEdits.get(client) ?? {
+    base: client.getQueryData(inboxQuery.queryKey),
+    pending: new Set<InboxEdit>(),
+  };
+  inboxEdits.set(client, edits);
+  edits.pending.add(edit);
+  client.setQueryData(inboxQuery.queryKey, previewInbox(edits));
+  return (saved: boolean) => {
+    void client.cancelQueries(inboxQuery);
+    if (saved && edits.base) edits.base = edit(edits.base);
+    edits.pending.delete(edit);
+    if (!edits.pending.size) inboxEdits.delete(client);
+    client.setQueryData(inboxQuery.queryKey, previewInbox(edits));
+  };
+}
 
 export const inboxQuery = queryOptions({
   queryKey: ["notifications", "inbox"],
@@ -1064,10 +1100,10 @@ export const inboxQuery = queryOptions({
       query: { includeSnoozed: "true", limit: 200 },
       signal,
     });
-    const pending = pendingInboxReads.get(client);
-    return pending?.size
-      ? items.map((item) => ({ ...item, ...pending.get(item.id) }))
-      : items;
+    const edits = inboxEdits.get(client);
+    if (!edits || signal.aborted) return items;
+    edits.base = items;
+    return previewInbox(edits) ?? items;
   },
 });
 
@@ -1093,7 +1129,7 @@ export const unreadInboxBadgeQuery = queryOptions({
     );
     const held = client.getQueryData(inboxQuery.queryKey);
     if (held !== undefined && unreadCountOf(undefined, held) !== badge) {
-      void client.invalidateQueries({ queryKey: inboxQuery.queryKey });
+      void client.invalidateQueries(inboxQuery, { cancelRefetch: false });
     }
     return badge;
   },

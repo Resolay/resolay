@@ -2,10 +2,50 @@ import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { hits } from "../people-search.ts";
 import { composing } from "../shell-keys.ts";
-import { duplicateNames, type EligibleActor } from "../team-actors.ts";
+import {
+  duplicateNames,
+  type EligibleActor,
+  type useTeamActors,
+} from "../team-actors.ts";
+import { useActorText } from "./actor-name.tsx";
 import { focusMenuStart, MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
 
 const limit = 50;
+
+export function DelegateOptions({
+  members,
+  others,
+  prefix = "",
+}: ReturnType<typeof useTeamActors> & { prefix?: string }) {
+  const actorText = useActorText();
+  const people = members.filter((actor) => actor.kind === "human");
+  const agents = members.filter((actor) => actor.kind === "agent");
+  const both = (people.length > 0 || others.length > 0) && agents.length > 0;
+  const duplicates = duplicateNames([...members, ...others]);
+  const option = ({ id, handle, displayName }: EligibleActor) => {
+    const name = prefix + actorText(id);
+    return (
+      <option key={id} value={id}>
+        {duplicates.has(displayName) ? `${name} (@${handle})` : name}
+      </option>
+    );
+  };
+  const group = (label: string, list: readonly EligibleActor[]) =>
+    !list.length ? null : both ? (
+      <optgroup label={label}>{list.map(option)}</optgroup>
+    ) : (
+      list.map(option)
+    );
+  return (
+    <>
+      {group("People", people)}
+      {others.length > 0 && (
+        <optgroup label="Not in this team">{others.map(option)}</optgroup>
+      )}
+      {group("Agents", agents)}
+    </>
+  );
+}
 
 export function ActorChoices({
   actors,
