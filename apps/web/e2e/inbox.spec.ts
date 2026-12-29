@@ -3575,7 +3575,15 @@ test("Inbox flow Give back opens the next shown snoozed row and Undo restores on
   expect(
     (await api.request(getTaskRoute, { params, query: {} })).delegateId,
   ).toBe(agent.id);
-  await returnTask("Ready for a second look.");
+  const secondHandBack = "Ready for a second look.";
+  await returnTask(secondHandBack);
+  await expect
+    .poll(
+      async () =>
+        (await inboxOf(reader)).find(({ task: item }) => item.id === task.id)
+          ?.comment?.excerpt,
+    )
+    .toBe(secondHandBack);
   await page.goto(`/tasks/${task.identifier}`);
   await answerHandoff(page, "Draft reviewer", "Please check the caption too.");
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.identifier}$`));
@@ -3761,6 +3769,10 @@ test.describe("without a service worker", () => {
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await refreshed;
         await expect(page.getByText("A new caption")).toBeVisible();
+        await untilInbox(reader, [
+          { title: task.title, type: "taskNewComment" },
+          { title: next.title, type: "taskAssignedToYou" },
+        ]);
         expect(
           (await inboxOf(reader)).find((item) => item.task.id === task.id)
             ?.readAt,

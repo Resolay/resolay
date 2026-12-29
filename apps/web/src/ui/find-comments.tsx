@@ -22,13 +22,30 @@ export function FindComments({
   useEffect(() => {
     const find = (event: Event) => {
       const top = window.scrollY;
+      const rows = [
+        ...(form.current
+          ?.closest("section")
+          ?.querySelectorAll<HTMLElement>("ol > li") ?? []),
+      ];
+      const anchor =
+        rows.findLast((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 0 && rect.top < window.innerHeight;
+        }) ?? null;
+      const anchorTop = anchor?.getBoundingClientRect().top ?? 0;
       const opener = (event as CustomEvent<HTMLElement | null>).detail;
       dismiss.current ??= () => {
         dismiss.current = null;
         setQuery(null);
         const heading = form.current?.closest("section")?.querySelector("h2");
         (opener?.isConnected ? opener : heading)?.focus();
-        requestAnimationFrame(() => window.scrollTo(0, top));
+        requestAnimationFrame(() => {
+          if (anchor?.isConnected) {
+            window.scrollBy(0, anchor.getBoundingClientRect().top - anchorTop);
+          } else {
+            window.scrollTo(0, top);
+          }
+        });
       };
       setQuery((query) => query ?? "");
       form.current?.querySelector("input")?.focus();
