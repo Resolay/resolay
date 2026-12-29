@@ -1,10 +1,13 @@
+import type { ActorId, Handle, ProjectId, ProjectKey } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   type CommandGroup,
+  earlierTeamTaskRef,
   excerptWindow,
   matchExcerpt,
   matchingCommands,
   mergedByLabel,
+  peopleCommands,
   splitAtMatches,
   taskExcerpt,
 } from "./commands.ts";
@@ -262,5 +265,137 @@ describe("matchExcerpt", () => {
     expect(matchExcerpt(`${"\n".repeat(400)}ferrocyan`, "ferrocyan")).toBe(
       "…ferrocyan",
     );
+  });
+});
+
+describe("peopleCommands", () => {
+  const actor = (
+    id: string,
+    kind: "human" | "agent",
+    displayName: string,
+    handle: string,
+    deactivatedAt: string | null = null,
+  ) => ({
+    id: id as ActorId,
+    kind,
+    displayName,
+    handle: handle as Handle,
+    deactivatedAt,
+  });
+
+  const actors = [
+    actor(
+      "00000000-0000-4000-8000-000000000001",
+      "human",
+      "Ada Lovelace",
+      "ada",
+    ),
+    actor(
+      "00000000-0000-4000-8000-000000000002",
+      "human",
+      "Kenji Mori",
+      "kmori",
+      "2026-01-01T00:00:00.000Z",
+    ),
+    actor("00000000-0000-4000-8000-000000000003", "agent", "Koda", "koda-bot"),
+    actor(
+      "00000000-0000-4000-8000-000000000004",
+      "agent",
+      "Haru",
+      "haru-bot",
+      "2026-01-01T00:00:00.000Z",
+    ),
+    actor(
+      "00000000-0000-4000-8000-000000000005",
+      "human",
+      "Ada Lovelace",
+      "ada2",
+    ),
+  ];
+
+  const opened: string[] = [];
+  const jump = (id: string, label: string, href: string) => ({
+    id,
+    label,
+    icon: null,
+    run: () => void opened.push(href),
+  });
+
+  test("builds activity and agent page commands globally, marks suspended actors, and matches handles", () => {
+    const commands = peopleCommands(actors, undefined, jump);
+    expect(commands.map(({ label }) => label)).toEqual([
+      "Activity of Ada Lovelace @ada",
+      "Activity of Kenji Mori (suspended)",
+      "Tasks of Koda",
+      "Tasks of Haru (suspended)",
+      "Activity of Ada Lovelace @ada2",
+    ]);
+
+    const group = [{ label: "People and agents", commands }];
+    const byHandle = matchingCommands(group, "kmori")[0]?.commands ?? [];
+    expect(byHandle.map(({ label }) => label)).toEqual([
+      "Activity of Kenji Mori (suspended)",
+    ]);
+    opened.length = 0;
+    byHandle[0]?.run();
+    expect(opened).toEqual([
+      "/activity?actor=00000000-0000-4000-8000-000000000002&teams=all",
+    ]);
+
+    const agentByHandle =
+      matchingCommands(group, "@haru-bot")[0]?.commands ?? [];
+    expect(agentByHandle.map(({ label }) => label)).toEqual([
+      "Tasks of Haru (suspended)",
+    ]);
+    opened.length = 0;
+    agentByHandle[0]?.run();
+    expect(opened).toEqual([
+      "/agents?agent=00000000-0000-4000-8000-000000000004",
+    ]);
+  });
+
+  test("keeps the team holder filter alongside the global page choice on a team page", () => {
+    const team = {
+      id: "00000000-0000-4000-8000-000000000010" as ProjectId,
+      key: "ENG" as ProjectKey,
+      name: "Engineering",
+    };
+    const commands = peopleCommands(actors.slice(1, 3), team, jump);
+    expect(commands.map(({ label }) => label)).toEqual([
+      "Tasks of Kenji Mori (suspended) in Engineering",
+      "Activity of Kenji Mori (suspended)",
+      "Tasks of Koda in Engineering",
+      "Tasks of Koda",
+    ]);
+    opened.length = 0;
+    commands[0]?.run();
+    commands[1]?.run();
+    commands[2]?.run();
+    commands[3]?.run();
+    expect(opened).toEqual([
+      "/teams/ENG?holder=00000000-0000-4000-8000-000000000002&view=list",
+      "/activity?actor=00000000-0000-4000-8000-000000000002&teams=all",
+      "/teams/ENG?holder=00000000-0000-4000-8000-000000000003&view=list",
+      "/agents?agent=00000000-0000-4000-8000-000000000003",
+    ]);
+
+    const offTeam = peopleCommands(actors.slice(1, 2), team, jump, false);
+    expect(offTeam.map(({ label }) => label)).toEqual([
+      "Activity of Kenji Mori (suspended)",
+      "Tasks of Kenji Mori (suspended) in Engineering",
+    ]);
+  });
+});
+
+describe("earlierTeamTaskRef", () => {
+  const key = "ENG" as ProjectKey;
+
+  test("returns the uppercase identifier only when it belongs to this team", () => {
+    expect(earlierTeamTaskRef(key, "ENG-42")).toBe("ENG-42");
+    expect(earlierTeamTaskRef(key, "  eng-42  ")).toBe("ENG-42");
+    expect(earlierTeamTaskRef(key, "OPS-7")).toBeUndefined();
+    expect(earlierTeamTaskRef(key, "ENG-0")).toBeUndefined();
+    expect(earlierTeamTaskRef(key, "not a ref")).toBeUndefined();
+    expect(earlierTeamTaskRef(key, undefined)).toBeUndefined();
   });
 });

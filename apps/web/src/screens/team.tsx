@@ -16,6 +16,7 @@ import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   everyActorQuery,
+  exactTaskQuery,
   labelsQuery,
   managesProject,
   membersQuery,
@@ -28,6 +29,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
+import { earlierTeamTaskRef } from "../commands.ts";
 import { type ComposeContext, defaultStatusOf } from "../compose-draft.ts";
 import { connectivity } from "../connectivity.ts";
 import {
@@ -487,22 +489,55 @@ function ProjectTaskResults({
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { openComposer } = useCommandHost();
   const online = useOnline();
+  const earlierRef = earlierTeamTaskRef(project.key, q);
+  const movedTask = useQuery({
+    ...exactTaskQuery(me.id, earlierRef),
+    enabled:
+      online && tasks.length === 0 && !updating && earlierRef !== undefined,
+  }).data;
+  const moved =
+    movedTask &&
+    movedTask.projectId !== project.id &&
+    movedTask.identifier !== earlierRef
+      ? movedTask
+      : null;
+  const movedLine = moved && (
+    <>
+      {earlierRef} is now{" "}
+      <Link
+        to="/tasks/$identifier"
+        params={{ identifier: moved.identifier }}
+        className="font-mono text-ink underline"
+      >
+        {moved.identifier}
+      </Link>
+      .
+    </>
+  );
   const layout = shownLayout(display);
   const onBoard = layout === "board";
   const showEmptyGroups = display[emptyGroupsKey[layout]];
   const { label, types } = teamViews[viewType];
-  const noTasks =
-    noMatch ||
-    (onClearFilters && (
+  const noTasks = noMatch ? (
+    <div className="mx-auto max-w-248">
+      {noMatch}
+      {movedLine && (
+        <p className="mt-2 text-center text-ink-muted">{movedLine}</p>
+      )}
+    </div>
+  ) : (
+    onClearFilters && (
       <div className="mx-auto max-w-248">
         <EmptyState
           title="No tasks match these filters"
           action={<Button onClick={onClearFilters}>Clear filters</Button>}
         >
-          Change or clear the filters to see tasks in {project.name}.
+          {movedLine ??
+            `Change or clear the filters to see tasks in ${project.name}.`}
         </EmptyState>
       </div>
-    ));
+    )
+  );
   const empty = noTasks || (
     <EmptyState
       title={types ? `No ${label.toLowerCase()} tasks` : "No tasks yet"}

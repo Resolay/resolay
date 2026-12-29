@@ -19,7 +19,7 @@ import {
   useState,
 } from "react";
 import {
-  actorsQuery,
+  everyActorQuery,
   meQuery,
   networkFailures,
   outcomesQuery,
@@ -28,7 +28,12 @@ import {
   workspaceQuery,
 } from "../api.ts";
 import { setAppearance } from "../appearance.ts";
-import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
+import {
+  type Command,
+  type CommandGroup,
+  mergedByLabel,
+  peopleCommands,
+} from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
 import {
   type CommandNotice,
@@ -43,7 +48,6 @@ import {
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
 import { filtersFromSearch, forReader, startOf } from "../task-filters.ts";
-import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
@@ -258,7 +262,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: overlay.kind === "commandMenu",
   });
   const { data: actors = [] } = useQuery({
-    ...actorsQuery,
+    ...everyActorQuery,
     enabled: overlay.kind === "commandMenu",
   });
   const current = useRef(overlay);
@@ -448,15 +452,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
     icon: <Chevron className="-rotate-90" />,
     run: () => closeAndNavigate(() => navigate({ href })),
   });
-  const duplicates = duplicateNames(actors);
-  const people = team
-    ? actors.map(({ id, displayName, handle }) => {
-        const alias = duplicates.has(displayName) ? ` @${handle}` : "";
-        const label = `Tasks of ${displayName}${alias} in ${team.name}`;
-        const href = `/teams/${team.key}?holder=${id}&view=list`;
-        return { ...jump(id, label, href), teamIds: [team.id] };
-      })
-    : [];
+  const people =
+    overlay.kind === "commandMenu"
+      ? peopleCommands(actors, team, jump, pageTeam !== undefined)
+      : [];
 
   const viewCommands = projects
     .filter(({ myRole }) => myRole !== null)
