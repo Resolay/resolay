@@ -62,6 +62,8 @@ const rawGroups: readonly [string, readonly Row[]][] = [
       ["P", "Change priority", taskOrSelected, "priority"],
       ["A", "Change assignee", taskOrSelected, "assignee"],
       ["L", "Change labels", taskOrSelected, "labels"],
+      ["Shift+D", "Change due date", taskOrSelected, "due"],
+      ["M", "Focus comment editor", "Task page", "comment"],
       ["D", "Delegate task", taskOrSelected, "delegate"],
       ["I", "Assign to me", "Task page or focused task", "take"],
       [
@@ -152,6 +154,11 @@ const catalog = rawGroups.map(([group, rows]) => ({
 export const shortcutEntries: readonly ShortcutEntry[] = catalog.flatMap(
   ({ entries }) => entries,
 );
+
+export function commandShortcut(key: string) {
+  const entry = shortcutEntries.find((entry) => entry.shellKey === key);
+  return entry && singleKeyShortcutsOn() ? { shortcut: entry.keys } : {};
+}
 
 const kbd =
   "inline-flex min-w-6 items-center justify-center rounded border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-ink";

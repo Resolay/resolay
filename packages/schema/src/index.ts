@@ -24,6 +24,7 @@ export * from "./pagination.ts";
 export * from "./problem.ts";
 export * from "./projects.ts";
 export * from "./push-subscriptions.ts";
+export * from "./search-excerpt.ts";
 export * from "./sso.ts";
 export * from "./status-id.ts";
 export * from "./statuses.ts";

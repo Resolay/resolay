@@ -1389,6 +1389,10 @@ export const task = pgTable(
     index("task_assignee")
       .on(table.assigneeId)
       .where(sql`${table.assigneeId} IS NOT NULL`),
+    index("task_search_words").using(
+      "gin",
+      sql`to_tsvector('simple', ${table.title} || ' ' || ${table.description})`,
+    ),
   ],
 );
 
@@ -1622,6 +1626,16 @@ export const comment = pgTable(
     index("comment_task").on(table.taskId, table.id),
     index("comment_activity_order").on(table.createdAt, table.id),
     index("comment_author").on(table.authorId, table.createdAt),
+    index("comment_search_grams")
+      .using("gin", sql`resolay_search_grams(${table.body})`)
+      .where(
+        sql`${table.deletedAt} IS NULL AND ${table.type} <> 'agent_progress'`,
+      ),
+    index("comment_search_words")
+      .using("gin", sql`to_tsvector('simple', ${table.body})`)
+      .where(
+        sql`${table.deletedAt} IS NULL AND ${table.type} <> 'agent_progress'`,
+      ),
   ],
 );
 

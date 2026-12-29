@@ -3,10 +3,12 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  deleteCommentRoute,
+  resolveCommentRoute,
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { agentApi } from "./api.ts";
+import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
@@ -50,7 +52,8 @@ async function prepare(page: Page, count = 0) {
 }
 
 const scope = "Search titles, identifiers, and descriptions.";
-const commentHint = "Search comments on the task page.";
+const commandScope = "Search titles, identifiers, descriptions, and comments.";
+const commentHint = "Search comments in the command menu.";
 const find = "Find in comments";
 const command = (page: Page) =>
   page.getByRole("dialog", { name: "Command menu" });
@@ -80,10 +83,15 @@ test("task searches explain their scope and point to comment search", async ({
   const combobox = command(page).getByRole("combobox");
   await expect(combobox).toHaveAttribute(
     "placeholder",
-    "Commands or tasks by title, ID, or description",
+    "Commands or tasks by title, ID, description, or comment",
   );
-  await expect(combobox).toHaveAccessibleDescription(scope);
-  await expect(command(page).getByText(commentHint)).toBeVisible();
+  await expect(combobox).toHaveAccessibleDescription(commandScope);
+  await expect(
+    command(page)
+      .getByRole("option")
+      .filter({ hasText: task.identifier })
+      .getByText("Proof note 1. Confirm heliotrope for the margin."),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
 
   await page.goto(`/tasks/${task.identifier}`);
@@ -92,9 +100,9 @@ test("task searches explain their scope and point to comment search", async ({
     .getByRole("dialog", { name: "Add blocker" })
     .getByRole("combobox");
   await expect(taskPicker).toHaveAttribute("placeholder", "Add blocker…");
-  await expect(taskPicker).toHaveAccessibleDescription(scope);
+  await expect(taskPicker).toHaveAccessibleDescription(commandScope);
   await page.keyboard.press("Escape");
-  await openCommand(page, "heliotrope");
+  await openCommand(page, "chrysoprase");
   await command(page).getByRole("button", { name: find }).click();
   await expect(searchComments(page)).toBeFocused();
   await searchComments(page).fill("heliotrope");
@@ -111,6 +119,298 @@ test("task searches explain their scope and point to comment search", async ({
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(searchComments(page)).toHaveCount(0);
+});
+
+test("the command menu ranks title and description before comments, shows the comment piece, unfolds resolved threads, and lands at the comment by pointer and keyboard", async ({
+  page,
+}) => {
+  const { api, tag, team, reader, add } = await prepare(page);
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Scribe", handle: `scribe-${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+
+  const titleHit = await add("Calibrate quinacridone plate");
+  const descHit = await add(
+    "Inspect roller tension",
+    "Balance **quinacridone** saturation on sheet two.",
+  );
+  const commentHit = await add("Confirm signing window");
+  const root = await api.request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: { body: "Should we keep 24h or 72h for key rotation?" },
+  });
+  const reply = await api.request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: {
+      parentId: root.id,
+      body: "Decided `grace72hours` with **quinacridone** check.",
+    },
+  });
+  await api.request(resolveCommentRoute, { params: { id: root.id } });
+  const doomed = await api.request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: { body: "Temporary deletedonlymarker draft." },
+  });
+  await api.request(deleteCommentRoute, { params: { id: doomed.id } });
+  await (await agentApi(agent)).request(createCommentRoute, {
+    params: { ref: commentHit.identifier },
+    body: {
+      type: "agent_progress",
+      body: "Running progressonlymarker check.",
+    },
+  });
+
+  const handoffHit = await add("Cut over archive replica");
+  for (let index = 0; index < 12; index++) {
+    await api.request(createCommentRoute, {
+      params: { ref: handoffHit.identifier },
+      body: { body: `Earlier discussion line ${index + 1} before hand-off.` },
+    });
+  }
+  const handed = await api.request(updateTaskRoute, {
+    params: { ref: handoffHit.identifier },
+    body: {
+      delegateId: reader.user.id,
+      handoffNote: "Use `handoff72note` during the replica cutover.",
+    },
+  });
+  const handoffId = handed.change?.handoff?.id;
+  expect(handoffId).toBeTruthy();
+
+  await page.goto(`/teams/${team.key}`);
+  await openCommand(page, "quinacridone");
+  const options = command(page).getByRole("option");
+  await expect(options).toHaveCount(3);
+  await expect(options.nth(0)).toContainText(titleHit.identifier);
+  await expect(options.nth(1)).toContainText(descHit.identifier);
+  await expect(options.nth(2)).toContainText(commentHit.identifier);
+
+  for (const hiddenWord of ["deletedonlymarker", "progressonlymarker"]) {
+    await command(page).getByRole("combobox").fill(hiddenWord);
+    await expect(command(page).getByRole("status")).toHaveText("No results");
+  }
+
+  await command(page).getByRole("combobox").fill("grace72hours");
+  const commentOption = command(page)
+    .getByRole("option")
+    .filter({ hasText: commentHit.identifier });
+  await expect(
+    commentOption.getByText("Decided grace72hours with quinacridone check."),
+  ).toBeVisible();
+  await expect(commentOption.locator("mark")).toHaveText("grace72hours");
+  await commentOption.click();
+
+  await expect(page).toHaveURL(
+    new RegExp(`/tasks/${commentHit.identifier}#comment-${reply.id}$`),
+  );
+  const replyCard = page.locator(`#comment-${reply.id}`);
+  await expect(replyCard).toBeInViewport();
+  await expect(replyCard).toBeFocused();
+  await expect(replyCard.locator("xpath=ancestor::details[1]")).toHaveAttribute(
+    "open",
+    "",
+  );
+
+  await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const combobox = command(page).getByRole("combobox");
+  await expect(combobox).toBeFocused();
+  await page.keyboard.type("handoff72note");
+  const selected = command(page).getByRole("option", { selected: true });
+  await expect(selected).toContainText(handoffHit.identifier);
+  await expect(
+    selected.getByText("Use handoff72note during the replica cutover."),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL(
+    new RegExp(`/tasks/${handoffHit.identifier}#comment-${handoffId}$`),
+  );
+  const handoffCard = page.locator(`#comment-${handoffId}`);
+  await expect(handoffCard).toBeInViewport();
+  await expect(handoffCard).toBeFocused();
+});
+
+test("command menu checks the timeline on repeated selection and marks positive terms and phrases", async ({
+  page,
+}) => {
+  const { api, add } = await prepare(page);
+  const task = await add("Validate cached timeline");
+  const root = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Thread about rollout timing." },
+  });
+  const reply = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: {
+      parentId: root.id,
+      body: `For this release, ${"some details. ".repeat(10)}Use cobalt72 and open the **release72** window.`,
+    },
+  });
+  await api.request(resolveCommentRoute, { params: { id: root.id } });
+  await page.goto(`/tasks/${task.identifier}`);
+  const heading = page.getByRole("heading", { name: task.title, level: 1 });
+  await expect(heading).toBeVisible();
+
+  await openCommand(page, "violet72 OR cobalt72");
+  const orOption = command(page)
+    .getByRole("option")
+    .filter({ hasText: task.identifier });
+  await expect(orOption).toContainText("Use cobalt72");
+  await expect(orOption).not.toContainText("For this release");
+  await expect(orOption.locator("mark")).toHaveText(["cobalt72"]);
+
+  await command(page).getByRole("combobox").fill('"release72 window"');
+  await expect(orOption.locator("mark")).toHaveText(["release72 window"]);
+  await orOption.click();
+
+  const replyCard = page.locator(`#comment-${reply.id}`);
+  const details = replyCard.locator("xpath=ancestor::details[1]");
+  await expect(replyCard).toBeFocused();
+  await expect(details).toHaveAttribute("open", "");
+
+  await details.locator("summary").click();
+  await expect(details).not.toHaveAttribute("open", "");
+  await openCommand(page, "cobalt72");
+  await command(page)
+    .getByRole("option")
+    .filter({ hasText: task.identifier })
+    .click();
+  await expect(details).toHaveAttribute("open", "");
+  await expect(replyCard).toBeFocused();
+});
+
+test("command menu waits for a fresh timeline and skips a deleted comment", async ({
+  page,
+}) => {
+  await stopFollowingChanges(page);
+  const { api, task } = await prepare(page);
+  const doomed = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "Ephemeral deletehold72 note." },
+  });
+
+  await page.goto(`/tasks/${task.identifier}`);
+  const doomedAnchor = `comment-${doomed.id}`;
+  const doomedCard = page.locator(`#${doomedAnchor}`);
+  await expect(doomedCard).toBeVisible();
+  await openCommand(page, "deletehold72");
+  const doomedOption = command(page)
+    .getByRole("option")
+    .filter({ hasText: task.identifier });
+  await expect(doomedOption).toContainText("Ephemeral deletehold72 note.");
+  await api.request(deleteCommentRoute, { params: { id: doomed.id } });
+
+  await page.evaluate((id) => {
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof HTMLElement && event.target.id === id) {
+        document.body.dataset.deletedCommentFocused = "true";
+      }
+    });
+  }, doomedAnchor);
+  const timelinePath = `/api/v1/tasks/${task.identifier}/timeline`;
+  const release = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === timelinePath,
+    async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  try {
+    await doomedOption.click();
+    await expect(command(page)).toHaveCount(0);
+    await pending.promise;
+    await expect(doomedCard).toBeVisible();
+    await expect(doomedCard).not.toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByText("The comment was deleted.")).toBeVisible();
+  await expect(doomedCard).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveAttribute(
+    "data-deleted-comment-focused",
+    "true",
+  );
+});
+
+test("Show more tasks selects the next match by keyboard and on a phone", async ({
+  page,
+  browser,
+}) => {
+  const { api, team, reader, add } = await prepare(page);
+  const word = "renewal72page";
+  for (let i = 1; i <= 10; i++) {
+    await add(`Title ${word} ${i}`);
+  }
+  const eleventh = await add("Comment match eleven");
+  await api.request(createCommentRoute, {
+    params: { ref: eleventh.identifier },
+    body: { body: `Decided ${word} eleven.` },
+  });
+  const twelfth = await add("Comment match twelve");
+  const twelfthComment = await api.request(createCommentRoute, {
+    params: { ref: twelfth.identifier },
+    body: { body: `Decided ${word} twelve.` },
+  });
+
+  await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await command(page).getByRole("combobox").fill(word);
+  const more = command(page).getByRole("option", { name: "Show more tasks" });
+  await expect(more).toBeVisible();
+  await expect(command(page).getByRole("option")).toHaveCount(11);
+  await page.keyboard.press("ArrowUp");
+  await expect(more).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+
+  await expect(more).toHaveCount(0);
+  await expect(command(page).getByRole("option")).toHaveCount(12);
+  const selectedAfterMore = command(page).getByRole("option", {
+    selected: true,
+  });
+  await expect(selectedAfterMore).toContainText(twelfth.identifier);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(`#comment-${twelfthComment.id}`)).toBeFocused();
+
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  try {
+    const phonePage = await phone.newPage();
+    await openSignedIn(phonePage, reader.api);
+    await phonePage.goto(`/teams/${team.key}`);
+    await phonePage.getByRole("button", { name: "Command menu" }).tap();
+    await command(phonePage).getByRole("combobox").fill(word);
+    const phoneMore = command(phonePage).getByRole("option", {
+      name: "Show more tasks",
+    });
+    await expect(phoneMore).toBeVisible();
+    const box = await phoneMore.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await phoneMore.tap();
+    await expect(phoneMore).toHaveCount(0);
+    const phoneSelected = command(phonePage).getByRole("option", {
+      selected: true,
+    });
+    await expect(phoneSelected).toContainText(twelfth.identifier);
+    await phoneSelected.tap();
+    await expect(
+      phonePage.locator(`#comment-${twelfthComment.id}`),
+    ).toBeFocused();
+  } finally {
+    await phone.close();
+  }
 });
 
 test("the text filter shows the command excerpt only for a description match", async ({

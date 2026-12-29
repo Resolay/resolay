@@ -143,6 +143,7 @@ import {
 import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
+import { commandShortcut } from "../ui/shortcut-help.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { DueDate } from "../ui/task-views.tsx";
 import { UnsentTexts } from "../ui/unsent-texts.tsx";
@@ -545,6 +546,7 @@ function TaskDetailView({
         <CommentForm
           key={task.id}
           taskId={task.id}
+          archived={task.archivedAt !== null}
           identifier={task.identifier}
           mentions={mentions}
           hint={returned?.hint}
@@ -629,7 +631,7 @@ function TaskHeader({
   );
 }
 
-type Picker = Exclude<TaskKey, "take"> | "due" | "hand-back";
+type Picker = Exclude<TaskKey, "take" | "comment"> | "hand-back";
 type HandoffAction = { label: string; run: () => void };
 
 function Properties({
@@ -648,6 +650,7 @@ function Properties({
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const fromActions = useRef(false);
+  const dueFrom = useRef<HTMLElement | null>(null);
   if (picker === "hand-back" && task.delegateId === null) setPicker(null);
   const lastDueOn = useRef<string | null>(undefined);
   const write = useTaskWrite(task, project, false);
@@ -675,6 +678,7 @@ function Properties({
       if (open && pending.includes(name)) return;
       if (open) {
         fromActions.current = false;
+        dueFrom.current = null;
         (document.activeElement as HTMLElement).blur();
       }
       setPicker(open ? name : null);
@@ -706,9 +710,12 @@ function Properties({
       ?.focus({ preventScroll: true });
   };
   const take = () => set("assignee", { assigneeId: me.id });
-  const openPicker = (name: Picker, scroll = true) => {
+  const assign = { id: "take", label: "Assign to me", run: take };
+  const openPicker = (name: Picker, scroll = true, event?: Event) => {
     if (pending.includes(name)) return;
     fromActions.current = !scroll;
+    const from = event?.target;
+    dueFrom.current = from instanceof HTMLElement ? from : null;
     if (!scroll) {
       setPicker(name);
       return;
@@ -736,19 +743,20 @@ function Properties({
       .map(([name, label]) => ({
         id: `change-${name}`,
         label,
+        ...commandShortcut(name),
         run: () => openPicker(name),
       })),
-    ...(canTake ? [{ id: "take", label: "Assign to me", run: take }] : []),
+    ...(canTake ? [{ ...assign, ...commandShortcut(assign.id) }] : []),
   ]);
   useTaskKeys((key, event) => {
-    if (!online || task.archivedAt !== null) return;
+    if (key === "comment" || !online || task.archivedAt !== null) return;
     const link =
       event.target instanceof Element &&
       event.target.closest('a[href^="/tasks/"]');
     if (link && link.getAttribute("href") !== `/tasks/${task.identifier}`)
       return;
     event.preventDefault();
-    if (key !== "take") openPicker(key);
+    if (key !== "take") openPicker(key, true, event);
     else if (canTake) take();
   });
   const actorText = useActorText();
@@ -823,6 +831,7 @@ function Properties({
         <DateField
           name="Due date"
           date={task.dueOn}
+          returnFocus={dueFrom.current}
           {...pickerState("due")}
           onChange={(dueOn, base) =>
             write.record({ dueOn }, (seen) => {
@@ -1749,6 +1758,12 @@ function ShowComment({
   return null;
 }
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    commentVisit?: number;
+  }
+}
+
 function Activity({
   identifier,
   names,
@@ -1763,12 +1778,16 @@ function Activity({
     select: ({ data }) => data,
   });
   const { data: actors } = useSuspenseQuery(everyActorQuery);
-  const hash = useLocation({ select: (location) => location.hash });
+  const {
+    hash,
+    state: { commentVisit },
+  } = useLocation();
   const anchor = hash.startsWith("comment-") ? hash : null;
   const [jump, setJump] = useState<{ id: string } | null>(null);
   const [checked, setChecked] = useState<{
     identifier: string;
     anchor: string;
+    commentVisit: number | undefined;
     focusStayed: () => boolean;
   } | null>(null);
   useLayoutEffect(() => {
@@ -1779,17 +1798,18 @@ function Activity({
     let current = true;
     void refetch().then(({ isSuccess, data }) => {
       if (current && isSuccess && hasLiveComment(data, anchor)) {
-        setChecked({ identifier, anchor, focusStayed });
+        setChecked({ identifier, anchor, commentVisit, focusStayed });
       }
     });
     return () => {
       current = false;
     };
-  }, [anchor, identifier, refetch]);
+  }, [anchor, identifier, refetch, commentVisit]);
 
   const commentAnchor =
     checked?.identifier === identifier &&
     checked.anchor === anchor &&
+    checked.commentVisit === commentVisit &&
     hasLiveComment(items, anchor)
       ? checked
       : null;
@@ -1823,7 +1843,7 @@ function Activity({
               <CommentThread
                 first={row.comment}
                 replies={row.replies}
-                anchor={jump ?? anchor}
+                anchor={jump ?? commentAnchor?.anchor ?? null}
                 names={names}
                 mentions={mentions}
                 identifier={identifier}
@@ -2328,12 +2348,14 @@ const sendKeys = new Map<string, string>();
 
 export function CommentForm({
   taskId,
+  archived = false,
   identifier,
   mentions,
   hint,
   reply,
 }: {
   taskId: TaskId;
+  archived?: boolean;
   identifier: string;
   mentions: MentionSource;
   hint?: ReactNode;
@@ -2407,12 +2429,20 @@ export function CommentForm({
           {
             id: "comment",
             label: "Write a comment",
+            ...commandShortcut("comment"),
             worksOffline: true,
             run: () => editor.current?.focus(),
           },
         ],
   );
   const form = useRef<HTMLFormElement>(null);
+  const online = useOnline();
+  const canJump = !reply && !archived && (online || body.trim());
+  useTaskKeys((key, event) => {
+    if (key !== "comment" || !canJump) return;
+    event.preventDefault();
+    form.current?.focus();
+  });
   useEffect(() => {
     let before = Number.POSITIVE_INFINITY;
     const page = new ResizeObserver(() => {
