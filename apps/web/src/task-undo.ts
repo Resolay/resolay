@@ -20,6 +20,8 @@ const words = {
   dueOn: "due date",
   labelIds: "labels",
   duplicateOf: "duplicate link",
+  related: "related task",
+  removeRelated: "related task",
 };
 const fields = Object.keys(words) as (keyof typeof words)[];
 const archive = "archivedAt";
@@ -37,8 +39,15 @@ export function undoOf(
   const field =
     typeof change === "string" ? change : fields.find((key) => key in change);
   if (!field) return;
+  const isRelation = field === "related" || field === "removeRelated";
+  const relationRef =
+    isRelation && typeof change === "object" ? change[field]?.[0] : undefined;
   const value = (task: ListedTask) =>
-    field === "labelIds" ? [...task.labelIds].sort().join() : task[field];
+    field === "labelIds"
+      ? [...task.labelIds].sort().join()
+      : isRelation
+        ? ""
+        : task[field];
   const session = captureSession(client);
   const key = idempotencyKey();
   let left: Written[] = [];
@@ -56,7 +65,11 @@ export function undoOf(
       (field === "delegateId" && assigneeId !== saved.assigneeId);
     const values = (latest: Task): UpdateTask => {
       if (field === "duplicateOf") return { duplicateOf: null };
-      if (field !== "labelIds")
+      if (field === "related" && relationRef)
+        return { removeRelated: [relationRef] };
+      if (field === "removeRelated" && relationRef)
+        return { related: [relationRef] };
+      if (field !== "labelIds" && !isRelation)
         return {
           [field]: before[field],
           ...(both && { assigneeId, delegateId }),
@@ -69,7 +82,9 @@ export function undoOf(
       return { labelIds: [...labelIds] };
     };
     const retry =
-      field === "delegateId" || field === "duplicateOf" ? () => null : values;
+      field === "delegateId" || field === "duplicateOf" || isRelation
+        ? () => null
+        : values;
     const { task } = await saveChange(saved, values(saved), retry);
     showSavedTask(client, task, session, saved);
   };
@@ -78,12 +93,14 @@ export function undoOf(
     task: { identifier: "" },
     paths: [location.pathname],
     waiting: "pending",
-    onlineOnly: field === "duplicateOf",
+    onlineOnly: field === "duplicateOf" || isRelation,
     settled: sent.then((written) => {
       left = written.filter(({ before, saved }) =>
-        field === "duplicateOf" && typeof change === "object"
-          ? before.duplicateOf !== change.duplicateOf
-          : value(before) !== value(saved),
+        isRelation
+          ? Boolean(relationRef)
+          : field === "duplicateOf" && typeof change === "object"
+            ? before.duplicateOf !== change.duplicateOf
+            : value(before) !== value(saved),
       );
       undo.waiting = left[0] ? undefined : "refused";
       undo.task = left[0]?.saved ?? undo.task;
@@ -97,6 +114,10 @@ export function undoOf(
             : `Task archived · ${undo.task.identifier}`;
       else if (field === "duplicateOf")
         undo.done = `Marked ${undo.task.identifier} as a duplicate`;
+      else if (field === "related")
+        undo.done = `Related ${undo.task.identifier} and ${relationRef}`;
+      else if (field === "removeRelated")
+        undo.done = `Removed relation to ${relationRef}`;
       else
         undo.done = `Changed ${words[field]} of ${left.length > 1 ? `${left.length} tasks` : undo.task.identifier}`;
     }),

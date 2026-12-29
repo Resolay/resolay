@@ -101,6 +101,7 @@ test("a task moved to another project takes that project's next number, and its 
     "Copy link",
     "Copy git branch name",
     "Archive task",
+    "Add related task…",
     "Mark as duplicate of…",
   ]);
   await actions.getByRole("menuitem", { name: "Move to team…" }).click();
