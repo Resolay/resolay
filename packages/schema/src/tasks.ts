@@ -1224,10 +1224,13 @@ export const getTaskRoute = createRoute({
 });
 
 export const ReorderTask = z
-  .union([
-    z.strictObject({ taskId: TaskId, before: z.union([TaskId, z.null()]) }),
-    z.strictObject({ taskId: TaskId, after: TaskId }),
-  ])
+  .union(
+    [
+      z.strictObject({ taskId: TaskId, before: z.union([TaskId, z.null()]) }),
+      z.strictObject({ taskId: TaskId, after: TaskId }),
+    ],
+    { error: "Supply exactly one of before or after." },
+  )
   .refine(
     (move) => move.taskId !== ("before" in move ? move.before : move.after),
     "Choose a different task as the destination.",

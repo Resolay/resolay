@@ -49,7 +49,7 @@ async function setup() {
 }
 
 test("only shared view writers can place two live tasks, with the same refusal for every unavailable task", async () => {
-  const { w, lead, a, b, c, move } = await setup();
+  const { w, lead, team, a, b, c, move } = await setup();
   const guest = await person(w, "guest");
   const key = await personalToken(w, w.admin, ["read", "tasks:write"]);
   const reader = await personalToken(w, lead, ["read"]);
@@ -61,11 +61,13 @@ test("only shared view writers can place two live tasks, with the same refusal f
   });
   expect((await taskAction(w, lead, b, "archive")).status).toBe(200);
   const valid = { taskId: c, before: a };
+  for (const body of [{ taskId: c }, { ...valid, after: b }])
+    expect(refused(await move(body), "validation")).toMatchObject({
+      errors: [{ detail: "Supply exactly one of before or after." }],
+    });
   for (const body of [
-    { taskId: c },
     { taskId: c, after: null },
     { taskId: c, after: c.toUpperCase() },
-    { ...valid, after: b },
     { ...valid, before: "ENG-1" },
     { ...valid, version: 1 },
   ])
@@ -73,15 +75,27 @@ test("only shared view writers can place two live tasks, with the same refusal f
   refused(await move({ taskId: b, before: a }, reader), "forbidden");
   const hidden = refused(await move(valid, guest.credentials), "not-found");
   expect((await changeVisibility(w, lead, "ENG", "public")).status).toBe(200);
-  for (const as of [key, agent])
-    expect((await move(valid, as)).body).toEqual(hidden);
+  const gate = await heldTransaction(w);
+  await gate.query(
+    "select from project join task on project.id=task.project_id where project.id=$1 for update",
+    [team.id],
+  );
+  for (const as of [key, agent, guest.credentials]) {
+    const answer = move(valid, as);
+    settledBeforeTeardown(answer);
+    await expect(
+      untilWaitingOnALock(w, { waiters: [answer], blockedBy: gate.pid }),
+    ).rejects.toThrow("finished without waiting");
+    if (as === guest.credentials) refused(await answer, "forbidden");
+    else expect((await answer).body).toEqual(hidden);
+  }
+  await gate.end("ROLLBACK");
   for (const id of [b, other.id, crypto.randomUUID()]) {
     for (const as of [lead, guest.credentials]) {
       expect((await move({ taskId: id, before: a }, as)).body).toEqual(hidden);
       expect((await move({ taskId: c, after: id }, as)).body).toEqual(hidden);
     }
   }
-  refused(await move(valid, guest.credentials), "forbidden");
   expect((await move(valid, w.admin)).body).toEqual({ changed: true });
 });
 
@@ -102,8 +116,12 @@ test("an agent moves by UUID through MCP only after joining, outside read-only m
     result: { isError: true },
   });
   await setMember(w, "ENG", agent.id, "member", lead);
+  const message = "Supply exactly one of before or after.";
   await expect(call({ before: a, after: a })).resolves.toMatchObject({
-    result: { isError: true },
+    result: {
+      isError: true,
+      content: [{ text: expect.stringContaining(message) }],
+    },
   });
   await expect(call({ before: a })).resolves.toMatchObject({
     result: { structuredContent: { changed: true } },

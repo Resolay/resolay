@@ -213,7 +213,7 @@ const fieldNotes = new Map(
     "Label IDs from list_task_labels.": "labelIds",
     "A team ID from list_teams.": "projectId teamId leadTeamId",
     "Team IDs from list_teams.": "teamIds",
-    "A task UUID from list_tasks.":
+    "A task UUID from a full list_tasks row (compact: false).":
       "reorder_task:taskId reorder_task:before reorder_task:after",
     "A task ID, or an identifier such as ENG-42.":
       "get_task:id save_task:id taskId parent parentId ancestor",

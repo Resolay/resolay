@@ -3,7 +3,11 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Caller } from "../http/caller.ts";
 import type { Transaction } from "./client.ts";
 import { holdCallerRole } from "./locks.ts";
-import { projectKeyIs } from "./projects.ts";
+import {
+  projectKeyIs,
+  reachesStoredPrivateTeam,
+  readsTeam,
+} from "./projects.ts";
 import { project, task } from "./schema.ts";
 import { holdViewTeam } from "./views.ts";
 
@@ -19,36 +23,49 @@ export async function reorderTask(
   key: ProjectKey,
   move: ReorderTask,
 ) {
-  const caller = await holdCallerRole(tx, authenticated);
-  const [team] = await tx
-    .select({ id: project.id, next: project.nextNumber })
-    .from(project)
-    .where(and(projectKeyIs(key), isNull(project.deletedAt)))
-    .for("no key update");
   const missing = { problem: "not-found" } as const;
-  if (!team) return missing;
-  const access = await holdViewTeam(tx, caller, team.id);
-  if (!access) return missing;
+  const [seen] = await tx
+    .select({
+      id: project.id,
+      member: reachesStoredPrivateTeam(authenticated, project.id),
+    })
+    .from(project)
+    .where(and(projectKeyIs(key), readsTeam(authenticated, project.id)));
+  if (!seen) return missing;
 
   const { taskId } = move;
   const before = "before" in move;
   const anchor = before ? move.before : move.after;
   const ids = anchor ? [taskId, anchor] : [taskId];
-  const inTeam = eq(task.projectId, team.id);
-  const end = BigInt(team.next) * spacing;
+  const inTeam = eq(task.projectId, seen.id);
 
   const named = (on: Transaction) =>
     on
       .select({ id: task.id, key: manualKey })
       .from(task)
       .where(and(inTeam, inArray(task.id, ids), isNull(task.archivedAt)))
-      .orderBy(task.id)
-      .for("no key update");
+      .orderBy(task.id);
+  const visitor = async () =>
+    (await named(tx)).length === ids.length
+      ? ({ problem: "forbidden" } as const)
+      : missing;
+  if (!seen.member) return visitor();
+
+  const caller = await holdCallerRole(tx, authenticated);
+  const [team] = await tx
+    .select({ next: project.nextNumber })
+    .from(project)
+    .where(and(eq(project.id, seen.id), isNull(project.deletedAt)))
+    .for("no key update");
+  if (!team) return missing;
+  const access = await holdViewTeam(tx, caller, seen.id);
+  if (!access) return missing;
+  if (!access.isMember) return visitor();
+  const end = BigInt(team.next) * spacing;
 
   async function place(on: Transaction) {
-    const rows = await named(on);
+    const rows = await named(on).for("no key update");
     if (rows.length !== ids.length) return missing;
-    if (!access?.isMember) return { problem: "forbidden" } as const;
     const pivot = BigInt(rows.find((row) => row.id === anchor)?.key ?? end);
     const [nearest] = await on
       .select({ id: task.id, key: manualKey })
