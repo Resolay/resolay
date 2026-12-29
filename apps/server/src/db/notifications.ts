@@ -22,6 +22,7 @@ import {
   inArray,
   isNull,
   lte,
+  ne,
   not,
   or,
   type SQL,
@@ -68,6 +69,7 @@ const InboxRow = z.object({
   unread: z.boolean(),
   unread_mention: z.boolean(),
   mention_comment_id: CommentId.nullable(),
+  preview_comment_id: CommentId.nullable(),
   holder_mention_id: CommentId.nullable(),
   holder_mention_at: z.coerce.date().nullable(),
   last_read_at: z.coerce.date().nullable(),
@@ -198,6 +200,7 @@ export async function inboxGroups(
     JOIN ${actor} ON ${actor.id} = n.actor_id AND ${actor.kind} = 'agent'
     JOIN ${comment} ON ${comment.id} = n.comment_id AND ${comment.deletedAt} IS NULL
     WHERE n.user_id = ${reader.id} AND n.task_id = ${sql.raw(group)}.task_id
+      AND ${sql.raw(group)}.unread_mention
       AND n.archived_at IS NULL AND n.read_at IS NULL
       AND ${inArray(sql.raw("n.type"), mentionTypes)}
     ORDER BY n.event_seq LIMIT 1`;
@@ -214,12 +217,17 @@ export async function inboxGroups(
         bool_or(a.read_at IS NULL AND ${awake(sql.raw("a.snoozed_until_at"))}) AS unread_awake,
         bool_or(a.read_at IS NULL) AS unread_any,
         bool_or(a.read_at IS NULL AND ${inArray(sql.raw("a.type"), mentionTypes)}) AS unread_mention,
-        (array_agg(a.comment_id ORDER BY a.event_seq) FILTER (WHERE a.read_at IS NULL
-          AND ${inArray(sql.raw("a.type"), mentionTypes)}
-          AND EXISTS (SELECT 1 FROM ${comment} WHERE ${comment.id} = a.comment_id AND ${comment.deletedAt} IS NULL)))[1] AS mention_comment_id,
+        array_agg(live_comment.id ORDER BY a.event_seq)
+          FILTER (WHERE live_comment.id IS NOT NULL) AS mention_comments,
         max(a.read_at) AS last_read_at,
         CASE WHEN bool_or(${inArray(sql.raw("a.type"), priorityTypes)}) THEN 'priority' ELSE 'other' END AS inbox_tab
-      FROM active a GROUP BY a.task_id
+      FROM active a LEFT JOIN LATERAL (
+        SELECT ${comment.id} FROM ${comment}
+        WHERE ${comment.id} = a.comment_id AND ${comment.deletedAt} IS NULL
+          AND a.read_at IS NULL AND ${inArray(sql.raw("a.type"), mentionTypes)}
+        LIMIT 1
+      ) live_comment ON true
+      GROUP BY a.task_id
     ), shown AS (
       SELECT g.*, CASE WHEN g.snoozed THEN g.unread_any ELSE g.unread_awake END AS unread
       FROM grouped g
@@ -227,7 +235,9 @@ export async function inboxGroups(
     SELECT s.newest_seq, a.id, a.type, s.inbox_tab, a.task_id,
       coalesce(a.comment_id, CASE WHEN a.type IN ('taskAssignedToYou', 'taskDelegatedToYou', 'taskReturnedToYou') THEN (SELECT (e.data -> 'handoff' ->> 'id')::uuid FROM ${event} e WHERE e.seq = a.event_seq) END) AS comment_id,
       a.actor_id, a.pull_request_url, a.created_at,
-      a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.mention_comment_id, s.last_read_at,
+      a.archived_at, a.emailed_at, s.unread, s.unread_mention, s.last_read_at,
+      s.mention_comments[1] AS mention_comment_id,
+      s.mention_comments[cardinality(s.mention_comments)] AS preview_comment_id,
       CASE WHEN s.snoozed THEN s.wakes_at END AS wakes_at
     FROM shown s JOIN active a ON a.task_id = s.task_id AND a.event_seq = s.newest_seq
     WHERE ${filter.includeSnoozed ? sql`true` : sql`NOT s.snoozed`}
@@ -297,9 +307,15 @@ export async function shownNotifications(
   rows: readonly InboxRow[],
   reader: Reader,
 ): Promise<InboxGroup[]> {
-  const commentIds = rows.flatMap((row) =>
-    [row.comment_id, row.holder_mention_id].filter((id) => id !== null),
-  );
+  const commentIds = [
+    ...new Set(
+      rows.flatMap((row) =>
+        [row.comment_id, row.preview_comment_id, row.holder_mention_id].filter(
+          (id) => id !== null,
+        ),
+      ),
+    ),
+  ];
   const [tasks, actors, moves, comments] = await Promise.all([
     summaries(
       db,
@@ -319,19 +335,32 @@ export async function shownNotifications(
             id: comment.id,
             body: comment.body,
             deletedAt: comment.deletedAt,
+            author: {
+              id: actor.id,
+              kind: actor.kind,
+              handle: actor.handle,
+              displayName: actor.displayName,
+            },
           })
           .from(comment)
           .innerJoin(task, eq(task.id, comment.taskId))
+          .leftJoin(
+            actor,
+            and(eq(actor.id, comment.authorId), ne(actor.kind, "system")),
+          )
           .where(and(inArray(comment.id, commentIds), visibleTo(reader))),
   ]);
   const excerpts = new Map(
-    comments.map(({ id, body, deletedAt }) => [
+    comments.map(({ id, body, deletedAt, author }) => [
       id,
       deletedAt
-        ? noExcerpt
+        ? null
         : {
-            excerpt: body.slice(0, commentExcerptLength),
-            text: lineExcerpt(body),
+            author,
+            excerpt: {
+              excerpt: body.slice(0, commentExcerptLength),
+              text: lineExcerpt(body),
+            },
           },
     ]),
   );
@@ -342,6 +371,8 @@ export async function shownNotifications(
     const url = row.pull_request_url ?? move?.url;
     const mention =
       row.holder_mention_id && excerpts.get(row.holder_mention_id);
+    const preview =
+      row.preview_comment_id && excerpts.get(row.preview_comment_id);
     const notice = Notification.parse({
       id: row.id,
       type: row.type,
@@ -351,14 +382,20 @@ export async function shownNotifications(
       readAt: row.unread ? null : (row.last_read_at?.toISOString() ?? null),
       unreadMention: row.unread_mention,
       unreadMentionCommentId: row.mention_comment_id,
-      holderMention:
-        mention && mention !== noExcerpt
-          ? {
-              commentId: row.holder_mention_id,
-              at: row.holder_mention_at?.toISOString(),
-              text: mention.text,
-            }
-          : null,
+      ...(preview && {
+        mentionPreview: {
+          actor: preview.author,
+          commentId: row.preview_comment_id,
+          text: preview.excerpt.text,
+        },
+      }),
+      holderMention: mention
+        ? {
+            commentId: row.holder_mention_id,
+            at: row.holder_mention_at?.toISOString(),
+            text: mention.excerpt.text,
+          }
+        : null,
       snoozedUntilAt: row.wakes_at?.toISOString() ?? null,
       archivedAt: row.archived_at?.toISOString() ?? null,
       emailedAt: row.emailed_at?.toISOString() ?? null,
@@ -369,7 +406,7 @@ export async function shownNotifications(
       comment: row.comment_id
         ? {
             id: row.comment_id,
-            ...(excerpts.get(row.comment_id) ?? noExcerpt),
+            ...(excerpts.get(row.comment_id)?.excerpt ?? noExcerpt),
           }
         : null,
       pullRequest: url

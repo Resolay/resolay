@@ -543,12 +543,17 @@ function InboxRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const chosen = useRef<InboxCommand | null>(null);
   const unread = item.readAt === null;
+  const preview = unread ? item.mentionPreview : undefined;
+  const activity = preview
+    ? { ...item, actor: preview.actor, type: "taskCommentMention" as const }
+    : item;
   const { holderId } = item.task;
   const moved =
     !unread &&
     item.type === "taskReturnedToYou" &&
     holderId !== confirmedPerson();
-  let commentText: ReactNode = item.comment?.text ?? item.comment?.excerpt;
+  let commentText: ReactNode =
+    preview?.text ?? item.comment?.text ?? item.comment?.excerpt;
   if (moved)
     commentText = holderId ? <ActorName id={holderId} /> : "Unassigned";
   const actions = [
@@ -585,14 +590,17 @@ function InboxRow({
             </>
           ) : null}
         </span>
-        <NotificationIcon type={item.type} />
+        <NotificationIcon type={activity.type} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
           <bdi className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
             {item.task.title}
           </bdi>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
-            <span>{inboxSentence(item)}</span>
-            {unread && item.unreadMention && item.category !== "mentions" ? (
+            <span>{inboxSentence(activity)}</span>
+            {unread &&
+            !preview &&
+            item.unreadMention &&
+            item.category !== "mentions" ? (
               <span className="font-medium text-ink">Mentioned you</span>
             ) : null}
             {commentText ? (
