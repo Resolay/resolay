@@ -50,7 +50,6 @@ export function useReactions(
     | null,
   reactions: readonly ReactionSummary[] = [],
   disabledReason?: string,
-  triggerClass = "",
 ) {
   const client = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
@@ -137,7 +136,7 @@ export function useReactions(
         aria-label="Add reaction"
         title={reason ?? "Add reaction"}
         {...gated}
-        className={`grid size-8 shrink-0 place-items-center rounded-md text-ink-muted any-pointer-coarse:size-11 ${reason ? "cursor-not-allowed opacity-50" : "hover:bg-hover hover:text-ink"} ${triggerClass}`}
+        className={`grid size-8 shrink-0 place-items-center rounded-md text-ink-muted any-pointer-coarse:size-11 ${reason ? "cursor-not-allowed opacity-50" : "hover:bg-hover hover:text-ink"}`}
       >
         <ReactionIcon />
       </Popover.Trigger>

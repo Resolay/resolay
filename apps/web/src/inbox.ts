@@ -3,8 +3,11 @@ import type {
   Notification,
   NotificationId,
   NotificationType,
+  OutcomeNotice as OutcomeNoticeSchema,
 } from "@resolay/schema";
 import { insideKeyOwner } from "./shell-keys.ts";
+
+export type OutcomeNotice = ReturnType<typeof OutcomeNoticeSchema.parse>;
 
 export const serverName = "Resolay";
 
@@ -182,6 +185,72 @@ export function unreadBadgeOf(page: {
   return page.data.length === 0 ? null : String(page.data.length);
 }
 
+export type InboxEntry =
+  | { kind: "task"; item: Notification; task: { id: string } }
+  | { kind: "notice"; item: OutcomeNotice; task: { id: string } };
+
+export const noticeTabOf = (n: Pick<OutcomeNotice, "kind">): InboxTab =>
+  n.kind === "mention" ? "priority" : "other";
+export const noticeHash = (n: Pick<OutcomeNotice, "update">) =>
+  `project-update-${n.update.id}`;
+export const noticeRowId = (n: Pick<OutcomeNotice, "outcome" | "update">) =>
+  `${n.outcome.id}#${noticeHash(n)}`;
+export const noticeSentence = ({
+  kind,
+  update,
+}: Pick<OutcomeNotice, "kind" | "update">) =>
+  `${update.author?.displayName ?? serverName} ${kind === "mention" ? "mentioned you in an update" : "posted an update"}`;
+
+export function mergeInbox(
+  tasks: readonly Notification[],
+  notices: readonly OutcomeNotice[],
+  hasMoreTasks = false,
+): InboxEntry[] {
+  const last = hasMoreTasks ? tasks.at(-1) : undefined;
+  const cutoff = last ? Date.parse(last.createdAt) : Number.NEGATIVE_INFINITY;
+  return [
+    ...tasks.map(
+      (item): InboxEntry => ({ kind: "task", item, task: item.task }),
+    ),
+    ...notices
+      .filter((n) => Date.parse(n.createdAt) >= cutoff)
+      .map(
+        (item): InboxEntry => ({
+          kind: "notice",
+          item,
+          task: { id: `notice:${item.id}` },
+        }),
+      ),
+  ].sort((a, b) => Date.parse(b.item.createdAt) - Date.parse(a.item.createdAt));
+}
+
+export function canReadAllNotices(
+  tab: InboxTab | undefined,
+  all: readonly Pick<OutcomeNotice, "id" | "kind" | "createdAt" | "readAt">[],
+  through: Pick<OutcomeNotice, "id" | "createdAt">,
+): boolean {
+  if (tab === undefined) return true;
+  const at = Date.parse(through.createdAt);
+  return !all.some((n) => {
+    if (n.readAt !== null || noticeTabOf(n) === tab) return false;
+    const t = Date.parse(n.createdAt);
+    return t < at || (t === at && n.id <= through.id);
+  });
+}
+
+export function combineBadge(
+  badge: string | null,
+  extra: number,
+): string | null {
+  if (badge === `${unreadBadgePageSize - 1}+`) return badge;
+  const total = (badge === null ? 0 : Number(badge)) + extra;
+  return total >= unreadBadgePageSize
+    ? `${unreadBadgePageSize - 1}+`
+    : total === 0
+      ? null
+      : String(total);
+}
+
 type Tabbed = Pick<Notification, "inboxTab" | "readAt" | "snoozedUntilAt">;
 
 export function everyItemHasATab(
@@ -193,6 +262,7 @@ export function everyItemHasATab(
 export function unreadCountOf(
   tab: InboxTab | undefined,
   items: readonly Tabbed[],
+  notices: readonly Pick<OutcomeNotice, "kind" | "readAt">[] = [],
 ): string | null {
   const unread = items.filter(
     ({ inboxTab, readAt, snoozedUntilAt }) =>
@@ -200,7 +270,10 @@ export function unreadCountOf(
       readAt === null &&
       snoozedUntilAt === null,
   );
-  return unreadBadgeOf({ data: unread, nextCursor: null });
+  const extra = notices.filter(
+    (n) => (tab === undefined || noticeTabOf(n) === tab) && n.readAt === null,
+  ).length;
+  return combineBadge(unreadBadgeOf({ data: unread, nextCursor: null }), extra);
 }
 
 export function firstWakeAt(

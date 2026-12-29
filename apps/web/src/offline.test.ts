@@ -40,6 +40,7 @@ describe("offlineRuleFor", () => {
     "/api/v1/projects/ENG/statuses",
     "/api/v1/labels?project=ENG&limit=200",
     "/api/v1/view-preferences?viewType=myTasks",
+    "/api/v1/view-preferences?viewType=outcomeTasks",
   ])("GET %s is saved as the signed-in person's data", (path) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
@@ -54,6 +55,7 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
     "/api/v1/notifications?includeSnoozed=true&limit=200",
     "/api/v1/notifications?unreadOnly=true&limit=200",
+    "/api/v1/outcome-notices",
   ])("GET %s is saved as rows from all teams of the person", (path) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "acrossTeams" });
   });

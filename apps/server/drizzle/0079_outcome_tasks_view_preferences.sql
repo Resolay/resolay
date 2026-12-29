@@ -1,0 +1,2 @@
+ALTER TABLE "view_preferences" DROP CONSTRAINT "view_preferences_view_type";--> statement-breakpoint
+ALTER TABLE "view_preferences" ADD CONSTRAINT "view_preferences_view_type" CHECK ("view_preferences"."view_type" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity', 'outcomeTasks'));

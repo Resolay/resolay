@@ -63,7 +63,7 @@ const savedRoutes: readonly SavedRoute[] = [
     ruleOf: () => personal,
   },
   {
-    path: /^\/api\/v1\/(?:favorites|notifications|outcomes)$/,
+    path: /^\/api\/v1\/(?:favorites|notifications|outcome-notices|outcomes)$/,
     ruleOf: () => acrossTeams,
   },
   {
@@ -89,7 +89,8 @@ const savedRoutes: readonly SavedRoute[] = [
   {
     path: /^\/api\/v1\/view-preferences$/,
     ruleOf: (_, query) =>
-      query.get("viewType") === "myTasks"
+      query.get("viewType") === "myTasks" ||
+      query.get("viewType") === "outcomeTasks"
         ? personal
         : ofTeam(query.get("project")),
   },

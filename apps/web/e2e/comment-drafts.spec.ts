@@ -251,7 +251,7 @@ test("a hand-off note closed with Escape or a click outside is there again for t
   });
   await dialog.getByLabel("Delegate").selectOption(teammate.user.id);
   await note.press("End");
-  await note.evaluate((editor) => {
+  await page.evaluate(() => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
       if (this === sessionStorage && key === "resolay-comment-drafts")
@@ -265,12 +265,8 @@ test("a hand-off note closed with Escape or a click outside is there again for t
       },
       { once: true },
     );
-    const data = new DataTransfer();
-    data.setData("text/plain", ".");
-    editor.dispatchEvent(
-      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
-    );
   });
+  await page.keyboard.type(".");
   await expect(dialog.getByRole("alert")).toContainText(
     "This text is not saved",
   );

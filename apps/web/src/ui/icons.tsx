@@ -56,7 +56,11 @@ export const StarIcon = ({ filled }: { filled: boolean }) => (
 
 const target =
   "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4";
-export const OutcomeIcon = () => <LineIcon className="size-3.5" d={target} />;
+export const OutcomeIcon = ({
+  className = "size-3.5",
+}: {
+  className?: string;
+}) => <LineIcon className={className} d={target} />;
 
 export const ReactionIcon = () => (
   <LineIcon d="M13.3 9.5a5.5 5.5 0 1 1-6.8-6.8M5.8 9.2a2.7 2.7 0 0 0 4.4 0M6.2 6.5h.01M9.8 6.5h.01M12.5 2v4M10.5 4h4" />

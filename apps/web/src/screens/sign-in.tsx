@@ -128,7 +128,11 @@ export function SignInForms({
   return (
     <>
       {notice}
-      <SingleSignOnLinks providers={instance.ssoProviders} {...providerLinks} />
+      <SingleSignOnLinks
+        providers={instance.ssoProviders}
+        passwordSignIn={instance.passwordSignIn}
+        {...providerLinks}
+      />
       {instance.passwordSignIn ? (
         <form
           className="grid gap-4"
@@ -184,14 +188,18 @@ function SingleSignOnDenied({ reason }: { reason: SsoDenyReason }) {
 
 export function SingleSignOnLinks({
   providers,
+  passwordSignIn = true,
   returnTo = null,
   inNewTab = false,
 }: {
   providers: Instance["ssoProviders"];
+  passwordSignIn?: boolean;
   returnTo?: string | null;
   inNewTab?: boolean;
 }) {
   if (providers.length === 0) return null;
+  const variant =
+    !passwordSignIn && providers.length === 1 ? "primary" : "secondary";
   return (
     <div className="grid gap-2">
       {providers.map((provider) => (
@@ -199,7 +207,7 @@ export function SingleSignOnLinks({
           key={provider.slug}
           href={ssoStartPath(provider, returnTo)}
           target={inNewTab ? "_blank" : undefined}
-          className={buttonStyles("secondary")}
+          className={buttonStyles(variant)}
         >
           Continue with {provider.displayName}
         </a>

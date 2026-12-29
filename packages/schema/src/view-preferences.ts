@@ -29,10 +29,11 @@ export const ViewType = z
     "myTasksCreatedByMe",
     "myTasksSubscribedTo",
     "myTasksActivity",
+    "outcomeTasks",
   ])
   .openapi("ViewType", {
     description:
-      "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks.",
+      "`allTasks`, `activeTasks` and `backlog` are a project's task views. The others are the tabs of My tasks and a project's tasks.",
   });
 export type ViewType = z.infer<typeof ViewType>;
 
@@ -175,6 +176,19 @@ export const viewPreferencesOf = {
       viewOrdering,
     })
     .partial(),
+  outcomeTasks: z
+    .strictObject({
+      ...myTasksPreferences,
+      layout,
+      taskGrouping: taskGrouping.extract([
+        "statusType",
+        "status",
+        "priority",
+        "assignee",
+        "none",
+      ]),
+    })
+    .partial(),
 } satisfies { [View in ViewType]: z.ZodType };
 
 export const ViewPreferencesValues = z
@@ -226,6 +240,7 @@ export const CreateViewPreferences = z
     creating("myTasksCreatedByMe"),
     creating("myTasksSubscribedTo"),
     creating("myTasksActivity"),
+    creating("outcomeTasks"),
   ])
   .openapi("CreateViewPreferences", {
     description:
