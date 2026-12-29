@@ -976,7 +976,7 @@ export function TaskComposeDialog({
                 }
               >
                 <option value="">Delegate to…</option>
-                <DelegateOptions {...candidates} />
+                <DelegateOptions {...candidates} prefix="Delegate: " />
               </SelectField>
             </div>
             <PropertyChip

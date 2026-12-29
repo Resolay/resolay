@@ -78,8 +78,8 @@ test("a person receives the hand-off and note in their Inbox from New task", asy
   await draft.title.fill(title);
   await expect(draft.delegate.locator("option")).toHaveText([
     "Delegate to…",
-    reader.user.displayName,
-    `${helper.displayName} · agent of ${me.displayName}`,
+    `Delegate: ${reader.user.displayName}`,
+    `Delegate: ${helper.displayName} · agent of ${me.displayName}`,
   ]);
   for (const person of [me, outside.user, suspended.user]) {
     await expect(
@@ -131,6 +131,7 @@ test("each task in a pasted list is handed to the agent with the note", async ({
   const create = draft.dialog.getByRole("button", { name: "Create 2 tasks" });
   await create.click();
   await draft.delegate.selectOption(helper.id);
+  await expect(draft.delegate.locator(":checked")).toHaveText(/^Delegate: /);
   await draft.note.fill(note);
   await create.click();
   await expect(draft.dialog).toBeHidden();

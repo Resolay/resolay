@@ -15,14 +15,15 @@ const limit = 50;
 export function DelegateOptions({
   members,
   others,
-}: ReturnType<typeof useTeamActors>) {
+  prefix = "",
+}: ReturnType<typeof useTeamActors> & { prefix?: string }) {
   const actorText = useActorText();
   const people = members.filter((actor) => actor.kind === "human");
   const agents = members.filter((actor) => actor.kind === "agent");
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames([...members, ...others]);
   const option = ({ id, handle, displayName }: EligibleActor) => {
-    const name = actorText(id);
+    const name = prefix + actorText(id);
     return (
       <option key={id} value={id}>
         {duplicates.has(displayName) ? `${name} (@${handle})` : name}
