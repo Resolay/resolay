@@ -8,8 +8,13 @@ import {
   updateOutcomeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { answered, changeCheckAnswered, nextChangeCheck } from "./api.ts";
-import { uniqueSuffix } from "./instance.ts";
+import {
+  answered,
+  changeCheckAnswered,
+  nextChangeCheck,
+  returnToWindow,
+} from "./api.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
@@ -196,6 +201,49 @@ test("a teammate's changes update the project and the list while an open edit st
     .click();
   await expect(page.getByText("Not available offline")).toBeVisible();
   await expect(page.getByRole("progressbar")).toHaveCount(0);
+});
+
+test("archiving a project while its start date is open returns focus to the heading", async ({
+  page,
+  browser,
+}) => {
+  const { api, team, project, path } = await projectPage();
+  const reader = await newReader(api, team);
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const other = await elsewhere.newPage();
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === `/api/v1/outcomes/${project.id}`
+    )
+      patches.push(request.postDataJSON());
+  });
+  try {
+    await openSignedIn(page, reader.api, path);
+    const start = page.getByRole("button", { name: /^Start date: / });
+    const input = page.getByLabel("Start date", { exact: true });
+    await start.focus();
+    await page.keyboard.press("Enter");
+    await input.fill("2026-02-01");
+    await expect(input).toBeFocused();
+
+    await openSignedIn(other, api, path);
+    await other.getByRole("button", { name: "Project actions" }).click();
+    await other.getByRole("menuitem", { name: "Archive", exact: true }).click();
+    await expect(
+      other.getByRole("button", { name: /^Start date: / }),
+    ).toBeDisabled();
+
+    await returnToWindow(page);
+    await expect(input).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: project.name, level: 1 }),
+    ).toBeFocused();
+    expect(patches).toEqual([]);
+  } finally {
+    await elsewhere.close();
+  }
 });
 
 for (const width of [1280, 390]) {

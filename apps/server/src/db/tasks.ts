@@ -11,7 +11,7 @@ import {
   LabelId,
   ListedTask,
   type OutcomeId,
-  type ProjectId,
+  ProjectId,
   PullRequestUrl,
   StatusId,
   StatusType,
@@ -1909,6 +1909,12 @@ function sortKeyOf(
         cursorKey: z.int(),
         param: (key) => sql`${key}::integer`,
       };
+    case "manual":
+      return {
+        expression: sql`coalesce(${task.manualKey}, ${task.number}::numeric * 1000000000000000000)`,
+        cursorKey: z.string().regex(/^\d{1,28}$/),
+        param: (key) => sql`${key}::numeric`,
+      };
     case "priorityDueOn":
       return {
         expression: sql`((CASE WHEN ${task.priority} = 0 THEN '5' ELSE ${task.priority}::text END) || CASE WHEN ${task.dueOn} IS NULL THEN '1' ELSE '0' || to_char(${task.dueOn}::timestamp, 'YYYY-MM-DD') END) COLLATE "C"`,
@@ -1950,6 +1956,7 @@ function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
 }
 
 const TaskCursor = z.object({
+  teamId: ProjectId.optional(),
   sort: z.string(),
   key: z.union([z.string(), z.number()]),
   id: TaskId,
@@ -1964,10 +1971,10 @@ type CursorStart =
   | { valid: false; errors: ValidationIssue[] };
 
 function decodeTaskCursor(
-  cursor: string | undefined,
-  sort: TaskSort,
+  { cursor, sort }: TaskListQuery,
   key: SortKey,
   view: z.infer<typeof TaskCursor>["view"],
+  teamId?: ProjectId,
 ): CursorStart {
   if (cursor === undefined) return { valid: true, after: null };
   const invalid: CursorStart = {
@@ -1989,6 +1996,7 @@ function decodeTaskCursor(
   }
   const parsed = TaskCursor.safeParse(decoded);
   if (!parsed.success || parsed.data.sort !== sort) return invalid;
+  if (parsed.data.teamId !== teamId) return invalid;
   if (!isDeepStrictEqual(parsed.data.view, view)) return invalid;
   const after = key.cursorKey.safeParse(parsed.data.key);
   if (!after.success) return invalid;
@@ -1999,9 +2007,10 @@ function taskCursor(
   sort: TaskSort,
   row: { cursorValue: string | number; id: TaskId },
   view: z.infer<typeof TaskCursor>["view"],
+  teamId?: ProjectId,
 ) {
   return Buffer.from(
-    JSON.stringify({ sort, key: row.cursorValue, id: row.id, view }),
+    JSON.stringify({ sort, key: row.cursorValue, id: row.id, view, teamId }),
   ).toString("base64url");
 }
 
@@ -2189,6 +2198,7 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
   const usesDay = filter.data.some(({ field }) => field === "due");
   return {
     name: view.name,
+    projectId: view.projectId,
     shown,
     paged: usesDay ? { ...shown, day: today } : shown,
     matching: and(
@@ -2375,8 +2385,6 @@ export async function taskPage(
     };
   }
   const { descending, key } = sorted;
-  const start = decodeTaskCursor(query.cursor, query.sort, key, view?.paged);
-  if (!start.valid) return { problem: "validation", errors: start.errors };
   const named = await locateNamedTasks(db, caller, {
     parent: query.parent,
     ancestor: query.ancestor,
@@ -2384,7 +2392,7 @@ export async function taskPage(
     blockedBy: query.blockedBy,
   });
   if (!named) return { problem: "not-found" };
-  let inProject: SQL | undefined;
+  let projectId: ProjectId | undefined;
   if (query.project !== undefined) {
     const lookup = await projectFor(
       db,
@@ -2393,8 +2401,18 @@ export async function taskPage(
       "read",
     );
     if ("problem" in lookup) return { problem: "not-found" };
-    inProject = eq(task.projectId, lookup.found.row.id);
+    projectId = lookup.found.row.id;
   }
+  const manual = query.sort === "manual";
+  const teamId = manual ? (projectId ?? view?.projectId) : undefined;
+  if (manual && (!teamId || (view && teamId !== view.projectId))) {
+    const detail =
+      "For `sort=manual`, specify one team using `team`, `project` or `view`.";
+    const errors = [{ in: "query" as const, pointer: "/sort", detail }];
+    return { problem: "validation", errors };
+  }
+  const start = decodeTaskCursor(query, key, view?.paged, teamId);
+  if (!start.valid) return { problem: "validation", errors: start.errors };
   let inOutcome: SQL | undefined;
   if (query.outcome === "none") {
     inOutcome = isNull(task.outcomeId);
@@ -2432,7 +2450,7 @@ export async function taskPage(
       and(
         visibleTo(caller),
         view?.matching,
-        inProject,
+        projectId === undefined ? undefined : eq(task.projectId, projectId),
         inOutcome,
         named.parent === undefined
           ? undefined
@@ -2594,7 +2612,7 @@ export async function taskPage(
     data: items.map(toListedTask),
     nextCursor:
       rows.length > query.limit && last
-        ? taskCursor(query.sort, last, view?.paged)
+        ? taskCursor(query.sort, last, view?.paged, teamId)
         : null,
     ...(view && { view: view.shown }),
   };

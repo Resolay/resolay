@@ -91,5 +91,5 @@ A finding that must stand is recorded in `packages/schema/api-breaking-acknowled
 
 - **Review.** The check prints a warning for every entry it applies. Reviewers approve each new entry in the pull request that adds it.
 - **One change per entry.** A finding's `text` includes a digest of the values used in the comparison. For an oasdiff finding it covers the operation before and after. For an input constraint such as `maximum` it covers the changed keyword's old and new values. An edit to a different keyword can leave that entry valid.
-- **Expiry.** An entry applies only while its tag is the previous release. After the next release the check fails until the entry is deleted, and that release's notes list every entry under **API**.
+- **Expiry.** An older entry is ignored with one notice, but cannot acknowledge a finding against the present base; remove older entries when adding the next acknowledgement, while unknown and newer tags fail.
 - **No stale entries.** An entry that matches no finding fails the check.

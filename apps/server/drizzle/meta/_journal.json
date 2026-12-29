@@ -505,6 +505,13 @@
       "when": 1798487298340,
       "tag": "0071_outcome_update",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1798512377699,
+      "tag": "0072_task_manual_order",
+      "breakpoints": true
     }
   ]
 }

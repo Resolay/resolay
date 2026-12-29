@@ -52,7 +52,7 @@ import {
   type ShownOutcome,
   showSavedOutcome,
 } from "../outcome-cache.ts";
-import { useComposeProject } from "../shell/command-host.tsx";
+import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import {
   groupRows,
@@ -352,11 +352,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       : undefined;
   const archive = useMutation({
     onMutate: () => ({ session: captureSession(queryClient) }),
-    mutationFn: () =>
-      api.request(
-        outcome.archivedAt ? restoreOutcomeRoute : archiveOutcomeRoute,
-        { params: { id: outcome.id } },
-      ),
+    mutationFn: (archivedAt: Outcome["archivedAt"]) =>
+      api.request(archivedAt ? restoreOutcomeRoute : archiveOutcomeRoute, {
+        params: { id: outcome.id },
+      }),
     onSuccess: (next, _, { session }) =>
       showSavedOutcome(queryClient, session, outcome.id, next, leave),
     onError: async (error, _, context) => {
@@ -375,10 +374,12 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
     locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
-  if (locked && openPicker) {
+  useLayoutEffect(() => {
+    if (!locked || !openPicker) return;
     setOpenPicker(null);
     setDateVersion(null);
-  }
+    focusPageHeading();
+  }, [locked, openPicker]);
   const picker = (name: Picker) => ({
     open: !locked && openPicker === name,
     onOpenChange: (open: boolean) => {
@@ -496,7 +497,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
                 </Button>
               </MenuTrigger>
               <MenuContent align="end">
-                <MenuItem onSelect={() => archive.mutate()}>
+                <MenuItem onSelect={() => archive.mutate(outcome.archivedAt)}>
                   {outcome.archivedAt ? "Restore" : "Archive"}
                 </MenuItem>
               </MenuContent>

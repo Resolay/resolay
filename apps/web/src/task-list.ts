@@ -29,7 +29,7 @@ function priorityRank(task: ListedTask): number {
 }
 
 type SortKey = (task: ListedTask) => number | string;
-type LocalSort = Exclude<TaskSort, "statusHolderSince">;
+type LocalSort = Exclude<TaskSort, "statusHolderSince" | "manual">;
 
 const updatedAt: SortKey = (task) => task.updatedAt;
 const createdAt: SortKey = (task) => task.createdAt;
