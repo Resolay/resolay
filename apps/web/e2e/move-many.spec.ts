@@ -112,15 +112,17 @@ for (const [width, layout] of [
       const withoutMove = bar.getBoundingClientRect().height;
       move.style.removeProperty("display");
       const bounds = bar.getBoundingClientRect();
-      const buttonsFit = [...bar.querySelectorAll("button")].every((button) => {
-        const box = button.getBoundingClientRect();
-        return (
-          box.left >= 0 &&
-          box.right <= innerWidth &&
-          box.top >= bounds.top &&
-          box.bottom <= bounds.bottom
-        );
-      });
+      const buttonsFit = [...bar.querySelectorAll("button")]
+        .filter((button) => button.getClientRects().length > 0)
+        .every((button) => {
+          const box = button.getBoundingClientRect();
+          return (
+            box.left >= 0 &&
+            box.right <= innerWidth &&
+            box.top >= bounds.top &&
+            box.bottom <= bounds.bottom
+          );
+        });
       return buttonsFit && height <= withoutMove + line;
     });
     expect(fits).toBe(true);
