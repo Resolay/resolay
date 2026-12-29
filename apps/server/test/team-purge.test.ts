@@ -71,6 +71,11 @@ const references = {
   "push_delivery.notification_id -> notification.id cascade": "remove",
   "push_delivery.subscription_id -> push_subscription.id cascade":
     "keep target",
+  "reaction.actor_id -> actor.id": "keep target",
+  "reaction.comment_id -> comment.id cascade":
+    "remove reactions of removed comments",
+  "reaction.outcome_update_id -> outcome_update.id cascade":
+    "remove reactions of removed project updates",
   "removed_pull_request.pull_request_id -> pull_request.id": "keep target",
   "removed_pull_request.task_id -> task.id": "remove",
   "saved_view.owner_id -> actor.id": "keep target",

@@ -5,6 +5,7 @@ import {
   OutcomeUpdate,
   type OutcomeUpdateId,
   PageQuery,
+  type ReactionSummary,
 } from "@resolay/schema";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Refusable } from "../events/log.ts";
@@ -23,13 +24,18 @@ import {
   participatingTeams,
 } from "./outcomes.ts";
 import { projectFor } from "./projects.ts";
-import { project, outcomeUpdate as update } from "./schema.ts";
+import { reactionsForOutcomeUpdates } from "./reactions.ts";
+import { project, reaction, outcomeUpdate as update } from "./schema.ts";
 
-function shown(row: typeof update.$inferSelect) {
+function shown(
+  row: typeof update.$inferSelect,
+  reactions: ReactionSummary[] = [],
+) {
   return OutcomeUpdate.parse({
     ...row,
     createdAt: row.createdAt.toISOString(),
     editedAt: row.editedAt?.toISOString() ?? null,
+    reactions,
   });
 }
 
@@ -65,7 +71,14 @@ export function listOutcomeUpdates(
       )
       .orderBy(desc(update.createdAt), desc(update.id))
       .limit(limit + 1);
-    return pageOf(rows, limit, shown);
+    const reactions = await reactionsForOutcomeUpdates(
+      tx,
+      rows.slice(0, limit).map((row) => row.id),
+      caller.actor.id,
+    );
+    return pageOf(rows, limit, (row) =>
+      shown(row, reactions.get(row.id) ?? []),
+    );
   }, readSnapshot);
 }
 
@@ -107,7 +120,13 @@ export async function postOutcomeUpdate(
           })
           .returning();
   if (!row) return { refusal: { problem: "not-found" } };
-  return { result: shown(row), events: [] };
+  const reactions =
+    "id" in fields
+      ? ((
+          await reactionsForOutcomeUpdates(tx, [row.id], access.caller.actor.id)
+        ).get(row.id) ?? [])
+      : [];
+  return { result: shown(row, reactions), events: [] };
 }
 
 export type UpdateRefusal =
@@ -149,5 +168,13 @@ export async function changeOutcomeUpdate(
     .set({ ...fields, version: row.version + 1 })
     .where(eq(update.id, row.id))
     .returning();
-  return { result: shown(one(changed)), events: [] };
+  if (!patch) {
+    await tx.delete(reaction).where(eq(reaction.outcomeUpdateId, row.id));
+    return { result: shown(one(changed)), events: [] };
+  }
+  const reactions =
+    (await reactionsForOutcomeUpdates(tx, [row.id], caller.actor.id)).get(
+      row.id,
+    ) ?? [];
+  return { result: shown(one(changed), reactions), events: [] };
 }

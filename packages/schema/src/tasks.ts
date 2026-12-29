@@ -12,6 +12,7 @@ import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
+import { ReactionSummary } from "./reactions.ts";
 import { StatusId } from "./status-id.ts";
 import { StatusType } from "./statuses.ts";
 import { teamAlias } from "./team-input.ts";
@@ -389,6 +390,7 @@ const commentFields = {
   createdAt: z.iso.datetime(),
   editedAt: z.iso.datetime().nullable(),
   deletedAt: z.iso.datetime().nullable(),
+  reactions: z.array(ReactionSummary).optional(),
 };
 
 export const HandoffComment = z

@@ -301,12 +301,13 @@ To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `4
 
 Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates send no notifications or events.
 
-| Request under `/api/v1`                    | Result                                                                                                                                 |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /outcomes/{id}/updates`               | A page of updates, newest first.                                                                                                       |
-| `POST /outcomes/{id}/updates`              | Creates an update and returns it with status `201`. Send `health` (`onTrack`, `atRisk`, or `offTrack`) and a nonblank Markdown `body`. |
-| `PATCH /outcomes/{id}/updates/{updateId}`  | Changes the health, body, or both. Only the author can edit an update.                                                                 |
-| `DELETE /outcomes/{id}/updates/{updateId}` | Removes the update and returns `204`. The author or a person who manages the lead team can delete it.                                  |
+| Request under `/api/v1`                           | Result                                                                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/updates`                      | A page of updates, newest first.                                                                                                       |
+| `POST /outcomes/{id}/updates`                     | Creates an update and returns it with status `201`. Send `health` (`onTrack`, `atRisk`, or `offTrack`) and a nonblank Markdown `body`. |
+| `PATCH /outcomes/{id}/updates/{updateId}`         | Changes the health, body, or both. Only the author can edit an update.                                                                 |
+| `DELETE /outcomes/{id}/updates/{updateId}`        | Removes the update and returns `204`. The author or a person who manages the lead team can delete it.                                  |
+| `PUT /outcomes/{id}/updates/{updateId}/reactions` | Sets or removes the caller's reaction (`👍`, `👀`, `✅`, `❤️`, `🎉`, `🚀`) with `{ emoji, active }`.                                   |
 
 All writes require permission to edit the project. Archived projects return `422 outcome-archived`. Retry the same post with its `Idempotency-Key` within 24 hours to get the current update and its `ETag`. If you lose access or someone deletes the update, the retry returns `404`.
 
@@ -420,6 +421,10 @@ Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/
 `POST /api/v1/tasks/{ref}/archive-state` with `{ "archived": true }` archives a task, and with `false` restores it, only while the task still has the version in `If-Match`. It requires that header, without `*`, and an `Idempotency-Key`, and answers `{ "task": …, "changed": … }`, where `changed` is `false` when the task was in that state already.
 
 `PATCH /api/v1/comments/{id}` accepts `If-Match` too. Send the comment's `editedAt`, or its `createdAt` when `editedAt` is `null`, in double quotes and as the API returned it, such as `If-Match: "2026-01-05T09:30:00.000Z"`. Every edit that changes the text sets a later `editedAt`. When the comment was edited after the time you name, the answer is `412 precondition-failed` with the current `comment`, and nothing is saved. Without the header, or with `*`, the edit replaces any text. An edit to the text that the comment already has changes nothing and answers `200`, whatever time you name.
+
+## Reactions
+
+`PUT /api/v1/comments/{id}/reactions` (`comments:write`) and `PUT /api/v1/outcomes/{id}/updates/{updateId}/reactions` (`tasks:write`) take `{ "emoji", "active" }` with one of `👍`, `👀`, `✅`, `❤️`, `🎉`, `🚀`. A caller sets or removes only their own reaction, and repeating the same request changes nothing. Comment and project update responses carry `reactions` in that emoji order with `count`, `actorIds`, and `reacted`. Reactions emit no events or notifications and do not change edit or update timestamps. Deleted comments return `[]` and refuse writes with `409 comment-deleted`; archived projects refuse writes with `422 outcome-archived`.
 
 ## Stability and deprecation
 

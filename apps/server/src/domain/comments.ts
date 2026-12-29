@@ -40,7 +40,9 @@ export const lastWrittenAt = ({ createdAt, editedAt }: Comment) =>
   editedAt ?? createdAt;
 
 export function shownComment(comment: Comment): Comment {
-  return comment.deletedAt === null ? comment : { ...comment, body: "" };
+  return comment.deletedAt === null
+    ? comment
+    : { ...comment, body: "", reactions: [] };
 }
 
 export function postComment(
@@ -69,6 +71,7 @@ export function postComment(
     deletedAt: null,
     type,
     changeId: null,
+    reactions: [],
     ...unresolved,
   };
   return {

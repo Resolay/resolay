@@ -10,6 +10,7 @@ import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
+import { ReactionSummary, SetReaction } from "./reactions.ts";
 import { StatusType } from "./statuses.ts";
 import { BooleanQuery, IdempotencyKey } from "./tasks.ts";
 
@@ -85,6 +86,7 @@ export const OutcomeUpdate = z
     createdAt: z.iso.datetime(),
     version: z.int().positive(),
     editedAt: z.iso.datetime().nullable(),
+    reactions: z.array(ReactionSummary).optional(),
   })
   .openapi("OutcomeUpdate");
 export type OutcomeUpdate = z.infer<typeof OutcomeUpdate>;
@@ -377,5 +379,21 @@ export const deleteOutcomeUpdateRoute = createRoute({
   responses: {
     204: { description: "The project update was deleted." },
     ...updateErrors,
+  },
+});
+
+export const setOutcomeUpdateReactionRoute = createRoute({
+  method: "put",
+  path: `${updatePath}/reactions`,
+  operationId: "setOutcomeUpdateReaction",
+  security: authenticated,
+  request: {
+    params: params.extend({ updateId: OutcomeUpdateId }),
+    body: { required: true, ...json(SetReaction) },
+  },
+  responses: {
+    200: updateAnswer,
+    ...writeErrors,
+    422: problemResponse("outcome-archived"),
   },
 });

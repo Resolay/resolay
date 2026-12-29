@@ -266,10 +266,11 @@ describe("comments", () => {
     expect(Comment.parse(repeat.body)).toEqual(edited);
     const [updated, ...more] = await eventsAfter(workspace, from, "comment.*");
     expect(more).toEqual([]);
+    const { reactions: _, ...eventComment } = edited;
     expect(updated).toMatchObject({
       type: "comment.updated",
       data: {
-        object: edited,
+        object: eventComment,
         previous: { body: "First draft.", editedAt: null },
         mentions: [bob.id],
       },

@@ -6,6 +6,7 @@ import {
   listCommentsRoute,
   reopenCommentRoute,
   resolveCommentRoute,
+  setCommentReactionRoute,
   updateCommentRoute,
 } from "@resolay/schema";
 import {
@@ -16,6 +17,10 @@ import {
   reviseComment,
   shownRow,
 } from "../../db/comments.ts";
+import {
+  reactionsForComments,
+  setCommentReaction,
+} from "../../db/reactions.ts";
 import { locateCurrentTask } from "../../db/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
@@ -48,7 +53,21 @@ export function registerCommentRoutes(
       start.after,
     );
     if (!rows) return problem(c, "not-found");
-    return c.json(pageOf(rows, query.limit, shownRow), 200);
+    const liveIds = rows
+      .slice(0, query.limit)
+      .filter((row) => row.deletedAt === null)
+      .map((row) => row.id);
+    const reactions = await reactionsForComments(
+      db,
+      liveIds,
+      auth.caller.actor.id,
+    );
+    return c.json(
+      pageOf(rows, query.limit, (row) =>
+        shownRow(row, reactions.get(row.id) ?? []),
+      ),
+      200,
+    );
   });
 
   app.openapi(createCommentRoute, async (c) => {
@@ -126,4 +145,15 @@ export function registerCommentRoutes(
         200,
       );
     });
+
+  app.openapi(setCommentReactionRoute, async (c) => {
+    const auth = authorizeWrite(c, "comments:write");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const done = await transactRefusable(db, (tx) =>
+      setCommentReaction(tx, auth.caller, id, c.req.valid("json")),
+    );
+    if ("refusal" in done) return problem(c, done.refusal.problem);
+    return c.json(done.result, 200);
+  });
 }
