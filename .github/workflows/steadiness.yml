@@ -6,6 +6,9 @@ on:
         description: Total rounds (2 to 99)
         type: number
         default: 5
+      seed:
+        description: Response delay seed for browser tests
+        type: string
       file:
         description: File path substring (cannot begin with a hyphen)
         type: string
@@ -47,12 +50,14 @@ jobs:
         env:
           ROUNDS: ${{ inputs.rounds }}
           FILTER: ${{ inputs.file }}
+          E2E_DELAY_SEED: ${{ inputs.seed }}
           SUITE: ${{ matrix.suite }}
           SPEED: ${{ matrix.speed }}
         run: |
           mkdir -p "$RUNNER_TEMP/steadiness" "$RUNNER_TEMP/steadiness-failures"
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then ROUNDS=2 FILTER=markdown; else ROUNDS=${ROUNDS:-5}; fi
           [[ $ROUNDS =~ ^[1-9][0-9]?$ && $ROUNDS -ge 2 && $FILTER != -* ]]
+          [[ -z $E2E_DELAY_SEED || $E2E_DELAY_SEED =~ ^[0-9]+$ ]]
           rounds=$(((ROUNDS + 1) / 2)) offset=0
           limit=()
           if [[ $SPEED == slow ]]; then

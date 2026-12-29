@@ -41,7 +41,15 @@ export function fetchFromItsOwnAddress(
 
 export const withoutPushManager = "delete window.PushManager";
 
-export const test = base.extend({
+export const test = base.extend<{ resetDelays: undefined }>({
+  resetDelays: [
+    async ({ browserName: _browserName }, use) => {
+      if (process.env.E2E_DELAY_SEED)
+        await fetch(new URL("/reset-delays", serverUrl), { method: "POST" });
+      await use(undefined);
+    },
+    { auto: true },
+  ],
   context: async ({ context, browserName, serviceWorkers }, use) => {
     await fromItsOwnAddress(context);
     const pushLookupsNeverAnswer =

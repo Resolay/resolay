@@ -563,6 +563,7 @@ test("local and CI browser commands select the intended projects and CI shards",
       env: {
         E2E_VOLUME: "1",
         E2E_SHARDS: "2",
+        E2E_DELAY_CHANGED: `\${{ github.event_name == 'pull_request' && matrix.tests == 'workspace' && contains(fromJSON('[1,4,5]'), matrix.part) }}`,
         E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
       },
     }),

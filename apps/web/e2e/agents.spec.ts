@@ -4,6 +4,7 @@ import {
   createCommentRoute,
   createTaskRoute,
   createTeamRoute,
+  listAgentsRoute,
   listAgentTokensRoute,
   listOAuthGrantsRoute,
   listStatusesRoute,
@@ -43,6 +44,7 @@ test.use({
   locale: "en-US",
   timezoneId: "UTC",
   permissions: ["clipboard-read", "clipboard-write"],
+  serviceWorkers: "block",
 });
 
 function agentNamed(name: string) {
@@ -120,10 +122,64 @@ test("an admin opens Administration > Agents after Security, and creating an age
     await onThePage(page, clientSecret),
     "the reloaded page shows no secret",
   ).toBe(false);
+
+  const api = await signedInApi(admin);
+  const created = (await api.requestAll(listAgentsRoute)).find(
+    (candidate) => candidate.clientId === clientId,
+  );
+  if (!created) throw new Error("The created agent appears in the agent list");
+  const { project } = await workspace();
+  const memberTeams = await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      const team = await api.request(createTeamRoute, {
+        body: {
+          key: `A${uniqueSuffix(8).toUpperCase()}`,
+          name: `Agent membership ${uniqueSuffix()} ${"W".repeat(64)}`,
+          visibility: "private",
+        },
+      });
+      await api.request(setProjectMemberRoute, {
+        params: { key: team.key, actorId: created.id },
+        body: { role: "member" },
+      });
+      return team;
+    }),
+  );
+  await page.reload();
+  let releaseMembers = () => {};
+  const membersReleased = new Promise<void>((resolve) => {
+    releaseMembers = resolve;
+  });
+  let memberReadStarted = () => {};
+  const memberReadStartedPromise = new Promise<void>((resolve) => {
+    memberReadStarted = resolve;
+  });
+  const memberKeys = new Set<string>(memberTeams.map(({ key }) => key));
+  const memberPath = /\/api\/v1\/projects\/([^/]+)\/members(?:\?.*)?$/;
+  await page.route(memberPath, async (route) => {
+    const key = new URL(route.request().url()).pathname.match(memberPath)?.[1];
+    if (key === undefined || !memberKeys.has(key)) return route.fallback();
+    memberReadStarted();
+    await membersReleased;
+    await route.continue();
+  });
   await page.getByRole("link", { name: coder.displayName }).click();
   await expect(
     page.getByRole("heading", { name: coder.displayName, level: 1 }),
   ).toBeVisible();
+  const rotateSecret = page
+    .getByRole("region", { name: "Client ID" })
+    .getByRole("button", { name: "Rotate secret" });
+  const teams = page.getByRole("region", { name: "Teams" });
+  await expect(rotateSecret).toBeVisible();
+  await memberReadStartedPromise;
+  await expect(teams).toContainText("Loading…");
+  const before = await rotateSecret.boundingBox();
+  if (before === null) throw new Error("The Rotate secret button has a box");
+  releaseMembers();
+  for (const team of memberTeams) await expect(teams).toContainText(team.name);
+  await expect(teams).toContainText(project.name);
+  await expect.poll(() => rotateSecret.boundingBox()).toEqual(before);
   await expect(
     nav.getByRole("link", { name: "Agents", exact: true }),
   ).toHaveAttribute("aria-current", "page");
