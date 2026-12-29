@@ -970,6 +970,17 @@ test("a personal display stores layout and ordering whole and drops equivalent c
     }),
   ).toEqual({ fieldLabels: false });
   expect(await choose({ fieldLabels: true })).toEqual({});
+  expect(await choose({ orderManually: true })).toMatchObject({
+    orderManually: true,
+  });
+  result(await lead.edit(id, { display: { orderManually: true } }));
+  expect(await choose({ viewOrdering: "priority" })).toEqual({
+    viewOrdering: "priority",
+    orderByTimeInStatus: false,
+    orderByRecentlyFinished: false,
+    orderManually: false,
+  });
+
   expect(
     SavedView.parse({
       ...result(await mia.get(id)),

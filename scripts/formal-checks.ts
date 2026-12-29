@@ -269,6 +269,10 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "manual-order": {
+    actions: ["choose", "send", "answer"],
+    invariants: ["acceptedMovesKeepTheirOrder"],
+  },
   "repeated-writes": {
     actions: [
       "changeByOther",
@@ -975,6 +979,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/manual-order.tla.ts": {
+    inventory: inventory["manual-order"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/repeated-writes.tla.ts": {
@@ -1821,6 +1830,12 @@ export const checks = {
     "undoneGiveBackIsRead",
     "undoGiveBack commitNotificationFanOut",
     valueIs("rows", false, 1, "read"),
+  ),
+  "formal/mutants/manual-order-send-early.tla.ts": mutant(
+    "manual-order",
+    "acceptedMovesKeepTheirOrder",
+    "answer(1,true) answer(0,true)",
+    valueIs("server", "ADCB"),
   ),
   "formal/mutants/repeated-writes-no-comparison.tla.ts": mutant(
     "repeated-writes",

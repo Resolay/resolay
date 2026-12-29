@@ -167,9 +167,11 @@ async function forReader(db: Queryable, caller: Caller, view: SavedView) {
 
 type Display = SavedView["display"];
 const orderOf = (d: Display) =>
-  d.orderByRecentlyFinished
-    ? "finished"
-    : d.orderByTimeInStatus || d.viewOrdering;
+  d.orderManually
+    ? "manual"
+    : d.orderByRecentlyFinished
+      ? "finished"
+      : d.orderByTimeInStatus || d.viewOrdering;
 
 function choices(view: SavedView, changes: Display = {}, next: Display = {}) {
   if (!Object.keys(changes).length) return {};
@@ -186,10 +188,17 @@ function choices(view: SavedView, changes: Display = {}, next: Display = {}) {
     viewOrdering,
     orderByTimeInStatus,
     orderByRecentlyFinished,
+    orderManually,
     ...fields
   } = { ...view.display, ...optionalDefaults, ...changes };
-  const order = { viewOrdering, orderByTimeInStatus, orderByRecentlyFinished };
+  const order = {
+    viewOrdering,
+    orderByTimeInStatus,
+    orderByRecentlyFinished,
+    orderManually,
+  };
   apply(order, orderOf(order) === orderOf(base));
+  if (!base.orderManually && !next.orderManually) delete next.orderManually;
   apply(
     { layout, showTimeline },
     showTimeline === base.showTimeline &&

@@ -83,6 +83,7 @@ import {
   MenuIcon,
   PullRequestIcon,
 } from "./icons.tsx";
+import { OrderHandle, type useManualOrder } from "./manual-order.tsx";
 import { useWriteTrigger } from "./menu.tsx";
 import { PriorityIcon, priorityOf } from "./priority.tsx";
 import { AxisMarks, RowSpans } from "./row-spans.tsx";
@@ -670,6 +671,7 @@ type ItemProps = {
   peek: ReturnType<typeof useTaskPeek>;
   set?: readonly [number, number] | undefined;
   departed?: boolean | undefined;
+  handle?: ReactNode;
 };
 
 function DepartedRow({ children, ...props }: ComponentProps<"li">) {
@@ -851,6 +853,7 @@ function TaskRow(item: ItemProps) {
           </span>
         </Checkbox.Root>
       )}
+      {item.handle}
       <span id={ids.selected} hidden>
         {selected && "Selected"}
       </span>
@@ -935,7 +938,7 @@ function TaskRow(item: ItemProps) {
       aria-posinset={item.set?.[0]}
       aria-setsize={item.set?.[1]}
       data-selected={selected || undefined}
-      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${context ? "max-md:pb-5" : ""}`}
+      className={`group/row relative min-h-10 items-center gap-x-2 gap-y-0 border-line border-b data-selected:bg-tint py-1 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover ${handoff ? `grid md:py-1.5 ${handoffColumns}` : `flex flex-wrap md:flex-nowrap md:py-0 ${axis ? axisRow : `md:[content-visibility:auto] print:[content-visibility:visible] ${row.mention ? "md:h-16 md:pb-6 md:[contain-intrinsic-size:auto_4rem]" : "md:h-10 md:[contain-intrinsic-size:auto_2.5rem]"}`}`} ${rowPadding} ${item.handle ? "pl-16 md:pl-16 min-h-11" : ""} ${context ? "max-md:pb-5" : ""}`}
     >
       {axis ? (
         <div
@@ -1221,9 +1224,11 @@ export function TaskList({
   presentation,
   empty,
   selected,
+  move,
 }: Omit<ViewProps, "groups"> & {
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   selected?: Parameters<typeof useTaskSelection>[2];
+  move?: ReturnType<typeof useManualOrder>["move"] | undefined;
 }) {
   const [events, groups, release, active, departed] = useRowOrder(
     latest,
@@ -1251,6 +1256,10 @@ export function TaskList({
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
     const shown = group.rows.slice(0, Math.max(0, left));
     left -= group.rows.length;
+    const movable =
+      move && shown.length > 1 && selection.rows.length === 0
+        ? shown.map(({ task }) => task)
+        : null;
     return (
       <ul
         className={`@container/rows ${rowsStyle} ${presentation.axis ? "gap-x-2 md:grid md:grid-cols-[auto_auto_auto_minmax(9.5rem,1fr)_minmax(0,max-content)_min(20.5rem,50%)]" : ""}`}
@@ -1271,6 +1280,20 @@ export function TaskList({
               onOpen={onOpen}
               selection={selection}
               peek={peek}
+              handle={
+                movable &&
+                move &&
+                !departed?.(row.task.id) && (
+                  <OrderHandle
+                    task={row.task}
+                    rows={movable}
+                    move={(...args) => {
+                      release();
+                      return move(...args);
+                    }}
+                  />
+                )
+              }
             />
           ))}
         </RowActorLookup>

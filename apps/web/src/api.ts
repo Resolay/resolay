@@ -109,6 +109,7 @@ import {
   type DisplayView,
   showsHandoffLine,
   sortOf,
+  taskSort,
 } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
@@ -455,6 +456,12 @@ function taskListKey(queryKey: QueryKey) {
   return { queryKey, placeholderData };
 }
 
+const manualReads = {
+  refetchOnWindowFocus: "always",
+  refetchOnMount: "always",
+  refetchOnReconnect: "always",
+} as const;
+
 const listReadings = new Map<string, { began: number; session: object }>();
 
 export function projectTasksQuery(
@@ -467,6 +474,7 @@ export function projectTasksQuery(
   const scope = q ? [key, sort, q] : [key, sort];
   return queryOptions({
     ...taskListKey(["tasks", "project", ...scope, handoffLine]),
+    ...(sort === "manual" && manualReads),
     ...(withHandoff && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal, queryKey }) => {
       const reading = { began: Date.now(), session: currentSession() };
@@ -655,13 +663,14 @@ export function viewQuery(id: string) {
 export function viewTasksQuery(view: SavedView, day: string) {
   const { id, version } = view;
   const display = displayOf(view);
-  const sort = sortOf[display.viewOrdering];
+  const sort = taskSort(display);
   const handoffLine = showsHandoffLine(display) ? "true" : undefined;
   const byDay = view.filter.some(({ field }) => field === "due");
   const q = viewTextOf(view);
   const key = ["tasks", "view", id, version, sort, byDay && day, handoffLine];
   return queryOptions({
     ...taskListKey(key),
+    ...(sort === "manual" && manualReads),
     ...(handoffLine && { staleTime: 0 }),
     queryFn: keepingNewerShownTasks(async ({ signal, client }) => {
       const tasks = clientFor((answer) => {

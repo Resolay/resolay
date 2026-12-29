@@ -59,6 +59,12 @@ Next to the workspace menu, or at the top right on a narrow screen, are **Comman
 - A task identifier such as `ENG-42` in shown text links to that task when you can see its team, outside code, links, images, addresses, and longer words; the saved text and the editor stay as typed.
 - On every signed-in page, the first `Tab` shows **Skip to main content**, which moves the focus to the main part. Each team in the sidebar has **Views** beside it for its saved views, and `/settings` opens the first settings page you can see.
 
+## Manual task order
+
+In a team list or saved view, choose **Display → Ordering → Manual**. The list keeps the team's order within each group. Choose **No grouping** to see one queue.
+
+Team members and workspace owners can open a row's **Move** menu to move the task up, down, to the top or to the bottom of its group. On the handle, press `Alt+↑` or `Alt+↓` to move one row. Hold `Shift` to move to either end of the group. Each move changes the order for everyone on the team. Use **Undo** or `Ctrl+Z` (`Command+Z` on macOS) to reverse the last move.
+
 ## Timeline
 
 On **Agents**, switch from **List** to **Timeline** to compare holders over the same 7 or 30 days. The address keeps the range as `timeline=7` or `timeline=30`. Each agent has a separate **Show more** button. A count of **50+** means more tasks are available.

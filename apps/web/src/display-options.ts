@@ -189,6 +189,9 @@ export const sortOf = {
   dateMyActivity: "-myActivityAt",
 } as const satisfies Record<Ordering, TaskSort>;
 
+export const taskSort = (display: Display) =>
+  display.orderManually ? "manual" : sortOf[display.viewOrdering];
+
 export function boardGrouping(grouping: Grouping): Grouping {
   return grouping === "none" ? "status" : grouping;
 }
@@ -214,13 +217,20 @@ export type LocalDisplay = {
 
 export const untouched: LocalDisplay = { base: "personal", changes: {} };
 
-function withOrdering(options: Partial<Display>) {
-  if (options.orderByRecentlyFinished)
-    return { ...options, orderByTimeInStatus: false };
-  if (options.orderByTimeInStatus)
-    return { ...options, orderByRecentlyFinished: false };
-  return options.viewOrdering
-    ? { ...options, orderByTimeInStatus: false, orderByRecentlyFinished: false }
+export function withOrdering<T extends ViewPreferencesValues>(options: T) {
+  const { orderManually, orderByRecentlyFinished, orderByTimeInStatus } =
+    options;
+  return orderManually ||
+    orderByRecentlyFinished ||
+    orderByTimeInStatus ||
+    options.viewOrdering
+    ? {
+        ...options,
+        orderManually: !!orderManually,
+        orderByRecentlyFinished: !orderManually && !!orderByRecentlyFinished,
+        orderByTimeInStatus:
+          !orderManually && !orderByRecentlyFinished && !!orderByTimeInStatus,
+      }
     : options;
 }
 

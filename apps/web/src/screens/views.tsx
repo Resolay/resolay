@@ -36,8 +36,9 @@ import {
 import {
   type Display,
   showsHandoffLine,
-  sortOf,
+  taskSort,
   viewDisplay,
+  withOrdering,
 } from "../display-options.ts";
 import { calendarDay, shortDay } from "../due.ts";
 import { useActorNames } from "../names.ts";
@@ -443,7 +444,10 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
   const own = {
     ...view,
     filter: change?.filter ?? view.filter,
-    display: change?.display ?? { ...view.display, ...preferences },
+    display: change?.display ?? {
+      ...view.display,
+      ...withOrdering(preferences),
+    },
   };
   const shown = asks ? view : own;
   const display = displayOf(shown);
@@ -464,7 +468,7 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
   if (ofView.data && day !== today) setDay(today);
   const list = projectTasksQuery(
     project.key,
-    sortOf[display.viewOrdering],
+    taskSort(display),
     showsHandoffLine(presented),
     q,
   );
@@ -474,7 +478,7 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
     : [ofView, day === today ? ofTeam : ofDay];
   const mayHold = wanted.isPending || (!refiltered && !wanted.data);
   const isHeld = mayHold && q === viewTextOf(view) && !!other.data?.length;
-  const tasks = isHeld ? other : wanted;
+  const tasks = isHeld && !display.orderManually ? other : wanted;
   const copy = { id: "copy-view-link", label: "Copy view link" };
   const link = () => copyLink(view.id, change && location.search);
   usePageCommands("View", () => [{ ...copy, run: link, worksOffline: true }]);
@@ -588,7 +592,7 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
       savedView={view}
       tasks={tasks}
       filters={filters}
-      shownFilters={(isHeld && filtersOfView(view.filter)) || filters}
+      shownFilters={(tasks !== wanted && filtersOfView(view.filter)) || filters}
       today={tasks === ofDay ? day : today}
       display={presented}
       timeZone={view.timeZone}

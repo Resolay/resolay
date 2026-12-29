@@ -30,7 +30,12 @@ const optional = {
   orderByTimeInStatus: false,
   orderByRecentlyFinished: false,
 };
-const ofTeam = { ...optional, showTimeline: false, fieldLastHandoff: false };
+const ofTeam = {
+  ...optional,
+  showTimeline: false,
+  fieldLastHandoff: false,
+  orderManually: false,
+};
 
 function record(
   type: "user" | "workspace",
@@ -392,3 +397,21 @@ test.each([
     expect(layoutFor(narrow, linked, choice)).toBe(expected);
   },
 );
+
+test("Manual overrides another ordering and old preference readers ignore it", () => {
+  const shared = record("workspace", { orderByTimeInStatus: true });
+  const personal = record("user", { orderManually: true });
+  const stored = storedDisplay([shared, personal]);
+  expect(resolveDisplay("allTasks", stored, untouched)).toMatchObject({
+    orderManually: true,
+    orderByTimeInStatus: false,
+  });
+  expect(
+    resolveDisplay("allTasks", stored, {
+      base: "personal",
+      changes: { orderByRecentlyFinished: true },
+    }),
+  ).toMatchObject({ orderManually: false, orderByRecentlyFinished: true });
+  const before = ViewPreferencesValues.omit({ orderManually: true });
+  expect(before.parse(personal.preferences)).toEqual({});
+});

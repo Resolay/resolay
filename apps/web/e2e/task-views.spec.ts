@@ -805,6 +805,7 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
     viewOrdering: "dateCreated",
     orderByTimeInStatus: false,
     orderByRecentlyFinished: false,
+    orderManually: false,
     fieldPriority: false,
     fieldAssignee: false,
   };
@@ -1030,6 +1031,7 @@ test("Set as default gives another member without options of their own the same 
       fieldTimeWithHolder: true,
       orderByTimeInStatus: false,
       orderByRecentlyFinished: false,
+      orderManually: false,
       showTimeline: false,
     });
 
