@@ -368,7 +368,8 @@ test("project tasks group by assignee across two teams, Display fits at 1440x900
   await openSignedIn(page, reader.api, path);
   const tasksSection = page.locator("#project-tasks");
   const display = tasksSection.getByRole("button", { name: "Display options" });
-  await display.click();
+  await display.focus();
+  await page.keyboard.press("Shift+V");
   const menu = page.getByRole("menu", { name: "Display options" });
   await expect(menu).toBeVisible();
   const fits = await menu.evaluate((el) => el.scrollHeight <= el.clientHeight);
@@ -384,6 +385,13 @@ test("project tasks group by assignee across two teams, Display fits at 1440x900
     .click();
   await page.keyboard.press("Escape");
   expect((await saved).status()).toBe(201);
+
+  await page.keyboard.press("Control+b");
+  await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+  const backToList = answered(page, "POST", /\/api\/v1\/view-preferences$/);
+  await page.keyboard.press("Control+b");
+  await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
+  expect((await backToList).status()).toBe(201);
 
   const headings = tasksSection.locator("section h2");
   await expect(headings).toHaveText([
