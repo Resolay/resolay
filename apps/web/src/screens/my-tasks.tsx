@@ -132,21 +132,16 @@ function MyTasksDisplay({
   );
 }
 
-export function MyTasksLayout() {
-  const { pathname, search } = useLocation();
-  const online = useOnline();
-  const filters = useTextFilter();
-  const normalized = pathname.replace(/\/+$/, "");
-  const current = myTasksTabs.find((tab) => tab.path === normalized);
-  const [controls, setControls] = useState<HTMLElement | null>(null);
-  const { data: teams } = useSuspenseQuery(projectsQuery);
+function NoTeam({ pageTitle }: { pageTitle?: string }) {
   const { canCreateTeam, openTeamCreate } = useCommandHost();
-  if (teams.every(({ myRole }) => myRole === null)) {
+  if (pageTitle || canCreateTeam !== undefined) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-6">
-        <h1 className="flex min-h-8 items-center px-2 text-base font-semibold">
-          My tasks
-        </h1>
+      <div className={pageTitle ? "mx-auto max-w-5xl px-4 py-6" : undefined}>
+        {pageTitle && (
+          <h1 className="flex min-h-8 items-center px-2 text-base font-semibold">
+            {pageTitle}
+          </h1>
+        )}
         {canCreateTeam !== undefined && (
           <EmptyState
             title="You are not in a team yet"
@@ -169,6 +164,18 @@ export function MyTasksLayout() {
       </div>
     );
   }
+  return null;
+}
+
+export function MyTasksLayout() {
+  const { pathname, search } = useLocation();
+  const online = useOnline();
+  const filters = useTextFilter();
+  const normalized = pathname.replace(/\/+$/, "");
+  const current = myTasksTabs.find((tab) => tab.path === normalized);
+  const [controls, setControls] = useState<HTMLElement | null>(null);
+  const { canCreate } = useCommandHost();
+  if (!canCreate) return <NoTeam pageTitle="My tasks" />;
   const view =
     !current || current.tab === "assigned" ? "assigneeOrDelegate" : current.tab;
   const { viewType } = myTasksViews[view];
@@ -417,6 +424,8 @@ function MyTasksResults({
   const empty = q
     ? { title: "No tasks match these filters", body: undefined }
     : myTasksViews[view].empty;
+  const emptyPanel = <EmptyState title={empty.title}>{empty.body}</EmptyState>;
+  const noTeam = !q && projects.every(({ myRole }) => myRole === null);
   const count = !offline && result.data ? rows.length : undefined;
   return (
     <>
@@ -431,7 +440,7 @@ function MyTasksResults({
         <LoadingRows />
       ) : (
         <TaskList
-          empty={<EmptyState title={empty.title}>{empty.body}</EmptyState>}
+          empty={noTeam ? <NoTeam /> : emptyPanel}
           groups={groups.map((group) =>
             group.key === "mentions" ? { ...group, footer: more } : group,
           )}

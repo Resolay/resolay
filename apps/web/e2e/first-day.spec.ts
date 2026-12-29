@@ -148,6 +148,51 @@ isolated(
   },
 );
 
+isolated(
+  "a member can see assigned tasks and the My tasks toolbar without joining a public team",
+  async ({ emptyWorkspace: { page, url } }) => {
+    const owner = await signedInApi(admin, undefined, url);
+    const member = await joinByInvite(owner, newcomer);
+    const team = await owner.request(createTeamRoute, {
+      body: { name: "Operations", key: "OPS", visibility: "public" },
+    });
+    const { task } = await owner.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        title: "Review the checklist",
+        assigneeId: member.id,
+      },
+    });
+    await signIn(page, newcomer);
+    const main = page.getByRole("main");
+    const tabs = main.getByRole("navigation", { name: "My tasks" });
+    const empty = main.getByText("You are not in a team yet");
+    await expect(main.getByText(task.title, { exact: true })).toBeVisible();
+    await expect(tabs.getByRole("link", { name: "Assigned" })).toBeVisible();
+    for (const name of ["Filter", "Display options", "New task"]) {
+      await expect(
+        main.getByRole("button", { name, exact: true }),
+      ).toBeEnabled();
+    }
+    await expect(
+      main.getByRole("switch", { name: "Only what I hold" }),
+    ).toBeVisible();
+    await expect(empty).toBeHidden();
+
+    await tabs.getByRole("link", { name: "Created" }).click();
+    await expect(empty).toBeVisible();
+    await expect(
+      main.getByRole("link", { name: "Browse teams" }),
+    ).toBeVisible();
+    await expect(
+      main.getByRole("button", { name: "Create team" }),
+    ).toBeVisible();
+    await page.goto("/my-tasks/created?q=checklist");
+    await expect(main.getByText("No tasks match these filters")).toBeVisible();
+    await expect(empty).toBeHidden();
+  },
+);
+
 test("a missing page offers My tasks inside the sidebar layout after sign-in", async ({
   page,
 }) => {
