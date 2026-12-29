@@ -17,7 +17,12 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   api,
@@ -200,7 +205,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const mentions = useWorkspaceMentionSource();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const entry = useLocation({ select: ({ state }) => state.__TSR_key });
+  const router = useRouter();
   const savedDisplay = useLocation({
     select: ({ state }) => state.outcomeDisplay,
   });
@@ -268,7 +273,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     queries: outcome.teams.map((team) => statusesQuery(team.key)),
   }).flatMap((result) => result.data ?? []);
   const leave = () => {
-    if (history.state?.__TSR_key === entry)
+    const match = router
+      .matchRoutes(router.latestLocation)
+      .find((route) => route.fullPath === "/project/$id");
+    if (OutcomeId.safeParse(match?.params.id).data === outcome.id)
       void navigate({ to: "/projects", search: {} });
   };
   const edit = useMutation({

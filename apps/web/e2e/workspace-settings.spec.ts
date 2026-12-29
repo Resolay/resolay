@@ -346,7 +346,37 @@ test("a reload warns while a workspace save is pending and succeeds after its an
   });
 });
 
-test("a pending workspace save allows app navigation and a failed answer clears the reload warning", async ({
+test("a failed workspace save clears the reload warning", async ({ page }) => {
+  await withDefaultsRestored(async (api) => {
+    await openWorkspaceSettings(page, api);
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/v1/workspace", async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      arrived.resolve();
+      await release.promise;
+      await route.fulfill({ status: 500 });
+    });
+    const form = page.getByRole("form", { name: "Name" });
+    await form.getByLabel("Name").fill("Pending change");
+    await form.getByRole("button", { name: "Save" }).click();
+    await arrived.promise;
+    release.resolve();
+    await expect(form.getByRole("alert")).toBeVisible();
+    await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
+    const reloading = Promise.race([
+      page.waitForEvent("dialog"),
+      page.waitForEvent("framenavigated").then(() => null),
+    ]);
+    void page.evaluate(() => location.reload()).catch(() => {});
+    const unexpected = await reloading;
+    await unexpected?.dismiss();
+    expect(unexpected).toBeNull();
+    await expect(form.getByLabel("Name")).toHaveValue(workspaceName);
+  });
+});
+
+test("a pending workspace save allows navigation inside the app", async ({
   page,
 }) => {
   await withDefaultsRestored(async (api) => {
@@ -374,16 +404,5 @@ test("a pending workspace save allows app navigation and a failed answer clears 
     const failed = answered(page, "PATCH", /^\/api\/v1\/workspace$/);
     release.resolve();
     expect((await failed).status()).toBe(500);
-    await nav.getByRole("link", { name: "Workspace", exact: true }).click();
-    await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
-    const reloading = Promise.race([
-      page.waitForEvent("dialog"),
-      page.waitForEvent("framenavigated").then(() => null),
-    ]);
-    void page.evaluate(() => location.reload()).catch(() => {});
-    const unexpected = await reloading;
-    await unexpected?.dismiss();
-    expect(unexpected).toBeNull();
-    await expect(form.getByLabel("Name")).toHaveValue(workspaceName);
   });
 });
