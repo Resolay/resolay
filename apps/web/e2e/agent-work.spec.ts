@@ -12,11 +12,14 @@ import {
   agentApi,
   changeCheckAnswered,
   nextChangeCheck,
+  signedInApi,
   stopFollowingChanges,
 } from "./api.ts";
 import { test } from "./empty-workspace.ts";
-import { uniqueSuffix } from "./instance.ts";
-import { newReader, workspace } from "./people.ts";
+import { ownAddress, uniqueSuffix } from "./instance.ts";
+import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
@@ -557,7 +560,7 @@ test("started work appears first ahead of a long backlog", async ({
       statusId: started.id,
     },
   });
-  await page.clock.setFixedTime(Date.now() + 20 * 24 * 60 * 60_000);
+  await page.clock.setFixedTime(Date.now() + 5 * 60 * 60_000);
   await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
   const group = page.getByRole("region", {
     name: first.agent.displayName,
@@ -566,10 +569,10 @@ test("started work appears first ahead of a long backlog", async ({
   const rows = group.locator("a[data-row]");
   await expect(rows).toHaveCount(50);
   await expect(rows.first()).toHaveText(task.title);
-  await expect(rows.first()).toHaveAccessibleDescription(/no update in 24 h/);
-  await expect(rows.nth(1)).toHaveAccessibleDescription(
-    /no update yet, 20 days/,
+  await expect(rows.first()).toHaveAccessibleDescription(
+    /no update for 5 hours/,
   );
+  await expect(rows.nth(1)).toHaveAccessibleDescription(/no update yet, 5 h/);
 });
 
 test("Show more and a failed refresh retain the loaded rows", async ({
@@ -697,8 +700,264 @@ test("a row says when the agent last wrote on the task", async ({ page }) => {
   });
   await page.clock.fastForward(5_000);
   await expect(row).toHaveAccessibleDescription(/last update just now/);
-  await page.clock.fastForward("24:01:00");
-  await expect(row).toHaveAccessibleDescription(
-    /no update in 24 h, last 1 day ago/,
+  await page.clock.fastForward("02:01:00");
+  await expect(row).toHaveAccessibleDescription(/no update for 2 hours/);
+  await page.clock.fastForward("22:00:00");
+  await expect(row).toHaveAccessibleDescription(/no update for 1 day/);
+});
+
+test("My agents and All agents switch defaults by ownership, stays in the address, and supports Back", async ({
+  page,
+  emptyInstance: { listenUrl },
+}) => {
+  await stopFollowingChanges(page);
+  const { api, project } = await workspace(listenUrl);
+  const tag = uniqueSuffix();
+  const credentials = {
+    email: `lead-${tag}@example.test`,
+    password: passphrases.reader,
+  };
+  const address = ownAddress();
+  const secondAdmin = await joinByInvite(
+    api,
+    {
+      ...credentials,
+      handle: `lead-${tag}`,
+      displayName: `Lead ${tag}`,
+      role: "admin",
+    },
+    address,
   );
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: secondAdmin.id },
+    body: { role: "member" },
+  });
+  const secondApi = await signedInApi(credentials, address, listenUrl);
+  const reader = await newReader(api, project, undefined, listenUrl);
+
+  const ownAgent = await api.request(createAgentRoute, {
+    body: { displayName: `Cedar ${tag}`, handle: `cedar-${tag}` },
+  });
+  const otherAgent = await secondApi.request(createAgentRoute, {
+    body: { displayName: `Linden ${tag}`, handle: `linden-${tag}` },
+  });
+  for (const agent of [ownAgent, otherAgent]) {
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: agent.id },
+      body: { role: "member" },
+    });
+  }
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: `Audit Cedar ${tag}`,
+      assigneeId: ownAgent.id,
+    },
+  });
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: `Audit Linden ${tag}`,
+      assigneeId: otherAgent.id,
+    },
+  });
+
+  await openSignedIn(page, api, new URL("/agents", listenUrl).href);
+  const scopeGroup = page.getByRole("group", { name: "Agents shown" });
+  const myButton = scopeGroup.getByRole("button", { name: "My agents" });
+  const allButton = scopeGroup.getByRole("button", { name: "All agents" });
+  const rows = page.locator("main a[data-row]");
+
+  await expect(myButton).toHaveAttribute("aria-pressed", "true");
+  await expect(allButton).toHaveAttribute("aria-pressed", "false");
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`]);
+
+  await allButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/agents\?scope=all$/);
+  await expect(allButton).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+
+  await page.reload();
+  await expect(allButton).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(myButton).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`]);
+
+  await allButton.click();
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+  await page
+    .getByRole("link", { name: otherAgent.displayName, exact: true })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`agent=${otherAgent.id}`));
+  await expect(rows).toHaveText([`Audit Linden ${tag}`]);
+  await page.getByRole("link", { name: "All agents" }).click();
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+
+  await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
+  await expect(allButton).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+  await myButton.click();
+  await expect(page).toHaveURL(/\/agents\?scope=mine$/);
+  await expect(page.getByText("You own no agents")).toBeVisible();
+  await page.goBack();
+  await expect(allButton).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+});
+
+test("quiet in-progress tasks stand first in warning color, >7d fold, and times stay live", async ({
+  page,
+  emptyInstance: { listenUrl },
+}) => {
+  await stopFollowingChanges(page);
+  const { api, project } = await workspace(listenUrl);
+  const reader = await newReader(api, project, undefined, listenUrl);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const started = statuses.find(({ type }) => type === "started");
+  if (!started) throw new Error("Missing started status");
+
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Haru", handle: "haru" },
+  });
+  const second = await api.request(createAgentRoute, {
+    body: { displayName: "Koda", handle: "koda" },
+  });
+  for (const each of [agent, second]) {
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: each.id },
+      body: { role: "member" },
+    });
+  }
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Approve release notes",
+      assigneeId: reader.user.id,
+      statusId: started.id,
+    },
+  });
+  const specs = [
+    { title: "Old migration check", ageMs: 144 * 24 * 60 * 60_000 },
+    { title: "Stale cache audit", ageMs: 9 * 24 * 60 * 60_000 },
+    { title: "SAML assertion writer", ageMs: 5 * 60 * 60_000 },
+    { title: "Session cookie check", ageMs: 2 * 60 * 60_000 },
+    { title: "Fresh build step", ageMs: 10 * 60_000 },
+    { title: "Near-quiet lint step", ageMs: 115 * 60_000 },
+  ];
+  const ageByTitle = new Map<string, number>();
+  for (const spec of specs) {
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: spec.title,
+        assigneeId: reader.user.id,
+        delegateId: agent.id,
+        statusId: started.id,
+      },
+    });
+    ageByTitle.set(spec.title, spec.ageMs);
+  }
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Koda active task",
+      assigneeId: reader.user.id,
+      delegateId: second.id,
+      statusId: started.id,
+    },
+  });
+
+  const baseTime = Date.parse("2026-12-26T10:00:00Z");
+  await page.clock.install({ time: baseTime });
+  let batchReads = 0;
+  await page.route("**/api/v1/agent-tasks", async (route) => {
+    batchReads++;
+    const response = await route.fetch();
+    const json = (await response.json()) as {
+      data: Array<{
+        agentId: string;
+        data: Array<{
+          title: string;
+          holderActedAt?: string | null;
+          holderSince?: string | null;
+        }>;
+      }>;
+    };
+    for (const group of json.data) {
+      for (const task of group.data) {
+        const ageMs = ageByTitle.get(task.title);
+        if (ageMs !== undefined) {
+          const at = new Date(baseTime - ageMs).toISOString();
+          task.holderActedAt = at;
+          task.holderSince = at;
+        }
+      }
+    }
+    await route.fulfill({ response, json });
+  });
+
+  await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
+  await expect(
+    page.getByRole("link", { name: /^Waiting for you · 1/ }),
+  ).toBeVisible();
+
+  const haru = page.getByRole("region", { name: "Haru", exact: true });
+  const rows = haru.locator("a[data-row]");
+  await expect(rows).toHaveText([
+    "SAML assertion writer",
+    "Session cookie check",
+    "Fresh build step",
+    "Near-quiet lint step",
+  ]);
+  await expect(rows.first()).toHaveAccessibleDescription(
+    /no update for 5 hours/,
+  );
+  const quietColor = await haru
+    .getByText("no update for 5 hours")
+    .evaluate((el) => getComputedStyle(el).color);
+  const activeColor = await haru
+    .getByText("last update 10 min ago")
+    .evaluate((el) => getComputedStyle(el).color);
+  expect(quietColor).not.toBe(activeColor);
+
+  const fold = haru.getByRole("button", {
+    name: "2 tasks silent for more than 7 days",
+  });
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.focus();
+  await page.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(rows).toHaveText([
+    "SAML assertion writer",
+    "Session cookie check",
+    "Fresh build step",
+    "Near-quiet lint step",
+    "Stale cache audit",
+    "Old migration check",
+  ]);
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(rows).toHaveCount(4);
+
+  await page.clock.fastForward(10 * 60_000);
+  await expect(rows).toHaveText([
+    "SAML assertion writer",
+    "Session cookie check",
+    "Near-quiet lint step",
+    "Fresh build step",
+  ]);
+  await expect(rows.nth(2)).toHaveAccessibleDescription(
+    /no update for 2 hours/,
+  );
+  expect(batchReads).toBe(1);
+
+  for (const width of [1280, 390]) {
+    await resizeApp(page, { width, height: 850 });
+    await expectNoHorizontalScroll(page);
+  }
 });

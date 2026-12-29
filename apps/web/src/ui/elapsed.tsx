@@ -9,6 +9,7 @@ import type { Names } from "../changes.ts";
 import {
   duration,
   elapsed,
+  isQuietUpdate,
   lastUpdate,
   millisecondsSince,
   type StatusTotal,
@@ -114,20 +115,18 @@ export function LastUpdate({ row, id, className = "" }: Place & { row: Row }) {
   const { holderId, holderActedAt } = row.task;
   const { name } = useContext(RowActorLookup)(holderId, "a former member");
   const at = holderActedAt ?? heldSince(row);
+  const started = row.status?.type === "started";
   const words = useSyncExternalStore(everyTenSeconds, () =>
-    at
-      ? lastUpdate(
-          at,
-          holderActedAt ? null : name,
-          row.status?.type === "started",
-        )
-      : "",
+    at ? lastUpdate(at, holderActedAt ? null : name, started) : "",
+  );
+  const quiet = useSyncExternalStore(everyTenSeconds, () =>
+    at ? isQuietUpdate(at, started) : false,
   );
   return (
     <span
       id={id}
       title={at ? startFormat.format(new Date(at)) : undefined}
-      className={`relative z-10 min-w-0 pointer-coarse:pointer-events-none truncate text-xs text-ink-muted ${className}`}
+      className={`relative z-10 min-w-0 pointer-coarse:pointer-events-none truncate text-xs ${quiet ? "text-danger" : "text-ink-muted"} ${className}`}
     >
       {words}
     </span>

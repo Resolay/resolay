@@ -16,10 +16,11 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Suspense, useId, useRef } from "react";
+import { Suspense, useId, useRef, useState } from "react";
 import { thisWeek } from "../activity.ts";
 import * as queries from "../api.ts";
 import { displayViews, teamLayouts } from "../display-options.ts";
+import { partitionAgentRows } from "../elapsed.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import type { AxisDays } from "../task-axis.ts";
 import { taskRows } from "../task-list.ts";
@@ -32,8 +33,15 @@ import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskAxis } from "../ui/task-axis.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
-import { useToday } from "../ui/when.tsx";
+import { useClock, useToday } from "../ui/when.tsx";
 import { useSnoozed } from "./inbox.tsx";
+
+const agentScopes = [
+  { value: "mine", label: "My agents" },
+  { value: "all", label: "All agents" },
+] as const;
+
+type AgentScope = (typeof agentScopes)[number]["value"];
 
 type Scope = TaskListPage["view"] & { day: string | false };
 
@@ -204,6 +212,18 @@ export function AgentWorkScreen() {
   const choose = (days?: AxisDays) =>
     void navigate({ search: days ? { ...list, timeline: days } : list });
   const { data } = useQuery(queries.everyActorQuery);
+  const me = useQuery(queries.meQuery).data?.id;
+  const ownsAgent = Boolean(
+    me &&
+      data?.some(
+        (a) => a.kind === "agent" && !a.deactivatedAt && a.ownerId === me,
+      ),
+  );
+  const activeScope: AgentScope = search.scope ?? (ownsAgent ? "mine" : "all");
+  const chooseScope = (next: AgentScope) => {
+    if (search.scope === next) return;
+    void navigate({ search: { ...search, scope: next } });
+  };
   const selected = data?.find((a) => a.kind === "agent" && a.id === agent);
   const title = selected?.displayName ?? "Agents";
   const saved = useQuery({
@@ -217,7 +237,7 @@ export function AgentWorkScreen() {
   if (online && view && saved.isPending) return null;
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2">
         <Segments
           label="Layout"
           value={timeline ? "timeline" : "list"}
@@ -228,6 +248,14 @@ export function AgentWorkScreen() {
         >
           <h1 className="text-base font-semibold wrap-anywhere">{title}</h1>
         </Segments>
+        {!agent && (data || search.scope) && (
+          <Segments
+            label="Agents shown"
+            value={activeScope}
+            choices={agentScopes}
+            onChoose={chooseScope}
+          />
+        )}
         {view !== undefined && (
           <div className="flex min-w-0 items-baseline gap-x-2 text-sm wrap-anywhere [&>a]:shrink-0 [&>a]:underline">
             {online && found && !found.missing.length && (
@@ -254,7 +282,10 @@ export function AgentWorkScreen() {
           className="flex flex-wrap gap-x-4 gap-y-1 sm:ml-auto sm:justify-end [&>a]:underline"
         >
           {agent && (
-            <Link to="/agents" search={allAgents}>
+            <Link
+              to="/agents"
+              search={{ ...allAgents, ...(ownsAgent && { scope: "all" }) }}
+            >
               All agents
             </Link>
           )}
@@ -304,6 +335,10 @@ function AgentGroups({
   const { agent: only, blocked = false, view, timeline } = search;
   const scoped = view !== undefined;
   const today = useToday(found?.timeZone);
+  const now = useClock();
+  const [expandedDormant, setExpandedDormant] = useState<ReadonlySet<ActorId>>(
+    () => new Set(),
+  );
   const scope =
     found && !found.missing.length
       ? {
@@ -315,8 +350,16 @@ function AgentGroups({
   const actors = useSuspenseQuery(queries.everyActorQuery).data;
   const projects = useSuspenseQuery(queries.projectsQuery).data;
   const me = useSuspenseQuery(queries.meQuery).data.id;
+  const ownsAgent = actors.some(
+    (a) => a.kind === "agent" && !a.deactivatedAt && a.ownerId === me,
+  );
+  const activeScope: AgentScope = search.scope ?? (ownsAgent ? "mine" : "all");
   const agents = actors
-    .filter(({ kind, id }) => kind === "agent" && (!only || id === only))
+    .filter(
+      ({ kind, id, ownerId }) =>
+        kind === "agent" &&
+        (only ? id === only : activeScope === "all" || ownerId === me),
+    )
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
   const { byTask, problem, isPending: mentionsPending } = useAgentMentions();
   const visit = useId();
@@ -369,7 +412,9 @@ function AgentGroups({
       : "No agent tasks in this view"
     : blocked
       ? "No blocked tasks"
-      : "No visible open tasks";
+      : !only && activeScope === "mine" && !agents.length
+        ? "You own no agents"
+        : "No visible open tasks";
   const idle: React.ReactNode[] = [];
   const groups = (ready.current ? agents : []).flatMap((agent, index) => {
     const result = results[index];
@@ -407,6 +452,19 @@ function AgentGroups({
       }
       void result.refetch();
     };
+    const allRows = taskRows(tasks, statuses, me).map((row) => ({
+      ...row,
+      mention: byTask.get(row.task.id),
+    }));
+    const { shown: activeRows, dormant } = partitionAgentRows(allRows, now);
+    const showDormant = expandedDormant.has(id);
+    const toggleDormant = () =>
+      setExpandedDormant((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
     return [
       {
         key: id,
@@ -415,16 +473,29 @@ function AgentGroups({
         accessibleName: result.isSuccess
           ? `${name}, ${more ? `at least ${tasks.length}` : tasks.length} visible open ${tasks.length === 1 ? "task" : "tasks"}`
           : name,
-        rows: taskRows(tasks, statuses, me).map((row) => ({
-          ...row,
-          mention: byTask.get(row.task.id),
-        })),
-        footer: (result.isError || more) && (
-          <div key={id} className="mt-2 flex gap-2 text-sm">
+        rows: showDormant ? [...activeRows, ...dormant] : activeRows,
+        footer: (dormant.length > 0 || result.isError || more) && (
+          <div
+            key={id}
+            className="mt-2 flex flex-wrap items-center gap-2 text-sm"
+          >
+            {dormant.length > 0 && (
+              <Button
+                variant="ghost"
+                aria-expanded={showDormant}
+                onClick={toggleDormant}
+                className="h-auto min-h-8 px-2 py-1 text-left text-xs"
+              >
+                {dormant.length} {dormant.length === 1 ? "task" : "tasks"}{" "}
+                silent for more than 7 days
+              </Button>
+            )}
             {result.isError && "Could not load tasks"}
-            <Button disabled={result.isFetching} onClick={load}>
-              {result.isError ? "Retry" : "Show more"}
-            </Button>
+            {(result.isError || more) && (
+              <Button disabled={result.isFetching} onClick={load}>
+                {result.isError ? "Retry" : "Show more"}
+              </Button>
+            )}
           </div>
         ),
       },
