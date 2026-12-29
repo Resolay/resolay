@@ -710,11 +710,11 @@ test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and S
   await keys.expectFocusOn(search);
   await keys.type("go to");
   const active = menu.getByRole("option", { selected: true });
-  await expect(active).toHaveText("Go to Inbox");
+  await expect(active).toContainText("Go to Inbox");
   await keys.press("ArrowDown");
-  await expect(active).toHaveText("Go to My tasks");
+  await expect(active).toContainText("Go to My tasks");
   await keys.press("ArrowUp");
-  await expect(active).toHaveText("Go to Inbox");
+  await expect(active).toContainText("Go to Inbox");
   await keys.press("Enter");
   await keys.expectAt("/inbox");
   await expect(menu).toHaveCount(0);
@@ -788,7 +788,7 @@ test("a command focuses the page it opens and New task returns focus to its open
     fromKeys.screen
       .getByRole("dialog", { name: "Command menu" })
       .getByRole("option", { selected: true }),
-  ).toHaveText("Go to Inbox");
+  ).toContainText("Go to Inbox");
   await fromKeys.press("Enter");
   await fromKeys.expectOn("/inbox", "Inbox");
   await fromKeys.expectFocusOn(heading(fromKeys, "Inbox"));

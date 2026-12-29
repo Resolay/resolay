@@ -240,6 +240,9 @@ test("a member sees only account pages and administered projects, hides Administ
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
   await expect(page).toHaveURL("/settings/account/notifications");
+  await expect(
+    page.getByRole("heading", { name: "Notifications", level: 1 }),
+  ).toBeVisible();
   await expect(palette).toHaveCount(0);
 
   await page.keyboard.press("c");

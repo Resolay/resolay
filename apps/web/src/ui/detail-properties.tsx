@@ -63,7 +63,10 @@ export function Property({
 }) {
   if (underTitle)
     return createPortal(
-      <div data-property={label} className="flex min-w-0 scroll-my-16">
+      <div
+        data-property={label}
+        className="flex max-w-full min-w-0 scroll-my-16"
+      >
         <div className="min-w-0">{children}</div>
         {time}
       </div>,
@@ -84,4 +87,4 @@ export function Property({
 }
 
 export const pickerTrigger =
-  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] not-aria-disabled:hover:bg-hover aria-disabled:cursor-not-allowed";
+  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] any-pointer-coarse:min-h-11 not-aria-disabled:hover:bg-hover aria-disabled:cursor-not-allowed";

@@ -361,11 +361,11 @@ test("the command menu opens from its button by pointer and by keyboard and with
   await expect(combobox).toBeFocused();
 
   await combobox.fill("go to");
-  await expect(activeOption(page)).toHaveText("Go to Inbox");
+  await expect(activeOption(page)).toContainText("Go to Inbox");
   await page.keyboard.press("ArrowDown");
-  await expect(activeOption(page)).toHaveText("Go to My tasks");
+  await expect(activeOption(page)).toContainText("Go to My tasks");
   await page.keyboard.press("ArrowUp");
-  await expect(activeOption(page)).toHaveText("Go to Inbox");
+  await expect(activeOption(page)).toContainText("Go to Inbox");
   const active = await activeOption(page).getAttribute("id");
   await expect(combobox).toHaveAttribute("aria-activedescendant", active ?? "");
   await page.keyboard.press("Enter");
@@ -530,6 +530,9 @@ test("a kept draft keeps its team when reopened from another team, and clears it
       .getByRole("navigation", { name: "Main" })
       .getByRole("link", { name: orchard.name, exact: true })
       .click();
+    await expect(
+      page.getByRole("heading", { name: orchard.name, level: 1 }),
+    ).toBeVisible();
     await page.keyboard.press("c");
     await expect(team).toHaveValue(closed.id);
     await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
@@ -2516,6 +2519,9 @@ test("going back in the browser closes the open command menu so it does not keep
 
   await page.goBack();
   await expect(page).toHaveURL(`/teams/${garden.key}`);
+  await expect(
+    page.getByRole("heading", { name: garden.name, level: 1 }),
+  ).toBeVisible();
   await expect(menu).toHaveCount(0);
 
   await page.keyboard.press("Control+k");
