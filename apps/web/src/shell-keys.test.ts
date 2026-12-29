@@ -163,6 +163,26 @@ describe("shellKeyOf", () => {
     },
   );
 
+  test.each([
+    ["US", "<", ">", "copyLink", "copyBranch"],
+    ["Japanese", "<", ">", "copyLink", "copyBranch"],
+    ["German", ";", ":", "copyLink", "copyBranch"],
+    ["Russian", "Б", "Ю", null, null],
+  ] as const)(
+    "shifted copy shortcuts on a %s keyboard",
+    (_layout, comma, period, link, branch) => {
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+        const modifiers = { ...mod, shiftKey: true };
+        expect(
+          shellKeyOf({ ...press(comma, modifiers), code: "Comma" }, off),
+        ).toBe(link);
+        expect(
+          shellKeyOf({ ...press(period, modifiers), code: "Period" }, off),
+        ).toBe(branch);
+      }
+    },
+  );
+
   test("every shell-keys entry in shortcutEntries matches shellKeyOf", () => {
     const entries = shortcutEntries.filter((entry) => entry.shellKey);
     const keyPressFor = (keys: string): KeyPress => {

@@ -150,7 +150,7 @@ export function setSingleKeyShortcuts(on: boolean): void {
 }
 
 export function shellKeyOf(
-  event: KeyPress,
+  event: KeyPress & Partial<Pick<KeyboardEvent, "code">>,
   singleKeys: () => boolean,
   scope?: Element,
 ): ShellKey | null {
@@ -173,6 +173,10 @@ export function shellKeyOf(
       if (key === "m") return "move";
       if (key === "," || key === "<") return "copyLink";
       if (key === "." || key === ">") return "copyBranch";
+      if (!/\p{L}/u.test(key)) {
+        if (event.code === "Comma") return "copyLink";
+        if (event.code === "Period") return "copyBranch";
+      }
     } else {
       if (key === "k") return "commandMenu";
       if (key === "b") return "layout";
