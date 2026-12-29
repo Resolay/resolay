@@ -509,9 +509,9 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const awake = shownTasks.filter(
     ({ snoozedUntilAt }) => snoozedUntilAt === null,
   );
-  const unreadTasks = awake.some(({ readAt }) => readAt === null);
   const unreadNotices = shownNotices.filter(({ readAt }) => readAt === null);
-  const canRead = unreadTasks || unreadNotices.length > 0;
+  const canRead =
+    awake.some(({ readAt }) => readAt === null) || unreadNotices.length > 0;
   const read = awake.filter(({ readAt }) => readAt !== null);
 
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
@@ -530,8 +530,8 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       }
     },
     readAll: () => {
-      if (!canRead) return;
-      inbox.readAll(unreadTasks ? upToId : null, inboxTab, unreadNotices);
+      if (upToId !== null || unreadNotices.length > 0)
+        inbox.readAll(upToId, inboxTab, unreadNotices);
     },
     snooze: (focused) => {
       if (focused === null || focused.entry.kind !== "task") return;
