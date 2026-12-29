@@ -29,7 +29,9 @@ export function handedBack(
       createdAt !== task.holderSince
     )
       continue;
-    const canReturn = actorId === before && changes.delegateId !== undefined;
+    const canReturn =
+      (actorId === before || (before === null && actorId === assignee)) &&
+      changes.delegateId !== undefined;
     if (actorId !== me && (canReturn || item.handoff))
       return { item, canReturn };
   }
