@@ -409,7 +409,11 @@ test("F far down a list shows the filter menu, and Esc goes back to the same pla
   await expect(page.getByRole("menuitem", { name: "Status" })).toBeFocused();
   const shown = await scrolled(page);
   expect(shown).toBeLessThan(200);
-  await page.mouse.click(20, 580);
+  const [heading] = await boxesOf(page.getByRole("heading", { level: 1 }));
+  await page.mouse.click(
+    heading.x + heading.width / 2,
+    heading.y + heading.height / 2,
+  );
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await scrolled(page)).toBe(shown);
 });
