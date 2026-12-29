@@ -55,7 +55,7 @@ const allowedLabels: Record<string, readonly string[]> = {
   "/task-undo.ts": ["project"],
   "/ui/task-key-menu.tsx": [
     "Some tasks leave their project.",
-    "Change project…",
+    "Project",
     "No project",
   ],
   "/ui/task-compose-dialog.tsx": [

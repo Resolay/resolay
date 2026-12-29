@@ -702,7 +702,7 @@ function HeldTime({
 }
 
 const stretchedLink =
-  "outline-none in-data-selecting:scroll-mb-40 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
+  "outline-none in-data-selecting:scroll-mb-40 max-md:in-data-selecting:scroll-mb-48 after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:outline-2 focus-visible:after:outline-focus focus-visible:after:-outline-offset-2";
 
 type ItemProps = {
   row: TaskRowData;

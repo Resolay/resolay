@@ -1335,7 +1335,7 @@ test("Change project offers the shared projects for a selection and opens on a r
     picker.getByRole("menuitem", { name: sharedTarget.name }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  await bar(page).getByRole("button", { name: "Change project…" }).click();
+  await bar(page).getByRole("button", { name: "Project", exact: true }).click();
   await picker.getByRole("menuitem", { name: sharedTarget.name }).click();
   const projects = async () =>
     (await stored([first, second, third])).map(({ outcomeId }) => outcomeId);
@@ -1361,10 +1361,10 @@ test("Change project offers the shared projects for a selection and opens on a r
   await openTeam(page, `/teams/${project.key}`, 2);
   await selectAll(page);
   await expect(
-    bar(page).getByRole("button", { name: "Change project…" }),
+    bar(page).getByRole("button", { name: "Project", exact: true }),
   ).toBeHidden();
   await bar(page).getByRole("button", { name: "More actions" }).click();
-  await picker.getByRole("menuitem", { name: "Change project…" }).click();
+  await picker.getByRole("menuitem", { name: "Project", exact: true }).click();
   await picker.getByRole("menuitem", { name: "No project" }).click();
   await expect.poll(projects).toEqual([null, null, shared.id]);
   await page.getByRole("button", { name: "Undo", exact: true }).click();

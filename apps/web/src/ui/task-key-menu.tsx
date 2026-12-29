@@ -237,7 +237,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       ["assignee", "Assignee", true],
       ["labels", "Labels", oneTeam],
       ["due", "Due date", true],
-      ["project", "Change project…", true],
+      ["project", "Project", true],
       ["delegate", "Delegate to…", true],
       ["move", "Move to team…", targets.length > 0],
     ] as const
