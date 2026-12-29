@@ -75,6 +75,7 @@ async function removeReaderFromTeam(
   await confirmation
     .getByRole("button", { name: "Remove", exact: true })
     .click();
+  await expect(confirmation).toHaveCount(0);
   await expect(remove).toHaveCount(0);
 }
 

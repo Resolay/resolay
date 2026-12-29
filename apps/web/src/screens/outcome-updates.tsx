@@ -11,6 +11,7 @@ import {
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
   type InfiniteData,
+  type QueryKey,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -40,6 +41,7 @@ import {
   MenuTrigger,
   useWriteTrigger,
 } from "../ui/menu.tsx";
+import { useReactions } from "../ui/reactions.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 
@@ -185,6 +187,8 @@ export function OutcomeUpdates({
             <Fragment key={update.id}>
               <UpdateRow
                 update={update}
+                queryKey={queryKey}
+                editable={editable}
                 author={editable && update.authorId === viewer}
                 manager={editable && managesLead}
                 online={online}
@@ -248,6 +252,8 @@ export function OutcomeUpdates({
 
 function UpdateRow({
   update,
+  queryKey,
+  editable,
   author,
   manager,
   online,
@@ -255,6 +261,8 @@ function UpdateRow({
   copy,
 }: {
   update: OutcomeUpdate;
+  queryKey: QueryKey;
+  editable: boolean;
   author: boolean;
   manager: boolean;
   online: boolean;
@@ -262,6 +270,11 @@ function UpdateRow({
   copy: (update: OutcomeUpdate) => void;
 }) {
   const id = rowId(update.id);
+  const reactions = useReactions(
+    { outcomeId: update.outcomeId, id: update.id, key: queryKey },
+    update.reactions,
+    editable ? undefined : "This project is archived",
+  );
   return (
     <article
       id={id}
@@ -281,7 +294,7 @@ function UpdateRow({
             <Button
               id={triggerId(update)}
               variant="ghost"
-              className="ml-auto"
+              className="ml-auto any-pointer-coarse:size-11 any-pointer-coarse:px-0"
               aria-label="Update actions"
             >
               ⋯
@@ -307,8 +320,10 @@ function UpdateRow({
             )}
           </MenuContent>
         </Menu>
+        {reactions.trigger}
       </div>
       <Markdown source={update.body} />
+      {reactions.bar}
     </article>
   );
 }

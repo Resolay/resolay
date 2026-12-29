@@ -26,7 +26,7 @@ Choose **New task** in **Tasks**, or press **C** with single-key shortcuts on, t
 
 Choose **Write update**, set the Project's health, and say what changed and what you need from others. Everyone who can open the Project can read its updates, including people who join later.
 
-On the Projects list, follow **Latest update** to open the newest update. Choose **Earlier updates** to see older posts. Use an update's menu to copy it as Markdown, or to edit or delete your own post. Managers of the lead team can also delete updates. Archived Projects keep their update history.
+On the Projects list, follow **Latest update** to open the newest update. Choose **Earlier updates** to see older posts. Use an update's menu to copy it as Markdown, or to edit or delete your own post. Managers of the lead team can also delete updates. Archived Projects keep their update history. Use **Add reaction** or click an existing reaction button on an update to set or remove your reaction without sending notifications.
 
 ## Progress and visibility
 
