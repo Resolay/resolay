@@ -174,15 +174,18 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
   const entries = useAuditEntries(search, !accessDenied);
   useQuery({ ...auditEntryTypesQuery, enabled: !accessDenied });
   const searchRef = useRef(search);
+  const revalidation = useRef<Promise<void> | null>(null);
   searchRef.current = search;
   useEffect(() => {
     if (!accessDenied || !dataUpdatedAt) return;
     let active = true;
     const revalidate = async () => {
+      if (!active) return;
       try {
         const current = searchRef.current;
         const denial = queryClient.getQueryData(auditAccessDeniedKey);
-        await Promise.all([
+        if (!denial) return;
+        const results = await Promise.allSettled([
           queryClient.fetchInfiniteQuery({
             ...auditEntriesQuery(auditEntriesQueryOf(current), current),
             staleTime: 0,
@@ -192,6 +195,8 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
           queryClient.fetchQuery({ ...agentsQuery, staleTime: 0 }),
           queryClient.fetchQuery({ ...identityProvidersQuery, staleTime: 0 }),
         ]);
+        const failure = results.find(({ status }) => status === "rejected");
+        if (failure?.status === "rejected") throw failure.reason;
         if (
           active &&
           queryClient.getQueryData(meQuery.queryKey)?.id === me.id &&
@@ -199,7 +204,7 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
         )
           queryClient.setQueryData(auditAccessDeniedKey, null);
       } catch (error) {
-        if (isProblem(error) && error.status === 403)
+        if (active && isProblem(error) && error.status === 403)
           handleAuditQueryError(
             queryClient,
             error,
@@ -207,11 +212,15 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
           );
       }
     };
-    void revalidate();
-    window.addEventListener("focus", revalidate);
+    const checkAccess = () => {
+      revalidation.current =
+        revalidation.current?.then(revalidate) ?? revalidate();
+    };
+    checkAccess();
+    window.addEventListener("focus", checkAccess);
     return () => {
       active = false;
-      window.removeEventListener("focus", revalidate);
+      window.removeEventListener("focus", checkAccess);
     };
   }, [accessDenied, dataUpdatedAt, me.id, queryClient]);
   if (accessDenied) return <DeniedAuditLog />;

@@ -20,7 +20,10 @@ import {
   signedInAgainInEveryTab,
   startOverInEveryTab,
 } from "../session-tabs.ts";
-import { focusPageHeading } from "../shell/command-host.tsx";
+import {
+  focusPageHeading,
+  whenNothingHasFocus,
+} from "../shell/command-host.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
@@ -123,7 +126,10 @@ function SignInAgainDialog({ onClose }: { onClose?: () => void }) {
         description={`${onClose ? "" : "Your session ended. "}This page keeps what you typed and goes on when you sign in as the same person.${hasProvider ? " Single sign-on opens in a new tab, so come back to this one afterwards." : ""}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (focusedBefore instanceof HTMLElement) focusedBefore.focus();
+          whenNothingHasFocus(() => {
+            if (focusedBefore instanceof HTMLElement) focusedBefore.focus();
+            if (document.activeElement === document.body) focusPageHeading();
+          });
         }}
       >
         {hasProvider || instance?.passwordSignIn ? (

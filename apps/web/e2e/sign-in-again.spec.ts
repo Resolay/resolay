@@ -162,20 +162,55 @@ const line = (tab: Page) =>
 const signInNow = (tab: Page) =>
   tab.getByRole("button", { name: "Sign in again now" });
 
-async function endSessionsInTwoDays(page: Page, applies = () => true) {
+async function endSessionsInTwoDays(
+  page: Page,
+  applies: () => boolean | Promise<boolean> = () => true,
+) {
   const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
   await page.context().route(`**${meRoute.path}`, async (route) => {
     const response = await fetchFromItsOwnAddress(route, page.context());
     const me = await response.json();
     await route.fulfill({
       response,
-      json: applies()
+      json: (await applies())
         ? { ...me, session: { endsAt: inTwoDays.toISOString() } }
         : me,
     });
   });
   return inTwoDays;
 }
+
+test("focus returns to the page heading when the session banner and its dialog disappear together", async ({
+  page,
+}) => {
+  const { reader, path } = await readerWithATask();
+  await signIn(page, reader.credentials);
+  const read = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let extendSession = false;
+  await endSessionsInTwoDays(page, async () => {
+    if (!extendSession) return true;
+    read.resolve();
+    await release.promise;
+    return false;
+  });
+  await openAndType(page, path);
+  await expect(line(page)).toBeVisible();
+
+  extendSession = true;
+  try {
+    await readAgain(page);
+    await read.promise;
+    await signInNow(page).press("Enter");
+    await expect(question(page).getByLabel("Password")).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(line(page)).toHaveCount(0);
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.locator("main h1")).toBeFocused();
+  await expect(comment(page)).toHaveText(typed);
+});
 
 test("from three days before the end of a session a line names the day and time, its question can be closed and closes after a sign-in while the line stays, and a sign-in that moves the end keeps the typed comment, takes the line from this tab and the person's other tab, and puts the focus on the page's heading", async ({
   page,
