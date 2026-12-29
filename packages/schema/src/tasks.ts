@@ -536,6 +536,19 @@ const pullRequestEdits = {
     }),
 };
 
+const relatedEdits = {
+  related: z.array(TaskRef).max(100).openapi({
+    description:
+      "Tasks to relate to this task, by UUID or identifier, in any project the caller can read. Symmetric and idempotent.",
+  }),
+  removeRelated: z
+    .array(TaskRef)
+    .max(100)
+    .openapi({
+      description: `Related tasks to unlink, by UUID or identifier. ${removalsFirst}`,
+    }),
+};
+
 export const UpdateTask = z
   .strictObject({
     projectId: ProjectId.openapi({
@@ -549,6 +562,7 @@ export const UpdateTask = z
     }),
     ...dependencyRemovals,
     ...dependencyAdditions,
+    ...relatedEdits,
     ...pullRequestEdits,
   })
   .partial()
@@ -965,6 +979,9 @@ export const TaskReadQuery = z.object({
 export const TaskDetail = Task.extend({
   duplicateOf: z.union([TaskIdentifier, z.null()]).optional(),
   duplicates: z.array(TaskIdentifier).optional(),
+  related: z.array(TaskSummary).optional().openapi({
+    description: "Tasks related to this task that the caller can read.",
+  }),
   relay: z.array(ChangeTimelineItem).optional().openapi({
     description:
       "With `include=relay`: the relay trail, oldest first, each hand-off with its note.",
@@ -1070,7 +1087,7 @@ const keyReusedRefusal =
   "`idempotency-key-reused`: the key came with a different request.";
 const writeRefused = problemResponse(`${fieldRefusals} ${keyReusedRefusal}`);
 const updateRefused = problemResponse(
-  `${fieldRefusals} \`invalid-duplicate\`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. \`dependency-on-itself\`: \`blocks\` or \`blockedBy\` names the task itself. ${keyReusedRefusal}`,
+  `${fieldRefusals} \`invalid-duplicate\`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. \`task-archived\`: neither task may be archived when adding a related link. \`dependency-on-itself\`: \`blocks\` or \`blockedBy\` names the task itself. ${keyReusedRefusal}`,
 );
 
 export const listTasksRoute = createRoute({

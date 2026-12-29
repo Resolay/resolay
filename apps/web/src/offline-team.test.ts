@@ -57,8 +57,11 @@ test("the page hands over a list of 2,000 tasks, and removes only the matching l
   const { client, postMessage } = teamPage();
   await client.fetchQuery(list);
   const handOverRows = (length: number) => {
-    const row = { title: "Dig" } as ListedTask;
-    client.setQueryData(list.queryKey, Array(length).fill(row));
+    const row = { title: "Dig", archivedAt: null } as ListedTask;
+    client.setQueryData(list.queryKey, [
+      ...Array(length).fill(row),
+      { ...row, archivedAt: "2026-12-01T00:00:00Z" },
+    ]);
     handOverTeam(client, view, "priority");
     return postMessage.mock.lastCall?.[0];
   };
@@ -92,7 +95,7 @@ test.each(["activeTasks", "backlog"] as const)(
     );
     await client.fetchQuery(list);
     await client.fetchQuery(narrow);
-    const rows = [{ title: "Dig" } as ListedTask];
+    const rows = [{ title: "Dig", archivedAt: null } as ListedTask];
     client.setQueryData(narrow.queryKey, rows);
     handOverTeam(client, { project: key, viewType }, "priority");
     expect(asked[1]).toContain("statusType=");

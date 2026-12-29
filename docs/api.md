@@ -157,6 +157,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be active and able to use the team |
 | `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
 | `outcome-archived`           | 422    | The project is archived                                                      |
+| `task-archived`              | 422    | The task is archived                                                         |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
@@ -207,6 +208,8 @@ The response is `{"changed":true}` or `{"changed":false}` if the task was alread
 To cancel a copy, send `{"duplicateOf":"ENG-41"}` alone to `PATCH /tasks/ENG-52` with the copy's `If-Match`. Choose an unarchived original that isn't canceled. Send `{"duplicateOf":null}` to restore the prior status, or the team's first unstarted status if the old one is gone. Changing only the link on an already canceled copy leaves its status, version and timestamps unchanged. Reopening the copy removes the link.
 
 Read `GET /tasks/{ref}` for the original (`duplicateOf`) and direct copies (`duplicates`) you can see. List rows include only `duplicateOf`. Both use current identifiers.
+
+Send `related` or `removeRelated` (up to 100 task references each) to `PATCH /tasks/{ref}` to link or unlink symmetric related tasks. Adding to or from an archived task returns `422 task-archived`, and relating a task to itself returns `400`. `GET /tasks/{ref}` returns readable related tasks in `related`; links write no history, event, or notification and do not block either task.
 
 `GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 

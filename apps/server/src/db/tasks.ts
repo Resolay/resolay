@@ -165,6 +165,7 @@ import {
   taskDuplicate,
   taskLabel,
   taskPullRequest,
+  taskRelation,
   taskSubscriber,
 } from "./schema.ts";
 import { manualKey } from "./task-order.ts";
@@ -1410,6 +1411,8 @@ export async function createTask(
 type UpdateRefusal =
   | TaskWriteRefusal
   | { problem: "invalid-duplicate" }
+  | { problem: "task-archived" }
+  | { problem: "validation"; errors: ValidationIssue[] }
   | { problem: "precondition-failed"; version: number };
 
 async function editDuplicate(
@@ -1523,18 +1526,63 @@ function countSuspendedActor(tx: Transaction, id: ActorId) {
   return tx.$count(actor, suspended);
 }
 
+function orderedPair(a: TaskId, b: TaskId): [TaskId, TaskId] {
+  return a < b ? [a, b] : [b, a];
+}
+
+async function locateRelatedRefs(
+  tx: Transaction,
+  reader: Reader,
+  refs: readonly TaskRef[] | undefined,
+): Promise<TaskId[] | null> {
+  if (!refs?.length) return [];
+  const ids: TaskId[] = [];
+  for (const ref of new Set(refs)) {
+    const found = await locateTask(tx, reader, ref);
+    if (!found) return null;
+    ids.push(found.id);
+  }
+  return ids;
+}
+
+async function saveRelatedEdits(
+  tx: Transaction,
+  taskId: TaskId,
+  actorId: ActorId,
+  removeIds: readonly TaskId[],
+  addIds: readonly TaskId[],
+): Promise<void> {
+  const removePairs = removeIds
+    .filter((id) => id !== taskId)
+    .map((id) => orderedPair(taskId, id));
+  if (removePairs.length > 0) {
+    await tx.delete(taskRelation).where(
+      inArray(
+        sql`(${taskRelation.taskA}, ${taskRelation.taskB})`,
+        removePairs.map(([a, b]) => sql`(${a}::uuid, ${b}::uuid)`),
+      ),
+    );
+  }
+  if (addIds.length > 0) {
+    await tx
+      .insert(taskRelation)
+      .values(
+        addIds.map((id) => {
+          const [taskA, taskB] = orderedPair(taskId, id);
+          return { taskA, taskB, createdById: actorId };
+        }),
+      )
+      .onConflictDoNothing();
+  }
+}
+
 async function attemptUpdate(
   tx: Transaction,
   authenticated: Caller,
   ref: TaskRef,
   request: UpdateTask,
   expectedVersion: number | null,
-): Promise<
-  Refusable<
-    TaskWrite,
-    TaskWriteRefusal | { problem: "precondition-failed"; version: number }
-  >
-> {
+): Promise<Refusable<TaskWrite, UpdateRefusal>> {
   const by = authenticated.actor;
   const located = await locateTask(tx, authenticated, ref);
   if (!located) return { refusal: { problem: "not-found" } };
@@ -1544,6 +1592,8 @@ async function attemptUpdate(
     removeBlockedBy,
     blocks,
     blockedBy,
+    related: relatedRefs,
+    removeRelated: removeRelatedRefs,
     pullRequests,
     removePullRequests,
     ...fields
@@ -1556,12 +1606,14 @@ async function attemptUpdate(
   if (assignee) people.push(assignee);
   const caller = await holdCallerRole(tx, authenticated, people);
   const edits = { removeBlocks, removeBlockedBy, blocks, blockedBy };
+  const hasRelated = Boolean(relatedRefs?.length || removeRelatedRefs?.length);
   if (
     moves ||
     fields.outcomeId !== undefined ||
     movesInGraph(fields) ||
     pullRequests ||
     removePullRequests ||
+    hasRelated ||
     Object.values(edits).some((refs) => refs?.length)
   ) {
     await lockTaskGraph(tx);
@@ -1569,9 +1621,36 @@ async function attemptUpdate(
   const dependencies = await locateDependencyEdits(tx, caller, edits);
   if (!dependencies) return { refusal: { problem: "not-found" } };
   const { located: dependencyIds, counterparts } = dependencies;
+  const relatedIds = await locateRelatedRefs(tx, caller, relatedRefs);
+  const removeRelatedIds = await locateRelatedRefs(
+    tx,
+    caller,
+    removeRelatedRefs,
+  );
+  if (!relatedIds || !removeRelatedIds)
+    return { refusal: { problem: "not-found" } };
+  if (relatedIds.includes(located.id)) {
+    return {
+      refusal: {
+        problem: "validation",
+        errors: [
+          {
+            in: "body",
+            pointer: "/related",
+            detail: "A task cannot be related to itself.",
+          },
+        ],
+      },
+    };
+  }
   const patch = await withParent(tx, caller, fields);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const related = await teamsOfTasks(tx, [patch.parentId, ...counterparts]);
+  const relatedCounterparts = [...relatedIds, ...removeRelatedIds];
+  const related = await teamsOfTasks(tx, [
+    patch.parentId,
+    ...counterparts,
+    ...relatedCounterparts,
+  ]);
   const teams = [located.projectId, target, ...related];
   const held = await holdEachTeam(tx, caller, teams, {
     actorIds,
@@ -1608,13 +1687,28 @@ async function attemptUpdate(
   );
   const place = moves ? await allocatePlace(tx, target) : undefined;
   const pullRequestIds = await lockPullRequests(tx, pullRequests);
-  await lockTaskRows(tx, [located.id, ...subTasks, ...counterparts], "update");
+  await lockTaskRows(
+    tx,
+    [located.id, ...subTasks, ...counterparts, ...relatedCounterparts],
+    "update",
+  );
   if (!(await confirmTaskTeam(tx, caller, located)))
     return { refusal: { problem: "not-found" } };
   const before = await loadTask(tx, located.id, moves ? target : undefined);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
+  }
+  if (relatedIds.length > 0) {
+    if (before.task.archivedAt !== null) {
+      return { refusal: { problem: "task-archived" } };
+    }
+    const archived = await tx
+      .select({ id: task.id })
+      .from(task)
+      .where(and(inArray(task.id, relatedIds), isNotNull(task.archivedAt)))
+      .limit(1);
+    if (archived.length > 0) return { refusal: { problem: "task-archived" } };
   }
   if (assignee !== undefined && before.task.assigneeId !== assignee)
     throw new TaskMoved();
@@ -1661,6 +1755,9 @@ async function attemptUpdate(
       sql`${notification.userId} = ${before.task.holderId} AND ${notification.taskId} = ${located.id}`,
     );
   await saveLinks(tx, written.result, by, pullRequestIds);
+  if (hasRelated) {
+    await saveRelatedEdits(tx, located.id, by.id, removeRelatedIds, relatedIds);
+  }
   const subTaskEvents = await moveSubTasks(
     tx,
     subTasks,

@@ -42,6 +42,7 @@ import {
   taskSort,
   untouched,
 } from "../display-options.ts";
+import { teamListSaveLimit } from "../offline.ts";
 import { sameDisplay } from "../saved-view.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
@@ -198,7 +199,11 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   });
   const whole =
     !live && !filters.q && tasks.isSuccess && !tasks.isPlaceholderData;
-  useOfflineTeam({ viewType, project: project.key }, sort, whole);
+  useOfflineTeam(
+    { viewType, project: project.key },
+    sort,
+    whole ? tasks.data.length > teamListSaveLimit : undefined,
+  );
   return (
     <TeamTasks
       {...view}
