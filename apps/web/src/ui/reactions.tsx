@@ -13,6 +13,7 @@ import {
   type InfiniteData,
   type QueryKey,
   useMutation,
+  useMutationState,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -55,14 +56,32 @@ export function useReactions(
   const { data: me } = useSuspenseQuery(meQuery);
   const actorName = useActorNames();
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
   const reason = !useOnline() ? "You're offline" : disabledReason;
+  const reactionKey = [
+    "reaction",
+    target && "identifier" in target ? "comment" : "update",
+    target?.id,
+  ] as const;
   const key =
     target &&
     ("identifier" in target
       ? timelineQuery(target.identifier).queryKey
       : target.key);
+  const pending = useMutationState({
+    filters: { mutationKey: reactionKey, status: "pending" },
+    select: (mutation) => mutation.state.variables as SetReaction,
+  });
   const write = useMutation({
-    onMutate: () => captureSession(client),
+    mutationKey: reactionKey,
+    scope: { id: reactionKey.join(":") },
+    onMutate: () => {
+      setError(null);
+      return captureSession(client);
+    },
+    onError: (failure, _, session) => {
+      if (session?.isCurrent()) setError(failure);
+    },
     mutationFn: async (
       body: SetReaction,
     ): Promise<{ reactions?: ReactionSummary[] | undefined }> =>
@@ -111,13 +130,13 @@ export function useReactions(
       if (reading) void client.invalidateQueries(filter);
     },
   });
-  const shown =
-    write.isPending && write.variables
-      ? toggleReaction(reactions, write.variables, me.id)
-      : reactions;
+  const shown = pending.reduce(
+    (current, change) => toggleReaction(current, change, me.id),
+    reactions,
+  );
   const active = shown.filter((r) => r.reacted).map((r) => r.emoji);
   const toggle = (emoji: ReactionEmoji) => {
-    if (!reason && target && !write.isPending)
+    if (!reason && target)
       write.mutate({ emoji, active: !active.includes(emoji) });
   };
   if (!target) return { trigger: null, bar: null };
@@ -192,7 +211,7 @@ export function useReactions(
             <span aria-hidden>{`${emoji} ${count}`}</span>
           </button>
         ))}
-        <ErrorAlert error={write.error} />
+        <ErrorAlert error={error} />
       </div>
     );
   return { trigger, bar };
