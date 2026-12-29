@@ -21,6 +21,7 @@ import {
   keptComposeDraft,
   maxPastedTasks,
   maxTitleLength,
+  memberStatusId,
   missingFields,
   parsePastedTitles,
   refusedFields,
@@ -122,6 +123,26 @@ describe("defaultStatusOf", () => {
     ];
     expect(defaultStatusOf(statuses)?.name).toBe("Backlog");
     expect(defaultStatusOf(statuses, true)?.name).toBe("Backlog");
+  });
+});
+
+describe("memberStatusId", () => {
+  test("returns the first backlog status only for a member of a team with triage", () => {
+    const backlog = status("Backlog", "backlog", 2);
+    const withTriage = [
+      status("Triage", "triage", 0),
+      status("Icebox", "backlog", 3),
+      backlog,
+    ];
+    const withoutTriage = [
+      status("Todo", "unstarted", 1),
+      status("Icebox", "backlog", 3),
+      backlog,
+    ];
+    expect(memberStatusId(withTriage, true)).toBe(backlog.id);
+    expect(memberStatusId(withTriage, false)).toBeNull();
+    expect(memberStatusId(withoutTriage, true)).toBeNull();
+    expect(memberStatusId(withoutTriage, false)).toBeNull();
   });
 });
 

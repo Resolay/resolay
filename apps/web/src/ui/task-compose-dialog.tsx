@@ -64,6 +64,7 @@ import {
   keepComposeDraft,
   keptComposeDraft,
   maxTitleLength,
+  memberStatusId,
   missingFields,
   parsePastedTitles,
   refusedFields,
@@ -741,7 +742,7 @@ export function TaskComposeDialog({
       body: createBody(
         { ...resolved, projectId: project.id },
         eligibleOutcomes ?? [],
-        isMember ? fallback?.id : null,
+        memberStatusId(statuses?.data ?? [], isMember),
       ),
       ...(draft.titles ? { items: draft.titles } : {}),
     });

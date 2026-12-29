@@ -48,7 +48,7 @@ import {
   keptCommentDraft,
   keptDetail,
 } from "../comment-draft.ts";
-import { defaultStatusOf } from "../compose-draft.ts";
+import { memberStatusId } from "../compose-draft.ts";
 import { connectivity } from "../connectivity.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { useActorNames } from "../names.ts";
@@ -482,6 +482,7 @@ function AddSubtask({ task, project }: Shown) {
   const { data: me } = useSuspenseQuery(meQuery);
   const slot = `sub-task/${task.id}` as const;
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const { data: teamStatuses } = useSuspenseQuery(statusesQuery(project.key));
   const [draft, setDraft] = useState<Draft | null>(() =>
     readDraft(keptCommentDraft(me.id, slot), labels),
   );
@@ -525,36 +526,23 @@ function AddSubtask({ task, project }: Shown) {
         );
         const parent = sent.parent ?? newest;
         const { projectId, id: parentId, priority, outcomeId } = parent;
-        let statusId = sent.statusId;
-        if (statusId === undefined) {
-          const team =
-            project.id === projectId
-              ? project
-              : queryClient
-                  .getQueryData(projectsQuery.queryKey)
-                  ?.find(({ id }) => id === projectId);
-          if (team?.myRole) {
-            const statuses =
-              connectivity.current() === "offline"
-                ? queryClient.getQueryData(statusesQuery(team.key).queryKey)
-                : await queryClient
-                    .ensureQueryData(statusesQuery(team.key))
-                    .catch(() =>
-                      queryClient.getQueryData(
-                        statusesQuery(team.key).queryKey,
-                      ),
-                    );
-            statusId = statuses
-              ? (defaultStatusOf(statuses, true)?.id ?? null)
-              : null;
-          } else {
-            statusId = null;
-          }
-        }
-        if (connectivity.current() !== "offline") {
-          sent.parent = parent;
-          sent.statusId = statusId;
-        }
+        const team =
+          project.id === projectId
+            ? project
+            : queryClient
+                .getQueryData(projectsQuery.queryKey)
+                ?.find(({ id }) => id === projectId);
+        const statuses =
+          sent.statusId !== undefined || !team?.myRole
+            ? []
+            : team.id === project.id
+              ? teamStatuses
+              : await queryClient
+                  .ensureQueryData(statusesQuery(team.key))
+                  .catch(() => []);
+        const statusId = sent.statusId ?? memberStatusId(statuses, true);
+        if (connectivity.current() !== "offline")
+          Object.assign(sent, { parent, statusId });
         const me = captureSession(queryClient)?.userId;
         const assigneeId = parent.assigneeId === me ? me : null;
         const sub = { projectId, parentId, priority, outcomeId };
@@ -567,7 +555,7 @@ function AddSubtask({ task, project }: Shown) {
           labelIds,
           dueOn,
           assigneeId,
-          ...(statusId ? { statusId } : {}),
+          ...(statusId && { statusId }),
         };
         return api.request(createTaskRoute, { headers, body });
       }),

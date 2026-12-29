@@ -163,6 +163,16 @@ export function defaultStatusOf(
   );
 }
 
+export function memberStatusId(
+  statuses: readonly Status[],
+  member: boolean,
+): StatusId | null {
+  const chosen = defaultStatusOf(statuses, member);
+  return chosen && chosen.id !== defaultStatusOf(statuses)?.id
+    ? chosen.id
+    : null;
+}
+
 export const fieldOrder = [
   "projectId",
   "outcomeId",
