@@ -23,6 +23,7 @@ import {
   type Notification,
   type NotificationSettings,
   readAllNotificationsRoute,
+  reorderTaskRoute,
   rotateAgentSecretRoute,
   type Scope,
   subscribeToTaskRoute,
@@ -258,6 +259,26 @@ describe("request", () => {
     expect(removal?.method).toBe("DELETE");
     expect(removal?.url).toBe("/api/v1/tasks/ENG-7/dependencies/ENG-3");
     expect(removal?.headers.get("idempotency-key")).toMatch(uuid);
+  });
+
+  test("moves a task without a retry key or version", async () => {
+    const server = fakeServer(json({ changed: true }));
+    const client = createClient({ fetch: server.fetch });
+    const body = { taskId: task(7).id, before: null };
+    const result = await client.request(reorderTaskRoute, {
+      params: { key: "ENG" },
+      body,
+    });
+    expectTypeOf(result).toEqualTypeOf<{ changed: boolean }>();
+    expect(result).toEqual({ changed: true });
+    const [sent] = server.sent;
+    expect(sent).toMatchObject({
+      method: "PATCH",
+      url: "/api/v1/teams/ENG/task-order",
+      body,
+    });
+    expect(sent?.headers.has("if-match")).toBe(false);
+    expect(sent?.headers.has("idempotency-key")).toBe(false);
   });
 
   test("answers undefined for a response without content", async () => {

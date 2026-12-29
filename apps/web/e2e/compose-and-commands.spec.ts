@@ -2033,7 +2033,7 @@ test("the hand-off dialog stays closed when another delegate takes over after a 
   await expect(dialog).toBeHidden();
 });
 
-test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
+test("the command menu finds tasks by title and by current or earlier identifier, shows ten at a time, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -2059,7 +2059,11 @@ test("the command menu finds tasks by title and by current or earlier identifier
   const menu = commandMenu(page);
   await menu.getByRole("combobox").pressSequentially(word, { delay: 20 });
   const found = menu.getByRole("group", { name: "Tasks" }).getByRole("option");
-  await expect(found).toHaveCount(10);
+  await expect(found.filter({ hasText: word })).toHaveCount(10);
+  await expect(found.last()).toHaveText("Show more tasks");
+  await found.last().click();
+  await expect(found).toHaveCount(12);
+  await expect(found.filter({ hasText: word })).toHaveCount(12);
   expect(searches.length).toBeLessThan(word.length);
   await expect(found.filter({ hasText: hidden.key })).toHaveCount(0);
   await expect(found.filter({ hasText: secret.identifier })).toHaveCount(0);
@@ -2121,6 +2125,9 @@ test("each result starts with an icon outside its name, a command with a key des
   const word = `aster${suffix()}`;
   const todo = await newTask(api, garden, `Water (${word}) today`, "Todo");
   const done = await newTask(api, garden, `Cut ${word}`, "Done");
+  await api.request(createLabelRoute, {
+    body: { projectId: garden.id, name: "Garden work", color: "#aa5500" },
+  });
   await installApiSession(page, reader.api);
   await visit(page, `/tasks/${todo.identifier}`);
 
@@ -2144,12 +2151,22 @@ test("each result starts with an icon outside its name, a command with a key des
   ).toHaveText("G");
 
   const create = option("Create new task");
-  const shortcuts = option("Keyboard shortcuts");
-  await expect(create).toHaveAccessibleDescription("C");
-  await expect(create.locator("kbd")).toHaveText("C");
-  await expect(shortcuts).toHaveAccessibleDescription("?");
-  await expect(shortcuts.locator("kbd")).toHaveText("?");
-  await expect(menu.locator("kbd")).toHaveCount(2);
+  const keys = [
+    ["Create new task", "C"],
+    ["Keyboard shortcuts", "?"],
+    ["Change status…", "S"],
+    ["Change priority…", "P"],
+    ["Change due date…", "Shift+D"],
+    ["Change assignee…", "A"],
+    ["Change labels…", "L"],
+    ["Delegate to…", "D"],
+    ["Assign to me", "I"],
+    ["Write a comment", "M"],
+  ] as const;
+  for (const [name, key] of keys) {
+    await expect(option(name)).toHaveAccessibleDescription(key);
+    await expect(option(name).locator("kbd")).toHaveText(key);
+  }
 
   await menu.getByRole("combobox").fill("TASK new");
   await expect(create.locator("mark")).toHaveText(["new", "task"]);
@@ -2165,12 +2182,12 @@ test("each result starts with an icon outside its name, a command with a key des
   ).toBeVisible();
 
   await pressInTheMenu(page, "single-key", "Turn off single-key shortcuts");
+  await expect(menu).toHaveCount(0);
   await page.keyboard.press("Control+k");
-  await expect(create).toBeVisible();
-  await expect(create).toHaveAccessibleDescription("");
-  await expect(shortcuts).toBeVisible();
-  await expect(shortcuts).toHaveAccessibleDescription("");
-  await expect(menu.locator("kbd")).toHaveCount(0);
+  for (const [name] of keys) {
+    await expect(option(name)).toHaveAccessibleDescription("");
+    await expect(option(name).locator("kbd")).toHaveCount(0);
+  }
 });
 
 test("on a task, the command menu opens the status and priority pickers, subscribes and unsubscribes, and starts a task in the same project; each picker and dialog gives focus back when closed", async ({
@@ -2185,9 +2202,10 @@ test("on a task, the command menu opens the status and priority pickers, subscri
 
   await page.keyboard.press("Control+k");
   const menu = commandMenu(page);
-  await expect(
-    menu.getByRole("group", { name: task.identifier }).getByRole("option"),
-  ).toHaveText([
+  const options = menu
+    .getByRole("group", { name: task.identifier })
+    .getByRole("option");
+  const expected = [
     "Rename task",
     "Archive task",
     "Find in comments",
@@ -2203,7 +2221,10 @@ test("on a task, the command menu opens the status and priority pickers, subscri
     "Write a comment",
     "Copy git branch name",
     "Move to team…",
-  ]);
+  ];
+  await expect(options).toHaveCount(expected.length);
+  for (const [index, name] of expected.entries())
+    await expect(options.nth(index)).toHaveAccessibleName(name);
   await pressInTheMenu(page, "status", "Change status…");
   await expect(menu).toHaveCount(0);
   const statusMenu = page.getByRole("menu");
@@ -2559,7 +2580,9 @@ test("command menu shows a plain marked excerpt once for a description match, wi
   await expect(titleOption).toBeVisible();
   await expect(titleOption.locator("mark")).toHaveText([word]);
 
-  expect(taskRequests).toEqual([`/api/v1/tasks?q=${word}&limit=10`]);
+  expect(taskRequests).toEqual([
+    `/api/v1/tasks?q=${word}&comments=true&limit=10`,
+  ]);
   const overflows = await page.evaluate(
     () =>
       document.documentElement.scrollWidth > window.innerWidth ||

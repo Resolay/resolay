@@ -188,9 +188,19 @@ Workspace admins can list the events written through an app connection at `GET /
 
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
-## Task list relationships
+## Manual task order
 
-For one team, `GET /tasks?team=ENG&sort=manual` and `list_tasks` with `team: "ENG"` and `sort: "manual"` list tasks in ascending task number order. You can also specify the team with `project` or a saved `view`.
+`GET /tasks?team=ENG&sort=manual` returns the team's shared order. Specify one team with `team`, `project` or a saved `view`. Tasks start in number order. New tasks and tasks transferred in go last. Filters and saved views show the matching tasks in that order.
+
+Send `PATCH /teams/ENG/task-order` with the UUIDs from the task list. Use `{"taskId":"…","before":"…"}` or `{"taskId":"…","after":"…"}` to place one task immediately beside another, or `{"taskId":"…","before":null}` to put it last. The SDK takes the same body with `client.request(reorderTaskRoute, { params: { key: "ENG" }, body })`.
+
+If a filter hides B in A, B, C, moving D before C gives A, B, D, C. Moving D after A gives A, D, B, C. Archived tasks keep their places too. A move leaves task versions, update times and history alone and sends no event, webhook or notification.
+
+You need `tasks:write` and permission to change shared views. Team members and workspace owners with full authority can move tasks. Agents, ordinary keys and MCP callers need membership. An unavailable team or a missing, unreadable, archived or out-of-team task returns 404. Visitors get 403 for an otherwise valid move.
+
+The response is `{"changed":true}` or `{"changed":false}` if the task was already there. The last move wins. Omit preconditions and idempotency keys. If you lose the response, read the order again before deciding whether to retry. A move across a page cursor can skip or repeat a task.
+
+## Task list relationships
 
 `GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 
@@ -201,6 +211,8 @@ For one team, `GET /tasks?team=ENG&sort=manual` and `list_tasks` with `team: "EN
 `GET /tasks?handoffLine=true` includes the current `statusName` and `statusType` and the latest assignment or delegation change as `lastHandoff`. Its `at` and `actorId` identify the change and its writer. Its `text` shows up to 120 plain characters from the first nonblank line of the current note, or is `null` when there is no readable note. A null `lastHandoff` means there has been no such change. An omitted field means the server did not supply it.
 
 `GET /tasks?holderActivity=true` adds `holderActedAt` to the open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. It is `null` when the agent has done none of these. Deleting a comment does not change the time. What others or the server write does not count, and tasks that a person holds do not have the field. The parameter needs a `limit` of at most 50, and a larger one answers `400 validation` with the pointer `/limit`. An older server ignores the parameter.
+
+To find a decision in a discussion or hand-off note, pass `q` with `comments=true` to `GET /tasks`. Comment search starts at two characters and skips deleted comments, agent progress updates and queries that only exclude words. All required terms must match in one comment or across the title and description. Title matches come first, then description matches, then comment matches. The requested `sort` applies within each group. For a comment-only match, `matchedComment` gives the comment ID and an excerpt. Older servers ignore `comments`.
 
 In the answers of the task routes, such as `GET /tasks/{ref}`, `childCounts` counts by status type all direct sub-tasks that the caller can read, including archived ones, and in an [event](webhooks.md) those in the Team of the event.
 

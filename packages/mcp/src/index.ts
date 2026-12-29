@@ -50,10 +50,13 @@ import {
   meRoute,
   OutcomeListQuery,
   OutcomeState,
+  ReorderTask,
   reopenCommentRoute,
+  reorderTaskRoute,
   resolveCommentRoute,
   type Scope,
   StatusId,
+  TaskId,
   TaskListInput,
   teamAlias,
   UpdateComment,
@@ -210,6 +213,8 @@ const fieldNotes = new Map(
     "Label IDs from list_task_labels.": "labelIds",
     "A team ID from list_teams.": "projectId teamId leadTeamId",
     "Team IDs from list_teams.": "teamIds",
+    "A task UUID from a full list_tasks row (compact: false).":
+      "reorder_task:taskId reorder_task:before reorder_task:after",
     "A task ID, or an identifier such as ENG-42.":
       "get_task:id save_task:id taskId parent parentId ancestor",
     "Task IDs, or identifiers such as ENG-42.":
@@ -300,6 +305,7 @@ const toolScopes = {
   get_task: "read",
   get_task_report: "read",
   list_tasks: "read",
+  reorder_task: "tasks:write",
   save_task: "tasks:write",
   update_tasks: "tasks:write",
   list_comments: "read",
@@ -449,6 +455,7 @@ export function createMcpServer(
     myActivityAt,
     parentIdentifier,
     holderActedAt,
+    matchedComment,
   }: ListedTask) => ({
     identifier,
     title,
@@ -461,6 +468,7 @@ export function createMcpServer(
     ...(myActivityAt !== undefined ? { myActivityAt } : {}),
     ...(parentIdentifier !== undefined ? { parentIdentifier } : {}),
     ...(holderActedAt !== undefined ? { holderActedAt } : {}),
+    ...(matchedComment !== undefined ? { matchedComment } : {}),
   });
 
   register(
@@ -519,14 +527,14 @@ export function createMcpServer(
     "list_tasks",
     {
       description:
-        "List tasks that match the filters; `statusType` accepts one or several types. Your own work, including tasks given back to you, is `holder` me with `open` true.",
+        "List tasks that match the filters; `statusType` accepts one or several types. Your own work, including tasks given back to you, is `holder` me with `open` true. Before you ask a person, pass `q` with `comments` true to search earlier tasks and comments.",
       inputSchema: TaskListInput.extend({
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
         waiting: McpBoolean.optional(),
         archived: McpBoolean.default(false),
         compact: McpBoolean.optional().describe(
-          "When true, return identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting. Adds myActivityAt with activity, parentIdentifier with rowContext, holderActedAt with holderActivity, and id, version, holderId, assigneeId, lastHandoff, statusName, and statusType with handoffLine.",
+          "When true, return identifier, title, statusId, priority, dueOn, isBlocked, holderSince, and isWaiting. Adds myActivityAt with activity, parentIdentifier with rowContext, holderActedAt with holderActivity, matchedComment on comment matches with comments, and id, version, holderId, assigneeId, lastHandoff, statusName, and statusType with handoffLine.",
         ),
       }),
     },
@@ -539,6 +547,7 @@ export function createMcpServer(
       rowContext,
       holderActivity,
       handoffLine,
+      comments,
       ...query
     }) =>
       answer(async () => {
@@ -552,6 +561,7 @@ export function createMcpServer(
             rowContext: flag(rowContext),
             holderActivity: flag(holderActivity),
             handoffLine: flag(handoffLine),
+            comments: flag(comments),
           },
         });
         return {
@@ -585,6 +595,30 @@ export function createMcpServer(
             : page.data.map(withTeamId),
         };
       }),
+  );
+
+  register(
+    "reorder_task",
+    {
+      description:
+        "Move a task in the team's shared manual order. Supply either before or after. Use before: null to move it last. If the answer is lost, read the order again before retrying.",
+      inputSchema: z.strictObject({
+        team: reorderTaskRoute.request.params.shape.key,
+        taskId: TaskId,
+        before: TaskId.nullable().optional(),
+        after: TaskId.optional(),
+      }),
+    },
+    ({ team, ...fields }) => {
+      const body = ReorderTask.safeParse(fields);
+      if (!body.success) return invalid(body.error);
+      return answer(() =>
+        client.request(reorderTaskRoute, {
+          params: { key: team },
+          body: body.data,
+        }),
+      );
+    },
   );
 
   register(
