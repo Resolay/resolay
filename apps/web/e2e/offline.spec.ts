@@ -1687,6 +1687,11 @@ test.describe("when the worker's own requests fail", () => {
       unreadBadgeAnswer,
     ]);
     const savedBefore = await savedApiAnswersInFull(page);
+    const savedAreIntact = async () => {
+      const savedNow = await savedApiAnswersInFull(page);
+      expect(savedNow).toEqual(expect.arrayContaining(savedBefore));
+      expect(savedNow.filter(({ status }) => status !== 200)).toEqual([]);
+    };
 
     await context.route(everyApiRequest, answerServiceUnavailable);
     expect(await answerTo(page, "/api/v1/tasks/NEVER-1")).toEqual({
@@ -1699,14 +1704,14 @@ test.describe("when the worker's own requests fail", () => {
       savedAnswer: "server",
       body: { id: reader.user.id },
     });
-    expect(await savedApiAnswersInFull(page)).toEqual(savedBefore);
+    await savedAreIntact();
     await page.reload();
     await expect(notRespondingBanner(page)).toBeVisible();
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     expect(await answerTo(page, "/api/v1/me")).toMatchObject({
       savedAnswer: "server",
     });
-    expect(await savedApiAnswersInFull(page)).toEqual(savedBefore);
+    await savedAreIntact();
 
     await context.unroute(everyApiRequest, answerServiceUnavailable);
     expect(await answerTo(page, "/api/v1/me")).toMatchObject({

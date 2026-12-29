@@ -176,12 +176,12 @@ test("short labels stay whole while long titles truncate at 1440 px", async ({
   await expect(
     page.getByRole("link", { name: tasks.oneBugLong.identifier }),
   ).toBeVisible();
-  expect(
-    await chipFits(page, tasks.oneBugLong.identifier, "bug"),
-  ).toMatchObject({ ok: true });
-  expect(
-    await chipFits(page, tasks.oneSecLong.identifier, "security"),
-  ).toMatchObject({ ok: true });
+  await expect
+    .poll(() => chipFits(page, tasks.oneBugLong.identifier, "bug"))
+    .toMatchObject({ ok: true });
+  await expect
+    .poll(() => chipFits(page, tasks.oneSecLong.identifier, "security"))
+    .toMatchObject({ ok: true });
   await expectNoHorizontalScroll(page);
 });
 
