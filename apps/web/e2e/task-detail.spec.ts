@@ -166,6 +166,8 @@ test("Task actions offers no move to a member with no other project to move the 
     "Set parent…",
     "Add blocker…",
     "Add blocked task…",
+    "Copy identifier",
+    "Copy link",
     "Copy git branch name",
     "Archive task",
     "Mark as duplicate of…",
