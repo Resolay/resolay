@@ -220,30 +220,30 @@ describe("activity sentences", () => {
       [
         { from: null, to: project },
         { from: null, to: delivery },
-        ["added to Delivery"],
+        ["added the task to project Delivery"],
       ],
       [
         { from: project, to: null },
         { from: delivery, to: null },
-        ["removed from Delivery"],
+        ["removed the task from project Delivery"],
       ],
       [
         { from: null, to: null, toHidden: { hidden: true } },
         { from: null, to: null },
-        ["added to a shared project you cannot see"],
+        ["added the task to a project"],
       ],
       [
         { from: null, to: null, fromHidden: { hidden: true } },
         { from: null, to: null },
-        ["removed from a shared project you cannot see"],
+        ["removed the task from a project"],
       ],
       [
         { from: null, to: project, fromHidden: { hidden: true } },
         { from: null, to: delivery },
         [
-          "removed from a shared project you cannot see",
+          "removed the task from a project",
           ", ",
-          "added to Delivery",
+          "added the task to project Delivery",
         ],
       ],
     ] as const) {

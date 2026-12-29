@@ -12,10 +12,10 @@ const allowedFiles = [
 const allowedLabels: Record<string, readonly string[]> = {
   "/activity.ts": ["a shared project", "a shared project you cannot see"],
   "/changes.ts": [
-    "Removed from project",
-    "Removed from a project",
-    "Added to project",
-    "Added to a project",
+    "removed the task from project",
+    "removed the task from a project",
+    "added the task to project",
+    "added the task to a project",
   ],
   "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
   "/screens/delete-team.tsx": [
