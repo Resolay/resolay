@@ -733,6 +733,9 @@
           "handoffLine": {
             "type": "boolean"
           },
+          "comments": {
+            "type": "boolean"
+          },
           "sort": {
             "default": "-updatedAt",
             "type": "string",

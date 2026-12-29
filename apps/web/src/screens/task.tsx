@@ -1749,6 +1749,12 @@ function ShowComment({
   return null;
 }
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    commentVisit?: number;
+  }
+}
+
 function Activity({
   identifier,
   names,
@@ -1763,12 +1769,16 @@ function Activity({
     select: ({ data }) => data,
   });
   const { data: actors } = useSuspenseQuery(everyActorQuery);
-  const hash = useLocation({ select: (location) => location.hash });
+  const {
+    hash,
+    state: { commentVisit },
+  } = useLocation();
   const anchor = hash.startsWith("comment-") ? hash : null;
   const [jump, setJump] = useState<{ id: string } | null>(null);
   const [checked, setChecked] = useState<{
     identifier: string;
     anchor: string;
+    commentVisit: number | undefined;
     focusStayed: () => boolean;
   } | null>(null);
   useLayoutEffect(() => {
@@ -1779,17 +1789,18 @@ function Activity({
     let current = true;
     void refetch().then(({ isSuccess, data }) => {
       if (current && isSuccess && hasLiveComment(data, anchor)) {
-        setChecked({ identifier, anchor, focusStayed });
+        setChecked({ identifier, anchor, commentVisit, focusStayed });
       }
     });
     return () => {
       current = false;
     };
-  }, [anchor, identifier, refetch]);
+  }, [anchor, identifier, refetch, commentVisit]);
 
   const commentAnchor =
     checked?.identifier === identifier &&
     checked.anchor === anchor &&
+    checked.commentVisit === commentVisit &&
     hasLiveComment(items, anchor)
       ? checked
       : null;
@@ -1823,7 +1834,7 @@ function Activity({
               <CommentThread
                 first={row.comment}
                 replies={row.replies}
-                anchor={jump ?? anchor}
+                anchor={jump ?? commentAnchor?.anchor ?? null}
                 names={names}
                 mentions={mentions}
                 identifier={identifier}

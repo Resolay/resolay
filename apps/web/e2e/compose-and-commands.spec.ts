@@ -2033,7 +2033,7 @@ test("the hand-off dialog stays closed when another delegate takes over after a 
   await expect(dialog).toBeHidden();
 });
 
-test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
+test("the command menu finds tasks by title and by current or earlier identifier, shows ten at a time, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -2059,7 +2059,11 @@ test("the command menu finds tasks by title and by current or earlier identifier
   const menu = commandMenu(page);
   await menu.getByRole("combobox").pressSequentially(word, { delay: 20 });
   const found = menu.getByRole("group", { name: "Tasks" }).getByRole("option");
-  await expect(found).toHaveCount(10);
+  await expect(found.filter({ hasText: word })).toHaveCount(10);
+  await expect(found.last()).toHaveText("Show more tasks");
+  await found.last().click();
+  await expect(found).toHaveCount(12);
+  await expect(found.filter({ hasText: word })).toHaveCount(12);
   expect(searches.length).toBeLessThan(word.length);
   await expect(found.filter({ hasText: hidden.key })).toHaveCount(0);
   await expect(found.filter({ hasText: secret.identifier })).toHaveCount(0);
@@ -2555,7 +2559,9 @@ test("command menu shows a plain marked excerpt once for a description match, wi
   await expect(titleOption).toBeVisible();
   await expect(titleOption.locator("mark")).toHaveText([word]);
 
-  expect(taskRequests).toEqual([`/api/v1/tasks?q=${word}&limit=10`]);
+  expect(taskRequests).toEqual([
+    `/api/v1/tasks?q=${word}&comments=true&limit=10`,
+  ]);
   const overflows = await page.evaluate(
     () =>
       document.documentElement.scrollWidth > window.innerWidth ||
