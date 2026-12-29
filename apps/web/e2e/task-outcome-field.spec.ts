@@ -1051,8 +1051,8 @@ test("returning to a task hides the cached project until access is confirmed", a
     await lookup.requested;
     await expect(page.getByRole("heading", { name: task.title })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Project: Project", exact: true }),
-    ).toBeVisible();
+      page.getByRole("button", { name: "Project: loading", exact: true }),
+    ).toHaveText("");
     await expect(link).toHaveCount(0);
     await expect(page.getByText(shared.name, { exact: false })).toHaveCount(0);
   } finally {

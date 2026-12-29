@@ -49,6 +49,7 @@ import { Dialog } from "../ui/dialog.tsx";
 import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
 import { ShortcutHelpDialog } from "../ui/shortcut-help.tsx";
 import { TaskComposeDialog, useTemplates } from "../ui/task-compose-dialog.tsx";
+import { entryOf, saveRow } from "../ui/use-return-focus.ts";
 import { OutcomeCreateDialog } from "./outcome-create-dialog.tsx";
 import { TeamCreateDialog } from "./team-create-dialog.tsx";
 
@@ -394,8 +395,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
     [host, canCreate, canCreateTeam],
   );
 
-  const closeAndNavigate = (go: () => Promise<void>) =>
+  const closeAndNavigate = (go: () => Promise<void>) => {
+    const row = invoker.current?.closest<HTMLAnchorElement>("a[data-row]");
+    const identifier = row?.pathname.split("/").pop();
+    if (identifier) saveRow(entryOf(router.state.location), identifier);
     close({ kind: "navigated", navigate: go });
+  };
 
   const jump = (id: string, label: string, href: string): Command => ({
     id,

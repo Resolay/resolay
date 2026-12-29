@@ -647,7 +647,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(30);
+    expect(tools).toHaveLength(31);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 
