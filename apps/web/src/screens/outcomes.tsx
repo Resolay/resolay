@@ -291,16 +291,16 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                 <thead>
                   <tr className="border-line border-b text-ink-muted">
                     {[
-                      "Name",
-                      "State",
-                      "Latest update",
-                      "Lead",
-                      "Target date",
-                      "Progress",
-                      "Attention",
-                      "Teams",
-                    ].map((name) => (
-                      <th className="p-2 font-medium" key={name}>
+                      ["Name", ""],
+                      ["State", ""],
+                      ["Latest update", ""],
+                      ["Lead", ""],
+                      ["Target date", ""],
+                      ["Progress", ""],
+                      ["Attention", "hidden lg:table-cell"],
+                      ["Teams", ""],
+                    ].map(([name, hide]) => (
+                      <th className={`p-2 font-medium ${hide}`} key={name}>
                         {name}
                       </th>
                     ))}
@@ -395,8 +395,13 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
       <td className="p-2">{outcome.targetOn ?? "—"}</td>
       <td className="p-2">
         <Progress name={outcome.name} value={outcome.progress} />
+        {outcome.overdueCount || outcome.blockedCount ? (
+          <div className="mt-0.5 text-xs lg:hidden">
+            <OutcomeAttention outcome={outcome} />
+          </div>
+        ) : null}
       </td>
-      <td className="p-2">
+      <td className="hidden p-2 lg:table-cell">
         <OutcomeAttention outcome={outcome} />
       </td>
       <td className="p-2">

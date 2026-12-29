@@ -736,7 +736,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow
-    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 @min-[58rem]/rows:max-w-64 @min-[58rem]/rows:shrink-0"
+    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 @min-[44rem]/rows:shrink-0 @min-[58rem]/rows:max-w-64"
     : "min-w-12";
   return (
     <span id={id} className={`h-4 text-xs ${size}`}>
@@ -752,20 +752,20 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
             key={id}
             dir="auto"
             title={name}
-            className={`h-4 min-w-0 max-w-28 truncate rounded border-l-4 pl-1 ${inRow && index ? "@max-[58rem]/rows:hidden" : ""}`}
+            className={`h-4 min-w-0 max-w-28 truncate rounded border-l-4 pl-1 ${inRow && index ? "@max-[44rem]/rows:hidden" : ""}`}
             style={{ borderColor: color }}
           >
             {name}
           </span>
         ))}
         {inRow && labels.length > 1 && (
-          <span className="shrink-0 @min-[58rem]/rows:hidden">
+          <span className="shrink-0 @min-[44rem]/rows:hidden">
             +{labels.length - 1}
           </span>
         )}
         {labels.length > 2 && (
           <span
-            className={inRow ? "shrink-0 @max-[58rem]/rows:hidden" : "shrink-0"}
+            className={inRow ? "shrink-0 @max-[44rem]/rows:hidden" : "shrink-0"}
           >
             +{labels.length - 2}
           </span>
