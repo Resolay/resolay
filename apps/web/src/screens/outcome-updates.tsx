@@ -11,6 +11,7 @@ import {
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
   type InfiniteData,
+  type QueryKey,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -38,6 +39,7 @@ import {
   MenuTrigger,
   useWriteTrigger,
 } from "../ui/menu.tsx";
+import { useReactions } from "../ui/reactions.tsx";
 import { useOnline } from "../ui/use-online.ts";
 import { When } from "../ui/when.tsx";
 
@@ -185,6 +187,8 @@ export function OutcomeUpdates({
             <Fragment key={update.id}>
               <UpdateRow
                 update={update}
+                queryKey={queryKey}
+                editable={editable}
                 author={editable && update.authorId === viewer}
                 manager={editable && managesLead}
                 open={open}
@@ -246,16 +250,26 @@ export function OutcomeUpdates({
 
 function UpdateRow({
   update,
+  queryKey,
+  editable,
   author,
   manager,
   open,
 }: {
   update: OutcomeUpdate;
+  queryKey: QueryKey;
+  editable: boolean;
   author: boolean;
   manager: boolean;
   open: (action: Action) => void;
 }) {
   const id = rowId(update.id);
+  const reactions = useReactions(
+    { outcomeId: update.outcomeId, id: update.id, key: queryKey },
+    update.reactions,
+    editable ? undefined : "This project is archived",
+    author || manager ? "" : "ml-auto",
+  );
   return (
     <article
       id={id}
@@ -294,8 +308,10 @@ function UpdateRow({
             </MenuContent>
           </Menu>
         )}
+        {reactions.trigger}
       </div>
       <Markdown source={update.body} />
+      {reactions.bar}
     </article>
   );
 }

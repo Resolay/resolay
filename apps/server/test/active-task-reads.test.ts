@@ -66,6 +66,7 @@ const decisions = {
   createDependency: "write",
   deleteDependency: "write",
   createComment: "write",
+  setCommentReaction: "write",
   subscribeToTask: "write",
   unsubscribeFromTask: "write",
   readTaskNotifications: "write",

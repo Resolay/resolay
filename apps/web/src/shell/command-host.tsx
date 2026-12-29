@@ -19,7 +19,7 @@ import {
   useState,
 } from "react";
 import {
-  actorsQuery,
+  everyActorQuery,
   meQuery,
   networkFailures,
   outcomesQuery,
@@ -28,7 +28,12 @@ import {
   workspaceQuery,
 } from "../api.ts";
 import { setAppearance } from "../appearance.ts";
-import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
+import {
+  type Command,
+  type CommandGroup,
+  mergedByLabel,
+  peopleCommands,
+} from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
 import {
   type CommandNotice,
@@ -43,7 +48,6 @@ import {
   singleKeyShortcutsOn,
 } from "../shell-keys.ts";
 import { filtersFromSearch, forReader, startOf } from "../task-filters.ts";
-import { duplicateNames } from "../team-actors.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
@@ -235,6 +239,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const dismissRefusal = () => reportRefusal(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
+  const shownMessage = undo.visible;
   useEffect(
     () =>
       onSessionChange(() => {
@@ -248,14 +253,16 @@ export function CommandHost({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [refusal]);
   useEffect(() => {
-    if (!message) return;
+    if (!shownMessage) return;
     const timer = setInterval(() => {
       const held =
-        typeof message === "string" ? ":hover, :focus-within" : ":focus-within";
+        typeof shownMessage === "string"
+          ? ":hover, :focus-within"
+          : ":focus-within";
       if (!notice.current?.matches(held)) setMessage(null);
     }, 8000);
     return () => clearInterval(timer);
-  }, [message]);
+  }, [shownMessage]);
   const { data: views = [] } = useQuery({
     ...viewsQuery(),
     enabled: overlay.kind === "commandMenu",
@@ -265,7 +272,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
     enabled: overlay.kind === "commandMenu",
   });
   const { data: actors = [] } = useQuery({
-    ...actorsQuery,
+    ...everyActorQuery,
     enabled: overlay.kind === "commandMenu",
   });
   const current = useRef(overlay);
@@ -455,15 +462,10 @@ export function CommandHost({ children }: { children: ReactNode }) {
     icon: <Chevron className="-rotate-90" />,
     run: () => closeAndNavigate(() => navigate({ href })),
   });
-  const duplicates = duplicateNames(actors);
-  const people = team
-    ? actors.map(({ id, displayName, handle }) => {
-        const alias = duplicates.has(displayName) ? ` @${handle}` : "";
-        const label = `Tasks of ${displayName}${alias} in ${team.name}`;
-        const href = `/teams/${team.key}?holder=${id}&view=list`;
-        return { ...jump(id, label, href), teamIds: [team.id] };
-      })
-    : [];
+  const people =
+    overlay.kind === "commandMenu"
+      ? peopleCommands(actors, team, jump, pageTeam !== undefined)
+      : [];
 
   const viewCommands = projects
     .filter(({ myRole }) => myRole !== null)
@@ -667,15 +669,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
         </span>
         <div ref={notice} role="status" className={`${noticeStyle} top-4`}>
           {visibleAnnouncement ??
-            (message &&
-              (typeof message === "string"
-                ? `${message} created`
-                : `${message.step.done}${message.error ? `. ${message.error}` : ""}`))}
-          {visibleAnnouncement ? null : typeof message === "string" ? (
+            (shownMessage &&
+              (typeof shownMessage === "string"
+                ? `${shownMessage} created`
+                : `${shownMessage.step.done}${shownMessage.error ? `. ${shownMessage.error}` : ""}`))}
+          {visibleAnnouncement ? null : typeof shownMessage === "string" ? (
             <Link
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
               to="/tasks/$identifier"
-              params={{ identifier: message }}
+              params={{ identifier: shownMessage }}
               onClick={async (e) => {
                 if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
@@ -686,16 +688,17 @@ export function CommandHost({ children }: { children: ReactNode }) {
             >
               Open
             </Link>
-          ) : message && !message.step.problem ? (
+          ) : shownMessage && !shownMessage.step.problem ? (
             <Button
               variant="ghost"
               className="any-pointer-coarse:h-11"
               disabled={
-                message.step.sent || (message.step.onlineOnly && !undo.online)
+                shownMessage.step.sent ||
+                (shownMessage.step.onlineOnly && !undo.online)
               }
-              onClick={() => undo.takeBack(message.step)}
+              onClick={() => undo.takeBack(shownMessage.step)}
             >
-              {message.step.undoLabel ?? "Undo"}
+              {shownMessage.step.undoLabel ?? "Undo"}
             </Button>
           ) : null}
         </div>

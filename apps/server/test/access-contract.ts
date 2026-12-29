@@ -421,6 +421,10 @@ export const accessContract = defineAccessContract({
     "delete /api/v1/outcomes/{id}/updates/{updateId}",
     writeTasks,
   ),
+  setOutcomeUpdateReaction: operation(
+    "put /api/v1/outcomes/{id}/updates/{updateId}/reactions",
+    writeTasks,
+  ),
   listOutcomes: operation("get /api/v1/outcomes", read),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
@@ -462,6 +466,10 @@ export const accessContract = defineAccessContract({
     writeComments,
   ),
   reopenComment: operation("post /api/v1/comments/{id}/reopen", writeComments),
+  setCommentReaction: operation(
+    "put /api/v1/comments/{id}/reactions",
+    writeComments,
+  ),
   listTaskSubscribers: operation("get /api/v1/tasks/{ref}/subscribers", read),
   subscribeToTask: operation(
     "put /api/v1/tasks/{ref}/subscribers/{userId}",
@@ -1831,6 +1839,10 @@ function requestFixtures(
       params: { id: r.outcome.id, updateId: r.updateToDelete.id },
       headers: { "if-match": '"1"' },
     },
+    setOutcomeUpdateReaction: {
+      params: { id: r.outcome.id, updateId: r.update.id },
+      body: { emoji: "👍", active: true },
+    },
     listOutcomes: { query: {} },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
@@ -1892,6 +1904,10 @@ function requestFixtures(
     deleteComment: { params: { id: r.commentToDelete.id } },
     resolveComment: { params: { id: r.comment.id } },
     reopenComment: { params: { id: r.comment.id } },
+    setCommentReaction: {
+      params: { id: r.comment.id },
+      body: { emoji: "👍", active: true },
+    },
     listTaskSubscribers: { params: { ref }, query: {} },
     subscribeToTask: { params: { ref, userId: r.operatorId } },
     unsubscribeFromTask: {

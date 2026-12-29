@@ -62,6 +62,10 @@ export const OutcomeIcon = ({
   className?: string;
 }) => <LineIcon className={className} d={target} />;
 
+export const ReactionIcon = () => (
+  <LineIcon d="M13.3 9.5a5.5 5.5 0 1 1-6.8-6.8M5.8 9.2a2.7 2.7 0 0 0 4.4 0M6.2 6.5h.01M9.8 6.5h.01M12.5 2v4M10.5 4h4" />
+);
+
 const branch =
   "M4.5 5.5v5m0-5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z";
 const unmerged = `${branch}m7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm0-3`;

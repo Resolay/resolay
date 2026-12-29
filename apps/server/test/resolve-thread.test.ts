@@ -220,6 +220,7 @@ describe("resolving comment threads", () => {
       "comment.resolution_changed",
     );
     expect(resolutionEvents).toHaveLength(2);
+    const { reactions: _, ...eventRoot } = root;
     expect(resolutionEvents[0]).toMatchObject({
       type: "comment.resolution_changed",
       actor: { id: visitor.id, kind: "human" },
@@ -228,7 +229,7 @@ describe("resolving comment threads", () => {
       projectId: project.id,
       data: {
         object: {
-          ...root,
+          ...eventRoot,
           resolvedById: visitor.id,
           resolvedAt: resolved.resolvedAt,
         },

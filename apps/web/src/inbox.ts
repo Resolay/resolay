@@ -284,3 +284,24 @@ export function firstWakeAt(
   );
   return wakes.length === 0 ? null : Math.min(...wakes);
 }
+
+export type UndoStep = {
+  sent?: boolean;
+  waiting?: "pending" | "refused" | undefined;
+  replaces?: boolean;
+};
+
+export function isLatestUndo(steps: readonly UndoStep[], step: UndoStep) {
+  const index = steps.indexOf(step);
+  return (
+    index !== -1 &&
+    !steps
+      .slice(index + 1)
+      .some(
+        (later) =>
+          later.replaces &&
+          (later.waiting === "pending" ||
+            (!later.sent && later.waiting !== "refused")),
+      )
+  );
+}

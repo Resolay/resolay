@@ -11,6 +11,7 @@ import {
   Outcome,
   OutcomeUpdate,
   restoreOutcomeRoute,
+  setOutcomeUpdateReactionRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
 import type { Context } from "hono";
@@ -18,6 +19,7 @@ import {
   changeOutcomeUpdate,
   listOutcomeUpdates,
   postOutcomeUpdate,
+  setOutcomeUpdateReaction,
   type UpdateRefusal,
 } from "../../db/outcome-updates.ts";
 import {
@@ -254,5 +256,23 @@ export function registerOutcomeRoutes(
     );
     if ("refusal" in done) return updateProblem(c, done.refusal);
     return c.body(null, 204);
+  });
+
+  app.openapi(setOutcomeUpdateReactionRoute, async (c) => {
+    const auth = authorizeWrite(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const done = await transactRefusable(db, (tx) =>
+      setOutcomeUpdateReaction(
+        tx,
+        auth.caller,
+        c.req.valid("param"),
+        c.req.valid("json"),
+      ),
+    );
+    if ("refusal" in done) return problem(c, done.refusal.problem);
+    return c.json(done.result, 200, {
+      ...updateHeaders,
+      ...etag(done.result),
+    });
   });
 }

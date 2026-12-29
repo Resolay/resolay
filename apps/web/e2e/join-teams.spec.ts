@@ -203,6 +203,7 @@ test("a workspace owner finds a private team under Teams, joins it after the not
     .getByRole("dialog")
     .getByRole("button", { name: "Remove" })
     .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(role).toHaveCount(0);
   await main.getByRole("link", { name: `${team.key} · ${team.name}` }).click();
   await expect(

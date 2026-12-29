@@ -78,6 +78,7 @@ import {
   type TaskDetail,
   TaskField,
   type TaskId,
+  type TaskIdentifier,
   type TaskSort,
   type TaskSpan,
   type TeamViewType,
@@ -280,6 +281,36 @@ export function onMismatch(response: Response) {
 }
 
 export const api = createClient({ fetch: apiFetch, onMismatch });
+
+const liveTasks = createClient({
+  onMismatch,
+  fetch: apiFetch,
+  headers: { [liveOnlyHeader]: "true" },
+});
+
+export function exactTaskQuery(
+  userId: ActorId,
+  ref: TaskIdentifier | undefined,
+) {
+  return queryOptions({
+    queryKey: ["tasks", "exact", userId, ref],
+    queryFn: async ({ signal }) => {
+      if (!ref) return null;
+      try {
+        return await liveTasks.request(getTaskRoute, {
+          params: { ref },
+          signal,
+        });
+      } catch (error) {
+        if (!isProblem(error, "not-found")) throw error;
+        return null;
+      }
+    },
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],

@@ -36,6 +36,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -59,6 +60,7 @@ import {
   type InboxEntry,
   inboxCommandOf,
   inboxSentence,
+  isLatestUndo,
   localDateTimeInput,
   mergeInbox,
   newestShownId,
@@ -111,6 +113,7 @@ export type Undo = {
   onlineOnly?: boolean;
   problem?: string | null;
   waiting?: "pending" | "refused" | undefined;
+  replaces?: boolean;
 };
 
 type Opened = { id: NotificationId; tab: InboxTab; showSnoozed?: boolean };
@@ -161,10 +164,8 @@ export function useInboxChanges(
       if (error) setError(undo?.failure ? new Error(undo.failure) : error);
       const refreshed = refreshInbox(queryClient);
       if (advance) await refreshed;
-      if (undo && changed && !undo.sent) {
-        notice?.show(undo);
-        await advance?.(undo, focusStayed);
-      }
+      if (undo) notice?.show(undo, changed);
+      if (undo && changed && !undo.sent) await advance?.(undo, focusStayed);
     },
     scope: inboxScope,
   });
@@ -174,10 +175,7 @@ export function useInboxChanges(
     undo?: Undo,
   ) => {
     setError(null);
-    if (undo) {
-      undo.waiting = "pending";
-      notice?.steps.push(undo);
-    }
+    if (undo) notice?.start(undo);
     change.mutate({
       send: request,
       ...(undo && { undo }),
@@ -1047,6 +1045,7 @@ export function useInboxUndo(
   setMessage: Dispatch<SetStateAction<CommandNotice | null>>,
 ) {
   const shown = typeof message === "string" ? null : message;
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
   const [restored, setRestored] = useState<Restore | null>(null);
   const steps = useRef<Undo[]>([]).current;
   const online = useOnline();
@@ -1102,7 +1101,14 @@ export function useInboxUndo(
       });
     },
   });
-  useEffect(() => onSessionChange(() => setMessage(null)), [setMessage]);
+  useEffect(
+    () =>
+      onSessionChange(() => {
+        steps.length = 0;
+        setMessage(null);
+      }),
+    [setMessage, steps],
+  );
   useEffect(() => {
     if (online)
       setMessage((shown) =>
@@ -1139,13 +1145,36 @@ export function useInboxUndo(
     takeBack(step);
     event.preventDefault();
   });
+  const visible =
+    typeof message === "object" &&
+    message !== null &&
+    !message.error &&
+    !isLatestUndo(steps, message.step)
+      ? null
+      : message;
   return {
     takeBack,
     online,
+    visible,
     context: {
       steps,
       restored,
-      show: (step: Undo) => setMessage({ step }),
+      start: (step: Undo) => {
+        step.waiting = "pending";
+        step.replaces = true;
+        steps.push(step);
+        refresh();
+      },
+      show: (step: Undo, changed = true) => {
+        if (changed && !step.sent && steps.includes(step)) {
+          setMessage((value) => {
+            const old = typeof value === "object" ? value?.step : undefined;
+            if (old && steps.indexOf(old) > steps.indexOf(step)) return value;
+            return { step };
+          });
+        }
+        refresh();
+      },
       forgetArchive: (id: TaskId) => {
         for (const step of steps)
           if (step.archivedTask === id) step.waiting = "refused";
