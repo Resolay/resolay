@@ -12,6 +12,7 @@ function paste(
   before: string,
   text: string,
   select?: { from: number; to: number },
+  html?: string,
 ): string {
   let state = EditorState.create({ doc: parseMarkdown(before) });
   state = state.apply(
@@ -24,8 +25,11 @@ function paste(
   if (select === undefined && before.endsWith(" ")) {
     state = state.apply(state.tr.insertText(" "));
   }
-  const tr = pasteText(state, text, context);
-  return serializeMarkdown(tr === null ? state.doc : state.apply(tr).doc);
+  const tr = pasteText(state, text, context, html);
+  const doc = tr?.doc ?? state.doc;
+  const markdown = serializeMarkdown(doc);
+  expect(parseMarkdown(markdown).toJSON()).toEqual(doc.toJSON());
+  return markdown;
 }
 
 describe("pasting", () => {
@@ -35,10 +39,21 @@ describe("pasting", () => {
     );
   });
 
-  test("a task URL of this instance makes the same link", () => {
-    expect(paste("See ", "https://resolay.example.test/tasks/ENG-12")).toBe(
-      "See [ENG-12](https://resolay.example.test/tasks/ENG-12)",
+  test("HTML does not take priority over task identifiers", () => {
+    expect(paste("", "ENG-12", undefined, "<strong>ENG-12</strong>")).toBe(
+      "[ENG-12](https://resolay.example.test/tasks/ENG-12)",
     );
+  });
+
+  test("a task URL of this instance makes the same link", () => {
+    expect(
+      paste(
+        "See ",
+        "https://resolay.example.test/tasks/ENG-12",
+        undefined,
+        "<a href='/other'>Other</a>",
+      ),
+    ).toBe("See [ENG-12](https://resolay.example.test/tasks/ENG-12)");
   });
 
   test("an identifier of a project key this instance lacks stays text", () => {
@@ -57,13 +72,41 @@ describe("pasting", () => {
     );
   });
 
+  test("terminal output keeps line breaks in Japanese and English", () => {
+    expect(
+      paste("", "接続に失敗しました\nError at @scope/package\nRetrying"),
+    ).toBe("接続に失敗しました\\\nError at @scope/package\\\nRetrying");
+  });
+
+  test("a scoped package stays text through a round trip", () => {
+    expect(paste("", "@scope/package")).toBe("@scope/package");
+    expect(
+      pasteText(
+        EditorState.create({ doc: parseMarkdown("") }),
+        "@scope/package",
+        context,
+      )?.doc.firstChild?.firstChild?.isText,
+    ).toBe(true);
+  });
+
+  test("indented Markdown keeps its code indentation", () => {
+    expect(paste("", "    Started\n      retrying")).toBe(
+      "```\nStarted\n  retrying\n```",
+    );
+  });
+
   test("inline Markdown joins the paragraph it lands in", () => {
     expect(paste("Start ", "*middle* end")).toBe("Start *middle* end");
   });
 
   test("a URL over selected text links that text", () => {
     expect(
-      paste("read the docs", "https://example.test/docs", { from: 10, to: 14 }),
+      paste(
+        "read the docs",
+        "https://example.test/docs",
+        { from: 10, to: 14 },
+        "<b>Address</b>",
+      ),
     ).toBe("read the [docs](https://example.test/docs)");
   });
 

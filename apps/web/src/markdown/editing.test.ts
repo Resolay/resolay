@@ -10,7 +10,6 @@ import { describe, expect, test, vi } from "vitest";
 import {
   editingPlugins,
   isSelectionMarked,
-  markdownShortcuts,
   toggleSelectionMark,
 } from "./editing.ts";
 import { parseMarkdown, serializeMarkdown, textLinksAgain } from "./format.ts";
@@ -23,29 +22,24 @@ import { linkDestination } from "./links.ts";
 import { marks, nodes, schema } from "./schema.ts";
 import { shortcuts } from "./shortcuts.ts";
 
-function type(text: string, after = ""): string {
+function type(text: string, after = "", composing = false): string {
   const doc = parseMarkdown(after);
   let state = EditorState.create({
     doc,
     selection: TextSelection.atEnd(doc),
-    plugins: [markdownShortcuts],
+    plugins: editingPlugins(null),
   });
   for (const char of text) {
     const { from, to } = state.selection;
     const dispatched: Transaction[] = [];
     const view = {
       state,
-      composing: false,
+      composing,
       dispatch: (tr: Transaction) => dispatched.push(tr),
     } as unknown as EditorView;
     const insert = () => state.tr.insertText(char, from, to);
-    markdownShortcuts.props.handleTextInput?.call(
-      markdownShortcuts,
-      view,
-      from,
-      to,
-      char,
-      insert,
+    state.plugins.some((plugin) =>
+      plugin.props.handleTextInput?.call(plugin, view, from, to, char, insert),
     );
     state = state.apply(dispatched[0] ?? insert());
   }
@@ -72,6 +66,14 @@ describe("typing a Markdown shortcut", () => {
 
   test("a backtick typed inside inline code stays in it", () => {
     expect(type("`", "``a `b``")).toBe("`` a `b` ``");
+  });
+
+  test("a checked marker in a paragraph saves as a checked item", () => {
+    expect(type("[x] Ready")).toBe("- [x] Ready");
+  });
+
+  test("a checklist marker stays text while composing", () => {
+    expect(type("[x] Ready", "", true)).toBe("\\[x\\] Ready");
   });
 
   test.each(shortcuts)("%j saves as %j", (typed, markdown) => {
@@ -137,6 +139,26 @@ function editor(markdown: string, from: number, to = from, taskEnter = true) {
     },
   };
 }
+
+test("a typed fence without a language starts an empty code block", () => {
+  const target = editor("\\`\\`\\`", 4);
+  target.press("Enter");
+  expect(target.state.doc.firstChild?.type).toBe(nodes.codeBlock);
+  expect(target.markdown).toBe("```\n\n```");
+  expect(target.state.doc.eq(parseMarkdown(target.markdown))).toBe(true);
+  target.press("z", { ctrlKey: true });
+  expect(target.state.doc.firstChild?.textContent).toBe("```");
+});
+
+test.each([{ isComposing: true }, { keyCode: 229 }])(
+  "an Enter used to confirm text does not start a fence with %j",
+  (options) => {
+    const target = editor("\\`\\`\\`sql", 7);
+    target.press("Enter", options);
+    expect(target.state.doc.firstChild?.type).toBe(nodes.paragraph);
+    expect(target.state.doc.firstChild?.textContent).toBe("```sql");
+  },
+);
 
 const mod = { ctrlKey: true };
 const shifted = { ctrlKey: true, shiftKey: true };

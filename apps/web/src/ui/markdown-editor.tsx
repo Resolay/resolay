@@ -187,6 +187,7 @@ export function MarkdownEditor({
   const refreshMentions = useRef<(() => void) | null>(null);
   const [bar, setBar] = useState<SelectionBar | null>(null);
   const [link, setLink] = useState<LinkEditor | null>(null);
+  const [pasteNotice, setPasteNotice] = useState("");
   const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
   const linkInput = useRef<HTMLInputElement>(null);
   const linkErrorId = useId();
@@ -462,16 +463,32 @@ export function MarkdownEditor({
           },
         },
         handlePaste: (target, event) => {
-          const text = event.clipboardData?.getData("text/plain") ?? "";
-          const html = event.clipboardData?.getData("text/html") ?? "";
-          if (text === "" || html.includes("data-pm-slice")) return false;
-          const tr = pasteText(target.state, text, {
-            origin: window.location.origin,
-            projectKeys: latest.current.mentions.projectKeys,
-          });
-          if (tr === null) return false;
-          target.dispatch(tr);
-          return true;
+          const clipboard = event.clipboardData;
+          const text = clipboard?.getData("text/plain") ?? "";
+          const html = clipboard?.getData("text/html") ?? "";
+          setPasteNotice("");
+          if (html.includes("data-pm-slice")) return false;
+          const tr = pasteText(
+            target.state,
+            text,
+            {
+              origin: window.location.origin,
+              projectKeys: latest.current.mentions.projectKeys,
+            },
+            html,
+          );
+          if (tr !== null) {
+            target.dispatch(tr);
+            return true;
+          }
+          if (
+            !text &&
+            (clipboard?.types.includes("Files") || /<img[\s>]/i.test(html))
+          ) {
+            setPasteNotice("This editor cannot paste images or files.");
+            return true;
+          }
+          return false;
         },
         handleKeyDown: (target, event) => {
           if (event.altKey && event.key === "F10") {
@@ -529,9 +546,9 @@ export function MarkdownEditor({
           if (tr.docChanged) {
             setLink(null);
             setBar(null);
-          }
-          if (tr.docChanged)
+            setPasteNotice("");
             latest.current.onChange?.(serializeMarkdown(state.doc));
+          }
           refreshMenu(editor, tr.docChanged);
           refreshBar(editor);
         },
@@ -923,6 +940,12 @@ export function MarkdownEditor({
       }
     >
       {editor}
+      <div
+        aria-live="polite"
+        className={pasteNotice ? "px-2 text-sm text-danger" : "sr-only"}
+      >
+        {pasteNotice}
+      </div>
       {footer}
     </div>
   );

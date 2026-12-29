@@ -14,6 +14,7 @@ test.each([
   ["a fenced block in a list", "- @bob\n  ```\n  @ada\n  ```", ["bob"]],
   ["the address of a refused link", "[a](ftp://x/`@ada`) @bob", ["bob"]],
   ["an indented block", "@bob\n\n    @ada", ["bob"]],
+  ["a package name", "Install @scope/package or ask @reviewer", ["reviewer"]],
 ])("a handle in %s is no mention", (_name, body, handles) => {
   expect(mentionedHandles(body)).toEqual(handles);
 });

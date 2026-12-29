@@ -219,6 +219,11 @@ const parser = new MarkdownParser(schema, tokenizer, {
   },
 });
 
+const pasteParser = new MarkdownParser(schema, tokenizer, {
+  ...parser.tokens,
+  softbreak: { node: "hard_break" },
+});
+
 export function textLinksAgain(text: string): boolean {
   if (/^[^\s<>@]+@[^\s<>@]+$/.test(text)) {
     const email = parseMarkdown(`<${text}>`).firstChild?.firstChild;
@@ -245,6 +250,10 @@ export function textLinksAgain(text: string): boolean {
 
 export function parseMarkdown(markdown: string): Node {
   return parser.parse(markdown);
+}
+
+export function parsePastedMarkdown(markdown: string): Node {
+  return pasteParser.parse(markdown);
 }
 
 const checkbox = (item: Node | null): string =>
