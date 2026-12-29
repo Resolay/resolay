@@ -182,7 +182,12 @@ export function CommandPalette({
     ...commands,
     { label: "Templates", commands: online ? templates : [] },
     { label: "Views", commands: views },
-    { label: "Find a project", commands: outcomes, searchOnly: true },
+    {
+      label: "Find a project",
+      commands: outcomes,
+      searchOnly: true,
+      afterTasks: true,
+    },
   ];
   const directory = { label: "People and agents", afterTasks: true };
   if (query.trim()) listed.push({ ...directory, commands: people });
