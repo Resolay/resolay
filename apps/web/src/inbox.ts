@@ -62,8 +62,13 @@ export function taskHref({
   task,
   readAt,
   unreadMentionCommentId,
-}: Pick<Notification, "task" | "readAt" | "unreadMentionCommentId">) {
-  const mention = readAt === null && unreadMentionCommentId;
+  mentionPreview,
+}: Pick<
+  Notification,
+  "task" | "readAt" | "unreadMentionCommentId" | "mentionPreview"
+>) {
+  const mention =
+    readAt === null && (mentionPreview?.commentId ?? unreadMentionCommentId);
   const hash = mention ? `comment-${mention}` : "";
   return { hash, href: `/tasks/${task.identifier}${hash && `#${hash}`}` };
 }
