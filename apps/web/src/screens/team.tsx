@@ -354,6 +354,8 @@ export function TeamTasks({
   );
 }
 
+const teamHeaderLink = `${headerLink} min-w-6 text-center md:max-lg:px-1`;
+
 function TeamViewTabs({ project }: { project: Project }) {
   const router = useRouter();
   const group = useRef<HTMLFieldSetElement>(null);
@@ -385,7 +387,7 @@ function TeamViewTabs({ project }: { project: Project }) {
           to={teamViews[each].to}
           params={{ key: project.key }}
           activeOptions={{ exact: true, includeSearch: false }}
-          className={headerLink}
+          className={teamHeaderLink}
         >
           {teamViews[each].label}
         </Link>
@@ -394,7 +396,7 @@ function TeamViewTabs({ project }: { project: Project }) {
         to="/teams/$key/views/{-$id}"
         params={{ key: project.key, id: undefined }}
         activeOptions={{ includeSearch: false }}
-        className={headerLink}
+        className={teamHeaderLink}
       >
         Views
       </Link>
@@ -402,7 +404,7 @@ function TeamViewTabs({ project }: { project: Project }) {
         to="/teams/$key/members"
         params={{ key: project.key }}
         activeOptions={{ includeSearch: false }}
-        className={`${headerLink} max-md:hidden`}
+        className={`${teamHeaderLink} max-md:hidden`}
       >
         Members
       </Link>
@@ -448,7 +450,7 @@ export function ProjectTaskHeader({
                 <Link
                   to="/teams/$key/settings"
                   params={{ key: project.key }}
-                  className={headerLink}
+                  className={teamHeaderLink}
                 >
                   Team settings
                 </Link>
@@ -456,7 +458,7 @@ export function ProjectTaskHeader({
               <Link
                 to="/projects"
                 search={{ team: project.key }}
-                className={headerLink}
+                className={teamHeaderLink}
               >
                 Projects
               </Link>
