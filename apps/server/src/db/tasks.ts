@@ -111,7 +111,12 @@ import {
   type Transaction,
 } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
-import { confirmTaskTeam, holdEachTeam, retryTaskMove } from "./held-teams.ts";
+import {
+  confirmTaskTeam,
+  holdEachTeam,
+  retryTaskMove,
+  TaskMoved,
+} from "./held-teams.ts";
 import { holdCallerRole, lockTaskGraph, lockTeams } from "./locks.ts";
 import { readUndoneHandoffs } from "./notifications.ts";
 import { shownTaskOutcome } from "./outcome-visibility.ts";
@@ -402,13 +407,10 @@ export async function findTask(
   return found ?? null;
 }
 
-export async function locateTask(
-  db: Queryable,
-  reader: Reader,
-  ref: TaskRef,
-): Promise<{ id: TaskId; projectId: ProjectId } | null> {
+export async function locateTask(db: Queryable, reader: Reader, ref: TaskRef) {
+  const { id, projectId, assigneeId } = task;
   const [row] = await db
-    .select({ id: task.id, projectId: task.projectId })
+    .select({ id, projectId, assigneeId })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .where(and(refCondition(ref), visibleTo(reader)));
@@ -1057,23 +1059,25 @@ async function writeTaskOrThrow(
 async function writeEachTask(
   tx: Transaction,
   where: SQL,
-  patchOf: (before: Task) => TaskPatch,
+  patchOf: (before: Task) => TaskPatch | Promise<TaskPatch>,
   by: Writer,
+  alsoLock?: SQL,
 ): Promise<NewEvent[]> {
   const targets = await tx
-    .select({ id: task.id })
+    .select({ id: task.id, writes: sql<boolean>`(${where})` })
     .from(task)
-    .where(where)
+    .where(or(where, alsoLock))
     .orderBy(asc(task.id))
     .for("update");
   const events: NewEvent[] = [];
-  for (const { id } of targets) {
+  for (const { id, writes } of targets) {
+    if (!writes) continue;
     const before = await lockTask(tx, id);
     events.push(
       ...(await writeTaskOrThrow(
         tx,
         before,
-        patchOf(before.task),
+        await patchOf(before.task),
         by,
         new Set(),
       )),
@@ -1377,6 +1381,11 @@ export function updateTask(
   );
 }
 
+function countSuspendedActor(tx: Transaction, id: ActorId) {
+  const suspended = and(eq(actor.id, id), isNotNull(actor.deactivatedAt));
+  return tx.$count(actor, suspended);
+}
+
 async function attemptUpdate(
   tx: Transaction,
   authenticated: Caller,
@@ -1406,6 +1415,8 @@ async function attemptUpdate(
     destinationId !== undefined && destinationId !== located.projectId;
   const target = destinationId ?? located.projectId;
   const { actorIds, mentions, people } = await writtenPeople(tx, fields);
+  const assignee = fields.delegateId === null ? located.assigneeId : undefined;
+  if (assignee) people.push(assignee);
   const caller = await holdCallerRole(tx, authenticated, people);
   const edits = { removeBlocks, removeBlockedBy, blocks, blockedBy };
   if (
@@ -1468,6 +1479,14 @@ async function attemptUpdate(
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
   }
+  if (assignee !== undefined && before.task.assigneeId !== assignee)
+    throw new TaskMoved();
+  const clearsSuspendedAssignee =
+    assignee != null &&
+    before.task.delegateId !== null &&
+    (patch.assigneeId === undefined ||
+      (!moves && patch.assigneeId === assignee)) &&
+    (await countSuspendedActor(tx, assignee)) > 0;
   const linkedOutcome =
     patch.outcomeId === undefined && before.task.outcomeId
       ? carried.get(before.task.outcomeId)
@@ -1478,7 +1497,7 @@ async function attemptUpdate(
   const written = await writeTask(
     tx,
     before,
-    patch,
+    clearsSuspendedAssignee ? { ...patch, assigneeId: null } : patch,
     by,
     members,
     labels,
@@ -1763,20 +1782,31 @@ export async function returnDelegatedTasks(
   departure: Departure,
   projectId: ProjectId | null,
 ): Promise<NewEvent[]> {
-  const patches = new Map(
-    departed.map(({ id, handle }) => [
-      ActorId.parse(id),
-      departurePatch(departure, handle),
-    ]),
+  const handles = new Map(
+    departed.map(({ id, handle }) => [ActorId.parse(id), handle]),
   );
+  const ids = [...handles.keys()];
   return writeEachTask(
     tx,
     and(
-      inArray(task.delegateId, [...patches.keys()]),
+      inArray(task.delegateId, ids),
       projectId === null ? undefined : eq(task.projectId, projectId),
     ) as SQL,
-    ({ delegateId }) => (delegateId && patches.get(delegateId)) || {},
+    async ({ delegateId, assigneeId }) => {
+      const handle = delegateId && handles.get(delegateId);
+      if (!handle) throw new Error("Expected a departed delegate");
+      return assigneeId && (await countSuspendedActor(tx, assigneeId))
+        ? {
+            delegateId: null,
+            assigneeId: null,
+            handoffNote: `@${handle} can no longer hold the task. Its assignee is suspended, so it is unassigned.`,
+          }
+        : departurePatch(departure, handle);
+    },
     await systemWriter(tx),
+    departure === "deactivated"
+      ? and(inArray(task.assigneeId, ids), isNotNull(task.delegateId))
+      : undefined,
   );
 }
 

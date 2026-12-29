@@ -1,6 +1,9 @@
 import {
+  archiveOutcomeRoute,
   createInviteRoute,
+  createOutcomeRoute,
   createTaskRoute,
+  getOutcomeRoute,
   updateUserRoute,
 } from "@resolay/schema";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
@@ -229,6 +232,13 @@ test("the open assignments note follows the suspended person and goes away when 
   const { api, project } = await workspace();
   const first = await newReader(api, project);
   const second = await newReader(api, project);
+  const leadProject = (name: string) =>
+    api.request(createOutcomeRoute, {
+      body: { name, leadTeamId: project.id, leadId: first.user.id },
+    });
+  const current = await leadProject("Open project");
+  const archived = await leadProject("Archived project");
+  await api.request(archiveOutcomeRoute, { params: { id: archived.id } });
   for (const { user } of [first, second]) {
     await api.request(createTaskRoute, {
       body: {
@@ -243,9 +253,7 @@ test("the open assignments note follows the suspended person and goes away when 
   const firstRow = rowOf(table, first.user.email);
   const secondRow = rowOf(table, second.user.email);
   const note = (name: string) =>
-    page.getByText(`Still assigned to ${name} · 1 open task you can read.`, {
-      exact: true,
-    });
+    page.getByText(`Still assigned to ${name} · 1 open task you can read.`);
   const suspend = async (row: Locator, name: string) => {
     await chooseAction(page, row, name, "Suspend user…");
     const dialog = page.getByRole("dialog", { name: "Suspend user" });
@@ -281,6 +289,8 @@ test("the open assignments note follows the suspended person and goes away when 
   );
   await chooseAction(page, firstRow, first.user.displayName, "Suspend user…");
   const firstDialog = page.getByRole("dialog", { name: "Suspend user" });
+  await expect(firstDialog).toContainText("1 open task you can read.");
+  await expect(firstDialog).toContainText("Leads 1 project you can read.");
   await firstDialog
     .getByRole("button", { name: "Suspend", exact: true })
     .click();
@@ -290,13 +300,24 @@ test("the open assignments note follows the suspended person and goes away when 
     page.locator("tbody tr", { hasText: first.user.email }),
   ).toContainText("Suspended");
   await expect(note(first.user.displayName)).toBeVisible();
+  await expect(
+    page.getByText("Still leads 1 project you can read."),
+  ).toBeVisible();
   releaseUsers();
   await expect(firstDialog).toHaveCount(0);
   holdingUsers = false;
 
   await suspend(secondRow, second.user.displayName);
   await expect(note(second.user.displayName)).toBeVisible();
+  await expect(
+    page.getByText("Still leads 0 projects you can read."),
+  ).toBeVisible();
   await expect(note(first.user.displayName)).toHaveCount(0);
+  expect(
+    await api.request(getOutcomeRoute, { params: { id: current.id } }),
+  ).toMatchObject({
+    leadId: first.user.id,
+  });
 
   await unsuspend(firstRow, first.user.displayName);
   await expect(note(second.user.displayName)).toBeVisible();
