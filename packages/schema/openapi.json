@@ -143,6 +143,12 @@
             ],
             "format": "date-time"
           },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionSummary"
+            }
+          },
           "type": {
             "type": "string",
             "enum": [
@@ -180,6 +186,44 @@
       "TaskId": {
         "type": "string",
         "format": "uuid"
+      },
+      "ReactionSummary": {
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "$ref": "#/components/schemas/ReactionEmoji"
+          },
+          "count": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "actorIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActorId"
+            }
+          },
+          "reacted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "emoji",
+          "count",
+          "actorIds",
+          "reacted"
+        ]
+      },
+      "ReactionEmoji": {
+        "type": "string",
+        "enum": [
+          "👍",
+          "👀",
+          "✅",
+          "❤️",
+          "🎉",
+          "🚀"
+        ]
       },
       "TaskChangeId": {
         "type": "string",
@@ -4212,6 +4256,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionSummary"
+            }
           }
         },
         "required": [
@@ -4224,6 +4274,22 @@
           "version",
           "editedAt"
         ]
+      },
+      "SetReaction": {
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "$ref": "#/components/schemas/ReactionEmoji"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "emoji",
+          "active"
+        ],
+        "additionalProperties": false
       },
       "CreateOutcome": {
         "type": "object",
@@ -4922,6 +4988,12 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "reactions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ReactionSummary"
+                    }
                   },
                   "type": {
                     "type": "string",
@@ -5861,6 +5933,12 @@
                 ],
                 "format": "date-time"
               },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -6027,6 +6105,12 @@
                 ],
                 "format": "date-time"
               },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -6110,6 +6194,12 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
               },
               "type": {
                 "type": "string",
@@ -6688,6 +6778,12 @@
                 ],
                 "format": "date-time"
               },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -6774,6 +6870,12 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
               },
               "type": {
                 "type": "string",
@@ -26375,6 +26477,130 @@
         }
       }
     },
+    "/api/v1/outcomes/{id}/updates/{updateId}/reactions": {
+      "put": {
+        "operationId": "setOutcomeUpdateReaction",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeUpdateId"
+            },
+            "required": true,
+            "name": "updateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReaction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The project update.",
+            "headers": {
+              "ETag": {
+                "description": "The update version.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutcomeUpdate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks tasks:write or the required team membership, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project or team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/outcomes/{id}": {
       "get": {
         "operationId": "getOutcome",
@@ -30316,6 +30542,114 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/comments/{id}/reactions": {
+      "put": {
+        "operationId": "setCommentReaction",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReaction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The comment with its current reactions. Repeating the same request changes nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }

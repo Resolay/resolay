@@ -1006,6 +1006,28 @@
           "resolved": {
             "type": "boolean"
           },
+          "addReaction": {
+            "type": "string",
+            "enum": [
+              "👍",
+              "👀",
+              "✅",
+              "❤️",
+              "🎉",
+              "🚀"
+            ]
+          },
+          "removeReaction": {
+            "type": "string",
+            "enum": [
+              "👍",
+              "👀",
+              "✅",
+              "❤️",
+              "🎉",
+              "🚀"
+            ]
+          },
           "idempotencyKey": {
             "type": "string",
             "minLength": 1,
@@ -1151,6 +1173,28 @@
           "body": {
             "type": "string",
             "pattern": "\\S"
+          },
+          "addReaction": {
+            "type": "string",
+            "enum": [
+              "👍",
+              "👀",
+              "✅",
+              "❤️",
+              "🎉",
+              "🚀"
+            ]
+          },
+          "removeReaction": {
+            "type": "string",
+            "enum": [
+              "👍",
+              "👀",
+              "✅",
+              "❤️",
+              "🎉",
+              "🚀"
+            ]
           },
           "idempotencyKey": {
             "type": "string",
