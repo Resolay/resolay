@@ -2,6 +2,7 @@ import { EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, test } from "vitest";
 import { parseMarkdown, serializeMarkdown } from "./format.ts";
 import { pasteText } from "./paste.ts";
+import { nodes } from "./schema.ts";
 
 const context = {
   origin: "https://resolay.example.test",
@@ -78,15 +79,23 @@ describe("pasting", () => {
     ).toBe("接続に失敗しました\\\nError at @scope/package\\\nRetrying");
   });
 
-  test("a scoped package stays text through a round trip", () => {
-    expect(paste("", "@scope/package")).toBe("@scope/package");
-    expect(
-      pasteText(
-        EditorState.create({ doc: parseMarkdown("") }),
-        "@scope/package",
-        context,
-      )?.doc.firstChild?.firstChild?.isText,
-    ).toBe(true);
+  test.each([
+    ["@scope/package", []],
+    ["@scope/2fa", []],
+    ["@ada/@bob", ["ada", "bob"]],
+    ["@ada/ ", ["ada"]],
+  ])("pasting %j finds mentions %j through a round trip", (text, expected) => {
+    const doc = pasteText(
+      EditorState.create({ doc: parseMarkdown("") }),
+      text,
+      context,
+    )?.doc;
+    const handles: string[] = [];
+    doc?.descendants((node) => {
+      if (node.type === nodes.mention) handles.push(node.attrs.handle);
+    });
+    expect(handles).toEqual(expected);
+    expect(paste("", text)).toBe(text.trimEnd());
   });
 
   test("indented Markdown keeps its code indentation", () => {

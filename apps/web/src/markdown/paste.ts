@@ -32,6 +32,28 @@ function richClipboard(html: string): Node | null {
     content.querySelectorAll("p").length < 2
   )
     return null;
+  for (const element of content.querySelectorAll<HTMLElement>(
+    "b[style],strong[style],span[style]",
+  )) {
+    const { fontWeight, fontStyle, textDecoration, textDecorationLine } =
+      element.style;
+    if (element.matches("b,strong") && /^(normal|400)$/.test(fontWeight)) {
+      element.replaceWith(...element.childNodes);
+    }
+    if (!element.matches("span") || element.closest("h1,h2,h3,h4,h5,h6"))
+      continue;
+    const tags = [
+      (fontWeight === "bold" || Number(fontWeight) >= 600) && "strong",
+      fontStyle === "italic" && "em",
+      /\bline-through\b/.test(textDecorationLine || textDecoration) && "s",
+    ];
+    for (const tag of tags) {
+      if (!tag) continue;
+      const wrapper = document.createElement(tag);
+      wrapper.append(...element.childNodes);
+      element.append(wrapper);
+    }
+  }
   for (const element of content.querySelectorAll("*")) {
     const language = element.matches("pre")
       ? /(?:^|\s)language-([^\s`]+)(?=\s|$)/.exec(

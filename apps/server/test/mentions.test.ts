@@ -15,6 +15,7 @@ test.each([
   ["the address of a refused link", "[a](ftp://x/`@ada`) @bob", ["bob"]],
   ["an indented block", "@bob\n\n    @ada", ["bob"]],
   ["a package name", "Install @scope/package or ask @reviewer", ["reviewer"]],
+  ["a package starting with a digit", "@scope/2fa", []],
 ])("a handle in %s is no mention", (_name, body, handles) => {
   expect(mentionedHandles(body)).toEqual(handles);
 });
@@ -26,6 +27,8 @@ test.each([
   ["between escaped backticks", "\\`@ada\\`", ["ada"]],
   ["on an indented line of a paragraph", "text\n    @ada", ["ada"]],
   ["next to punctuation", "(@ada), **@bob**: @cal.", ["ada", "bob", "cal"]],
+  ["paired by a slash", "@ada/@bob", ["ada", "bob"]],
+  ["before a slash and space", "@ada/ ", ["ada"]],
   ["before an escaped underscore", "@ada\\_x", ["ada"]],
   ["in a link label", "[@ada_](/x)", ["ada_"]],
   ["in a link address", "https://example.test/`@ada`", ["ada"]],

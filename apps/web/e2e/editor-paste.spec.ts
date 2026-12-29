@@ -25,6 +25,13 @@ const clips = [
       "**作業手順**\n\n> 承認を待つ\n\n次の手順\n\n```sql\nSELECT\n  1;\n```",
   },
   {
+    source: "document with styled spans",
+    text: "Release\nCheck status daily.\nReview\nOpen the guide",
+    html: `<b style="font-weight:normal;" id="docs-internal-guid-example"><h2><span style="font-weight:700">Release</span></h2><p>Check <span style="font-weight:700">status</span> <span style="font-style:italic">daily</span>. <span style="text-decoration:line-through">Old</span></p><ul><li><p>Review</p><ul><li><p>Open the <a href="https://example.test/guide">guide</a></p></li></ul></li></ul></b>`,
+    markdown:
+      "## Release\n\nCheck **status** *daily*. ~~Old~~\n\n- Review\n\n  - Open the [guide](https://example.test/guide)",
+  },
+  {
     source: "spreadsheet",
     text: "Region\tCount\n東京\t2",
     html: `<table cellspacing="0" cellpadding="0"><tbody><tr><td>Region</td><td>Count</td></tr><tr><td>東京</td><td>2</td></tr></tbody></table>`,
@@ -33,7 +40,7 @@ const clips = [
   {
     source: "code editor",
     text: "    const count = 2;\n      return count;",
-    html: `<div><span style="color:#679">const</span><span> count = 2;</span></div><div><span>return count;</span></div>`,
+    html: `<div><span style="color:#679;font-weight:700">const</span><span> count = 2;</span></div><div><span style="font-style:italic">return count;</span></div>`,
     markdown: "```\nconst count = 2;\n  return count;\n```",
   },
 ] as const;
