@@ -247,20 +247,25 @@ test("archiving a project while its start date is open returns focus to the head
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px Back restores the project display and a fresh address opens the default`, async ({
+  test(`at ${width}px project display persists across another project and a fresh address`, async ({
     page,
   }) => {
     const { api, team, project, path, createTask } = await projectPage();
+    const other = await api.request(createOutcomeRoute, {
+      body: { leadTeamId: team.id, name: `Other ${project.name}` },
+    });
+    const reader = await newReader(api, team);
     const task = await createTask("Wrap the display pieces");
     const address = `${path}?tasksTeam=${team.key}#project-tasks`;
     await page.setViewportSize({ width, height: 850 });
-    await openSignedIn(page, api, path);
+    await openSignedIn(page, reader.api, path);
     const display = page.getByRole("button", { name: "Display options" });
     await expect(display).toBeVisible();
     await expectNoHorizontalScroll(page);
     await display.press("Enter");
     const option = (name: string) =>
       page.getByRole("menuitemradio", { name, exact: true });
+    const saved = answered(page, "POST", /\/api\/v1\/view-preferences$/);
     for (const name of ["Board", "Priority", "Newest created", "None"]) {
       const choice =
         name === "Priority"
@@ -277,6 +282,7 @@ for (const width of [1280, 390]) {
     const wasChecked = await parent.getAttribute("aria-checked");
     await parent.press("Enter");
     await page.keyboard.press("Escape");
+    expect((await saved).status()).toBe(201);
     await expect(page).toHaveURL(path);
     await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
     const taskLink = page.getByRole("link", { name: task.title });
@@ -287,8 +293,29 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+    await page.getByRole("link", { name: "All projects" }).click();
+    await page.getByRole("link", { name: other.name, exact: true }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Project name" }),
+    ).toHaveValue(other.name);
+    await page.goto(address);
+    await expect(
+      page.getByRole("textbox", { name: "Project name" }),
+    ).toHaveValue(project.name);
+    await expect(
+      page.getByRole("link", { name: "Show all tasks" }),
+    ).toBeVisible();
+    if (width >= 1280) {
+      await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+    } else {
+      await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
+    }
     await display.press("Enter");
-    for (const name of ["Board", "Newest created", "None"])
+    for (const name of [
+      ...(width >= 1280 ? ["Board"] : []),
+      "Newest created",
+      "None",
+    ])
       await expect(option(name)).toHaveAttribute("aria-checked", "true");
     await expect(parent).toHaveAttribute(
       "aria-checked",
@@ -300,17 +327,126 @@ for (const width of [1280, 390]) {
         .getByRole("menuitemradio", { name: "Priority" }),
     ).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "All projects" }).click();
-    await page.goto(address);
-    await expect(
-      page.getByRole("textbox", { name: "Project name" }),
-    ).toHaveValue(project.name);
-    await expect(
-      page.getByRole("link", { name: "Show all tasks" }),
-    ).toBeVisible();
-    await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
   });
 }
+
+test("project tasks group by assignee across two teams, Display fits at 1440x900, and New task sets the project unless archived or unjoined", async ({
+  page,
+}) => {
+  const { api, team, project, path } = await projectPage();
+  const second = await api.request(createProjectRoute, {
+    body: { key: `B${uniqueSuffix().toUpperCase()}`, name: "Second workshop" },
+  });
+  await api.request(updateOutcomeRoute, {
+    params: { id: project.id },
+    body: { teamIds: [team.id, second.id] },
+  });
+  const reader = await newReader(api, team);
+  const teammate = await newReader(api, second);
+  await api.request(setProjectMemberRoute, {
+    params: { key: second.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: teammate.user.id },
+    body: { role: "member" },
+  });
+  const add = (
+    projectId: typeof team.id,
+    title: string,
+    assigneeId?: typeof reader.user.id,
+  ) =>
+    api.request(createTaskRoute, {
+      body: { projectId, outcomeId: project.id, title, assigneeId },
+    });
+  await add(team.id, "First team mine", reader.user.id);
+  await add(second.id, "Second team mine", reader.user.id);
+  await add(second.id, "Second team teammate", teammate.user.id);
+  await add(team.id, "Unclaimed task");
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSignedIn(page, reader.api, path);
+  const tasksSection = page.locator("#project-tasks");
+  const display = tasksSection.getByRole("button", { name: "Display options" });
+  await display.focus();
+  await page.keyboard.press("Shift+V");
+  const menu = page.getByRole("menu", { name: "Display options" });
+  await expect(menu).toBeVisible();
+  const fits = await menu.evaluate((el) => el.scrollHeight <= el.clientHeight);
+  expect(fits).toBe(true);
+  const lastBox = await menu.locator('[role^="menuitem"]').last().boundingBox();
+  expect(lastBox).not.toBeNull();
+  expect((lastBox?.y ?? 901) + (lastBox?.height ?? 0)).toBeLessThanOrEqual(900);
+
+  const saved = answered(page, "POST", /\/api\/v1\/view-preferences$/);
+  await menu
+    .getByRole("group", { name: "Grouping" })
+    .getByRole("menuitemradio", { name: "Assignee", exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+  expect((await saved).status()).toBe(201);
+
+  await page.keyboard.press("Control+b");
+  await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+  const backToList = answered(page, "POST", /\/api\/v1\/view-preferences$/);
+  await page.keyboard.press("Control+b");
+  await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
+  expect((await backToList).status()).toBe(201);
+
+  const headings = tasksSection.locator("section h2");
+  await expect(headings).toHaveText([
+    new RegExp(`^${reader.user.displayName}\\s*2$`),
+    new RegExp(`^${teammate.user.displayName}\\s*1$`),
+    /^Unassigned\s*1$/,
+  ]);
+  await expect(
+    tasksSection.getByRole("link", { name: "First team mine" }),
+  ).toBeVisible();
+  await expect(
+    tasksSection.getByRole("link", { name: "Second team mine" }),
+  ).toBeVisible();
+
+  const newTaskButton = tasksSection.getByRole("button", {
+    name: "New task",
+    exact: true,
+  });
+  await expect(newTaskButton).toBeVisible();
+  await newTaskButton.click();
+  const composer = page.getByRole("dialog", { name: "New task" });
+  await expect(composer.getByLabel("Project", { exact: true })).toHaveValue(
+    project.id,
+  );
+  await composer.getByRole("textbox", { name: "Title" }).fill("From button");
+  const created = answered(page, "POST", /\/api\/v1\/tasks$/);
+  await composer
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  expect((await created).status()).toBe(201);
+  await expect(composer).toHaveCount(0);
+  await expect(
+    tasksSection.getByRole("link", { name: "From button" }),
+  ).toBeVisible();
+
+  await api.request(archiveOutcomeRoute, { params: { id: project.id } });
+  await returnToWindow(page);
+  await expect(newTaskButton).toHaveCount(0);
+
+  const publicTeam = await api.request(createProjectRoute, {
+    body: {
+      key: `P${uniqueSuffix().toUpperCase()}`,
+      name: "Public only",
+      visibility: "public",
+    },
+  });
+  const publicProject = await api.request(createOutcomeRoute, {
+    body: { leadTeamId: publicTeam.id, name: "Public work" },
+  });
+  await page.goto(`/project/${publicProject.id}`);
+  await expect(page.getByRole("textbox", { name: "Project name" })).toHaveValue(
+    publicProject.name,
+  );
+  await expect(newTaskButton).toHaveCount(0);
+});
 
 test("the command menu opens a project by name and keeps the matching task", async ({
   page,

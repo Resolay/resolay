@@ -287,7 +287,11 @@ for (const result of [
           async (id) =>
             !!(await caches.match(`/api/v1/outcomes/${id}`, {
               cacheName: "resolay-api-2",
-            })),
+            })) &&
+            !!(await caches.match(
+              "/api/v1/view-preferences?viewType=outcomeTasks",
+              { cacheName: "resolay-api-2" },
+            )),
           project.id,
         ),
       )

@@ -452,9 +452,17 @@ test("a second-team member can post and only a lead-team manager can delete an a
   await expect(updates(page).getByText("Samples have shipped")).toBeVisible();
   await expect(updates(page).getByText("Update writer")).toBeVisible();
   await expect(writeButton(page)).toBeEnabled();
+  const readerMenu = await actions(page);
   await expect(
-    updates(page).getByRole("button", { name: "Update actions" }),
+    readerMenu.getByRole("menuitem", { name: "Copy as Markdown" }),
+  ).toBeVisible();
+  await expect(
+    readerMenu.getByRole("menuitem", { name: "Edit update" }),
   ).toHaveCount(0);
+  await expect(
+    readerMenu.getByRole("menuitem", { name: "Delete update" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await api.request(setProjectMemberRoute, {
     params: { key: lead.key, actorId: reader.user.id },
     body: { role: "admin" },
@@ -471,10 +479,55 @@ test("a second-team member can post and only a lead-team manager can delete an a
   await api.request(archiveOutcomeRoute, { params });
   await returnToWindow(page);
   await expect(writeButton(page)).toHaveCount(0);
+  const archivedMenu = await actions(page);
   await expect(
-    updates(page).getByRole("button", { name: "Update actions" }),
+    archivedMenu.getByRole("menuitem", { name: "Copy as Markdown" }),
+  ).toBeVisible();
+  await expect(
+    archivedMenu.getByRole("menuitem", { name: "Edit update" }),
   ).toHaveCount(0);
+  await expect(
+    archivedMenu.getByRole("menuitem", { name: "Delete update" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(updates(page).getByText("Samples have shipped")).toBeVisible();
+});
+
+test("everyone who can read an update can copy it as Markdown, including on an archived project", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { api, second, project, params, path } = await projectFixture();
+  const body = "Shipped **v2** to canary.\n\n- Lag under 10ms";
+  const posted = await api.request(createOutcomeUpdateRoute, {
+    params,
+    body: { body, health: "atRisk" },
+  });
+  const date = posted.createdAt.slice(0, 10);
+  const expected = `## ${project.name} · At risk · ${date}\n\n${body}`;
+  const reader = await newReader(api, second);
+  await openWithoutChanges(page, reader.api, path);
+  await expect(updates(page).getByText("Lag under 10ms")).toBeVisible();
+  const menu = await actions(page);
+  await menu.getByRole("menuitem", { name: "Copy as Markdown" }).click();
+  await expect(updates(page).getByRole("status")).toHaveText(
+    "Copied update as Markdown.",
+  );
+  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(
+    expected,
+  );
+
+  await api.request(archiveOutcomeRoute, { params });
+  await returnToWindow(page);
+  await page.evaluate("navigator.clipboard.writeText('')");
+  const archivedMenu = await actions(page);
+  await archivedMenu
+    .getByRole("menuitem", { name: "Copy as Markdown" })
+    .click();
+  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(
+    expected,
+  );
 });
 
 test("earlier updates page twenty at a time in newest-first order", async ({

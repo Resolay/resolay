@@ -23,7 +23,10 @@ import {
   invalidateOutcomeProgress,
   savedReads,
 } from "../api.ts";
+import { calendarDay } from "../due.ts";
+import { useCommandHost } from "../shell/command-host.tsx";
 import { uniqueById } from "../task-list.ts";
+import { md } from "../task-report.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
@@ -48,6 +51,11 @@ export const healthLabels: Record<OutcomeHealth, string> = {
   offTrack: "Off track",
 };
 
+export function updateMarkdown(projectName: string, update: OutcomeUpdate) {
+  const date = calendarDay(new Date(update.createdAt));
+  return `## ${md(projectName)} · ${healthLabels[update.health]} · ${date}\n\n${update.body}`;
+}
+
 type Action =
   | { kind: "post"; key: string; health: OutcomeHealth | undefined }
   | { kind: "edit" | "delete"; update: OutcomeUpdate };
@@ -64,17 +72,20 @@ const feedback = {
 
 export function OutcomeUpdates({
   id,
+  projectName,
   viewer,
   editable,
   managesLead,
 }: {
   id: OutcomeId;
+  projectName: string;
   viewer: OutcomeUpdate["authorId"];
   editable: boolean;
   managesLead: boolean;
 }) {
   const online = useOnline();
   const writeTrigger = useWriteTrigger();
+  const { announce } = useCommandHost();
   const client = useQueryClient();
   const [earlier, setEarlier] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
@@ -118,6 +129,19 @@ export function OutcomeUpdates({
     setNotice("");
     setAction(next);
   };
+  const copy = (update: OutcomeUpdate) =>
+    void navigator.clipboard
+      .writeText(updateMarkdown(projectName, update))
+      .then(
+        () => {
+          setNotice("Copied update as Markdown.");
+          announce("Copied update as Markdown.", true);
+        },
+        () => {
+          setNotice("Could not copy update.");
+          announce("Could not copy update.", true);
+        },
+      );
   return (
     <section id="project-updates" aria-labelledby={headingId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -167,7 +191,9 @@ export function OutcomeUpdates({
                 editable={editable}
                 author={editable && update.authorId === viewer}
                 manager={editable && managesLead}
+                online={online}
                 open={open}
+                copy={copy}
               />
               {index === 0 && (rows.length > 1 || list.hasNextPage) && (
                 <Button
@@ -230,21 +256,24 @@ function UpdateRow({
   editable,
   author,
   manager,
+  online,
   open,
+  copy,
 }: {
   update: OutcomeUpdate;
   queryKey: QueryKey;
   editable: boolean;
   author: boolean;
   manager: boolean;
+  online: boolean;
   open: (action: Action) => void;
+  copy: (update: OutcomeUpdate) => void;
 }) {
   const id = rowId(update.id);
   const reactions = useReactions(
     { outcomeId: update.outcomeId, id: update.id, key: queryKey },
     update.reactions,
     editable ? undefined : "This project is archived",
-    author || manager ? "" : "ml-auto",
   );
   return (
     <article
@@ -260,30 +289,37 @@ function UpdateRow({
         </span>
         <When at={update.createdAt} />
         {update.editedAt && <small>Edited</small>}
-        {(author || manager) && (
-          <Menu write>
-            <MenuTrigger asChild>
-              <Button
-                id={triggerId(update)}
-                variant="ghost"
-                className="ml-auto"
-                aria-label="Update actions"
+        <Menu>
+          <MenuTrigger asChild>
+            <Button
+              id={triggerId(update)}
+              variant="ghost"
+              className="ml-auto any-pointer-coarse:size-11 any-pointer-coarse:px-0"
+              aria-label="Update actions"
+            >
+              ⋯
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="end">
+            {author && (
+              <MenuItem
+                disabled={!online}
+                onSelect={() => open({ kind: "edit", update })}
               >
-                ⋯
-              </Button>
-            </MenuTrigger>
-            <MenuContent align="end">
-              {author && (
-                <MenuItem onSelect={() => open({ kind: "edit", update })}>
-                  Edit update
-                </MenuItem>
-              )}
-              <MenuItem onSelect={() => open({ kind: "delete", update })}>
+                Edit update
+              </MenuItem>
+            )}
+            <MenuItem onSelect={() => copy(update)}>Copy as Markdown</MenuItem>
+            {(author || manager) && (
+              <MenuItem
+                disabled={!online}
+                onSelect={() => open({ kind: "delete", update })}
+              >
                 Delete update
               </MenuItem>
-            </MenuContent>
-          </Menu>
-        )}
+            )}
+          </MenuContent>
+        </Menu>
         {reactions.trigger}
       </div>
       <Markdown source={update.body} />
