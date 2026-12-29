@@ -875,7 +875,10 @@ test("a saved view whose filter another person changes shows the tasks of the ne
   await installApiSession(page, mira.api);
   await showTimeline(page, key);
   await expect(bars(page, high)).toHaveCount(1);
-  await page.getByRole("link", { name: `Views of ${team.name}` }).click();
+  await page
+    .getByRole("button", { name: `${team.name} actions`, exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Views", exact: true }).click();
   await main(page).getByRole("link", { name: "Urgent work" }).click();
   await expect(bars(page, urgent)).toHaveCount(1);
   await expect(link(page, high)).toHaveCount(0);

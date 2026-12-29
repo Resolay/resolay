@@ -54,6 +54,7 @@ import {
 import { changesQuery } from "../follow-changes.ts";
 import { combineBadge } from "../inbox.ts";
 import { UndoNotice } from "../screens/inbox.tsx";
+import { LeaveTeam } from "../screens/leave-team.tsx";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import type { Written } from "../task-undo.ts";
@@ -62,12 +63,15 @@ import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import {
+  ActivityIcon,
+  AgentsIcon,
   ComposeIcon,
   InboxIcon,
   MenuIcon,
   MyTasksIcon,
   OutcomeIcon,
   PrivateTeamIcon,
+  SettingsIcon,
   TeamTile,
   ViewsIcon,
 } from "../ui/icons.tsx";
@@ -354,36 +358,51 @@ function WorkspaceSidebar({
   workspaceName: string;
   actions?: ReactNode;
 }) {
-  const { data: actors } = useQuery(actorsQuery);
+  const { data: actors, isLoading: loadingActors } = useQuery(actorsQuery);
+  const { data: favorites = [], isLoading: loadingFavorites } =
+    useQuery(favoritesQuery);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <div className="flex items-center gap-1">
         <WorkspaceMenu workspaceName={workspaceName} />
         {actions}
       </div>
-      <nav
-        aria-label="Main"
-        className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto"
-      >
-        <InboxLink />
-        <MyTasksLink />
-        {actors?.some(({ kind }) => kind === "agent") && (
-          <Link to="/agents" className={sidebarItem}>
-            Agents
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
+          <InboxLink />
+          <MyTasksLink />
+          <h2 className={sidebarHeading}>Workspace</h2>
+          <Link to="/projects" search={{}} className={sidebarItem}>
+            <OutcomeIcon className="mx-px" />
+            Projects
           </Link>
-        )}
-        <Link
-          to="/activity"
-          activeOptions={{ exact: true, includeSearch: false }}
-          className={sidebarItem}
-        >
-          Activity
+          {actors?.some(({ kind }) => kind === "agent") && (
+            <Link to="/agents" className={sidebarItem}>
+              <AgentsIcon />
+              Agents
+            </Link>
+          )}
+          {!loadingActors && (
+            <Link
+              to="/activity"
+              activeOptions={{ exact: true, includeSearch: false }}
+              className={sidebarItem}
+            >
+              <ActivityIcon />
+              Activity
+            </Link>
+          )}
+          {!loadingActors && !loadingFavorites && (
+            <>
+              <FavoritesNav favorites={favorites} />
+              <ProjectNav />
+            </>
+          )}
+        </div>
+        <Link to="/settings/account/preferences" className={sidebarItem}>
+          <SettingsIcon />
+          Settings
         </Link>
-        <Link to="/projects" search={{}} className={sidebarItem}>
-          Projects
-        </Link>
-        <FavoritesNav />
-        <ProjectNav />
       </nav>
     </div>
   );
@@ -512,8 +531,7 @@ const keepFocus = (row: HTMLElement | null) => () => {
   queueMicrotask(() => near.find((button) => button.isConnected)?.focus());
 };
 
-function FavoritesNav() {
-  const { data: favorites = [] } = useQuery(favoritesQuery);
+function FavoritesNav({ favorites }: { favorites: Favorite[] }) {
   const { error, mutate } = useFavoriteChange("order");
   const openTeam = `/teams/${useOpenTeam()}`;
   if (favorites.length === 0) return null;
@@ -544,7 +562,10 @@ function FavoritesNav() {
           )}
         </Link>
         <Menu>
-          <MenuTrigger aria-label={`${name} actions`} className={rowAction}>
+          <MenuTrigger
+            aria-label={`${name} ${favorite.type === "team" ? "favorite actions" : "actions"}`}
+            className={rowAction}
+          >
             ⋯
           </MenuTrigger>
           <MenuContent align="end">
@@ -580,6 +601,11 @@ function FavoritesNav() {
 
 function TeamLinks({ teams }: { teams: Project[] }) {
   const openTeam = useOpenTeam();
+  const viewsKey = useMatch({
+    from: "/app/teams/$key/views/{-$id}",
+    shouldThrow: false,
+    select: (match) => match.params.key,
+  });
   return (
     <ul className="grid grid-cols-1 gap-px">
       {teams.map((project) => (
@@ -594,16 +620,13 @@ function TeamLinks({ teams }: { teams: Project[] }) {
           >
             <ProjectName project={project} />
           </Link>
-          <Link
-            to="/teams/$key/views/{-$id}"
-            params={{ key: project.key, id: undefined }}
-            activeOptions={{ includeSearch: false }}
-            aria-label={`Views of ${project.name}`}
-            title={`Views of ${project.name}`}
-            className={rowAction}
-          >
-            <ViewsIcon />
-          </Link>
+          <LeaveTeam
+            team={project}
+            sidebar={{
+              className: rowAction,
+              current: project.key === viewsKey,
+            }}
+          />
         </li>
       ))}
     </ul>
@@ -805,7 +828,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
         <MenuItem asChild>
-          <Link to="/settings/account/notifications">Settings</Link>
+          <Link to="/settings/account/preferences">Settings</Link>
         </MenuItem>
         <MenuItem
           onSelect={() => {

@@ -409,7 +409,7 @@ test.describe(`by keyboard alone at ${smallerZoom.id}`, () => {
     );
     await page.keyboard.press("Enter");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Notifications" }),
+      page.getByRole("heading", { level: 1, name: "Preferences" }),
     ).toBeVisible();
   });
 

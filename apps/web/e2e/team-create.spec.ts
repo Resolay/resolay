@@ -296,7 +296,7 @@ test("creates a team with a description and edits it using the keyboard", async 
 
   await page
     .getByRole("main")
-    .getByRole("link", { name: "Settings" })
+    .getByRole("link", { name: "Team settings", exact: true })
     .press("Enter");
   const section = page.getByRole("region", { name: "Name and key" });
   const link = page.getByRole("link", { name: "Name and key" });

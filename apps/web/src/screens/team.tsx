@@ -450,7 +450,7 @@ export function ProjectTaskHeader({
                   params={{ key: project.key }}
                   className={headerLink}
                 >
-                  Settings
+                  Team settings
                 </Link>
               ) : null}
               <Link

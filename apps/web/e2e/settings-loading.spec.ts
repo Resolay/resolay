@@ -10,7 +10,6 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const script = /\/assets\/settings-[^/?]+\.js(?:\?|$)/;
 const preferences = "/settings/account/preferences";
-const notifications = "/settings/account/notifications";
 const assets = new URL("../dist/assets/", import.meta.url);
 const preferenceMessage =
   "Could not save this choice. It applies to this page only.";
@@ -55,6 +54,7 @@ for (const serviceWorkers of ["allow", "block"] as const) {
       await setWorkerOffline(context, true);
       const menu = await openWorkspaceMenu(page);
       await menu.getByRole("menuitem", { name: "Settings" }).click();
+      await visits.getByRole("link", { name: "Notifications" }).click();
       await expect(
         offline.getByRole("heading", { name: "Notifications" }),
       ).toBeVisible();
@@ -195,15 +195,15 @@ test.describe("without the service worker", () => {
       await asked;
       await expect(page).toHaveURL(task.path);
       await page.keyboard.press("Enter");
-      await expect(heading(page, "Notifications")).toBeHidden();
+      await expect(heading(page, "Preferences")).toBeHidden();
     } finally {
       release.resolve();
     }
-    await expect(heading(page, "Notifications")).toBeVisible();
+    await expect(heading(page, "Preferences")).toBeVisible();
     await page.goBack();
     await expect(heading(page, task.title)).toBeVisible();
     await page.goForward();
-    await expect(heading(page, "Notifications")).toBeVisible();
+    await expect(heading(page, "Preferences")).toBeVisible();
   });
 
   for (const [path, name] of [
@@ -281,10 +281,10 @@ test.describe("without the service worker", () => {
     });
     const menu = await openWorkspaceMenu(page);
     await menu.getByRole("menuitem", { name: "Settings" }).click();
-    await expect(page).toHaveURL(notifications);
+    await expect(page).toHaveURL(preferences);
     await expect(heading(page, "Something went wrong")).toBeVisible();
     await page.getByRole("button", { name: "Try again" }).click();
-    await expect(heading(page, "Notifications")).toBeVisible();
+    await expect(heading(page, "Preferences")).toBeVisible();
     expect(documents).toBe(1);
     await page.goBack();
     await expect(page).toHaveURL(task.path);
