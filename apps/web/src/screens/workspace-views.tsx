@@ -4,7 +4,13 @@ import {
   type Project,
   type StatusType,
 } from "@resolay/schema";
-import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { isProblem } from "@resolay/sdk";
+import {
+  type UseQueryResult,
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   useContext,
@@ -12,8 +18,14 @@ import {
   useId,
   useLayoutEffect,
   useState,
+  useSyncExternalStore,
 } from "react";
-import { meQuery, workspaceReads, workspaceStatusesQuery } from "../api.ts";
+import {
+  meQuery,
+  networkFailures,
+  workspaceReads,
+  workspaceStatusesQuery,
+} from "../api.ts";
 import { displayViews } from "../display-options.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
@@ -24,7 +36,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
-import { useOnline } from "../ui/use-online.ts";
+import { onConnectivityChange } from "../ui/use-online.ts";
 import { UndoNotice } from "./inbox.tsx";
 
 export type WorkspaceSearch = {
@@ -32,8 +44,27 @@ export type WorkspaceSearch = {
   group?: "team" | undefined;
 };
 
+const viewChoices =
+  "flex min-w-0 items-center gap-1 rounded-md border border-line bg-surface p-0.5";
+
+function viewLink(label: string, search: WorkspaceSearch) {
+  return (
+    <Link
+      to="/views"
+      className={headerLink}
+      search={search}
+      activeOptions={{ exact: true }}
+    >
+      {label}
+    </Link>
+  );
+}
+
 export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
-  const online = useOnline();
+  const online = useSyncExternalStore(
+    onConnectivityChange,
+    () => navigator.onLine,
+  );
   useComposeProject(undefined, { chooseTeam: true });
   return (
     <div className="min-w-0 px-2 py-6 md:px-4">
@@ -41,24 +72,24 @@ export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
         title="All teams"
         note={null}
         controls={null}
-        links={(
-          [
-            ["List", { ...search, layout: "list" }],
-            ["Board", { ...search, layout: undefined }],
-            ["Status type", { ...search, group: undefined }],
-            ["Team", { ...search, group: "team" }],
-          ] as const
-        ).map(([label, next]) => (
-          <Link
-            key={label}
-            to="/views"
-            className={headerLink}
-            search={next}
-            activeOptions={{ exact: true }}
-          >
-            {label}
-          </Link>
-        ))}
+        links={
+          <>
+            <fieldset aria-label="Layout" className={viewChoices}>
+              {viewLink("List", { ...search, layout: "list" })}
+              {viewLink("Board", { ...search, layout: undefined })}
+            </fieldset>
+            <fieldset aria-label="Group by" className={viewChoices}>
+              <span
+                aria-hidden="true"
+                className="px-1.5 text-[13px] text-ink-muted"
+              >
+                Group by
+              </span>
+              {viewLink("Status type", { ...search, group: undefined })}
+              {viewLink("Team", { ...search, group: "team" })}
+            </fieldset>
+          </>
+        }
       />
       {online ? (
         <ReadableTasks search={search} />
@@ -67,6 +98,22 @@ export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
       )}
     </div>
   );
+}
+
+const refusedReads = new WeakMap<object, number>();
+
+function blocksRead({
+  data,
+  dataUpdatedAt,
+  error,
+  isError,
+}: UseQueryResult<object>) {
+  if (!isError) return false;
+  if (!data) return true;
+  const temporary =
+    networkFailures.has(error) || (isProblem(error) && error.status >= 500);
+  if (!temporary) refusedReads.set(data, dataUpdatedAt);
+  return refusedReads.get(data) === dataUpdatedAt;
 }
 
 function ReadableTasks({ search }: { search: WorkspaceSearch }) {
@@ -84,7 +131,7 @@ function ReadableTasks({ search }: { search: WorkspaceSearch }) {
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
   });
-  if (teams.isError)
+  if (blocksRead(teams))
     return (
       <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
     );
@@ -188,7 +235,7 @@ function WorkspaceTasks({
         Load more{label && ` in ${label}`}
       </Button>
     );
-  const failure = [...streams, ...statuses].find(({ isError }) => isError);
+  const [failure] = [...streams, ...statuses].filter(blocksRead);
   if (failure)
     return (
       <LoadError error={failure.error} onRetry={() => void failure.refetch()} />

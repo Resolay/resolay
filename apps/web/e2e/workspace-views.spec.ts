@@ -16,6 +16,7 @@ import {
 import { liveOnlyHeader, savedAnswerHeader } from "../src/offline.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { uniqueSuffix } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
@@ -136,6 +137,17 @@ for (const width of [1280, 390]) {
     await expect(taskLink(oldest)).toHaveCount(0);
     expect(continuations).toEqual([]);
 
+    const layout = page.getByRole("group", { name: "Layout" });
+    const grouping = page.getByRole("group", { name: "Group by" });
+    await expect(layout.getByRole("link", { name: "Board" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(
+      grouping.getByRole("link", { name: "Status type" }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Group by", { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
     const captures = process.env.RESOLAY_CAPTURES_DIR;
     if (width === 390)
       await column("Todo").evaluate((element) =>
@@ -292,14 +304,15 @@ for (const width of [1280, 390]) {
     ).toHaveCount(0);
     await expect(taskLink(secret)).toHaveCount(0);
 
-    await page.getByRole("link", { name: "List", exact: true }).click();
-    await page.getByRole("link", { name: "Team", exact: true }).click();
+    await layout.getByRole("link", { name: "List", exact: true }).click();
+    await grouping.getByRole("link", { name: "Team", exact: true }).click();
     await expect(page).toHaveURL(
       /layout=list&group=team|group=team&layout=list/,
     );
     await expect(
       page.getByRole("heading", { name: new RegExp(gaining.name) }),
     ).toBeVisible();
+    await expectNoHorizontalScroll(page);
     await page.getByRole("button", { name: "New task", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Team" })).toHaveValue("");
     await page.keyboard.press("Escape");
@@ -308,6 +321,70 @@ for (const width of [1280, 390]) {
       page.getByText("Connect to use workspace views."),
     ).toBeVisible();
     await expect(taskLink(gained)).toHaveCount(0);
+
+    await setWorkerOffline(context, false);
+    await layout.getByRole("link", { name: "Board", exact: true }).click();
+    await grouping
+      .getByRole("link", { name: "Status type", exact: true })
+      .click();
+    await expect(taskLink(gained)).toBeVisible();
+    await taskLink(gained).focus();
+    await page.keyboard.press("x");
+    await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+    const focusedCard = await taskLink(gained).elementHandle();
+    const projectPath = "/api/v1/projects";
+    const statusPath = `/api/v1/projects/${gaining.key}/statuses`;
+    const taskPath = "/api/v1/tasks";
+    const faults = new Map([
+      [projectPath, 1],
+      [statusPath, 3],
+      [taskPath, 3],
+    ]);
+    let refuseTeams = false;
+    const fresh = new Set<string>();
+    await page.route(
+      (url) => faults.has(url.pathname),
+      async (route) => {
+        const { pathname, searchParams } = new URL(route.request().url());
+        if (
+          route.request().headers()[liveOnlyHeader] !== "true" ||
+          (pathname === taskPath &&
+            searchParams.get("statusType") !== "unstarted")
+        )
+          return route.fallback();
+        if (refuseTeams && pathname === projectPath)
+          return route.fulfill({ status: 403, json: {} });
+        const left = faults.get(pathname) ?? 0;
+        if (left > 0) {
+          faults.set(pathname, left - 1);
+          return route.fulfill({ status: 503, json: {} });
+        }
+        const response = await fetchFromItsOwnAddress(route, context);
+        await route.fulfill({ response });
+        if (response.ok()) fresh.add(pathname);
+      },
+    );
+    const changePriority = (priority: 1 | 2) =>
+      api.request(updateTaskRoute, {
+        params: { ref: a.identifier },
+        body: { priority },
+      });
+    await changePriority(2);
+    await expect.poll(() => fresh.size, { timeout: 30_000 }).toBe(faults.size);
+    await expect(
+      card(a).getByRole("button", { name: "Priority: High" }),
+    ).toBeVisible();
+    await expect(taskLink(gained)).toBeFocused();
+    await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+    expect(
+      await focusedCard?.evaluate((node) => node === document.activeElement),
+    ).toBe(true);
+    refuseTeams = true;
+    await changePriority(1);
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Something went wrong" }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(board).toHaveCount(0);
   });
 }
 
