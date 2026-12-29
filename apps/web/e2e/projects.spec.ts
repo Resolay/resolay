@@ -866,6 +866,7 @@ test("project dates save once at the end of typing and clear with the button", a
   await expect(start).toBeFocused();
   expect(patches).toEqual([{ startOn: "2026-02-01" }, { startOn: null }]);
 
+  await expect(target).toBeEnabled();
   await target.focus();
   await page.keyboard.press("Enter");
   const targetInput = page.getByLabel("Target date", { exact: true });

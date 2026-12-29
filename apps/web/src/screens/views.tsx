@@ -207,7 +207,7 @@ function focusView(id: ViewId) {
 const focusSave = () =>
   document.querySelector<HTMLElement>("[data-save]")?.focus();
 
-function useViewChange(id?: ViewId) {
+function useViewChange(id?: ViewId, published?: Map<number, number>) {
   const queryClient = useQueryClient();
   return useMutation({
     ...(id && { scope: { id } }),
@@ -215,13 +215,18 @@ function useViewChange(id?: ViewId) {
       const params = { id: view.id };
       if (body?.personalDisplay)
         return api.request(updateViewRoute, { params, body });
-      const headers = { "if-match": `"${view.version}"` };
+      const versions = body?.filter && !body.display ? published : undefined;
+      let version = view.version;
+      while (versions?.has(version)) version = versions.get(version) ?? version;
+      const headers = { "if-match": `"${version}"` };
       return body
         ? api.request(updateViewRoute, { params, headers, body })
         : api.request(deleteViewRoute, { params, headers });
     },
-    onSuccess: async (view) => {
+    onSuccess: async (view, { view: previous, body }) => {
       if (!view) return;
+      if (body?.display && !body.filter && view.version > previous.version)
+        published?.set(previous.version, view.version);
       const { queryKey } = viewQuery(view.id);
       await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(queryKey, view);
@@ -428,8 +433,9 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
     namesProject(view) || (!!draft && namesProject(draft)),
   );
   const { copyLink, said } = useLinkCopy(project);
-  const save = useViewChange(view.id);
-  const personal = useViewChange(view.id);
+  const [publishedVersions] = useState(() => new Map<number, number>());
+  const save = useViewChange(view.id, publishedVersions);
+  const personal = useViewChange(view.id, publishedVersions);
   const copyButton = useRef<HTMLButtonElement>(null);
   const confirmed = () => setLocal(undefined);
   function remember(changes?: Partial<Display>) {
