@@ -95,7 +95,7 @@ const toolFields = {
   list_teams: fieldsOf(listTeamsRoute.request.query),
   get_team: ["query"],
   list_outcomes: fieldsOf(listOutcomesRoute.request.query),
-  get_outcome: ["id"],
+  get_outcome: ["id", "timeZone"],
   save_outcome: ["id", "version", ...fieldsOf(UpdateOutcome)],
   list_outcome_updates: [
     "outcomeId",

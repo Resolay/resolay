@@ -10,7 +10,6 @@ import {
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Checkbox } from "radix-ui";
 import {
   type ComponentProps,
@@ -93,6 +92,7 @@ import { rows as rowsStyle } from "./section.tsx";
 import { StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
+import { TaskRowLink } from "./task-row-link.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
 import {
@@ -908,9 +908,8 @@ function TaskRow(item: ItemProps & { freeze: () => () => void }) {
         {task.identifier}
       </span>
       <RowPicker id={ids.status} kind="status" row={row} write={write} />
-      <Link
-        to="/tasks/$identifier"
-        params={{ identifier: task.identifier }}
+      <TaskRowLink
+        identifier={task.identifier}
         data-row={item.departed ? undefined : task.id}
         data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
@@ -965,7 +964,7 @@ function TaskRow(item: ItemProps & { freeze: () => () => void }) {
             }
           />
         )}
-      </Link>
+      </TaskRowLink>
       <PeekButton
         task={task}
         peek={item.peek}
@@ -1079,9 +1078,8 @@ function TaskCard(
         <Holder id={ids.holder} row={row} presentation={presentation} />
         <HeldTime id={ids.held} row={row} presentation={presentation} />
       </div>
-      <Link
-        to="/tasks/$identifier"
-        params={{ identifier: task.identifier }}
+      <TaskRowLink
+        identifier={task.identifier}
         data-row={props.departed ? undefined : task.id}
         data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
@@ -1110,7 +1108,7 @@ function TaskCard(
           </span>
         )}
         {context}
-      </Link>
+      </TaskRowLink>
       {taskLabels(ids.labels, props)}
       <div className="flex flex-wrap items-center gap-1.5">
         {presentation.fields.fieldPriority ? (

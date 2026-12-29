@@ -283,7 +283,9 @@ export function TeamTasks({
     start,
     hidden(draft) {
       if (filters.q || draft.projectId !== project.id) return true;
-      const statusId = draft.statusId ?? defaultStatusOf(statuses)?.id;
+      const statusId =
+        draft.statusId ??
+        defaultStatusOf(statuses, project.myRole !== null)?.id;
       if (!statusId) return false;
       const holderId = draft.delegateId ?? draft.assigneeId;
       const task = { ...draft, statusId, holderId };
