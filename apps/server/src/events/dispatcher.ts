@@ -60,6 +60,7 @@ import {
   knownBrowser,
   notification,
   notificationEmail,
+  outcomeNotice,
   project,
   pushDelivery,
   pushSubscription,
@@ -1535,6 +1536,11 @@ export async function pruneExpired(db: Database): Promise<void> {
     .delete(notification)
     .where(
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
+    );
+  await db
+    .delete(outcomeNotice)
+    .where(
+      sql`${outcomeNotice.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays}) OR ${outcomeNotice.createdAt} < now() - interval '1 year'`,
     );
   await endSessions(db, not(liveSession));
   await forgetKnownBrowsers(db, lte(knownBrowser.expiresAt, sql`now()`));
