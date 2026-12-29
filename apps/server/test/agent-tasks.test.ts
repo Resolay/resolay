@@ -52,9 +52,14 @@ async function perAgentUnion(
   for (const { agentId, page } of pages) {
     if (page.view) view = page.view;
     if (page.data.length > 0) {
+      const data = page.data.map((row) => {
+        const listed = { ...row };
+        delete listed.duplicateOf;
+        return listed;
+      });
       groups.push({
         agentId,
-        data: page.data,
+        data,
         nextCursor: page.nextCursor,
       });
     }

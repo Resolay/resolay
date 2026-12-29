@@ -93,8 +93,8 @@ test("linking, unlinking, and relinking keep the task's team, number, identifier
     const matching = (await listTasks(workspace, member.credentials, filter))
       .data;
     if (outcomeId === second.id) expect(matching).toHaveLength(2);
-    else expect(matching).toEqual([task]);
-    expect(matching).toContainEqual(task);
+    else expect(matching).toEqual([{ ...task, duplicateOf: null }]);
+    expect(matching).toContainEqual({ ...task, duplicateOf: null });
     before = task;
   }
   expect(await storedRows(workspace, "task_change", moved.id)).toBe(6);
@@ -159,7 +159,7 @@ test("link checks team participation before archive state, and an existing archi
   expect(await readTask(workspace, admin, unlinked.id)).toEqual(unlinked);
   expect(
     (await listTasks(workspace, admin, `outcome=${item.id}`)).data,
-  ).toEqual([linked.task]);
+  ).toEqual([{ ...linked.task, duplicateOf: null }]);
   const { task: moved, change } = written(
     await patchTask(workspace, admin, linked.task.id, { projectId: other.id }),
   );
