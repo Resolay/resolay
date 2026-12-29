@@ -19,6 +19,7 @@ import {
 import { connectivity } from "./connectivity.ts";
 import { displayViews } from "./display-options.ts";
 import {
+  beginTaskBatch,
   changesQuery,
   readAfterReconnect,
   rememberRead,
@@ -40,7 +41,9 @@ const browser = { onLine: true };
 let overlay: string;
 let log: { lastSeq: number };
 let page: { href: string; pathname: string };
-let answer: ((signal: AbortSignal) => Response | Promise<Response>) | null;
+let answer:
+  | ((signal: AbortSignal, url: URL) => Response | Promise<Response>)
+  | null;
 let asked: string[];
 let readTask: () => Response | Promise<Response>;
 let client: QueryClient;
@@ -70,7 +73,7 @@ beforeEach(() => {
     if (request.pathname !== "/api/v1/events") return readTask();
     const after = request.searchParams.get("after") ?? "";
     asked.push(after);
-    if (answer) return answer(signal);
+    if (answer) return answer(signal, request);
     return Response.json({ data: [], ...log, changed: +after < log.lastSeq });
   });
   focusManager.setFocused(true);
@@ -173,6 +176,50 @@ test("a change refreshes all followed queries once", async () => {
   await pass(20);
   expect(counts()).toEqual([2, 2, 2, 2, 2, 1, 1]);
   expect(asked.slice(0, 3)).toEqual(["7", "9", "9"]);
+});
+
+test("a bulk write reads each shown list once and keeps following later changes", async () => {
+  await followAndSettle();
+  const live = ["tasks", "project", "ENG"];
+  const away = ["tasks", "project", "AWAY"];
+  const reads = vi.fn(async ({ signal }: QueryFunctionContext) =>
+    awaitedText(signal),
+  );
+  observe("tasks", reads, live);
+  await client.fetchQuery({ queryKey: away, queryFn: reads });
+  await pass(0);
+  reads.mockClear();
+
+  const settleFirst = beginTaskBatch(client, () => true);
+  const settleLast = beginTaskBatch(client, () => true);
+  answer = (_signal, url) => {
+    const after = Number(url.searchParams.get("after"));
+    const changesOnly = url.searchParams.has("changesOnly");
+    return Response.json({
+      data: [],
+      lastSeq: changesOnly
+        ? Math.min(log.lastSeq, Math.max(after, 8))
+        : log.lastSeq,
+      ...(changesOnly && { changed: after < log.lastSeq }),
+    });
+  };
+  log.lastSeq = 10;
+  readTask = () => new Response("teammate's change");
+  await settleFirst();
+  await pass(5);
+  expect(reads).not.toHaveBeenCalled();
+  await settleLast();
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(live)).toBe("teammate's change");
+  expect(client.getQueryState(away)?.isInvalidated).toBe(true);
+
+  await pass(5);
+  expect(reads).toHaveBeenCalledTimes(1);
+  log.lastSeq = 11;
+  readTask = () => new Response("later change");
+  await pass(5);
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(live)).toBe("later change");
 });
 
 function slowList() {

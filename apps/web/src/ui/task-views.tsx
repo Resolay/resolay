@@ -10,7 +10,6 @@ import {
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Checkbox } from "radix-ui";
 import {
   type ComponentProps,
@@ -41,6 +40,7 @@ import { taskExcerpt } from "../commands.ts";
 import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { elapsed, millisecondsSince } from "../elapsed.ts";
+import { beginTaskBatch } from "../follow-changes.ts";
 import { serverName } from "../inbox.ts";
 import { useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -93,6 +93,7 @@ import { rows as rowsStyle } from "./section.tsx";
 import { StatusDot } from "./status-dot.tsx";
 import { TaskKeyMenu } from "./task-key-menu.tsx";
 import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
+import { TaskRowLink } from "./task-row-link.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
 import {
@@ -290,6 +291,10 @@ function useTaskWrite(
     const changed = new Set<string>();
     const reasons = new Set<string>();
     const done: Written[] = [];
+    const finishBatch =
+      tasks.length > 1
+        ? beginTaskBatch(queryClient, () => session?.isCurrent() ?? false)
+        : undefined;
     setProblem(null);
     const sendOne = async (task: ListedTask, recheck: boolean) => {
       if (signedIn.ended || !session?.isCurrent())
@@ -359,7 +364,10 @@ function useTaskWrite(
     const step = undo === "archive" ? "archivedAt" : undo;
     if (!target) notice?.record(step, writing, tasks.length);
     await writing;
-    if (!session?.isCurrent()) return changed;
+    if (!session?.isCurrent()) {
+      await finishBatch?.();
+      return changed;
+    }
     const refused = notChanged(tasks, changed, reasons);
     if (refused) {
       if (tasks.length > 1) {
@@ -372,18 +380,25 @@ function useTaskWrite(
       } else setProblem(refused);
     } else if (!done.length && typeof body === "object" && body.delegateId) {
       setProblem("The selected tasks already have this recipient.");
+      await finishBatch?.();
       return new Set<string>();
     }
-    await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    release();
-    if (!order || !session.isCurrent()) return changed;
-    restoreFocus(order, heading);
-    const rows = taskLinks(region.current);
-    const next = rows.find((row) => row === document.activeElement);
-    const near = next && order.includes(next.pathname);
-    const gone = !rows.some((row) => row.pathname === order[0]);
-    if (near && gone && reveal === revealed.current && done.length)
-      showRow(next);
+    const refocus = () => {
+      release();
+      if (!order || !session.isCurrent()) return;
+      restoreFocus(order, heading);
+      const rows = taskLinks(region.current);
+      const next = rows.find((row) => row === document.activeElement);
+      const near = next && order.includes(next.pathname);
+      const gone = !rows.some((row) => row.pathname === order[0]);
+      if (near && gone && reveal === revealed.current && done.length)
+        showRow(next);
+    };
+    if (finishBatch) await finishBatch(refocus);
+    else {
+      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      refocus();
+    }
     return changed;
   };
   return {
@@ -908,9 +923,8 @@ function TaskRow(item: ItemProps & { freeze: () => () => void }) {
         {task.identifier}
       </span>
       <RowPicker id={ids.status} kind="status" row={row} write={write} />
-      <Link
-        to="/tasks/$identifier"
-        params={{ identifier: task.identifier }}
+      <TaskRowLink
+        identifier={task.identifier}
         data-row={item.departed ? undefined : task.id}
         data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
@@ -965,7 +979,7 @@ function TaskRow(item: ItemProps & { freeze: () => () => void }) {
             }
           />
         )}
-      </Link>
+      </TaskRowLink>
       <PeekButton
         task={task}
         peek={item.peek}
@@ -1079,9 +1093,8 @@ function TaskCard(
         <Holder id={ids.holder} row={row} presentation={presentation} />
         <HeldTime id={ids.held} row={row} presentation={presentation} />
       </div>
-      <Link
-        to="/tasks/$identifier"
-        params={{ identifier: task.identifier }}
+      <TaskRowLink
+        identifier={task.identifier}
         data-row={props.departed ? undefined : task.id}
         data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
@@ -1110,7 +1123,7 @@ function TaskCard(
           </span>
         )}
         {context}
-      </Link>
+      </TaskRowLink>
       {taskLabels(ids.labels, props)}
       <div className="flex flex-wrap items-center gap-1.5">
         {presentation.fields.fieldPriority ? (

@@ -7,6 +7,7 @@ import {
   saveChange,
   showSavedTask,
 } from "./api.ts";
+import { beginTaskBatch } from "./follow-changes.ts";
 import { problemMessage } from "./problem-message.ts";
 import type { Undo } from "./screens/inbox.tsx";
 import { inTurn, notChanged, withASlot } from "./task-writes.ts";
@@ -104,6 +105,10 @@ export function undoOf(
       const undone = new Set<string>();
       const reasons = new Set<string>();
       const tasks = left.map(({ saved }) => saved);
+      const finishBatch =
+        tasks.length > 1
+          ? beginTaskBatch(client, () => session?.isCurrent() ?? false)
+          : undefined;
       let retry = false;
       let gone = 0;
       const takeBackInTurn = (each: Written) =>
@@ -125,7 +130,8 @@ export function undoOf(
         );
       await Promise.all(left.map(takeBackInTurn));
       left = left.filter(({ saved }) => !undone.has(saved.id));
-      await client.invalidateQueries({ queryKey: ["tasks"] });
+      if (finishBatch) await finishBatch();
+      else await client.invalidateQueries({ queryKey: ["tasks"] });
       const refused = notChanged(tasks, undone, reasons);
       let problem =
         refused && (tasks[1] ? refused : `Not taken back. ${refused}`);
