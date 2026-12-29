@@ -12,7 +12,7 @@ import {
   useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import {
   everyActorQuery,
@@ -84,6 +84,7 @@ import {
 } from "../ui/use-display-options.ts";
 import { useOfflineTeam } from "../ui/use-offline-team.ts";
 import { useOnline } from "../ui/use-online.ts";
+import { entryOf, saveRow } from "../ui/use-return-focus.ts";
 import { useToday } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 import { NotFound } from "./not-found.tsx";
@@ -333,6 +334,7 @@ export function TeamTasks({
 }
 
 function TeamViewTabs({ project }: { project: Project }) {
+  const router = useRouter();
   const group = useRef<HTMLFieldSetElement>(null);
   useLayoutEffect(() => {
     const tabs = group.current;
@@ -340,11 +342,16 @@ function TeamViewTabs({ project }: { project: Project }) {
       tabs?.querySelector<HTMLElement>("[aria-current]")?.focus();
     }
     return () => {
-      switchedFromTab =
-        location.pathname.startsWith(`/teams/${project.key}`) &&
-        tabs?.contains(document.activeElement) === true;
+      const team = `/teams/${project.key}`;
+      const sameTeam =
+        location.pathname === team || location.pathname.startsWith(`${team}/`);
+      const active = document.activeElement;
+      switchedFromTab = sameTeam && tabs?.contains(active) === true;
+      if (!sameTeam || !active?.matches("a[data-row]")) return;
+      const identifier = active.getAttribute("href")?.split("/").pop();
+      if (identifier) saveRow(entryOf(router.state.location), identifier, 0);
     };
-  }, [project.key]);
+  }, [project.key, router]);
   return (
     <fieldset
       ref={group}

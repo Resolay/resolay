@@ -1189,7 +1189,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("a tab opened from the keyboard keeps the focus and loads no tasks again, J moves to the first row, and a task whose status leaves the view disappears while the focus stays in the list", async ({
+test("a tab opened from the keyboard keeps the focus and reads only Active once, J moves to the first row, and a task whose status leaves the view disappears while the focus stays in the list", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -1206,19 +1206,20 @@ test("a tab opened from the keyboard keeps the focus and loads no tasks again, J
   await stopFollowingChanges(page);
   await page.goto(`/teams/${project.key}`);
   await expect(rows(main(page))).toHaveCount(2);
-  const loads: string[] = [];
+  const loads: string[][] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/v1/tasks") {
-      loads.push(request.url());
-    }
+    const url = new URL(request.url());
+    if (url.pathname === listTasksRoute.path)
+      loads.push(url.searchParams.getAll("statusType"));
   });
   await teamTab(page, "All").focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/teams/${project.key}/active`);
+  await expect(teamTab(page, "Active")).toHaveAttribute("aria-current", "page");
   await expect(teamTab(page, "Active")).toBeFocused();
   await expect(rows(main(page))).toHaveCount(2);
-  expect(loads).toEqual([]);
+  expect(loads).toEqual([["unstarted", "started"]]);
 
   await page.keyboard.press("j");
   await expect(
@@ -1245,6 +1246,46 @@ test("a tab opened from the keyboard keeps the focus and loads no tasks again, J
   await expect(
     page.getByRole("link", { name: press.identifier }),
   ).toBeFocused();
+});
+
+test("J during a switch to Active keeps focus on the first task when the answer arrives", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Dairy");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const task = await newTask(api, project, "Churn the butter", {
+    statusId: status("Todo"),
+  });
+  await stopFollowingChanges(page);
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
+  const row = page.getByRole("link", { name: task.identifier });
+  await expect(row).toBeVisible();
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.context().route(
+    (url) =>
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.has("statusType"),
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  await teamTab(page, "All").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await held.promise;
+  try {
+    await page.keyboard.press("j");
+    await expect(row).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+  await expect(teamTab(page, "Active")).toHaveAttribute("aria-current", "page");
+  await expect(row).toBeFocused();
 });
 
 test("an empty Active or Backlog view says so, New task in Active starts with the first status to do, and a link with an earlier key keeps the view", async ({
