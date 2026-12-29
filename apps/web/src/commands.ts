@@ -1,4 +1,4 @@
-import type { Task } from "@resolay/schema";
+import type { ProjectId, Task } from "@resolay/schema";
 import type { ReactNode } from "react";
 
 export type Command = {
@@ -9,6 +9,7 @@ export type Command = {
   icon: ReactNode;
   shortcut?: string;
   worksOffline?: boolean;
+  teamIds?: ProjectId[];
   run: () => void;
 };
 
@@ -151,6 +152,7 @@ export function taskExcerpt(
 export function matchingCommands(
   groups: readonly CommandGroup[],
   query: string,
+  available: (command: Command) => boolean = () => true,
 ): CommandGroup[] {
   const words = wordsOf(query.toLowerCase());
   return groups
@@ -158,6 +160,7 @@ export function matchingCommands(
     .map((group) => ({
       ...group,
       commands: group.commands.filter((command) => {
+        if (!available(command)) return false;
         let label = `${command.label} ${command.keywords ?? ""}`.toLowerCase();
         if (command.id === "change-hand-back") label += " hand back take over";
         if (command.label === "Change assignee…") label += " no assignee";

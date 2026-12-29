@@ -85,6 +85,31 @@ describe("handedBack", () => {
   const returned = moved(3, cobalt, { delegate: [cobalt, null] });
 
   test.each([
+    [
+      "the author assigned themselves and delegated to the reader",
+      ben,
+      ben,
+      me,
+      true,
+    ],
+    ["the author assigned and delegated to others", drift, ben, me, false],
+    ["the author only assigned the reader", ben, me, null, false],
+    ["the author delegated another assignee's task", drift, ben, me, false],
+  ])("at creation when %s", (_, author, assignee, delegate, expected) => {
+    const creation = moved(3, author, {
+      assignee: [null, assignee],
+      ...(delegate && { delegate: [null, delegate] as [Side, Side] }),
+    });
+    expect(
+      handedBack(
+        [creation],
+        task({ assigneeId: assignee, delegateId: delegate }),
+        reader,
+      )?.canReturn ?? false,
+    ).toBe(expected);
+  });
+
+  test.each([
     ["the agent gave it back", [made, given, returned], returned],
     [
       "the agent has the task as assignee and delegated it to the reader",

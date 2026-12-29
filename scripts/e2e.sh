@@ -145,7 +145,7 @@ if [ "${E2E_VOLUME:-}" = 1 ]; then
       export PATH="$HOME/.local/bin:$PATH"
       npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 --prefix "$HOME/.local" --no-audit --no-fund "$(node -p "require(\"./package.json\").packageManager")"
       pnpm install --frozen-lockfile
-      pnpm build
+      pnpm build:e2e
     '
   launch start --attach --interactive "$builder" < <(git archive HEAD)
   runtime=(--volumes-from "$builder" --user pwuser --workdir /home/pwuser/resolay/apps/web
