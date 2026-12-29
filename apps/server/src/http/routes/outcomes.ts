@@ -65,7 +65,12 @@ export function registerOutcomeRoutes(
   app.openapi(listOutcomesRoute, async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
-    const page = await listOutcomes(db, auth.caller, c.req.valid("query"));
+    const page = await listOutcomes(
+      db,
+      auth.caller,
+      c.req.valid("query"),
+      now(),
+    );
     if ("problem" in page)
       return page.problem === "validation"
         ? problem(c, page.problem, { errors: page.errors })
@@ -76,7 +81,13 @@ export function registerOutcomeRoutes(
   app.openapi(getOutcomeRoute, async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;
-    const found = await findOutcome(db, auth.caller, c.req.valid("param").id);
+    const found = await findOutcome(
+      db,
+      auth.caller,
+      c.req.valid("param").id,
+      now(),
+      c.req.valid("query").timeZone,
+    );
     if (!found) return problem(c, "not-found");
     return c.json(found, 200, etag(found));
   });
