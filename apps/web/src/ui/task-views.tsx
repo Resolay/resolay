@@ -304,6 +304,13 @@ function useTaskWrite(
       if (
         now === null ||
         target === task.projectId ||
+        (typeof now === "object" &&
+          (("assigneeId" in now &&
+            Object.keys(now).length === 1 &&
+            now.assigneeId === seen.assigneeId) ||
+            ("outcomeId" in now &&
+              Object.keys(now).length === 1 &&
+              now.outcomeId === seen.outcomeId))) ||
         (held && (seen.assigneeId === held || seen.delegateId === held))
       )
         return void changed.add(task.id);

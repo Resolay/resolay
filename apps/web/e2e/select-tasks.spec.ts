@@ -8,6 +8,7 @@ import {
   createTaskRoute,
   getTaskRoute,
   listStatusesRoute,
+  meRoute,
   restoreTaskRoute,
   type Task,
   updateTaskRoute,
@@ -668,9 +669,13 @@ test("the command menu and the bar set and clear the due date of the selected ta
     ["Change assignee…", "A"],
     ["Change labels…", "L"],
     ["Change due date…", "Shift+D"],
+    ["Change project…", "Shift+P"],
     ["Delegate to…", "D"],
-    ["Move to team…", ""],
+    ["Move to team…", "Ctrl+Shift+M"],
+    ["Assign to me", "I"],
     ["Archive", ""],
+    ["Copy identifier", "Ctrl+."],
+    ["Copy link", "Ctrl+Shift+,"],
   ] as const;
   await expect(options).toHaveCount(keys.length);
   for (const [index, [name, key]] of keys.entries()) {
@@ -706,10 +711,11 @@ test("the command menu and the bar set and clear the due date of the selected ta
   await runCommand(page, "Turn off single-key shortcuts");
   await expect(commands).toHaveCount(0);
   await page.keyboard.press("Control+k");
-  for (const [name] of keys) {
+  for (const [name, key] of keys) {
     const option = group.getByRole("option", { name, exact: true });
-    await expect(option).toHaveAccessibleDescription("");
-    await expect(option.locator("kbd")).toHaveCount(0);
+    await expect(option).toHaveAccessibleDescription(
+      key.startsWith("Ctrl+") ? key : "",
+    );
   }
 });
 
@@ -1221,3 +1227,231 @@ for (const layout of ["list", "board"] as const)
         page.getByRole("heading", { level: 1, name: project.name }),
       ).toBeFocused();
     });
+
+async function twoTeams() {
+  const { api, project, me, stored } = await team();
+  const other = await me.api.request(createProjectRoute, {
+    body: {
+      key: `T${project.key.slice(1)}`,
+      name: "Harbor",
+      visibility: "private",
+    },
+  });
+  const leader = await api.request(meRoute);
+  const projectWith = (name: string, shared = false) =>
+    api.request(createOutcomeRoute, {
+      body: { name, leadTeamId: project.id, teamIds: shared ? [other.id] : [] },
+    });
+  const shared = await projectWith("Shared chart", true);
+  const create = async (projectId: Task["projectId"], title: string) =>
+    (
+      await api.request(createTaskRoute, {
+        body: { projectId, title, outcomeId: shared.id },
+      })
+    ).task;
+  const first = await create(project.id, "Inspect the quay");
+  const second = await create(project.id, "Replace the lamp");
+  const third = await create(other.id, "Mark the route");
+  return {
+    api,
+    project,
+    shared,
+    leader,
+    projectWith,
+    first,
+    second,
+    third,
+    stored,
+  };
+}
+
+test("I assigns the selection in one step and names the task from a team you have not joined", async ({
+  page,
+}) => {
+  const { api, project, shared, leader, first, second, third, stored } =
+    await twoTeams();
+  await installApiSession(page, api);
+  await openTeam(page, `/project/${shared.id}`, 3);
+  await selectAll(page);
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  const selected = menu.getByRole("group", { name: "Selected tasks" });
+  await expect(menu.getByRole("group").first()).toHaveAccessibleName(
+    "Selected tasks",
+  );
+  await expect(
+    selected.getByRole("option", { name: "Assign to me" }),
+  ).toHaveAccessibleDescription("I");
+  await page.keyboard.press("Escape");
+  await linkOf(page, first).press("i");
+  await expect(page.getByRole("alert")).toContainText(third.identifier);
+  await expectSelected(page, [third]);
+  const people = async () =>
+    (await stored([first, second, third])).map(({ assigneeId }) => assigneeId);
+  await expect.poll(people).toEqual([leader.id, leader.id, null]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(people).toEqual([null, null, null]);
+
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await selectAll(page);
+  await runCommand(page, "Assign to me");
+  await expect.poll(people).toEqual([leader.id, leader.id, null]);
+  const versions = (await stored([first, second])).map(
+    ({ version }) => version,
+  );
+  const writes = patchesOf(page);
+  await linkOf(page, first).press("i");
+  await expectSelected(page, [first, second]);
+  expect(writes).toEqual([]);
+  expect((await stored([first, second])).map(({ version }) => version)).toEqual(
+    versions,
+  );
+});
+
+test("Change project offers the shared projects for a selection and opens on a row and on the task page", async ({
+  page,
+}) => {
+  const { api, project, shared, projectWith, first, second, third, stored } =
+    await twoTeams();
+  const sharedTarget = await projectWith("Shared destination", true);
+  const singleTarget = await projectWith("One team only");
+  await installApiSession(page, api);
+  await openTeam(page, `/project/${shared.id}`, 3);
+  await selectAll(page);
+  const picker = page.getByRole("menu");
+  await page.keyboard.press("Shift+p");
+  await expect(
+    picker.getByRole("menuitem", { name: sharedTarget.name }),
+  ).toBeVisible();
+  await expect(
+    picker.getByRole("menuitem", { name: singleTarget.name }),
+  ).toHaveCount(0);
+  await expect(
+    picker.getByRole("menuitem", { name: "No project" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await runCommand(page, "Change project…");
+  await expect(
+    picker.getByRole("menuitem", { name: sharedTarget.name }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await bar(page).getByRole("button", { name: "Change project…" }).click();
+  await picker.getByRole("menuitem", { name: sharedTarget.name }).click();
+  const projects = async () =>
+    (await stored([first, second, third])).map(({ outcomeId }) => outcomeId);
+  await expect
+    .poll(projects)
+    .toEqual([sharedTarget.id, sharedTarget.id, sharedTarget.id]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(projects).toEqual([shared.id, shared.id, shared.id]);
+
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await linkOf(page, first).press("Shift+p");
+  await picker.getByRole("menuitem", { name: "No project" }).click();
+  await expect.poll(projects).toEqual([null, shared.id, shared.id]);
+  await linkOf(page, first).click();
+  await expect(page.getByRole("heading", { name: first.title })).toBeVisible();
+  await page.keyboard.press("Shift+p");
+  await picker.getByRole("menuitem", { name: singleTarget.name }).click();
+  await expect.poll(projects).toEqual([singleTarget.id, shared.id, shared.id]);
+
+  const device = await page.context().newCDPSession(page);
+  await device.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openTeam(page, `/teams/${project.key}`, 2);
+  await selectAll(page);
+  await expect(
+    bar(page).getByRole("button", { name: "Change project…" }),
+  ).toBeHidden();
+  await bar(page).getByRole("button", { name: "More actions" }).click();
+  await picker.getByRole("menuitem", { name: "Change project…" }).click();
+  await picker.getByRole("menuitem", { name: "No project" }).click();
+  await expect.poll(projects).toEqual([null, null, shared.id]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(projects).toEqual([singleTarget.id, shared.id, shared.id]);
+});
+
+test.describe("copying tasks with the keyboard", () => {
+  test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("copies a row, the Peek task, the task page and a selection in list order", async ({
+    page,
+  }) => {
+    const { api, project, newTasks } = await team();
+    const [first, second] = await newTasks(2);
+    if (!first || !second) throw new Error("Expected two tasks");
+    const { task: japanese } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title: "桟橋を調べる" },
+    });
+    await installApiSession(page, api);
+    await openTeam(page, `/teams/${project.key}`, 3);
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    const copy = async (chord: string, contents: string) => {
+      await page.evaluate(() => navigator.clipboard.writeText("ready"));
+      await page.keyboard.press(chord);
+      await expect.poll(clipboard).toBe(contents);
+    };
+    const link = (task: Task) =>
+      new URL(`/tasks/${task.identifier}`, page.url()).href;
+    await linkOf(page, first).focus();
+    await page.keyboard.press("Control+k");
+    const menu = page.getByRole("dialog", { name: "Command menu" });
+    for (const name of ["Copy identifier", "Copy link", "Copy git branch name"])
+      await expect(
+        menu.getByRole("option", { name, exact: true }),
+      ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await copy("Control+Period", first.identifier);
+    await copy("Control+Shift+Comma", link(first));
+    await copy(
+      "Control+Shift+Period",
+      `${first.identifier.toLowerCase()}-buoy`,
+    );
+    await linkOf(page, japanese).press("Space");
+    const peek = page.getByRole("dialog", {
+      name: `Peek at ${japanese.identifier}`,
+    });
+    await expect(peek.getByRole("heading")).toBeFocused();
+    await copy("Control+Period", japanese.identifier);
+    await copy("Control+Shift+Comma", link(japanese));
+    await copy("Control+Shift+Period", japanese.identifier.toLowerCase());
+    await expect(peek.getByRole("status")).toHaveText(
+      `Copied ${japanese.identifier.toLowerCase()}`,
+    );
+    await page.keyboard.press("Escape");
+
+    const addresses = (
+      await links(page).evaluateAll((rows) =>
+        rows.map((row) => (row as HTMLAnchorElement).href),
+      )
+    ).filter((address) => [link(first), link(second)].includes(address));
+    for (const address of addresses.toReversed())
+      await linkOf(page, address === link(first) ? first : second).press("x");
+    await expectSelected(page, [first, second]);
+    await copy(
+      "Control+Period",
+      addresses.map((address) => address.split("/").at(-1)).join("\n"),
+    );
+    await copy("Control+Shift+Comma", addresses.join("\n"));
+    await expect(
+      page.getByRole("status").filter({ hasText: "Copied 2 links" }),
+    ).toBeVisible();
+    await linkOf(page, first).press("Control+k");
+    await expect(
+      menu.getByRole("option", { name: "Copy git branch name" }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await linkOf(page, first).click();
+    await expect(
+      page.getByRole("heading", { name: first.title }),
+    ).toBeVisible();
+    await copy("Control+Period", first.identifier);
+    await copy("Control+Shift+Comma", link(first));
+    await copy(
+      "Control+Shift+Period",
+      `${first.identifier.toLowerCase()}-buoy`,
+    );
+  });
+});

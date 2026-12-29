@@ -14,6 +14,7 @@ import { inTurn, notChanged, withASlot } from "./task-writes.ts";
 const words = {
   statusId: "status",
   priority: "priority",
+  outcomeId: "project",
   delegateId: "delegate",
   assigneeId: "assignee",
   dueOn: "due date",

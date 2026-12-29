@@ -20,7 +20,10 @@ const sizes = [
   { width: 390, height: 844 },
 ];
 
-async function taskWith(pullRequests: UpdateTask["pullRequests"] = []) {
+async function taskWith(
+  pullRequests: UpdateTask["pullRequests"] = [],
+  title?: string,
+) {
   const { api } = await workspace();
   const key = `P${uniqueSuffix().toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
@@ -28,7 +31,11 @@ async function taskWith(pullRequests: UpdateTask["pullRequests"] = []) {
   });
   const reader = await newReader(api, project);
   const { task } = await api.request(createTaskRoute, {
-    body: { projectId: project.id, title: `Print the ${key}`, pullRequests },
+    body: {
+      projectId: project.id,
+      title: title ?? `Print the ${key}`,
+      pullRequests,
+    },
   });
   const linked = async () =>
     (
@@ -377,8 +384,8 @@ test.describe("with the clipboard", () => {
   test("the task menu, the command menu and Ctrl+Shift+. copy the git branch name", async ({
     page,
   }) => {
-    const { reader, task } = await taskWith();
-    const branch = task.identifier.toLowerCase();
+    const { reader, task } = await taskWith([], "Print the report");
+    const branch = `${task.identifier.toLowerCase()}-print-the-report`;
     await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
     const copied = page.getByRole("status").filter({ hasText: branch });
     const expectCopied = async () => {
