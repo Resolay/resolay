@@ -16,7 +16,8 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Fragment, useRef, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   api,
   captureSession,
@@ -121,6 +122,29 @@ export function OutcomeUpdates({
     retry: false,
   });
   const rows = uniqueById(list.data?.pages.flatMap((page) => page.data) ?? []);
+  const { hash } = useLocation();
+  const targetId = hash.startsWith("project-update-") ? hash.slice(15) : null;
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!targetId || focused.current === hash) return;
+    if (rows.length > 0 && rows[0]?.id !== targetId && !earlier)
+      return setEarlier(true);
+    if (!rows.some((row) => row.id === targetId)) {
+      if (
+        list.data &&
+        list.hasNextPage &&
+        !list.isFetchingNextPage &&
+        !list.isFetchNextPageError
+      )
+        void list.fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+    const target = document.getElementById(hash);
+    if (!target) return;
+    focused.current = hash;
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+  });
   const visible = earlier ? rows : rows.slice(0, 1);
   const denied =
     isProblem(list.error, "not-found") || isProblem(list.error, "forbidden");
@@ -392,6 +416,10 @@ function UpdateDialog({
     onSuccess: async (_, __, session) => {
       if (!session?.isCurrent()) return;
       invalidateOutcomeProgress(client, session, id);
+      if (deleting)
+        void client.invalidateQueries({
+          queryKey: ["notifications", "outcome-notices"],
+        });
       [latest.current] = await refresh();
     },
     onError: async (error, _, session) => {

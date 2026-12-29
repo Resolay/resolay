@@ -29,6 +29,7 @@ import {
   meQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
+  outcomeNoticesQuery,
   projectsQuery,
   pushSubscriptionsQuery,
   signedInUser,
@@ -308,8 +309,10 @@ const inboxRoute = createRoute({
   path: "/inbox",
   validateSearch: (search: Record<string, unknown>): { tab?: "other" } =>
     search.tab === "other" ? { tab: "other" } : {},
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(inboxQuery),
+  loader: ({ context: { queryClient } }) => {
+    void queryClient.prefetchQuery(outcomeNoticesQuery);
+    return queryClient.ensureQueryData(inboxQuery);
+  },
   component: function InboxRoute() {
     return <InboxScreen tab={inboxRoute.useSearch().tab ?? "priority"} />;
   },
