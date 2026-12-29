@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { TimeZone } from "./dates.ts";
 import { LabelId } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -157,15 +158,6 @@ export const SavedView = z
   .openapi("SavedView");
 export type SavedView = z.infer<typeof SavedView>;
 
-function namesTimeZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en", { timeZone });
-    return /^[a-z]/i.test(timeZone);
-  } catch {
-    return false;
-  }
-}
-
 const writable = z.strictObject({
   name,
   shared: z.boolean(),
@@ -182,11 +174,7 @@ export const CreateView = writable
     viewType: TeamViewType.default("allTasks"),
     filter: ViewFilter.default([]).openapi({ default: [] }),
     display: writable.shape.display.default(writable.shape.display.parse({})),
-    timeZone: z
-      .string()
-      .refine(namesTimeZone, "Unknown time zone.")
-      .default("UTC")
-      .openapi({ description: "An IANA name, such as `Europe/Berlin`." }),
+    timeZone: TimeZone.default("UTC"),
   })
   .openapi("CreateView");
 export type CreateView = z.infer<typeof CreateView>;
