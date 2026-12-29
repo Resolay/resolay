@@ -1954,27 +1954,25 @@ function Activity({
       <Subscription identifier={identifier} />
       <FindComments items={items} names={names} jump={setJump} />
       <ol className="mt-3 grid gap-3 wrap-anywhere">
-        {slice.folded ? (
-          <>
-            {slice.head.map((row) => renderRow(row))}
-            <li key="earlier-entries">
-              <Button
-                variant="secondary"
-                className="w-full justify-center py-2 font-medium"
-                onClick={({ currentTarget }) => reveal(currentTarget)}
-              >
-                {slice.hidden.length === 1
-                  ? "Show 1 earlier entry"
-                  : `Show ${slice.hidden.length} earlier entries`}
-              </Button>
-            </li>
-            {slice.tail.map((row) => renderRow(row))}
-          </>
-        ) : (
-          slice.rows.map((row, index) =>
-            renderRow(row, index === ACTIVITY_HEAD_COUNT),
-          )
-        )}
+        {slice.folded
+          ? [
+              ...slice.head.map((row) => renderRow(row)),
+              <li key="earlier-entries">
+                <Button
+                  variant="secondary"
+                  className="w-full justify-center py-2 font-medium"
+                  onClick={({ currentTarget }) => reveal(currentTarget)}
+                >
+                  {slice.hidden.length === 1
+                    ? "Show 1 earlier entry"
+                    : `Show ${slice.hidden.length} earlier entries`}
+                </Button>
+              </li>,
+              ...slice.tail.map((row) => renderRow(row)),
+            ]
+          : slice.rows.map((row, index) =>
+              renderRow(row, index === ACTIVITY_HEAD_COUNT),
+            )}
       </ol>
       {jump && hasLiveComment(items, jump.id) && <ShowComment anchor={jump} />}
       {commentAnchor && (
