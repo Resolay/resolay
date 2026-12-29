@@ -1745,22 +1745,32 @@ export function judged(
   findings: Finding[],
   acknowledgements: Acknowledgement[],
   baseTag: string,
+  releaseTags: string[] = [],
 ): {
   breaking: Finding[];
   applied: Acknowledgement[];
   expired: Acknowledgement[];
+  outdated: Acknowledgement[];
   matchingNothing: Acknowledgement[];
 } {
   const current = acknowledgements.filter((entry) => entry.baseTag === baseTag);
+  const knownTags = new Set([...releaseTags, baseTag]);
   const applied = current.filter((entry) =>
     findings.some((finding) => sameFinding(entry, finding)),
+  );
+  const outdated = acknowledgements.filter(
+    (entry) =>
+      knownTags.has(entry.baseTag) && isLaterRelease(baseTag, entry.baseTag),
   );
   return {
     breaking: findings.filter(
       (finding) => !current.some((entry) => sameFinding(entry, finding)),
     ),
     applied,
-    expired: acknowledgements.filter((entry) => entry.baseTag !== baseTag),
+    expired: acknowledgements.filter(
+      (entry) => entry.baseTag !== baseTag && !outdated.includes(entry),
+    ),
+    outdated,
     matchingNothing: current.filter((entry) => !applied.includes(entry)),
   };
 }
@@ -1936,13 +1946,20 @@ function main(): void {
     );
   }
 
-  const { breaking, applied, expired, matchingNothing } = judged(
+  const { breaking, applied, expired, outdated, matchingNothing } = judged(
     findings,
     existsSync(join(repository, acknowledgedFile))
       ? acknowledgementsIn(workingTreeFile(acknowledgedFile))
       : [],
     baseTag,
+    lines(git("tag", "--merged", "HEAD")),
   );
+  if (outdated.length > 0) {
+    annotation(
+      "notice",
+      `${acknowledgedFile}: ${outdated.length} earlier acknowledgement entries are ignored; remove them when adding the next entry.`,
+    );
+  }
   for (const entry of applied) {
     annotation(
       "warning",
