@@ -19,7 +19,7 @@ import type { Client } from "@resolay/sdk";
 import { contrast } from "../src/color-contrast.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { goOfflineDuringActorRead } from "./actor-pages.ts";
-import { stopFollowingChanges } from "./api.ts";
+import { stopFollowingChanges, watchReads } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -1639,6 +1639,13 @@ test("a status changes from the keyboard through its labeled picker; a change is
   const project = await newProject(api, "Bakery");
   const reader = await newReader(api, project);
   const loaf = await newTask(api, project, `Knead the dough ${suffix()}`);
+  const taskReads = watchReads(page, (request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.get("project") === project.key
+    );
+  });
   await openSignedIn(page, reader.api, `/projects/${project.key}`);
   const backlog = page.getByRole("region", { name: "Backlog" });
   await expect(
@@ -1685,6 +1692,7 @@ test("a status changes from the keyboard through its labeled picker; a change is
     params: { ref: loaf.identifier },
     body: { priority: 2 },
   });
+  const afterStatusRead = taskReads.next();
   await taskItem(page, loaf)
     .getByRole("button", { name: "Status: In Progress" })
     .click();
@@ -1695,6 +1703,7 @@ test("a status changes from the keyboard through its labeled picker; a change is
       .getByRole("button", { name: "Priority: High" }),
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await taskReads.settled(afterStatusRead);
 
   await api.request(updateTaskRoute, {
     params: { ref: loaf.identifier },

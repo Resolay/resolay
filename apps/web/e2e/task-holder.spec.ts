@@ -188,8 +188,9 @@ test("a sub-task that the reader cannot see alone does not ask for a list", asyn
       asked.push(request.url());
   });
   await openSignedIn(page, reader.api, `/tasks/${parent.identifier}`);
-  await expect(page.getByText("A task you cannot see")).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await expect(
+    page.getByRole("list", { name: "Sub-tasks" }).getByRole("listitem"),
+  ).toHaveText(["A task you cannot see"]);
   expect(asked).toEqual([]);
 });
 

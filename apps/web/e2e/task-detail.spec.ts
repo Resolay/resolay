@@ -14,7 +14,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { agentApi, stopFollowingChanges } from "./api.ts";
+import { agentApi, stopFollowingChanges, watchReads } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import {
@@ -524,6 +524,13 @@ test("a property change waits for the server: two quick changes both save, a cha
   const project = await newProject(api, "Workshop");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Sharpen the chisels ${suffix()}`);
+  const taskReads = watchReads(page, (request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === `/api/v1/tasks/${task.identifier}` &&
+      url.searchParams.get("include") === "graph,pullRequests"
+    );
+  });
   await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
 
   async function choose(property: string, current: string, choice: string) {
@@ -567,6 +574,7 @@ test("a property change waits for the server: two quick changes both save, a cha
     params: { ref: task.identifier },
     body: { priority: 1 },
   });
+  const afterStatusRead = taskReads.next();
   await choose("Status", "Todo", "In Progress");
   await expect(
     properties(page).getByRole("button", { name: "Status: In Progress" }),
@@ -576,6 +584,7 @@ test("a property change waits for the server: two quick changes both save, a cha
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect((await serverTask(api, task)).priority).toBe(1);
+  await taskReads.settled(afterStatusRead);
 
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },

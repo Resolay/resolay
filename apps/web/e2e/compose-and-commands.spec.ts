@@ -2471,7 +2471,8 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
   await openSignedIn(page, reader.api);
 
   const header = page.getByRole("banner");
-  await header.getByRole("button", { name: "Create new task" }).click();
+  const create = header.getByRole("button", { name: "Create new task" });
+  await create.click();
   const dialog = composer(page);
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
   const team = dialog.getByRole("combobox", { name: "Team" });
@@ -2485,14 +2486,17 @@ test("below 768 pixels the header keeps the command menu and create buttons, and
     );
   expect(await sideways()).toBe(false);
   await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(create).toBeFocused();
 
-  await header.getByRole("button", { name: "Command menu" }).click();
-  await expect(commandMenu(page).getByRole("combobox")).toBeFocused();
+  const commands = header.getByRole("button", { name: "Command menu" });
+  await commands.click();
+  const menu = commandMenu(page);
+  await expect(menu.getByRole("combobox")).toBeFocused();
   expect(await sideways()).toBe(false);
   await page.keyboard.press("Escape");
-  await expect(
-    header.getByRole("button", { name: "Command menu" }),
-  ).toBeFocused();
+  await expect(menu).toHaveCount(0);
+  await expect(commands).toBeFocused();
 });
 
 test("going back in the browser closes the open command menu so it does not keep the previous page's commands", async ({

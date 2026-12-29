@@ -874,13 +874,19 @@ test("a list that was first read for the suggestions of an editor is stored when
   const { reader } = await readerOf([project]);
   await signInWithTheWorker(page, reader.credentials);
   await stopFollowingChanges(page);
+  const taskList = (url: string) =>
+    url.includes(`tasks?project=${project.key}`);
+  const listRead = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" && taskList(response.url()),
+  );
   let lists = 0;
   page.on("request", (request) => {
-    if (request.url().includes(`tasks?project=${project.key}`)) lists += 1;
+    if (taskList(request.url())) lists += 1;
   });
   await page.goto(`/tasks/${project.key}-1`);
-  await expect.poll(() => lists).toBe(1);
-  await page.waitForLoadState("networkidle");
+  await (await listRead).finished();
+  expect(lists).toBe(1);
   expect(await storedLists(page)).toEqual([]);
 
   await page.locator(`a[href="/teams/${project.key}"]`).first().click();

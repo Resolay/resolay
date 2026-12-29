@@ -99,7 +99,7 @@ test("the unsubscribe page changes nothing until Unsubscribe is pressed, then sa
 
   const unsubscribe = page.getByRole("button", { name: "Unsubscribe" });
   await expect(unsubscribe).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await expect(unsubscribe).toBeEnabled();
   expect(calls).toEqual([]);
 
   const answer = page.waitForResponse((response) =>

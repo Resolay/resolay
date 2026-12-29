@@ -570,6 +570,10 @@ test("by key the actions open from the row's button, and Undo gives a snoozed ro
   await page.keyboard.press("h");
   await oneHour.press("Enter");
   await expect(lobby).toContainText("Snoozed until");
+  await expect(page.getByRole("dialog", { name: "Snooze until" })).toHaveCount(
+    0,
+  );
+  await expect(lobby).toBeFocused();
   await page.keyboard.press("Backspace");
   await expect(lobby).toHaveCount(0);
   await expect(other).toBeFocused();
@@ -1319,6 +1323,12 @@ test("Undo follows a snoozed notification back to the Inbox", async ({
   await expect(page.getByRole("status").filter({ has: undo })).toContainText(
     "Snoozed",
   );
+  await expect(page.getByRole("dialog", { name: "Snooze until" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Inbox", level: 1 }),
+  ).toBeFocused();
   await page.keyboard.press("Control+z");
   await expect(row("Order the desks")).toBeFocused();
 });
