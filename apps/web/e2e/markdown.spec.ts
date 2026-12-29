@@ -796,3 +796,38 @@ test("Enter on Link in the formatting toolbar opens the link field", async ({
     .poll(() => descriptionOf(api, task.identifier))
     .toBe("[selected text](https://example.test)");
 });
+
+test("a task number in a comment opens that task without changing saved text or fetching early", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const target = await newTask(api, "Linked target task");
+  const source = await newTask(api, "Comment source task", target.identifier);
+  const typed = `Duplicate of ${target.identifier}, not UTF-8.`;
+  await openSignedIn(page, api, `/tasks/${source.identifier}`);
+  const fetchedTarget: string[] = [];
+  const track = (request: { url: () => string }) => {
+    if (request.url().includes(`/api/v1/tasks/${target.identifier}`)) {
+      fetchedTarget.push(request.url());
+    }
+  };
+  page.on("request", track);
+  await sendComment(page, api, source.identifier, typed);
+  const article = page.getByRole("article").filter({ hasText: typed });
+  const link = article.getByRole("link", {
+    name: target.identifier,
+    exact: true,
+  });
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("href", `/tasks/${target.identifier}`);
+  await expect(article.getByRole("link", { name: "UTF-8" })).toHaveCount(0);
+  await expect(
+    page.getByRole("textbox", { name: "Description" }).locator("a"),
+  ).toHaveCount(0);
+  expect(fetchedTarget).toEqual([]);
+  expect(await commentBodies(api, source.identifier)).toEqual([typed]);
+  page.off("request", track);
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${target.identifier}$`));
+  await expect(page.getByRole("heading", { name: target.title })).toBeVisible();
+});

@@ -6,11 +6,17 @@ import { type MarkdownLookup, renderMarkdown } from "./render.tsx";
 
 const origin = "https://resolay.example.test";
 
+const visibleTeams = new Set(["ENG"]);
+
 const lookup: MarkdownLookup = {
   origin,
   personName: (handle) => (handle === "ada" ? "Ada Admin" : undefined),
   taskLink: (identifier) =>
     createElement("a", { href: `/tasks/${identifier}` }, `${identifier} Title`),
+  taskReference: (identifier, teamKey) =>
+    visibleTeams.has(teamKey)
+      ? createElement("a", { href: `/tasks/${identifier}` }, identifier)
+      : null,
 };
 
 const html = (markdown: string) =>
@@ -162,5 +168,50 @@ describe("rendering", () => {
     expect(html("| a | b |\n| :-: | --: |\n| 1 | 2 |")).toBe(
       '<div><table><thead><tr><th style="text-align:center">a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td style="text-align:center">1</td><td style="text-align:right">2</td></tr></tbody></table></div>',
     );
+  });
+
+  test("a bare task number for a visible team renders as a link", () => {
+    expect(html("Duplicate of ENG-7 (see **ENG-8** and ENG-9: done).")).toBe(
+      '<div><p dir="auto">Duplicate of <a href="/tasks/ENG-7">ENG-7</a> (see <strong><a href="/tasks/ENG-8">ENG-8</a></strong> and <a href="/tasks/ENG-9">ENG-9</a>: done).</p></div>',
+    );
+  });
+
+  test("task numbers for teams the reader cannot see stay text", () => {
+    expect(html("UTF-8, ISO-8601, and OPS-12 stay plain")).toBe(
+      '<div><p dir="auto">UTF-8, ISO-8601, and OPS-12 stay plain</p></div>',
+    );
+  });
+
+  test.each([
+    ["inline code", "`ENG-7`", '<p dir="auto"><code>ENG-7</code></p>'],
+    ["a fenced block", "```\nENG-7\n```", "<pre><code>ENG-7</code></pre>"],
+    ["an indented block", "    ENG-7", "<pre><code>ENG-7</code></pre>"],
+    [
+      "an explicit link",
+      "[see ENG-7](https://example.test/x)",
+      '<p dir="auto"><a href="https://example.test/x" target="_blank" rel="noopener noreferrer">see ENG-7</a></p>',
+    ],
+    [
+      "a bare URL",
+      "https://example.test/ENG-7",
+      '<p dir="auto"><a href="https://example.test/ENG-7" target="_blank" rel="noopener noreferrer">https://example.test/ENG-7</a></p>',
+    ],
+    [
+      "an image alt",
+      "![ENG-7 diagram](https://example.test/ENG-7.png)",
+      '<p dir="auto"><a href="https://example.test/ENG-7.png" target="_blank" rel="noopener noreferrer">ENG-7 diagram</a></p>',
+    ],
+    [
+      "addresses and paths",
+      "ENG-7@example.test user@ENG-7.test example.test/ENG-7 /tasks/ENG-7 ENG-7/sub ENG-7.png mailto:ENG-7 ENG-7:8080 ENG-7?a=1 ENG-7#top",
+      '<p dir="auto">ENG-7@example.test user@ENG-7.test example.test/ENG-7 /tasks/ENG-7 ENG-7/sub ENG-7.png mailto:ENG-7 ENG-7:8080 ENG-7?a=1 ENG-7#top</p>',
+    ],
+    [
+      "longer words and invalid numbers",
+      "XENG-7 ENG-7a foo_ENG-7 ENG-7_bar foo-ENG-7 ENG-7-1 ENG-0 ENG-01 eng-7",
+      '<p dir="auto">XENG-7 ENG-7a foo_ENG-7 ENG-7_bar foo-ENG-7 ENG-7-1 ENG-0 ENG-01 eng-7</p>',
+    ],
+  ])("a task number in %s stays unlinked", (_name, markdown, rendered) => {
+    expect(html(markdown)).toBe(`<div>${rendered}</div>`);
   });
 });
