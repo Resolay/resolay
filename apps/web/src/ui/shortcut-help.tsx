@@ -100,7 +100,7 @@ const rawGroups: readonly [string, readonly Row[]][] = [
         "Focused row or move handle in a manual list",
       ],
       ["Enter / Space", "Open move menu", "Move handle in a manual list"],
-      ["Alt+V", "Save view", "Team list or board with filters"],
+      ["Alt+V", "Save view", "Team tasks with filters or a different display"],
       ["U", "Mark as read or unread", inboxItem],
       ["Alt+U", "Mark all in tab as read", "Inbox"],
       ["H", "Snooze notification", inboxItem],

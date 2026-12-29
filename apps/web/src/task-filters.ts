@@ -2,6 +2,7 @@ import {
   ActorId,
   LabelId,
   type ListedTask,
+  OutcomeId,
   Priority,
   type Status,
   StatusId,
@@ -20,6 +21,7 @@ export const filterKeys = [
   "holder",
   "priority",
   "label",
+  "project",
   "due",
   "updated",
   "pullRequest",
@@ -31,6 +33,7 @@ export type TaskFilters = Record<FilterKey, string[]> & {
 } & TextSearch;
 export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
   view?: Layout;
+  newView?: true | undefined;
 } & TextSearch;
 
 export const textOf = (value: unknown) =>
@@ -42,6 +45,7 @@ const valid: Record<FilterKey, (t: string) => boolean> = {
   holder: (t) => valid.assignee(t),
   priority: (t) => /^[0-4]$/.test(t) && Priority.safeParse(Number(t)).success,
   label: (t) => t === "none" || LabelId.safeParse(t).success,
+  project: (t) => t === "none" || OutcomeId.safeParse(t).success,
   due: (t) => t === "overdue" || t === "soon" || t === "none",
   updated: (t) => UpdatedWindow.safeParse(t).success,
   pullRequest: (t) => /^(open|draft|merged|closed|none)$/.test(t),
@@ -83,11 +87,13 @@ export const searchWithFilters = (f: TaskFilters, view?: Layout): TeamSearch =>
       ]),
   ]);
 
-export const teamSearchOf = (s: Record<string, unknown>): TeamSearch =>
-  searchWithFilters(
+export const teamSearchOf = (s: Record<string, unknown>): TeamSearch => ({
+  ...searchWithFilters(
     filtersFromSearch(s),
     s.view === "board" || s.view === "list" ? s.view : undefined,
-  );
+  ),
+  ...(s.newView === true && { newView: true as const }),
+});
 
 export const hasFilters = (f: TaskFilters) =>
   !!f.q || filterKeys.some((k) => f[k].length > 0);
@@ -146,8 +152,11 @@ export function filterTasks<T extends FilterTask>(
   statuses: readonly Status[],
   today: string,
   timeZone?: string,
+  projects?: ReadonlySet<string>,
 ): T[] {
   if (!hasFilters(f)) return [...tasks];
+  if (projects && f.project.some((id) => id !== "none" && !projects.has(id)))
+    return [];
   const byId = f.due.length ? new Map(statuses.map((s) => [s.id, s])) : null;
   const window = UpdatedWindow.safeParse(f.updated[0]).data;
   const updated = window && {
@@ -162,6 +171,7 @@ export function filterTasks<T extends FilterTask>(
       pass(f, "status", f.status.includes(t.statusId)) &&
       pass(f, "assignee", f.assignee.includes(t.assigneeId ?? "none")) &&
       pass(f, "holder", f.holder.includes(t.holderId ?? "none")) &&
+      pass(f, "project", f.project.includes(t.outcomeId ?? "none")) &&
       pass(f, "priority", f.priority.includes(String(t.priority))) &&
       pass(f, "pullRequest", f.pullRequest.includes(pr)) &&
       pass(
