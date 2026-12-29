@@ -228,7 +228,7 @@ test.describe("project update notices in Inbox", () => {
     ).toBeFocused();
   });
 
-  test("only-notice Inbox counts Other on empty Priority, supports read/unread/archive/undo by keyboard and mouse, ignores H, marks all in tab, and keeps notices on Archive read", async ({
+  test("only-notice Inbox counts Other on empty Priority, supports read/unread/archive/undo by keyboard and mouse, ignores H, marks all in tab, and archives read notices", async ({
     page,
   }) => {
     const { api, project } = await workspace();
@@ -411,7 +411,7 @@ test.describe("project update notices in Inbox", () => {
     await page.getByRole("button", { name: "Inbox actions" }).click();
     await page.getByRole("menuitem", { name: /Archive read/ }).click();
     await expect(taskLink).toHaveCount(0);
-    await expect(noticeLink).toBeVisible();
+    await expect(noticeLink).toHaveCount(0);
 
     await page.getByRole("link", { name: /^Other\b/ }).click();
     const postedLink = list.getByRole("link", {

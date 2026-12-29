@@ -325,29 +325,92 @@ export function useInboxChanges(
         },
       );
     },
-    archiveRead: (body: NotificationsUpTo) => {
+    archiveRead: (
+      upToId: NotificationId | null,
+      inboxTab: InboxTab | undefined,
+      notices: readonly OutcomeNotice[],
+    ) => {
+      const body = upToId ? { upToId, inboxTab } : null;
+      const eligible = body ? through(body) : null;
+      const ids = new Set(notices.map(({ id }) => id));
       let id: NotificationId | undefined;
-      const eligible = through(body);
-      send(
+      const archivedNotices: OutcomeNoticeId[] = [];
+      const t =
+        !onDone && eligible
+          ? editInbox(queryClient, (items) =>
+              items.filter((item) => !eligible(item) || item.readAt === null),
+            )
+          : undefined;
+      const n =
+        !onDone && ids.size
+          ? editOutcomeNotices(queryClient, (items) =>
+              items.filter((each) => !ids.has(each.id)),
+            )
+          : undefined;
+      sendWith(
         async () => {
-          id = await api.request(archiveReadNotificationsRoute, {
-            body,
-            query: { returnId: "true" },
-          });
-          return id ?? null;
+          let failed: unknown;
+          await Promise.all([
+            body &&
+              api
+                .request(archiveReadNotificationsRoute, {
+                  body,
+                  query: { returnId: "true" },
+                })
+                .then(
+                  (value) => {
+                    id = value;
+                  },
+                  (reason: unknown) => {
+                    failed = reason;
+                  },
+                ),
+            ...notices.map((each) =>
+              updateNotice(each.id, { archived: true }).then(
+                () => {
+                  archivedNotices.push(each.id);
+                },
+                (reason: unknown) => {
+                  failed ??= reason;
+                },
+              ),
+            ),
+          ]);
+          if (id === undefined && archivedNotices.length === 0) {
+            if (failed !== undefined) throw failed;
+            return null;
+          }
+          if (failed !== undefined)
+            setError(
+              failed instanceof Error ? failed : new Error(String(failed)),
+            );
+          return true;
         },
-        (items) =>
-          items.filter((item) => !eligible(item) || item.readAt === null),
+        () => {
+          t?.(id !== undefined);
+          const allNotices = archivedNotices.length === notices.length;
+          n?.(allNotices);
+          if (!allNotices && archivedNotices.length > 0) {
+            const done = new Set(archivedNotices);
+            editOutcomeNotices(queryClient, (items) =>
+              items.filter((each) => !done.has(each.id)),
+            )(true);
+          }
+        },
         {
           done: "Archived read notifications",
           paths: ["/inbox"],
-          request: async () => {
-            if (id === undefined) return;
-            await api.request(restoreNotificationRoute, {
-              params: { id },
-              query: { archivedTogether: "true" },
-            });
-          },
+          request: () =>
+            Promise.all([
+              id !== undefined &&
+                api.request(restoreNotificationRoute, {
+                  params: { id },
+                  query: { archivedTogether: "true" },
+                }),
+              ...archivedNotices.map((noticeId) =>
+                updateNotice(noticeId, { archived: false }),
+              ),
+            ]),
         },
       );
     },
@@ -508,6 +571,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     ({ snoozedUntilAt }) => snoozedUntilAt === null,
   );
   const unreadNotices = shownNotices.filter(({ readAt }) => readAt === null);
+  const readNotices = shownNotices.filter(({ readAt }) => readAt !== null);
   const canRead =
     awake.some(({ readAt }) => readAt === null) || unreadNotices.length > 0;
   const read = awake.filter(({ readAt }) => readAt !== null);
@@ -543,17 +607,12 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       else inbox.archiveNotice(focused.entry.item);
     },
     archiveRead: (focused) => {
-      if (upToId === null) return;
-      if (
-        focused?.entry.kind === "task" &&
-        focused.entry.item.readAt &&
-        focused.entry.item.snoozedUntilAt === null
-      ) {
+      if (upToId === null && readNotices.length === 0) return;
+      const stays = (entry: InboxEntry) =>
+        entry.item.readAt === null ||
+        (entry.kind === "task" && entry.item.snoozedUntilAt !== null);
+      if (focused !== null && !stays(focused.entry)) {
         const index = items.indexOf(focused.entry);
-        const stays = (entry: InboxEntry) =>
-          entry.kind === "notice" ||
-          entry.item.readAt === null ||
-          entry.item.snoozedUntilAt !== null;
         const next =
           items.slice(index + 1).find(stays) ??
           items.slice(0, index).findLast(stays);
@@ -565,7 +624,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
             : null,
         );
       }
-      inbox.archiveRead({ upToId, inboxTab });
+      inbox.archiveRead(upToId, inboxTab, readNotices);
     },
   };
 
@@ -576,7 +635,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       "Archive read",
       "Shift+Backspace",
       "Shift+Backspace Shift+Delete",
-      read.length > 0,
+      read.length > 0 || readNotices.length > 0,
     ],
   ] as const;
 

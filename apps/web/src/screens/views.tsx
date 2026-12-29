@@ -156,7 +156,7 @@ function NotShown({
             <Link
               to="/teams/$key/views/{-$id}"
               params={{ key: project.key, id: undefined }}
-              className={buttonStyles("secondary")}
+              className={`${buttonStyles("secondary")} h-auto min-h-8 wrap-anywhere`}
             >
               Views of {project.name}
             </Link>

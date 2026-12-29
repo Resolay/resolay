@@ -327,7 +327,6 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
             action={
               <Button
                 {...offline}
-                variant="primary"
                 onClick={() =>
                   openOutcomeCreate(
                     teams.find((team) => team.key === search.team)?.id,

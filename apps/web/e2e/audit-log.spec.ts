@@ -1226,13 +1226,15 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
         'window.dispatchEvent(new Event("visibilitychange"))',
       );
     }
-    await expect(
-      page.getByRole("heading", { name: "Not found" }),
-    ).toBeVisible();
+    const notFound = page.getByRole("heading", { name: "Not found" });
+    await expect(notFound).toBeVisible();
     await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(0);
     if (stage === "Load more")
       await expect(
-        page.getByRole("heading", { name: "Not found" }).locator("../.."),
+        page
+          .getByRole("main")
+          .locator('[tabindex="-1"]')
+          .filter({ has: notFound }),
       ).toBeFocused();
     await expect
       .poll(() => permissionRequests)

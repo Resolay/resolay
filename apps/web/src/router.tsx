@@ -6,7 +6,7 @@ import {
   type TeamViewType,
   ViewId,
 } from "@resolay/schema";
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
   createRoute,
@@ -84,6 +84,17 @@ import { OfflineBanner } from "./ui/offline-banner.tsx";
 type RouterContext = { queryClient: QueryClient };
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
+  notFoundComponent: function RootNotFound() {
+    const { data: me, isLoading } = useQuery({ ...meQuery, retry: false });
+    if (isLoading) return <Pending />;
+    return me ? (
+      <AppShell>
+        <NotFound />
+      </AppShell>
+    ) : (
+      <NotFound standalone />
+    );
+  },
   component: function Root() {
     return (
       <>
@@ -220,7 +231,7 @@ const appRoute = createRoute({
     ]);
   },
   component: AppShell,
-  notFoundComponent: NotFound,
+  notFoundComponent: () => <NotFound />,
 });
 
 const homeRoute = createRoute({
@@ -834,7 +845,7 @@ export function createAppRouter(queryClient: QueryClient) {
     defaultPreloadStaleTime: 0,
     defaultPendingComponent: Pending,
     defaultErrorComponent: RouteError,
-    defaultNotFoundComponent: NotFound,
+    defaultNotFoundComponent: () => <NotFound />,
     scrollRestoration: true,
   });
 }

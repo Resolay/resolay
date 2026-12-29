@@ -509,6 +509,7 @@ test("a blank task uses a participating team and a resumed draft keeps its choic
   const teamChoice = composer.getByLabel("Team");
   const projectChoice = composer.getByLabel("Project", { exact: true });
   await page
+    .locator("main header")
     .getByRole("button", { name: "New task", exact: true })
     .press("Enter");
   await expect(teamChoice).toHaveValue(other.id);
