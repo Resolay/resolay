@@ -24,6 +24,7 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Restore the other teams from Recently deleted and remove them from this project first.",
     "You can restore the team and its projects for 30 days in Teams > Recently deleted. After that, its projects, tasks, comments and settings will be permanently removed.",
   ],
+  "/outcome-cache.ts": ["The latest project could not load."],
   "/screens/outcome-updates.tsx": [
     "Connect to the internet to see project updates.",
     "Project updates could not load.",
