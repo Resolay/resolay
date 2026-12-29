@@ -128,12 +128,14 @@ type Picker = {
   title: string;
   choose: (ref: TaskIdentifier) => void;
   focus: () => void;
+  exclude?: readonly TaskId[];
 };
 
 type Open = (focus: () => void) => void;
 export const BlockerOpener = createContext<Open | null>(null);
 
 export function useRelations(task: TaskDetail) {
+  const queryClient = useQueryClient();
   const editable = useOnline();
   const offline = useWriteTrigger();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -150,7 +152,8 @@ export function useRelations(task: TaskDetail) {
     title: string,
     choose: Picker["choose"],
     focus = focusActions,
-  ) => setPicker({ title, choose, focus });
+    exclude?: readonly TaskId[],
+  ) => setPicker({ title, choose, focus, ...(exclude && { exclude }) });
   const pick = (
     title: string,
     change: (ref: TaskIdentifier) => UpdateTask,
@@ -159,12 +162,29 @@ export function useRelations(task: TaskDetail) {
     label: `${title}…`,
     run: () => open(title, (ref) => mutate(() => change(ref))),
   });
+  const refresh = () =>
+    void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+  const addRelated = task.archivedAt === null && {
+    id: "add-related",
+    label: "Add related task…",
+    run: () =>
+      open(
+        "Add related task",
+        (ref) => {
+          const body = { related: [ref] };
+          void record(body, () => body, refresh);
+        },
+        focusActions,
+        [task.id, ...(task.related ?? []).map(({ id }) => id)],
+      ),
+  };
   const duplicateTitle = "Mark as duplicate of";
   const duplicate = task.archivedAt === null && {
     id: "mark-duplicate",
     label: `${duplicateTitle}…`,
     run: () => open(duplicateTitle, setOriginal),
   };
+  const gated = [addRelated, duplicate].filter((item) => item !== false);
   const id = "Remove parent";
   const remove = () => mutate(() => ({ parentId: null }));
   const commands = [
@@ -174,12 +194,12 @@ export function useRelations(task: TaskDetail) {
     pick("Add blocked task", (ref) => ({ blocks: [ref] })),
   ].filter(() => editable);
   usePageCommands("Relations", () =>
-    editable && duplicate ? [...commands, duplicate] : commands,
+    editable ? [...commands, ...gated] : commands,
   );
   return {
     trigger,
     commands,
-    duplicate,
+    gated,
     addBlocker: (focus: () => void) =>
       open("Add blocker", (ref) => mutate(() => ({ blockedBy: [ref] })), focus),
     duplicateLink: task.duplicateOf && (
@@ -212,6 +232,7 @@ export function useRelations(task: TaskDetail) {
             <CommandPalette
               title={picker.title}
               groups={() => []}
+              exclude={picker.exclude}
               onOpenTask={(ref) => {
                 setPicker(null);
                 picker.choose(ref);
@@ -311,6 +332,7 @@ export function TaskRelations({ task, project }: Shown) {
       <AddSubtask task={task} project={project} />
       <RelatedTasks task={task} label="Blocked by" />
       <RelatedTasks task={task} label="Blocks" />
+      <RelatedLinks task={task} />
       {task.graph?.truncated && (
         <p className="text-[13px]">Some related tasks are not shown.</p>
       )}
@@ -394,6 +416,56 @@ function RelatedTasks({ task, label }: Listed) {
   );
 }
 
+function RelatedLinks({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const offline = useWriteTrigger();
+  const { record, error, isPending } = useTaskWrite(task);
+  const items = task.related ?? [];
+  const refresh = () =>
+    void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+  if (items.length === 0 && !error) return null;
+  return (
+    <div className="min-w-0 text-[13px]">
+      {items.length > 0 && (
+        <h2 className="font-medium text-ink-muted">Related</h2>
+      )}
+      <ErrorAlert error={error} />
+      {items.length > 0 && (
+        <ul aria-label="Related">
+          {items.map((node) => (
+            <li
+              key={node.id}
+              className="flex items-start gap-1 md:items-center"
+            >
+              <TaskLink node={node} hideStatus>
+                <TaskHolder node={node} />
+              </TaskLink>
+              {task.archivedAt === null && (
+                <Button
+                  variant="ghost"
+                  {...offline}
+                  disabled={isPending}
+                  className="shrink-0 any-pointer-coarse:size-11 any-pointer-coarse:px-0"
+                  aria-label={`Remove ${node.identifier}`}
+                  onClick={({ currentTarget }) => {
+                    currentTarget
+                      .closest("section")
+                      ?.focus({ preventScroll: true });
+                    const body = { removeRelated: [node.identifier] };
+                    void record(body, () => body, refresh);
+                  }}
+                >
+                  ×
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function TaskLink({
   node,
   status,
@@ -414,7 +486,7 @@ function TaskLink({
     <Link
       to="/tasks/$identifier"
       params={{ identifier }}
-      className="flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover md:gap-2"
+      className="flex min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-ink-muted wrap-anywhere hover:bg-hover md:gap-2 any-pointer-coarse:min-h-11"
     >
       <StatusDot status={status ?? { type, color: "var(--ink-muted)" }} />
       <span
