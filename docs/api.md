@@ -302,7 +302,7 @@ To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `4
 
 ### Project updates
 
-Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates send no notifications or events.
+Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates write no workspace events; notices go to `/api/v1/outcome-notices`.
 
 | Request under `/api/v1`                    | Result                                                                                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -415,6 +415,8 @@ Resolving a thread marks the mentions of the caller in that thread as read, and 
 In `GET /api/v1/notifications` and the MCP tool `get_notifications`, `mentionPreview` gives the author (`actor`), `commentId`, and one-line `text` of the newest unread mention in a comment you can read. A change to Urgent puts its task group in the `priority` Inbox tab.
 
 In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
+
+Posting a project update creates a `mention` notice for each active person mentioned who can read the project, and a `posted` notice for the project lead unless already mentioned; editing the body adds notices for new mentions and promotes a lead's `posted` notice to an unread, unarchived `mention` with a new `id`. The author and agents never receive notices. For people, `GET /api/v1/outcome-notices` (`read`) returns the newest 100 unarchived notices for live updates on projects the caller can still read; `PATCH /api/v1/outcome-notices/{id}` (`tasks:write`) sets `read` or `archived` (`true` or `false` to undo); and `POST /api/v1/outcome-notices/read-all` (`tasks:write`) takes `{ "through": id }` to mark visible unread unarchived notices through that visible notice as read.
 
 ## Safe retries
 

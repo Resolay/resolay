@@ -959,7 +959,9 @@ export function useInboxUndo(
           typeof change === "object" &&
           ("dueOn" in change ||
             "delegateId" in change ||
-            "duplicateOf" in change);
+            "duplicateOf" in change ||
+            "related" in change ||
+            "removeRelated" in change);
         const show = asked > 1 || told || typeof change === "string" || modal;
         if (!step) return;
         steps.push(step);
