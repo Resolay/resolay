@@ -2833,6 +2833,88 @@ describe("handoff notes, status changes, and reading a task's notifications", ()
     expect(item?.readAt).toBeNull();
   });
 
+  test("the timeline lastSeq ignores events on unrelated tasks", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Focused task",
+      assigneeId: bob.id,
+    });
+    const before = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(before.status).toBe(200);
+    const { lastSeq: beforeSeq } = before.body as { lastSeq: number };
+    await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Unrelated task",
+    });
+    const afterUnrelated = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(afterUnrelated.status).toBe(200);
+    expect((afterUnrelated.body as { lastSeq: number }).lastSeq).toBe(
+      beforeSeq,
+    );
+    await comment(workspace, ada.credentials, task.id, "Activity on this task");
+    const afterComment = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(afterComment.status).toBe(200);
+    expect((afterComment.body as { lastSeq: number }).lastSeq).toBeGreaterThan(
+      beforeSeq,
+    );
+  });
+
+  test("the timeline lastSeq still marks an old unread notification read after all events of the task are pruned", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Aged task",
+      assigneeId: bob.id,
+    });
+    await fanOut(database(workspace.pool));
+    await workspace.pool.query(
+      "UPDATE event SET occurred_at = now() - interval '400 days'",
+    );
+    await pruneExpired(database(workspace.pool));
+    const remaining = await workspace.pool.query(
+      "SELECT count(*)::int AS count FROM event WHERE task_id = $1",
+      [task.id],
+    );
+    expect(remaining.rows[0]?.count).toBe(0);
+
+    const timeline = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      { as: bob.credentials },
+    );
+    expect(timeline.status).toBe(200);
+    const { lastSeq } = timeline.body as { lastSeq: number };
+    expect(lastSeq).toBeGreaterThan(0);
+
+    const visit = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/tasks/${task.identifier}/notifications/read`,
+      { as: bob.credentials, body: { upToEventSeq: lastSeq } },
+    );
+    expect(visit.status).toBe(204);
+    expect(await inbox(workspace, bob.credentials, "unreadOnly=true")).toEqual(
+      [],
+    );
+  });
+
   test.each([false, true])(
     "a task visit preserves a snoozed mention unless explicitly read (%s)",
     async (read) => {

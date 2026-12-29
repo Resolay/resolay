@@ -59,7 +59,7 @@ import {
 import { linksInOrder } from "../../domain/pull-requests.ts";
 import { withTimes } from "../../domain/task-since.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
-import { newestEventSeq } from "../../events/inbox.ts";
+import { newestTaskEventSeq } from "../../events/inbox.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -284,7 +284,7 @@ export function registerTaskRoutes(
     if ("denied" in auth) return auth.denied;
     const located = await locateTask(db, auth.caller, c.req.valid("param").ref);
     if (!located) return problem(c, "not-found");
-    const lastSeq = await newestEventSeq(db);
+    const lastSeq = await newestTaskEventSeq(db, located.id);
     const data = c.req.valid("query").relay
       ? await changeItemsOf(db, located.id, true, auth.caller)
       : await timelineOf(db, located.id, auth.caller);

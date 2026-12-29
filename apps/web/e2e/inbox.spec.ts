@@ -3025,7 +3025,7 @@ test("Inbox shows hand-back and delegation notes on one line, and names finished
 });
 
 async function openTaskForComments(page: Page) {
-  const { api, reader, assign } = await setUp();
+  const { api, project, reader, assign } = await setUp();
   const task = await assign("Check the open task");
   await untilInbox(reader, [{ title: task.title, type: "taskAssignedToYou" }]);
   const path = `/api/v1/tasks/${task.identifier}`;
@@ -3087,6 +3087,10 @@ async function openTaskForComments(page: Page) {
     expect(await readAt()).toBeNull();
     expect(sequences).toEqual([expect.any(Number)]);
   };
+  const addUnrelatedTask = () =>
+    api.request(createTaskRoute, {
+      body: { projectId: project.id, title: "Unrelated activity" },
+    });
   return {
     path,
     readPath,
@@ -3094,6 +3098,7 @@ async function openTaskForComments(page: Page) {
     inboxLink,
     sequences,
     addComment,
+    addUnrelatedTask,
     seeComment,
     readAt,
     failCommentRead,
@@ -3175,6 +3180,7 @@ test.describe("when a read for the open task is held or fails", () => {
         "GET",
         new RegExp(`^${task.path}/timeline$`),
       );
+      await task.addUnrelatedTask();
       await focusTask(page);
       expect((await refreshed).ok()).toBe(true);
     });
@@ -3204,7 +3210,7 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   page,
   context,
 }) => {
-  const { api, reader, assign } = await setUp();
+  const { api, project, reader, assign } = await setUp();
   const opened = await assign("Verify nightly backup");
   const peeked = await assign("Inspect queue lag");
   const snoozed = await assign("Audit key rotation");
@@ -3298,6 +3304,9 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   const timelinePath = new RegExp(
     `^/api/v1/tasks/${opened.identifier}/timeline$`,
   );
+  await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Unrelated activity" },
+  });
   const returned = answered(page, "GET", timelinePath);
   await page.evaluate(() => {
     document.hasFocus = () => true;
