@@ -1,4 +1,10 @@
-import type { Instance, Project, PushPayload } from "@resolay/schema";
+import type {
+  Instance,
+  ListedTask,
+  Project,
+  PushPayload,
+  Status,
+} from "@resolay/schema";
 import {
   answerNetworkFirst,
   apiCacheName,
@@ -259,6 +265,26 @@ async function fromPrecache(request: Request | string): Promise<Response> {
     : withoutSavedAnswerHeader(precached);
 }
 
+async function savedStatusTypes(cache: Cache, request: string, team: string) {
+  const url = new URL(request);
+  const types = url.searchParams.getAll("statusType");
+  if (url.pathname !== "/api/v1/tasks" || !types.length) return;
+  url.searchParams.delete("statusType");
+  const all = await readSaved(cache, url.href);
+  if (!all) return;
+  const statuses = await readSaved(cache, `/api/v1/projects/${team}/statuses`);
+  if (!statuses) return;
+  const ids = new Set(
+    statuses.data
+      .filter((s: Status) => types.includes(s.type))
+      .map((s: Status) => s.id),
+  );
+  return Response.json({
+    data: all.data.filter((task: ListedTask) => ids.has(task.statusId)),
+    nextCursor: null,
+  });
+}
+
 async function networkFirst(
   event: FetchEvent,
   rule: OfflineRule,
@@ -284,7 +310,9 @@ async function networkFirst(
               (expected ?? (rule.kind === "owner" && owner)) === owner;
             if (personUnknown || (rule.kind !== "public" && !isTheirs)) return;
             if (rule.kind === "team" && reason === "server") return;
-            return cache.match(request);
+            const saved = await cache.match(request);
+            if (saved || rule.kind !== "team") return saved;
+            return savedStatusTypes(cache, request.url, rule.ref);
           }),
         sessionChanged: () => startedIn !== session,
         reason,

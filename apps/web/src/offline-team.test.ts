@@ -77,3 +77,25 @@ test("the page keeps a list to itself that it has not read, or read in an earlie
 
   expect(postMessage).not.toHaveBeenCalled();
 });
+
+test.each(["activeTasks", "backlog"] as const)(
+  "the %s snapshot uses its own request address and keeps All intact",
+  async (viewType) => {
+    const { asked, client, postMessage } = teamPage();
+    const narrow = projectTasksQuery(
+      key,
+      "priority",
+      false,
+      undefined,
+      viewType,
+    );
+    await client.fetchQuery(list);
+    await client.fetchQuery(narrow);
+    const rows = [{ title: "Dig" } as ListedTask];
+    client.setQueryData(narrow.queryKey, rows);
+    handOverTeam(client, { project: key, viewType }, "priority");
+    expect(asked[1]).toContain("statusType=");
+    expect(postMessage.mock.lastCall?.[0].shown[0]).toEqual([asked[1], rows]);
+    expect(client.getQueryData(list.queryKey)).toEqual([]);
+  },
+);

@@ -19,7 +19,7 @@ import type { Client } from "@resolay/sdk";
 import { contrast } from "../src/color-contrast.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { goOfflineDuringActorRead } from "./actor-pages.ts";
-import { stopFollowingChanges, watchReads } from "./api.ts";
+import { returnToWindow, stopFollowingChanges, watchReads } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
@@ -1362,6 +1362,11 @@ test("a closed draft comes back elsewhere with the status that Active, a board c
   const chosen = propertyChip(dialog, "Status");
   const newTaskIn = (name: string) =>
     main(page).getByRole("button", { name, exact: true }).click();
+  async function switchTo(name: string) {
+    const tab = teamTab(page, name);
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-current", "page");
+  }
   const endings = {
     created: () =>
       dialog.getByRole("button", { name: "Create task", exact: true }).click(),
@@ -1372,11 +1377,7 @@ test("a closed draft comes back elsewhere with the status that Active, a board c
     await title.fill("Pot the fern");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
-    await teamTab(page, "Backlog").click();
-    await expect(teamTab(page, "Backlog")).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await switchTo("Backlog");
     await page.keyboard.press("c");
     await expect(title).toHaveValue("Pot the fern");
     await expect(chosen).toHaveAccessibleName(status);
@@ -1392,16 +1393,16 @@ test("a closed draft comes back elsewhere with the status that Active, a board c
   await page.goto(`/teams/${project.key}`);
   await layoutButton(page, "Board").click();
   for (const end of ["created", "discarded"] as const) {
-    await teamTab(page, "Active").click();
+    await switchTo("Active");
     await newTaskIn("New task");
     await leaveAndReturn("Status: Todo", end);
 
-    await teamTab(page, "All").click();
+    await switchTo("All");
     await newTaskIn("New task in In Progress");
     await leaveAndReturn("Status: In Progress", end);
   }
 
-  await teamTab(page, "Active").click();
+  await switchTo("Active");
   await newTaskIn("New task");
   await expect(chosen).toHaveAccessibleName("Status: Todo");
   await chooseFromChip(chosen, "Done");
@@ -1586,9 +1587,12 @@ test("a project whose tasks span two pages lists each task once in priority orde
   const pending = page.waitForRequest(recentlyUpdated);
   await option(menu, "Ordering", "Recently updated").click();
   await held.promise;
+  await expect(main(page).getByText("Updating", { exact: true })).toBeVisible();
+  await expect(rows(main(page))).toHaveCount(created.length);
   await option(menu, "Ordering", "Newest created").click();
   await page.keyboard.press("Escape");
   await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
+  await expect(main(page).getByText("Updating", { exact: true })).toBeHidden();
   release.resolve();
   const response = await (await pending).response();
   await response?.finished();
@@ -2063,4 +2067,122 @@ test("each My tasks tab has its own Display options without a layout, saved for 
     "aria-checked",
     "true",
   );
+});
+
+test("Active and a filtered Backlog board each read only their two status types", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Foundry");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const task = await newTask(api, project, "Cast the bell", {
+    statusId: status("Todo"),
+  });
+  const idea = await newTask(api, project, "Sketch the bell");
+  const reads: string[][] = [];
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (
+      pathname === "/api/v1/tasks" &&
+      searchParams.get("project") === project.key
+    )
+      reads.push(searchParams.getAll("statusType"));
+  });
+  const path = `/teams/${project.key}`;
+  await openWithoutChanges(page, reader.api, `${path}/active`);
+  await expect(taskItem(page, task)).toBeVisible();
+  expect(reads).toEqual([["unstarted", "started"]]);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.context().route(
+    (url) =>
+      url.pathname === "/api/v1/tasks" &&
+      url.searchParams.get("project") === project.key &&
+      !url.searchParams.has("statusType"),
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await teamTab(page, "All").click();
+  await held.promise;
+  try {
+    await expect(taskItem(page, task)).toBeVisible();
+    await expect(teamTab(page, "Active")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  } finally {
+    release.resolve();
+  }
+  await expect(taskItem(page, idea)).toBeVisible();
+  await expect(taskItem(page, task)).toBeVisible();
+  await expect(
+    main(page)
+      .getByRole("heading", { name: project.name, level: 1 })
+      .locator(".."),
+  ).toHaveText(`${project.key}${project.name}2`);
+  expect(reads).toEqual([["unstarted", "started"], []]);
+  reads.length = 0;
+  await page.goto(`${path}/backlog?view=board&q=bell`);
+  await expect(board(page).getByText(idea.title)).toBeVisible();
+  expect(reads).toEqual([["triage", "backlog"]]);
+});
+
+test("Active follows status changes, undo and the remaining rows in Peek", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Foundry");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const make = (title: string, priority: Priority) =>
+    newTask(api, project, title, { priority, statusId: status("Todo") });
+  const first = await make("Gather sand", 1);
+  const middle = await make("Make the mold", 2);
+  const last = await make("Pour the metal", 3);
+  await openSignedIn(page, reader.api, `/teams/${project.key}/active`);
+  const item = taskItem(page, middle);
+  await item.locator("[data-row]").press("s");
+  await page
+    .getByRole("menuitem", { name: "Backlog", exact: true })
+    .press("Enter");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: `Changed status of ${middle.identifier}` }),
+  ).toBeVisible();
+  await expect(item).toBeHidden();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(item).toBeVisible();
+  await item.locator("[data-row]").press("Space");
+  const peek = (task: Task) =>
+    page.getByRole("dialog", { name: `Peek at ${task.identifier}` });
+  await expect(peek(middle)).toBeVisible();
+  const move = async (name: string) => {
+    await api.request(updateTaskRoute, {
+      params: { ref: middle.identifier },
+      body: { statusId: status(name) },
+    });
+    await returnToWindow(page);
+  };
+  await move("Backlog");
+  await expect(peek(middle)).toContainText("Left this list");
+  await page.keyboard.press("j");
+  await expect(peek(last)).toBeVisible();
+  await page.keyboard.press("k");
+  await expect(peek(first)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await move("Todo");
+  await expect(item).toBeVisible();
+  await chooseFromChip(propertyChip(item, "Status"), "Backlog");
+  await expect(item).toBeHidden();
+  await teamTab(page, "Backlog").click();
+  await chooseFromChip(propertyChip(item, "Status"), "Todo");
+  await expect(item).toBeHidden();
+  await teamTab(page, "Active").click();
+  await expect(item).toBeVisible();
 });

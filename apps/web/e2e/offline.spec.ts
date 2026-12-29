@@ -2146,3 +2146,46 @@ test.describe("projects offline", () => {
     await expect(page.getByText(projectName)).toHaveCount(0);
   });
 });
+
+test("All, Active and Backlog keep separate lists after the tab closes offline", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereTheWorkerCannotGoOffline(browserName);
+  const project = await hullTeam("private", ["Sand", "Paint"]);
+  const { reader, api } = await readerOf([project]);
+  const { key } = project;
+  const statuses = await api.request(listStatusesRoute, { params: { key } });
+  const todo = statuses.data.find((s) => s.type === "unstarted");
+  if (!todo) throw new Error("Missing Todo status");
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      statusId: todo.id,
+      title: `Launch the hull ${key.replace("HULL", "")}`,
+    },
+  });
+  await signInWithTheWorker(page, reader.credentials);
+  await openTheHull(page, project, 3);
+  for (const [view, size] of [
+    ["active", 1],
+    ["backlog", 2],
+  ] as const) {
+    await page.goto(`/teams/${key}/${view}`);
+    await expect(hullRows(page, project)).toHaveCount(size);
+    await expect.poll(() => storedLists(page)).toContainEqual([key, size]);
+  }
+  await setWorkerOffline(context, true);
+  const tab = await context.newPage();
+  await page.close();
+  for (const [path, size] of [
+    ["/active", 1],
+    ["/backlog", 2],
+    ["", 3],
+  ] as const) {
+    await tab.goto(`/teams/${key}${path}`);
+    await expect(offlineBanner(tab)).toBeVisible();
+    await expect(hullRows(tab, project)).toHaveCount(size);
+  }
+});

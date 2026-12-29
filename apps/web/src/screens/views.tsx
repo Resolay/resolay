@@ -471,6 +471,7 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
     taskSort(display),
     showsHandoffLine(presented),
     q,
+    view.viewType,
   );
   const ofTeam = useQuery({ ...list, enabled: canRead && refiltered });
   const [wanted, other] = refiltered

@@ -368,6 +368,7 @@ function teamViewRoute<Path extends string>(
   return createRoute({
     getParentRoute: () => projectRoute,
     path,
+    pendingMs: Infinity,
     loaderDeps: ({ search }) => ({ q: search.q }),
     loader: ({ context: { queryClient, project }, deps }) =>
       project && loadProject(queryClient, project, viewType, deps.q),

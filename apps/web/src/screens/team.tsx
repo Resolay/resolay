@@ -122,9 +122,15 @@ export async function loadProject(
         if (d.fieldLabels) void queryClient.prefetchQuery(labels);
         if (d.fieldLastHandoff || (q && connectivity.current() === "offline"))
           return;
-        const tasks = projectTasksQuery(project.key, taskSort(d), false, q);
+        const tasks = projectTasksQuery(
+          project.key,
+          taskSort(d),
+          false,
+          q,
+          viewType,
+        );
         if (q) return void queryClient.prefetchQuery(tasks);
-        return queryClient.ensureQueryData(tasks).catch(() => {});
+        return queryClient.fetchQuery(tasks).catch(() => {});
       }),
     loadTeam(queryClient, project),
   ]);
@@ -184,7 +190,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const sort = taskSort(options.display);
   const live = showsHandoffLine(options.display);
   const tasks = useQuery({
-    ...projectTasksQuery(project.key, sort, live, filters.q),
+    ...projectTasksQuery(project.key, sort, live, filters.q, viewType),
     enabled: useOnline() || !filters.q,
   });
   const whole =
@@ -201,6 +207,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       onClearFilters={hasFilters(filters) ? clearFilters : undefined}
       controls={(statuses) => (
         <>
+          {tasks.isPlaceholderData && <span role="status">Updating</span>}
           <LayoutSwitch options={options} />
           <TaskFilterMenu
             projectKey={project.key}
@@ -309,6 +316,7 @@ export function TeamTasks({
         <ProjectTaskResults
           {...results}
           tasks={filtered}
+          updating={tasks.isPlaceholderData}
           groupStatuses={shown.statuses}
           q={shownFilters.q}
           newTask={newTask}
@@ -444,6 +452,7 @@ function ProjectTaskResults({
   viewType,
   tasks,
   groupStatuses,
+  updating,
   display,
   newTask,
   onClearFilters,
@@ -456,6 +465,7 @@ function ProjectTaskResults({
     tasks: ListedTask[];
     q?: string | undefined;
     groupStatuses: readonly Status[];
+    updating: boolean;
     newTask: ComposeContext;
   }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -547,7 +557,9 @@ function ProjectTaskResults({
           presentation={presentation}
           empty={empty}
           move={
-            manual && (project.myRole !== null || me.workspaceRole === "owner")
+            manual &&
+            !updating &&
+            (project.myRole !== null || me.workspaceRole === "owner")
               ? order.move
               : undefined
           }
