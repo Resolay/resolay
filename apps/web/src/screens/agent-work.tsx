@@ -118,7 +118,7 @@ async function heldTasks(
   scope?: Scope,
 ) {
   const tasks = new Map<ListedTask["id"], ListedTask>();
-  const sort = "holderSince";
+  const sort = "statusHolderSince";
   const query = {
     holder,
     view: scope?.id,

@@ -33,7 +33,7 @@ const legend = [
   ["agent", "With an agent"],
   ["person", "With a person"],
   ["waits", "Waits for a person"],
-  ["nobody", "Unassigned, or closed"],
+  ["nobody", "Unassigned, not started, or closed"],
 ] as const;
 const dayFormats = {
   7: new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric" }),
@@ -98,9 +98,15 @@ export function RowSpans({
   const heldIn = ({ statusType, holderId, waiting }: TaskSpan): Held => {
     const nobody = { holderId: null, kind: "nobody" } as const;
     if (isClosed(statusType)) return { ...nobody, who: "Closed" };
-    if (!holderId) return { ...nobody, who: "Unassigned" };
     const { kind, who, waits } = holderWords(holderId, waiting);
-    if (waits) return { holderId, kind: "waits", who: waits };
+    if (holderId && waits) return { holderId, kind: "waits", who: waits };
+    if (statusType !== "started" && statusType !== null)
+      return {
+        ...nobody,
+        holderId,
+        who: holderId ? `Not started (${who})` : "Not started",
+      };
+    if (!holderId) return { ...nobody, who: "Unassigned" };
     return { holderId, kind: kind === "agent" ? "agent" : "person", who };
   };
   const stays = staysOf(spans.get(task.id) ?? [], start, now, heldIn);

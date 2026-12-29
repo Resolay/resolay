@@ -135,7 +135,8 @@ function spanRequests(page: Page) {
 
 const longRow = ({ mira, agent }: Seed): Holding[] => [
   [10 * 24, null],
-  [4.5 * 24, agent.id],
+  [4.75 * 24, agent.id, { statusType: "backlog" }],
+  [4.25 * 24, agent.id],
   [3 * 24, mira.user.id, { waiting: true }],
   [2 * 24, mira.user.id],
   [24, mira.user.id, { statusId: randomUUID(), statusType: "completed" }],
@@ -152,9 +153,17 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   await installApiSession(page, mira.api);
   await showTimeline(page, key);
   await expect(link(page, row)).toHaveAccessibleDescription(
-    /Unassigned for more than 2 days, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
+    /Unassigned for more than 2 days, then not started \(With Pruner\) 12 h, then with Pruner 1 day, then waits for Mira Vane 1 day, then with Mira Vane 1 day, then closed 22 h, then waits for Mira Vane 2 h/,
   );
-  const kindsShown = ["nobody", "agent", "waits", "person", "nobody", "waits"];
+  const kindsShown = [
+    "nobody",
+    "nobody",
+    "agent",
+    "waits",
+    "person",
+    "nobody",
+    "waits",
+  ];
   await expect
     .poll(() =>
       bars(page, row).evaluateAll((all) =>
@@ -166,7 +175,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
     "title",
     "Unassigned for more than 2 days",
   );
-  await expect(bars(page, row).nth(1)).toHaveAttribute(
+  await expect(bars(page, row).nth(2)).toHaveAttribute(
     "title",
     /^With Pruner 1 day, from \w+day, /,
   );
@@ -184,7 +193,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
     "With an agent",
     "With a person",
     "Waits for a person",
-    "Unassigned, or closed",
+    "Unassigned, not started, or closed",
   ])
     await expect(main(page).getByText(name, { exact: true })).toBeVisible();
   for (const [colorScheme, forcedColors] of [
@@ -195,7 +204,7 @@ test("each kind of span has its own pattern with 3:1 against the row in both app
   ] as const) {
     await page.emulateMedia({ colorScheme, forcedColors });
     const looks = await bars(page, row).evaluateAll((all) =>
-      all.slice(0, 4).map((bar) => {
+      all.slice(0, 5).map((bar) => {
         const context = document.createElement("canvas").getContext("2d");
         if (!context) throw new Error("No canvas context");
         const hexOf = (colors: string[]) => {

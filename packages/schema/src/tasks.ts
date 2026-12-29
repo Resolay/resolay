@@ -622,13 +622,14 @@ export const taskSorts = [
   "-statusSince",
   "holderSince",
   "-holderSince",
+  "statusHolderSince",
   "finishedAt",
   "-finishedAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `priorityDueOn` orders ties within a priority by earliest `dueOn`, with tasks without a due date last. `myActivityAt` needs `activity`. `statusSince` and `holderSince` put the longest first, and `holderSince` needs `waiting=true` or `holder`. `statusHolderSince` needs the same filter and sorts started tasks first, then unstarted, then all other statuses, with the longest held first within each group. `finishedAt` orders by `completedAt ?? canceledAt` with unfinished tasks last. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -1098,7 +1099,7 @@ export const listAgentTasksRoute = createRoute({
     ...listTasksRoute.responses,
     200: {
       description:
-        "Up to 2,000 visible tasks in complete agent entries ordered by agent ID. Each entry starts with up to 50 open, unarchived tasks in holderSince order. Pass nextAgent as after for more agents. For more tasks from an entry, pass nextCursor as cursor to GET /tasks with holder, open=true, sort=holderSince, limit=50, rowContext=true and holderActivity=true. Keep the same blocked and view filters on either continuation.",
+        "Up to 2,000 visible tasks in complete agent entries ordered by agent ID. Each entry starts with up to 50 open, unarchived tasks in statusHolderSince order. Pass nextAgent as after for more agents. For more tasks from an entry, pass nextCursor as cursor to GET /tasks with holder, open=true, sort=statusHolderSince, limit=50, rowContext=true and holderActivity=true. Keep the same blocked and view filters on either continuation.",
       ...json(AgentTasksPage),
     },
   },
