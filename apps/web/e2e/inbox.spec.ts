@@ -1485,6 +1485,221 @@ for (const width of [1280, 390]) {
 test.describe("while the test can hold the archive request", () => {
   test.use({ serviceWorkers: "block" });
 
+  test("twenty quick archives advance the focus, roll back a refusal, and refresh the Inbox once", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    for (let number = 60; number > 0; number--)
+      await assign(`Review item ${number}`);
+    const notifications = await inboxOf(reader);
+    const ids = notifications.slice(0, 20).map(({ id }) => id);
+    const refused = ids[9];
+    await stopFollowingChanges(page);
+    await openInbox(page, reader);
+    const links = page
+      .getByRole("list", { name: "Notifications" })
+      .getByRole("link");
+    const row = (title: string) =>
+      links.filter({ has: page.getByText(title, { exact: true }) });
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(
+      nav.getByRole("link", { name: "Inbox 60 unread" }),
+    ).toBeVisible();
+    const writes: string[] = [];
+    let reads = 0;
+    let readsAtLastWrite = -1;
+    const list = /\/api\/v1\/notifications\?includeSnoozed=true/;
+    const releaseFirst = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    const releaseLast = Promise.withResolvers<void>();
+    const last = Promise.withResolvers<void>();
+    await page.route(list, (route) => {
+      reads += 1;
+      return route.fallback();
+    });
+    await page.route("**/api/v1/notifications/*/archive", async (route) => {
+      const id =
+        new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+      writes.push(id);
+      if (writes.length === 1) {
+        first.resolve();
+        await releaseFirst.promise;
+      }
+      if (writes.length === ids.length) {
+        readsAtLastWrite = reads;
+        last.resolve();
+        await releaseLast.promise;
+      }
+      if (id === refused) return route.fulfill({ status: 403 });
+      await route.fallback();
+    });
+    try {
+      await row("Review item 1").focus();
+      for (let index = 0; index < 20; index++)
+        await page.keyboard.press("Backspace");
+      await first.promise;
+      expect(writes).toEqual(ids.slice(0, 1));
+      await expect.soft(row("Review item 21")).toBeFocused();
+      expect.soft(await row("Review item 20").count()).toBe(0);
+      releaseFirst.resolve();
+      await last.promise;
+      await expect
+        .soft(page.getByRole("main").getByRole("alert"))
+        .toContainText("Forbidden");
+      await expect(row("Review item 10")).toBeVisible();
+      expect.soft(await row("Review item 20").count()).toBe(0);
+      expect(writes).toEqual(ids);
+      expect.soft(readsAtLastWrite).toBe(0);
+      const refresh = page.waitForResponse((response) =>
+        list.test(response.url()),
+      );
+      releaseLast.resolve();
+      await refresh;
+      await expect(
+        nav.getByRole("link", { name: "Inbox 41 unread" }),
+      ).toBeVisible();
+      await expect(links.nth(0)).toContainText("Review item 10");
+      await expect(links.nth(1)).toContainText("Review item 21");
+      expect(reads).toBe(1);
+      await page.keyboard.press("Control+z");
+      await expect(row("Review item 20")).toBeVisible();
+      await expect(row("Review item 19")).toHaveCount(0);
+      await expect(
+        nav.getByRole("link", { name: "Inbox 42 unread" }),
+      ).toBeVisible();
+    } finally {
+      releaseFirst.resolve();
+      releaseLast.resolve();
+    }
+  });
+
+  test("snooze, mark all as read, and archive read update the list before the server answers", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Order the desks");
+    await assign("Review the chairs");
+    await assign("Schedule the delivery");
+    await untilInbox(reader, [
+      { title: "Schedule the delivery", type: "taskAssignedToYou" },
+      { title: "Review the chairs", type: "taskAssignedToYou" },
+      { title: "Order the desks", type: "taskAssignedToYou" },
+    ]);
+    await stopFollowingChanges(page);
+    const row = await openInbox(page, reader);
+    const snooze = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<void>();
+    const archive = Promise.withResolvers<void>();
+    await page.route(
+      /\/api\/v1\/notifications\/[^/?]+(?:\?returnId=true)?$/,
+      async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() === "PATCH") await snooze.promise;
+        else if (path.endsWith("/read-all")) await read.promise;
+        else if (path.endsWith("/archive-read")) await archive.promise;
+        await route.fallback();
+      },
+    );
+    const delivery = row("Schedule the delivery");
+    const chairs = row("Review the chairs");
+    const desks = row("Order the desks");
+    await delivery.focus();
+    try {
+      await page.keyboard.press("h");
+      await page.getByRole("button", { name: "1 hour" }).click();
+      await expect.soft(delivery).toHaveCount(0);
+      await expect(chairs).toBeFocused();
+      await page.keyboard.press("Alt+KeyU");
+      await expect.soft(chairs).not.toContainText("Unread");
+      await page.keyboard.press("Shift+Backspace");
+      await expect.soft(chairs).toHaveCount(0);
+      await expect.soft(desks).toHaveCount(0);
+      await expect
+        .soft(page.getByRole("link", { name: "Priority", exact: true }))
+        .toBeFocused();
+    } finally {
+      snooze.resolve();
+      read.resolve();
+      archive.resolve();
+    }
+    await expect(
+      page.getByRole("status").filter({
+        has: page.getByRole("button", { name: "Undo", exact: true }),
+      }),
+    ).toContainText("Archived read notifications");
+    await page.keyboard.press("Control+z");
+    await expect(chairs).toBeVisible();
+    await expect(chairs).not.toContainText("Unread");
+    await expect(delivery).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(delivery).toBeVisible();
+  });
+
+  test("an earlier Inbox refresh cannot bring back the next archived row", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Order the desks");
+    await assign("Review the chairs");
+    await untilInbox(reader, [
+      { title: "Review the chairs", type: "taskAssignedToYou" },
+      { title: "Order the desks", type: "taskAssignedToYou" },
+    ]);
+    await stopFollowingChanges(page);
+    const row = await openInbox(page, reader);
+    const chairs = row("Review the chairs");
+    const desks = row("Order the desks");
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(
+      nav.getByRole("link", { name: "Inbox 2 unread" }),
+    ).toBeVisible();
+    const oldRead = Promise.withResolvers<Request>();
+    const releaseRead = Promise.withResolvers<void>();
+    await page.route(
+      /\/api\/v1\/notifications\?includeSnoozed=true/,
+      async (route) => {
+        const response = await route.fetch();
+        oldRead.resolve(route.request());
+        await releaseRead.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const secondWrite = Promise.withResolvers<void>();
+    const releaseWrite = Promise.withResolvers<void>();
+    let writes = 0;
+    await page.route("**/api/v1/notifications/*/archive", async (route) => {
+      if (++writes === 2) {
+        secondWrite.resolve();
+        await releaseWrite.promise;
+      }
+      await route.fallback();
+    });
+    try {
+      await chairs.press("Backspace");
+      const request = await oldRead.promise;
+      const readEnded = Promise.withResolvers<void>();
+      const end = (each: Request) => {
+        if (each === request) readEnded.resolve();
+      };
+      page.on("requestfailed", end);
+      page.on("requestfinished", end);
+      await expect(desks).toBeFocused();
+      await page.keyboard.press("Backspace");
+      await expect(desks).toHaveCount(0);
+      await secondWrite.promise;
+      releaseRead.resolve();
+      await readEnded.promise;
+      await expect(desks).toHaveCount(0);
+    } finally {
+      releaseRead.resolve();
+      releaseWrite.resolve();
+    }
+    await expect(
+      nav.getByRole("link", { name: "Inbox", exact: true }),
+    ).toBeVisible();
+  });
+
   for (const previouslyArchived of [1, 2]) {
     const archived =
       previouslyArchived === 1 ? "one notification" : "both notifications";
@@ -1630,7 +1845,7 @@ test.describe("while the test can hold the archive request", () => {
       await row("File the expense report").focus();
       await page.keyboard.press("Delete");
       await firstArchived.promise;
-      await expect(row("File the expense report")).toBeVisible();
+      await expect(row("File the expense report")).toHaveCount(0);
       await page.keyboard.press("Shift+Delete");
     } finally {
       release.resolve();
@@ -1701,6 +1916,42 @@ test.describe("while the test can hold the archive request", () => {
       await expect(row(older.title)).toBeVisible();
     });
   }
+});
+
+test("Back to Inbox after J and K restores the last row and the list scroll", async ({
+  page,
+}) => {
+  const { reader, assign } = await setUp();
+  const titles = Array.from(
+    { length: 18 },
+    (_, index) => `Delivery ${index + 1}`,
+  );
+  for (const title of titles) await assign(title);
+  await page.setViewportSize({ width: 1200, height: 440 });
+  const row = await openInbox(page, reader);
+  const middle = row("Delivery 12");
+  const last = row("Delivery 11");
+  await middle.evaluate((element) =>
+    element.scrollIntoView({ block: "center" }),
+  );
+  await middle.focus();
+  const scroll = await page.evaluate(() => window.scrollY);
+  expect(scroll).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  for (const [key, title] of [
+    ["j", "Delivery 11"],
+    ["j", "Delivery 10"],
+    ["k", "Delivery 11"],
+  ] as const) {
+    await page.getByRole("heading", { name: /^Delivery /, level: 1 }).waitFor();
+    await page.keyboard.press(key);
+    await expect(
+      page.getByRole("heading", { name: title, exact: true, level: 1 }),
+    ).toBeVisible();
+  }
+  await page.getByRole("link", { name: "Back to Inbox" }).click();
+  await expect.soft(last).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
 });
 
 test("bulk Inbox shortcuts send with rows shown even when their menu entries are disabled", async ({
