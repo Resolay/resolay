@@ -1,15 +1,17 @@
 import {
+  type CreateProject,
   createProjectRoute,
   ProjectKey,
   ProjectName,
   suggestTeamKey,
   type TeamVisibility,
+  teamDescriptionLimit,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { api, meQuery, workspaceQuery } from "../api.ts";
-import { errorAt, fieldErrors } from "../forms.ts";
+import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -41,7 +43,7 @@ export function TeamCreateDialog({
     mutationFn: ({
       body,
     }: {
-      body: { name: string; key: ProjectKey; visibility: TeamVisibility };
+      body: Omit<CreateProject, "agentGuidance">;
       sessionIsCurrent: () => boolean;
     }) => api.request(createProjectRoute, { body }),
     onSuccess: (team, { sessionIsCurrent }) => {
@@ -93,7 +95,12 @@ export function TeamCreateDialog({
     }
     submitting.current = true;
     create.mutate({
-      body: { name: parsedName.data, key: parsedKey.data, visibility },
+      body: {
+        name: parsedName.data,
+        key: parsedKey.data,
+        description: textOf(new FormData(event.currentTarget), "description"),
+        visibility,
+      },
       sessionIsCurrent: teamCreateSession(queryClient),
     });
   }
@@ -144,6 +151,14 @@ export function TeamCreateDialog({
             create.reset();
           }}
         />
+        <TextField
+          label="Description (optional)"
+          name="description"
+          maxLength={teamDescriptionLimit}
+          readOnly={create.isPending}
+          error={errorAt(errors, "/description")}
+          onChange={() => create.reset()}
+        />
         <VisibilityChoices
           value={visibility}
           onChange={setVisibility}
@@ -151,7 +166,10 @@ export function TeamCreateDialog({
         />
         <ErrorAlert
           error={
-            taken || errorAt(errors, "/name") || errorAt(errors, "/key")
+            taken ||
+            errorAt(errors, "/name") ||
+            errorAt(errors, "/key") ||
+            errorAt(errors, "/description")
               ? null
               : create.error
           }

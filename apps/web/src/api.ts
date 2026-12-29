@@ -807,6 +807,14 @@ const changeKeys = new Map<string, string>();
 
 export { valuesBehind };
 
+export function readAfterConflict<Seen>(
+  refused: unknown,
+  read: () => Promise<Seen>,
+) {
+  if (!isProblem(refused, "precondition-failed")) throw refused;
+  return read();
+}
+
 export async function saveChange(
   seen: TaskDetail,
   change: UpdateTask,
@@ -837,10 +845,11 @@ export async function saveChange(
     return { ...(await send(seen, change)), before: seen, repeated: false };
   } catch (refused) {
     const before = valuesBehind(change, seen);
-    if (!isProblem(refused, "precondition-failed") || !before) throw refused;
+    if (!before) throw refused;
     const query = { include: "graph" };
-    const read = api.request(getTaskRoute, { params, query });
-    const latest = await read.catch(() => null);
+    const latest = await readAfterConflict(refused, () =>
+      api.request(getTaskRoute, { params, query }).catch(() => null),
+    );
     const again = latest && changeOf(latest);
     if (!again || valuesBehind(again, latest) !== before) throw refused;
     return { ...(await send(latest, again)), before: latest, repeated: true };

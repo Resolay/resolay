@@ -429,6 +429,11 @@ export function ProjectTaskHeader({
           </>
         }
       />
+      {!savedView && project.description ? (
+        <p className="px-2 wrap-anywhere text-[13px] text-ink-muted">
+          {project.description}
+        </p>
+      ) : null}
       {alert}
     </div>
   );

@@ -191,6 +191,24 @@ export const inventory = {
     ],
     invariants: ["confirmedBoardStays"],
   },
+  "open-task-read": {
+    actions: [
+      "arrive",
+      "show",
+      "leave",
+      "returnToPage",
+      "startChange",
+      "finishChange",
+      "send",
+      "settle",
+    ],
+    invariants: [
+      "oneReadAtATime",
+      "readOnlyShown",
+      "successfulReadSentOnce",
+      "noReadDuringChange",
+    ],
+  },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
@@ -386,6 +404,16 @@ export const inventory = {
     actions: ["send", "store", "loseAnswer", "loseAccess", "refuse"],
     invariants: ["aStoredTextIsNeverCalledUnsent"],
   },
+  "project-text": {
+    actions: [
+      "changeProperty",
+      "changeText",
+      "save",
+      "readAfterRefusal",
+      "keepAfterSeeing",
+    ],
+    invariants: ["writesReplaceOnlyShownText"],
+  },
   "task-updates": {
     actions: [
       "leaveStatusOut",
@@ -497,6 +525,15 @@ export const inventory = {
   "project-updates": {
     actions: ["beginPost", "loseAccessOrArchive", "lockProject", "commitPost"],
     invariants: ["projectWritableAtPost"],
+  },
+  "joinable-team-description": {
+    actions: [
+      "beginRead",
+      "makePrivate",
+      "updatePrivateDescription",
+      "finishRead",
+    ],
+    invariants: ["privateDescriptionStaysPrivate"],
   },
   "team-writes": {
     actions: [
@@ -931,6 +968,11 @@ export const checks = {
     minimumStates: 6,
     singleWorker: true,
   },
+  "formal/open-task-read.tla.ts": {
+    inventory: inventory["open-task-read"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
@@ -1050,6 +1092,11 @@ export const checks = {
     minimumStates: 10,
     singleWorker: true,
   },
+  "formal/project-text.tla.ts": {
+    inventory: inventory["project-text"],
+    minimumStates: 20,
+    singleWorker: true,
+  },
   "formal/task-updates.tla.ts": {
     inventory: inventory["task-updates"],
     minimumStates: 100,
@@ -1119,6 +1166,11 @@ export const checks = {
   },
   "formal/project-updates.tla.ts": {
     inventory: inventory["project-updates"],
+    minimumStates: 8,
+    singleWorker: true,
+  },
+  "formal/joinable-team-description.tla.ts": {
+    inventory: inventory["joinable-team-description"],
     minimumStates: 8,
     singleWorker: true,
   },
@@ -1676,6 +1728,30 @@ export const checks = {
     "saveBoard publishSave confirmSave",
     valueIs("shown", "list"),
   ),
+  "formal/mutants/open-task-read-during-change.tla.ts": mutant(
+    "open-task-read",
+    "noReadDuringChange",
+    "startChange send",
+    valueIs("readDuringChange", true),
+  ),
+  "formal/mutants/open-task-read-stale-failure.tla.ts": mutant(
+    "open-task-read",
+    "successfulReadSentOnce",
+    "arrive send show settle(false) send returnToPage settle(true) send",
+    valueIs("duplicateSuccess", true),
+  ),
+  "formal/mutants/open-task-read-unshown.tla.ts": mutant(
+    "open-task-read",
+    "readOnlyShown",
+    "arrive send",
+    valueIs("readBeyondShown", true),
+  ),
+  "formal/mutants/open-task-read-overlap.tla.ts": mutant(
+    "open-task-read",
+    "oneReadAtATime",
+    "arrive send show send",
+    valueIs("pending", [0, 1]),
+  ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
     "inbox-pending-read",
     "pendingReadStays",
@@ -2051,6 +2127,13 @@ export const checks = {
     valueIs("saved", 0, 0, "text"),
     valueIs("saved", 0, 1, "text"),
   ),
+  "formal/mutants/project-text-retry-over-unseen.tla.ts": mutant(
+    "project-text",
+    "writesReplaceOnlyShownText",
+    "changeText save readAfterRefusal save",
+    valueIs("shown", 0),
+    valueIs("replaced", 1),
+  ),
   "formal/mutants/task-updates-new-key.tla.ts": mutant(
     "task-updates",
     "noStepIsSavedTwice",
@@ -2257,6 +2340,12 @@ export const checks = {
     "projectWritableAtPost",
     "beginPost loseAccessOrArchive lockProject commitPost",
     valueIs("postedAfterLoss", true),
+  ),
+  "formal/mutants/joinable-team-description-split-read.tla.ts": mutant(
+    "joinable-team-description",
+    "privateDescriptionStaysPrivate",
+    "beginRead makePrivate updatePrivateDescription finishRead",
+    valueIs("disclosedPrivateText", true),
   ),
   "formal/mutants/team-writes-read-before-lock.tla.ts": mutant(
     "team-writes",

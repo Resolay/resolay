@@ -27,6 +27,7 @@ import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQueries,
   useQuery,
@@ -407,11 +408,16 @@ function useReadTaskNotifications(
   refetch: () => Promise<{ isError: boolean }>,
 ) {
   const queryClient = useQueryClient();
-  const marked = useRef(false);
+  const changing = useIsMutating({
+    predicate: ({ options }) => options.mutationKey !== readVisitKey,
+  });
+  const attempted = useRef(-1);
+  const confirmed = useRef(-1);
+  const failed = useRef(false);
   const [ready, setReady] = useState(
-    () => document.visibilityState === "visible",
+    () => document.visibilityState === "visible" && document.hasFocus(),
   );
-  const { mutate } = useMutation({
+  const { mutate, isPending } = useMutation({
     mutationKey: readVisitKey,
     scope: { id: "notifications" },
     mutationFn: (eventSeq: number) =>
@@ -420,40 +426,53 @@ function useReadTaskNotifications(
         body: { upToEventSeq: eventSeq },
       }),
     onMutate: () => captureSession(queryClient),
-    onSuccess: async (_, __, session) => {
+    onSuccess: async (_, seq, session) => {
+      confirmed.current = seq;
+      failed.current = false;
       if (!session?.isCurrent()) return;
       await queryClient.cancelQueries({ queryKey: ["notifications"] });
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
+    onError: () => {
+      failed.current = true;
+    },
   });
   useEffect(() => {
-    if (ready) return;
     let active = true;
     const onVisible = () => {
-      if (marked.current || document.visibilityState !== "visible") return;
-      document.removeEventListener("visibilitychange", onVisible);
+      if (document.visibilityState !== "visible" || !document.hasFocus())
+        return;
+      if (failed.current) attempted.current = confirmed.current;
+      failed.current = false;
+      setReady(false);
       void refetch().then(({ isError }) => {
         if (active && !isError) setReady(true);
       });
     };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
-  }, [ready, refetch]);
+  }, [refetch]);
   useEffect(() => {
     if (
       !ready ||
-      marked.current ||
+      isPending ||
+      changing > 0 ||
       isFetching ||
       document.visibilityState !== "visible" ||
-      timeline.lastSeq === undefined
+      !document.hasFocus() ||
+      timeline.lastSeq === undefined ||
+      timeline.lastSeq <= attempted.current
     )
       return;
-    marked.current = true;
+    attempted.current = timeline.lastSeq;
+    failed.current = false;
     mutate(timeline.lastSeq);
-  }, [ready, isFetching, timeline.lastSeq, mutate]);
+  }, [ready, isPending, changing, isFetching, timeline.lastSeq, mutate]);
 }
 
 function TaskDetailView({

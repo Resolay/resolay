@@ -115,6 +115,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   await previous.pool.query(
     "ALTER TABLE project ADD COLUMN visibility text NOT NULL DEFAULT 'private', ADD COLUMN merged_default_only boolean NOT NULL DEFAULT false",
   );
+  await previous.pool.query("ALTER TABLE project ADD COLUMN description text");
   await previous.pool.query(
     readFileSync(join(migrationsFolder, "0068_project_deletion.sql"), "utf8"),
   );
@@ -150,6 +151,7 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   );
   await pool.query(
     `ALTER TABLE project DROP COLUMN visibility, DROP COLUMN merged_default_only,
+      DROP COLUMN description,
       DROP COLUMN deleted_at, DROP COLUMN deletion_deadline, DROP COLUMN removal_started_at,
       DROP COLUMN removal_finished_at, DROP COLUMN deletion_generation, DROP COLUMN skip_delivery_through_seq`,
   );
@@ -1465,7 +1467,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'status_since', t.created_at, 'holder_since', (SELECT created_at FROM task_change WHERE task_id = t.id AND changes ? 'assigneeId'), 'awaits_holder', t.holder_id IS NOT NULL, 'manual_key', null, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
     web_session:
       "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
-    project: `'{"visibility":"private","merged_default_only":false,
+    project: `'{"visibility":"private","merged_default_only":false,"description":null,
       "deleted_at":null,"deletion_deadline":null,"removal_started_at":null,"removal_finished_at":null,
       "deletion_generation":0,"skip_delivery_through_seq":0}'::jsonb`,
     comment: `'{"resolved_by_id":null,"resolved_at":null}'::jsonb`,

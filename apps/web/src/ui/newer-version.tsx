@@ -6,12 +6,14 @@ export function NewerVersion({
   of,
   source,
   blank = false,
+  plain = false,
   onUse,
   onKeep,
 }: {
   of: string;
   source: string;
   blank?: boolean;
+  plain?: boolean;
   onUse: () => void;
   onKeep: () => void;
 }) {
@@ -25,7 +27,11 @@ export function NewerVersion({
         editor. The newer version:
       </p>
       <Suspense fallback={<p className="whitespace-pre-wrap">{source}</p>}>
-        <LoadedView source={source} />
+        {plain ? (
+          <p className="whitespace-pre-wrap">{source}</p>
+        ) : (
+          <LoadedView source={source} />
+        )}
       </Suspense>
       <div className="flex flex-wrap gap-2">
         <Button onClick={onUse}>Use the newer version</Button>

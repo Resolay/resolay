@@ -1,7 +1,7 @@
 import type { ActorId, Outcome, OutcomeId } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
-import type { Session } from "./api.ts";
+import { type Session, savedReads } from "./api.ts";
 
 export type ShownOutcome = Outcome & { teamsUnread?: boolean };
 
@@ -113,6 +113,8 @@ export async function readOutcomes(
   const query = client.getQueryCache().find({ queryKey, exact: true });
   const rows = await load();
   if (!signal.aborted && session?.userId === userId && session.isCurrent()) {
+    if (savedReads.has(signal))
+      return client.getQueryData<Outcome[]>(queryKey) ?? rows;
     const kept = new Set(rows.map(({ id }) => id));
     const gone = (client.getQueryData<Outcome[]>(queryKey) ?? [])
       .filter(({ id }) => !kept.has(id))
@@ -149,8 +151,15 @@ export async function readOutcome(
     throw standingDenials.get(query) ?? error;
   }
   if (!isCurrentRead()) return next;
-  if (query) standingDenials.delete(query);
   const shown = client.getQueryData<Outcome>(queryKey);
+  if (savedReads.has(signal)) {
+    const denial = query && standingDenials.get(query);
+    if (denial) throw denial;
+    if (shown && shown.version > next.version)
+      throw new Error("The latest project could not load.");
+    return shown ?? next;
+  }
+  if (query) standingDenials.delete(query);
   readAgainAfterLoss(client, userId, query, [next]);
   return shown && shown.version > next.version
     ? seenThrough(shown, next)

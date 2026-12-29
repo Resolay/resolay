@@ -95,6 +95,9 @@ test("Assigned shows every open task whose assignee or delegate the person is an
   await expectTab(page, "Assigned", "/my-tasks/assigned");
 
   const onlyHeld = page.getByRole("switch", { name: "Only what I hold" });
+  const explanation =
+    "Shows tasks assigned to you with no current delegate, plus tasks delegated to you.";
+  const hint = page.getByText(explanation);
   const everything = [handedOn, delegated, assigned].map((t) => t.title);
   const held = [delegated, assigned].map((t) => t.title);
   const row = ({ identifier }: Task) =>
@@ -102,6 +105,7 @@ test("Assigned shows every open task whose assignee or delegate the person is an
   const item = (task: Task) =>
     page.getByRole("listitem").filter({ has: row(task) });
   await expect(onlyHeld).not.toBeChecked();
+  await expect(hint).toBeHidden();
   await expect(rows(page)).toContainText(everything);
   const toOther = `Delegated to ${other.user.displayName}`;
   await expect(item(handedOn)).toContainText(toOther);
@@ -120,6 +124,8 @@ test("Assigned shows every open task whose assignee or delegate the person is an
   await tabs(page).getByRole("link", { name: "Activity" }).focus();
   await page.keyboard.press("Tab");
   await expect(onlyHeld).toBeFocused();
+  await expect(hint).toBeVisible();
+  await expect(onlyHeld).toHaveAccessibleDescription(explanation);
   await page.keyboard.press("Space");
   await expect(page).toHaveURL("/my-tasks/assigned?holder=me");
   await expect(onlyHeld).toBeChecked();
@@ -128,6 +134,7 @@ test("Assigned shows every open task whose assignee or delegate the person is an
   await expect(rows(page)).toContainText(held);
   await page.reload();
   await expect(onlyHeld).toBeChecked();
+  await expect(hint).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
 
   await onlyHeld.focus();

@@ -41,6 +41,7 @@ import {
   notInArray,
   or,
   type SQL,
+  sql,
 } from "drizzle-orm";
 import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
@@ -102,6 +103,7 @@ import {
   authorizeVisibilityChange,
   authorizeVisit,
   clientInfo,
+  visiting,
 } from "../caller.ts";
 import {
   idempotencyRequest,
@@ -613,6 +615,7 @@ export function registerProjectRoutes(
   app.openapi(listJoinableTeamsRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
+    const { caller } = visiting(auth);
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
@@ -621,6 +624,9 @@ export function registerProjectRoutes(
         id: project.id,
         key: project.key,
         name: project.name,
+        description: sql<
+          string | null
+        >`case when ${readsTeam(caller, project.id)} then ${project.description} end`,
         visibility: project.visibility,
       })
       .from(project)

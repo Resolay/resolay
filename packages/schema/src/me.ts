@@ -14,7 +14,12 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { validationResponse } from "./problem.ts";
-import { ProjectId, ProjectKey, ProjectRole } from "./projects.ts";
+import {
+  ProjectId,
+  ProjectKey,
+  ProjectRole,
+  TeamDescription,
+} from "./projects.ts";
 import { Scope } from "./tokens.ts";
 
 export const JoinedProject = z
@@ -22,6 +27,7 @@ export const JoinedProject = z
     id: ProjectId,
     key: ProjectKey,
     name: z.string(),
+    description: TeamDescription,
     role: ProjectRole,
   })
   .openapi("JoinedProject");

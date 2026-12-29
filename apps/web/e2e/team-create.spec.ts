@@ -260,7 +260,7 @@ test("a member without teams can create the first team and then create tasks", a
   );
 });
 
-test("creates a team using the keyboard from the command menu", async ({
+test("creates a team with a description and edits it using the keyboard", async ({
   page,
 }) => {
   await signIn(page, admin);
@@ -275,6 +275,10 @@ test("creates a team using the keyboard from the command menu", async ({
   const fresh = key();
   await page.keyboard.type(fresh);
   await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("Description (optional)")).toBeFocused();
+  const firstDescription = "Care for community gardens";
+  await page.keyboard.type(firstDescription);
+  await page.keyboard.press("Tab");
   await page.keyboard.press("ArrowDown");
   await expect(dialog.getByRole("radio", { name: "Private" })).toBeChecked();
   const response = page.waitForResponse(
@@ -285,6 +289,37 @@ test("creates a team using the keyboard from the command menu", async ({
   await page.keyboard.press("Enter");
   expect((await response).status()).toBe(201);
   await expect(page).toHaveURL(`/teams/${fresh}`);
+  await expect(page.getByText(firstDescription)).toBeVisible();
+
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Settings" })
+    .press("Enter");
+  const section = page.getByRole("region", { name: "Name and key" });
+  const link = page.getByRole("link", { name: "Name and key" });
+  await link.press("Enter");
+  await expect(section.getByRole("heading")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(section.getByLabel("Name")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(section.getByLabel("Key")).toBeFocused();
+  await page.keyboard.press("Tab");
+  const description = section.getByLabel("Description (optional)");
+  await expect(description).toBeFocused();
+  await expect(description).toHaveValue(firstDescription);
+  await page.keyboard.press("Control+a");
+  const updated = "Plant and maintain community gardens";
+  await page.keyboard.type(updated);
+  const saved = page.waitForResponse(
+    (result) =>
+      result.request().method() === "PATCH" &&
+      new URL(result.url()).pathname === `/api/v1/projects/${fresh}`,
+  );
+  await page.keyboard.press("Enter");
+  expect((await saved).status()).toBe(200);
+  await page.goto(`/teams/${fresh}`);
+  await expect(page.getByText(updated)).toBeVisible();
+  await expect(page.getByText(firstDescription)).toHaveCount(0);
 });
 
 test("opens team creation from the narrow navigation drawer", async ({

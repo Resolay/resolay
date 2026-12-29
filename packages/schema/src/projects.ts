@@ -46,6 +46,21 @@ export const Color = z
 
 export const ProjectName = z.string().trim().min(1).max(100);
 
+export const teamDescriptionLimit = 255;
+
+export const TeamDescription = z.string().nullable().optional();
+
+const teamDescriptionInput = z
+  .string()
+  .trim()
+  .max(teamDescriptionLimit)
+  .regex(/^[^\r\n\u0085\u2028\u2029]*$/, { error: "Use a single paragraph." })
+  .nullable()
+  .transform((text) => text || null)
+  .openapi({
+    description: "One paragraph of plain text. Blank or null clears it.",
+  });
+
 export const AgentGuidance = z.string().max(20_000).openapi({
   description: "Markdown that agents read before working in this project.",
 });
@@ -84,6 +99,7 @@ const projectFields = {
   id: ProjectId,
   key: ProjectKey,
   name: z.string(),
+  description: TeamDescription,
   agentGuidance: z.string().nullable(),
   createdAt: z.iso.datetime(),
 };
@@ -126,6 +142,7 @@ export const JoinableTeam = z
     id: ProjectId,
     key: ProjectKey,
     name: z.string(),
+    description: TeamDescription,
     visibility: TeamVisibility,
   })
   .openapi("JoinableTeam");
@@ -135,6 +152,7 @@ export const CreateProject = z
   .object({
     key: ProjectKey,
     name: ProjectName,
+    description: teamDescriptionInput.optional(),
     agentGuidance: AgentGuidance.nullable().default(null),
     visibility: TeamVisibility.default("private").openapi({
       description: "The project is private when this is absent.",
@@ -150,6 +168,7 @@ export const UpdateProject = z
         "A new key. Every task identifier of the project changes to it, such as NEW-12, and every earlier identifier keeps resolving to the same task. A key stays reserved for the project that used it, so the project can switch back to one of its earlier keys, and no other project can take it.",
     }),
     name: ProjectName,
+    description: teamDescriptionInput,
     agentGuidance: AgentGuidance.nullable(),
     pullRequestStatuses: PullRequestStatuses.partial(),
     mergedDefaultOnly,

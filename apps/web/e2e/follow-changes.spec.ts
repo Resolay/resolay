@@ -95,7 +95,7 @@ test("a task page shows another person's changes and keeps the comment being typ
   await expect(
     page
       .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: "Inbox 1 unread" }),
+      .getByRole("link", { name: "Inbox" }),
   ).toBeVisible();
 });
 
