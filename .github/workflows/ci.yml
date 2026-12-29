@@ -110,6 +110,19 @@ jobs:
       webkit-1: ${{ steps.passed.outputs.webkit-1 }}
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
+      - name: Select changed browser tests for delayed responses
+        if: github.event_name == 'pull_request' && matrix.tests == 'workspace' && contains(fromJSON('[1,4,5]'), matrix.part)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          files=$(git diff --name-only -z --diff-filter=ACMRT "$BASE" HEAD -- 'apps/web/e2e/*.spec.ts' | jq -Rsc 'split("\u0000") | map(select(length > 0))')
+          if [[ $files == '[]' ]]; then
+            echo "No browser test files were added or changed."
+          else
+            echo "E2E_DELAY_FILES=$files" >> "$GITHUB_ENV"
+          fi
       - name: Run the browser tests as two shards at the same time
         id: e2e
         timeout-minutes: 40

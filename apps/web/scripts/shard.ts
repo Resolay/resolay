@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { Reporter } from "@playwright/test/reporter";
+import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 import { balanceShards } from "../../../scripts/balance-shards.ts";
 
 type Plan = Parameters<NonNullable<Reporter["preprocess"]>>[0];
@@ -15,6 +15,25 @@ const secondsPerCase = new Map([
 ]);
 
 export default class Shard implements Reporter {
+  private ran = false;
+
+  onTestEnd(test: TestCase, result: TestResult) {
+    if (test.location.file.endsWith(".spec.ts") && result.status !== "skipped")
+      this.ran = true;
+  }
+
+  async onEnd() {
+    if (
+      process.env.E2E_DELAY_FILES &&
+      process.env.E2E_DELAY_SEED &&
+      !this.ran
+    ) {
+      console.error("No changed browser tests ran.");
+      return { status: "failed" as const };
+    }
+    return undefined;
+  }
+
   async preprocess({ config: { shard }, suite, testRun }: Plan) {
     if (!shard || !process.env.E2E_PART) return;
     testRun.skipSharding();
