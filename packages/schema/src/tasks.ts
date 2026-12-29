@@ -646,7 +646,14 @@ export const TaskListQuery = PageQuery.extend({
     }),
   project: ProjectKey.optional(),
   status: StatusId.optional(),
-  statusType: StatusType.optional(),
+  statusType: z
+    .union([StatusType, z.array(StatusType).min(1)])
+    .transform((value) => (Array.isArray(value) ? value : [value]))
+    .optional()
+    .openapi({
+      description:
+        "Keeps tasks with this status type, or repeat to match any of several status types.",
+    }),
   open: BooleanQuery.optional().openapi({
     type: "string",
     enum: ["true", "false"],
@@ -748,6 +755,12 @@ export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
 export const TaskListInput = TaskListQuery.extend({
   team: ProjectKey.optional(),
+  statusType: z
+    .union([StatusType, z.array(StatusType).min(1)])
+    .optional()
+    .describe(
+      "One status type, or an array of status types to match any of them.",
+    ),
   comments: z
     .boolean()
     .optional()
@@ -950,7 +963,7 @@ export const TaskDetail = Task.extend({
     .optional()
     .openapi({
       description:
-        "With `include=comments`: who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here.",
+        "Who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here.",
     }),
   sentHandoffId: CommentId.optional().openapi({
     description:
@@ -1076,6 +1089,40 @@ export const getAgentTaskCountsRoute = createRoute({
     },
     401: unauthenticatedResponse,
     403: missingScopeResponse,
+  },
+});
+
+export const AgentTasksQuery = TaskListQuery.pick({
+  blocked: true,
+  view: true,
+}).extend({
+  after: ActorId.optional(),
+});
+export type AgentTasksQuery = z.infer<typeof AgentTasksQuery>;
+
+export const AgentTasksPage = TaskListPage.pick({ view: true })
+  .extend({
+    data: z.array(
+      TaskListPage.omit({ view: true }).extend({ agentId: ActorId }),
+    ),
+    nextAgent: ActorId.nullable(),
+  })
+  .openapi("AgentTasksPage");
+export type AgentTasksPage = z.infer<typeof AgentTasksPage>;
+
+export const listAgentTasksRoute = createRoute({
+  method: "get",
+  path: "/api/v1/agent-tasks",
+  operationId: "listAgentTasks",
+  security: authenticated,
+  request: { query: AgentTasksQuery },
+  responses: {
+    ...listTasksRoute.responses,
+    200: {
+      description:
+        "Up to 2,000 visible tasks in complete agent entries ordered by agent ID. Each entry starts with up to 50 open, unarchived tasks in holderSince order. Pass nextAgent as after for more agents. For more tasks from an entry, pass nextCursor as cursor to GET /tasks with holder, open=true, sort=holderSince, limit=50, rowContext=true and holderActivity=true. Keep the same blocked and view filters on either continuation.",
+      ...json(AgentTasksPage),
+    },
   },
 });
 

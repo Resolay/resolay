@@ -496,7 +496,7 @@ test("Create more starts the next task with the values of the page that shows, n
   await expect(
     dialog.getByRole("status").filter({ hasText: "Created " }),
   ).toBeVisible();
-  await expect(chosen).toHaveAccessibleName("Status: Default (Backlog)");
+  await expect(chosen).toHaveAccessibleName("Status: Backlog");
   await dialog.getByLabel("Title").fill("Sort the hooks");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toHaveCount(0);

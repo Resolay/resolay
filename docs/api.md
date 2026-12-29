@@ -190,6 +190,8 @@ The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
 
+`GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `holderSince` order. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=holderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
+
 `GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.
 
 `GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. List filters apply to the returned rows only.
@@ -226,7 +228,7 @@ An open task gets a row if its `updatedAt` is at or after `since`, its status ty
 
 Above 5,000 rows the request returns `400`. Use a narrower saved view, or omit `includeQuiet` to get a count of quiet tasks. For the default report, you can also choose a later start.
 
-A closed task appears once if its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open (`openMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers and treat automatic status changes during team moves as manual choices. The final span uses the current waiting state. Unknown times are null.
+A closed task appears once if its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open in the period (`openMs`), total time open (`totalOpenMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers and treat automatic status changes during team moves as manual choices. The final span uses the current waiting state. Unknown times are null.
 
 ## Since when, and for whom a task waits
 

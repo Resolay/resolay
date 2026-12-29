@@ -29,8 +29,12 @@ function version(): string {
 }
 
 async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
-  const client = createClient(mcpClientOptionsFromEnv(env));
-  await createMcpServer(client).connect(new StdioServerTransport());
+  const options = mcpClientOptionsFromEnv(env);
+  const client = createClient(options);
+  const agent =
+    options.clientId !== undefined ||
+    options.token?.startsWith("rso_") === true;
+  await createMcpServer(client, { agent }).connect(new StdioServerTransport());
 }
 
 const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";

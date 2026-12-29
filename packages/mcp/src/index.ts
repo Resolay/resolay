@@ -22,6 +22,7 @@ import {
   createTaskRoute,
   deleteCommentRoute,
   EditOutcomeUpdate,
+  type Event,
   editOutcomeUpdateRoute,
   getActorRoute,
   getOutcomeRoute,
@@ -35,6 +36,7 @@ import {
   listActivityTasksRoute,
   listActorsRoute,
   listCommentsRoute,
+  listEventsRoute,
   listLabelsRoute,
   listNotificationsRoute,
   listOutcomesRoute,
@@ -112,12 +114,86 @@ async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
 
 const strictReadTools = new Set<ToolName>([
   "get_task_report",
+  "list_events",
   "list_outcomes",
   "get_outcome",
   "list_outcome_updates",
   "list_templates",
   "list_views",
 ]);
+
+const humanOnlyTools = new Set<ToolName>([
+  "get_notifications",
+  "mark_notification",
+]);
+
+const eventTypesForMe = "comment.created,task.assigned,task.delegated";
+const eventTextLimit = 500;
+
+function boundText(body: string): { text: string; truncated?: true } {
+  const chars = [...body];
+  if (chars.length <= eventTextLimit) return { text: body };
+  return {
+    text: `${chars.slice(0, eventTextLimit - 1).join("")}…`,
+    truncated: true,
+  };
+}
+
+function handedTo(
+  event: Extract<Event, { type: "task.assigned" | "task.delegated" }>,
+  me: ActorId,
+): boolean {
+  if (event.actor.id === me) return false;
+  const { object, change } = event.data;
+  const { assigneeId, delegateId } = change.changes;
+  if (event.type === "task.assigned" && delegateId?.to) return false;
+  const holderBefore =
+    (delegateId ? delegateId.from : object.delegateId) ??
+    (assigneeId ? assigneeId.from : object.assigneeId);
+  return object.holderId === me && holderBefore !== me;
+}
+
+function summarizeEvents(events: readonly Event[], me: ActorId) {
+  const handoffChanges = new Set<string>();
+  const items: Record<string, unknown>[] = [];
+  for (const event of events) {
+    if (event.type === "task.assigned" || event.type === "task.delegated") {
+      if (!handedTo(event, me)) continue;
+      handoffChanges.add(event.data.change.id);
+      const note = event.data.handoff;
+      const text = note ? boundText(note.body) : { text: null };
+      items.push({
+        seq: event.seq,
+        at: event.occurredAt,
+        kind: "handoff",
+        task: event.data.object.identifier,
+        actor: event.actor,
+        commentId: note?.id ?? null,
+        ...text,
+      });
+      continue;
+    }
+    if (event.type !== "comment.created" || event.actor.id === me) continue;
+    const mentioned = event.data.mentions.includes(me);
+    const comment = event.data.object;
+    if (
+      comment.type === "handoff" &&
+      (!mentioned || handoffChanges.has(comment.changeId))
+    ) {
+      continue;
+    }
+    items.push({
+      seq: event.seq,
+      at: event.occurredAt,
+      kind: mentioned ? "mention" : "comment",
+      task: event.data.context?.task.identifier ?? event.taskId,
+      actor: event.actor,
+      commentId: comment.id,
+      ...boundText(comment.body),
+    });
+  }
+  return items;
+}
 
 const fieldNotes = new Map(
   Object.entries({
@@ -195,14 +271,14 @@ const McpBoolean = z.union([z.boolean(), BooleanQuery]);
 const handOverExample = JSON.stringify({
   id: "ENG-41",
   ifMatch: 7,
-  statusId: "<ID of In Review>",
+  statusId: "<ID of In Progress>",
   delegateId: "<ID of the reviewer>",
   handoffNote: "Round 1. The export is built at a12. Check empty files.",
   idempotencyKey: "<new key>",
 });
 
 const noMatchingStatus: CallToolResult = {
-  content: [{ type: "text", text: "No status of the project matches." }],
+  content: [{ type: "text", text: "No status of the team matches." }],
   isError: true,
 };
 
@@ -229,6 +305,7 @@ const toolScopes = {
   list_comments: "read",
   save_comment: "comments:write",
   delete_comment: "comments:write",
+  list_events: "read",
   list_projects: "read",
   get_project: "read",
   list_teams: "read",
@@ -261,7 +338,12 @@ const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
   Object.entries(toolScopes).filter(([, scope]) => scope !== "read"),
 );
 
-export function writeScopesOf(tool: string, input: unknown): Scope[] {
+export function writeScopesOf(
+  tool: string,
+  input: unknown,
+  { agent = false }: { agent?: boolean } = {},
+): Scope[] {
+  if (agent && humanOnlyTools.has(tool as ToolName)) return [];
   if (tool === "update_tasks") return scopesOfTaskUpdates(input);
   const scope = writeToolScopes.get(tool);
   return scope ? [scope] : [];
@@ -276,10 +358,32 @@ export function createMcpServer(
   client: Client,
   {
     readOnly = false,
+    agent = false,
+    actor,
     signal = AbortSignal.any([]),
-  }: { readOnly?: boolean; signal?: AbortSignal } = {},
+  }: {
+    readOnly?: boolean;
+    agent?: boolean;
+    actor?: { id: ActorId; kind: "human" | "agent" };
+    signal?: AbortSignal;
+  } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
+  const isAgent = agent || actor?.kind === "agent";
+  let resolvedActorId: Promise<ActorId> | undefined = actor
+    ? Promise.resolve(actor.id)
+    : undefined;
+
+  function callerId(): Promise<ActorId> {
+    resolvedActorId ??= client.request(meRoute, { signal }).then(
+      (me) => me.id,
+      (error) => {
+        resolvedActorId = undefined;
+        throw error;
+      },
+    );
+    return resolvedActorId;
+  }
 
   async function list<R extends ContractRoute>(r: R, opts: RequestOptions<R>) {
     let count = 0;
@@ -294,6 +398,7 @@ export function createMcpServer(
     callback: ToolCallback<Input>,
   ): void {
     if (readOnly && writeToolScopes.has(name)) return;
+    if (isAgent && humanOnlyTools.has(name)) return;
     const described = describeFields(name, definition.inputSchema);
     const loose = !writeToolScopes.has(name) && !strictReadTools.has(name);
     const inputSchema = loose
@@ -313,7 +418,7 @@ export function createMcpServer(
     "get_task",
     {
       description:
-        "Get a task by its identifier or ID, with `include` naming any of relay, graph, comments, and pullRequests.",
+        "Get a task by its identifier or ID, including the note of the current hand-over to you in `currentHandoff`, with `include` naming any of relay, graph, comments, and pullRequests.",
       inputSchema: z.object({
         id: getTaskRoute.request.params.shape.ref,
         ...getTaskRoute.request.query.shape,
@@ -416,7 +521,7 @@ export function createMcpServer(
     "list_tasks",
     {
       description:
-        "List tasks that match the filters. Your own work, including tasks given back to you, is `holder` me with `open` true. Before you ask a person, pass `q` with `comments` true to search earlier tasks and comments.",
+        "List tasks that match the filters; `statusType` accepts one or several types. Your own work, including tasks given back to you, is `holder` me with `open` true. Before you ask a person, pass `q` with `comments` true to search earlier tasks and comments.",
       inputSchema: TaskListInput.extend({
         open: McpBoolean.optional(),
         blocked: McpBoolean.optional(),
@@ -636,6 +741,63 @@ export function createMcpServer(
     },
     ({ id }) =>
       answer(() => client.request(deleteCommentRoute, { params: { id } })),
+  );
+
+  register(
+    "list_events",
+    {
+      description:
+        "Poll new comments that mention you, comments by others on tasks you hold, and tasks handed to you, returning compact items and `nextAfter`. Omit `after` on the first call to cover the last 24 hours (or pass `since`); pass `after` on later calls, never both.",
+      inputSchema: z.strictObject({
+        after: z
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "Event position from a previous call's `nextAfter`. Cannot be combined with `since`.",
+          ),
+        since: listEventsRoute.request.query.shape.since.describe(
+          "Start from events at or after this time with offset (defaults to 24 hours ago when `after` is omitted). Cannot be combined with `after`.",
+        ),
+        limit: z
+          .int()
+          .min(1)
+          .max(100)
+          .default(50)
+          .describe("Maximum events to scan from the log."),
+      }),
+    },
+    ({ after, since, limit }) => {
+      if (after !== undefined && since !== undefined)
+        return invalid("Pass either after or since, not both.");
+      return answer(async () => {
+        const me = await callerId();
+        const from =
+          after === undefined
+            ? (since ?? new Date(Date.now() - 86_400_000).toISOString())
+            : undefined;
+        const page = await list(listEventsRoute, {
+          query: {
+            ...(after !== undefined ? { after } : { since: from }),
+            types: eventTypesForMe,
+            involves: "me",
+            limit,
+          },
+          signal,
+        });
+        const unreadableCount =
+          "unreadableCount" in page && typeof page.unreadableCount === "number"
+            ? page.unreadableCount
+            : undefined;
+        return {
+          items: summarizeEvents(page.data, me),
+          nextAfter: page.lastSeq,
+          hasMore: page.data.length + (unreadableCount ?? 0) === limit,
+          ...(from !== undefined ? { since: from } : {}),
+          ...(unreadableCount !== undefined ? { unreadableCount } : {}),
+        };
+      });
+    },
   );
 
   register(
@@ -954,7 +1116,8 @@ export function createMcpServer(
   register(
     "list_users",
     {
-      description: "List active people and agents.",
+      description:
+        "List active people and agents, optionally filtered by exact `handle` or text `q` matching handle or display name.",
       inputSchema: listActorsRoute.request.query.omit({
         includeDeactivated: true,
       }),

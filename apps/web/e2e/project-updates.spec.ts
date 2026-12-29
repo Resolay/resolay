@@ -106,18 +106,20 @@ for (const width of [1280, 390]) {
     const prior = await add("Earlier **progress**");
     await page.setViewportSize({ width, height: 850 });
     await openWithoutChanges(page, api, "/projects");
-    const latestLink = page.getByRole("link", {
+    const latestButton = page.getByRole("button", {
       name: new RegExp(`^Latest update for ${project.name},`),
     });
     const fullDate = new Intl.DateTimeFormat("en-US", {
       dateStyle: "full",
       timeZone: "UTC",
     }).format(new Date(prior.createdAt));
-    await expect(latestLink).toHaveAccessibleName(
+    await expect(latestButton).toHaveAccessibleName(
       `Latest update for ${project.name}, On track, ${fullDate}`,
     );
     await expectNoHorizontalScroll(page);
-    await activate(page, latestLink);
+    await activate(page, latestButton);
+    await expect(page.getByText("Earlier progress")).toBeVisible();
+    await activate(page, page.getByRole("link", { name: "Open updates" }));
     await expect(page).toHaveURL(`${path}#project-updates`);
     await expect(updates(page).getByText("Earlier progress")).toBeVisible();
     await expect(
@@ -144,9 +146,11 @@ for (const width of [1280, 390]) {
     );
     const back = page.getByRole("link", { name: "All projects" });
     await activate(page, back);
-    await expect(latestLink).toHaveAccessibleName(/, At risk,/);
+    await expect(latestButton).toHaveAccessibleName(/, At risk,/);
     await expectNoHorizontalScroll(page);
-    await activate(page, latestLink);
+    await activate(page, latestButton);
+    await expect(page.getByText("Waiting for test samples")).toBeVisible();
+    await activate(page, page.getByRole("link", { name: "Open updates" }));
 
     const menu = await actions(page);
     await expect(
@@ -168,8 +172,10 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
     await expect(updates(page).getByRole("status")).toHaveText("Update saved.");
     await activate(page, back);
-    await expect(latestLink).toHaveAccessibleName(/, Off track,/);
-    await activate(page, latestLink);
+    await expect(latestButton).toHaveAccessibleName(/, Off track,/);
+    await activate(page, latestButton);
+    await expect(page.getByText("Samples need a new supplier")).toBeVisible();
+    await activate(page, page.getByRole("link", { name: "Open updates" }));
 
     for (const remaining of [1, 0]) {
       await actions(page);
@@ -199,10 +205,12 @@ for (const width of [1280, 390]) {
         await expect(updates(page).getByText("No updates yet.")).toBeVisible();
       await activate(page, back);
       if (remaining) {
-        await expect(latestLink).toHaveAccessibleName(/, On track,/);
-        await activate(page, latestLink);
+        await expect(latestButton).toHaveAccessibleName(/, On track,/);
+        await activate(page, latestButton);
+        await expect(page.getByText("Earlier progress")).toBeVisible();
+        await activate(page, page.getByRole("link", { name: "Open updates" }));
       } else {
-        await expect(latestLink).toHaveCount(0);
+        await expect(latestButton).toHaveCount(0);
         await expect(
           page.getByRole("link", { name: project.name }),
         ).toBeVisible();
@@ -531,7 +539,7 @@ test("returning to the window refreshes the list and clears updates after access
   const { api, second, params, project, path, add } = await projectFixture();
   const reader = await newReader(api, second);
   await openWithoutChanges(page, reader.api, "/projects");
-  const latest = page.getByRole("link", {
+  const latest = page.getByRole("button", {
     name: new RegExp(`^Latest update for ${project.name},`),
   });
   await expect(page.getByRole("link", { name: project.name })).toBeVisible();
@@ -540,6 +548,8 @@ test("returning to the window refreshes the list and clears updates after access
   await returnToWindow(page);
   await expect(latest).toBeVisible();
   await latest.click();
+  await expect(page.getByText("Decision ready")).toBeVisible();
+  await page.getByRole("link", { name: "Open updates" }).click();
   await expect(page).toHaveURL(`${path}#project-updates`);
   await expect(updates(page).getByText("Decision ready")).toBeVisible();
   await add("Decision recorded");

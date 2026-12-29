@@ -243,6 +243,16 @@ test("a project that answered Not found stays Not found when a later read fails"
   const notFound = page.getByRole("heading", { name: "Not found" });
   await expect(notFound).toBeVisible();
   let failedReads = 0;
+  let seen503 = 0;
+  page.on("response", (response) => {
+    if (
+      response.request().method() === "GET" &&
+      exact.test(new URL(response.url()).pathname) &&
+      response.status() === 503
+    ) {
+      seen503++;
+    }
+  });
   await page.route(
     (url) => url.pathname === `/api/v1/outcomes/${outcome.id}`,
     (route) => {
@@ -250,11 +260,12 @@ test("a project that answered Not found stays Not found when a later read fails"
       return route.fulfill({ status: 503 });
     },
   );
-  for (let visit = 0; visit < 2; visit++) {
-    const read = answered(page, "GET", exact);
-    await returnToWindow(page);
-    expect((await read).status()).toBe(503);
-  }
+  await expect
+    .poll(async () => {
+      if (seen503 < 2) await returnToWindow(page);
+      return seen503;
+    })
+    .toBeGreaterThanOrEqual(2);
   expect(failedReads).toBeGreaterThan(1);
   await expect(notFound).toBeVisible();
   await expect(page.getByLabel("Project name")).toHaveCount(0);

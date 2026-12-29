@@ -4248,6 +4248,157 @@
         "additionalProperties": false,
         "description": "teamIds replaces the participating teams visible to the caller and preserves hidden teams. The lead team must remain a participant."
       },
+      "AgentTasksPage": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ViewId"
+              },
+              "version": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "description": "Present with `view` only: the view and the version whose filter this page used."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/Task"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "lastHandoff": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "actorId": {
+                                "$ref": "#/components/schemas/ActorId"
+                              },
+                              "text": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "actorId",
+                              "text"
+                            ]
+                          },
+                          "statusName": {
+                            "type": "string"
+                          },
+                          "statusType": {
+                            "$ref": "#/components/schemas/StatusType"
+                          },
+                          "parentIdentifier": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/TaskIdentifier"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "myActivityAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "Present with `activity` only: the time of the latest action that `activity` keeps the task for."
+                          },
+                          "holderActedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time",
+                            "description": "Present with `holderActivity` only, on open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. `null` when it has not."
+                          },
+                          "matchedComment": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "$ref": "#/components/schemas/CommentId"
+                              },
+                              "excerpt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "excerpt"
+                            ],
+                            "description": "Present when `comments=true` matched the task only in a comment or hand-off note. Holds the comment ID and a plain-text excerpt around the match."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "nextCursor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "agentId": {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              },
+              "required": [
+                "data",
+                "nextCursor",
+                "agentId"
+              ]
+            }
+          },
+          "nextAgent": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextAgent"
+        ]
+      },
+      "ViewId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "TaskIdentifier": {
         "type": "string",
         "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
@@ -4506,10 +4657,6 @@
           "canceledAt",
           "archivedAt"
         ]
-      },
-      "ViewId": {
-        "type": "string",
-        "format": "uuid"
       },
       "TaskRef": {
         "anyOf": [
@@ -5396,7 +5543,7 @@
                   "at",
                   "body"
                 ],
-                "description": "With `include=comments`: who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here."
+                "description": "Who handed the open, unarchived task to the caller, when, and the note in Markdown. A note still appears while blocked. The holder changing the status or handing the task on clears it here."
               },
               "sentHandoffId": {
                 "allOf": [
@@ -16773,6 +16920,13 @@
                   ],
                   "minimum": 0
                 },
+                "totalOpenMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
                 "agentMs": {
                   "type": [
                     "integer",
@@ -22820,6 +22974,34 @@
             "description": "`true` also lists deactivated humans and agents, whose `deactivatedAt` is set.",
             "name": "includeDeactivated",
             "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Handle"
+                },
+                {
+                  "description": "Keeps only the person or agent with this exact handle."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps only the person or agent with this exact handle.",
+            "name": "handle",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Keeps people and agents whose handle or display name contains this text, without regard to case."
+            },
+            "required": false,
+            "description": "Keeps people and agents whose handle or display name contains this text, without regard to case.",
+            "name": "q",
+            "in": "query"
           }
         ],
         "responses": {
@@ -26353,6 +26535,124 @@
         }
       }
     },
+    "/api/v1/agent-tasks": {
+      "get": {
+        "operationId": "listAgentTasks",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isBlocked` matches."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isBlocked` matches.",
+            "name": "blocked",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ViewId"
+                },
+                {
+                  "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
+            "name": "view",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": false,
+            "name": "after",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 2,000 visible tasks in complete agent entries ordered by agent ID. Each entry starts with up to 50 open, unarchived tasks in holderSince order. Pass nextAgent as after for more agents. For more tasks from an entry, pass nextCursor as cursor to GET /tasks with holder, open=true, sort=holderSince, limit=50, rowContext=true and holderActivity=true. Keep the same blocked and view filters on either continuation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTasksPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team, outcome, view, or task named by a filter is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/tasks": {
       "get": {
         "operationId": "listTasks",
@@ -26439,9 +26739,22 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/StatusType"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatusType"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusType"
+                  },
+                  "minItems": 1
+                }
+              ],
+              "description": "Keeps tasks with this status type, or repeat to match any of several status types."
             },
             "required": false,
+            "description": "Keeps tasks with this status type, or repeat to match any of several status types.",
             "name": "statusType",
             "in": "query"
           },
@@ -27210,9 +27523,22 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/StatusType"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatusType"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusType"
+                  },
+                  "minItems": 1
+                }
+              ],
+              "description": "Keeps tasks with this status type, or repeat to match any of several status types."
             },
             "required": false,
+            "description": "Keeps tasks with this status type, or repeat to match any of several status types.",
             "name": "statusType",
             "in": "query"
           },
@@ -32803,6 +33129,17 @@
           {
             "schema": {
               "type": "string",
+              "format": "date-time",
+              "description": "Keeps events that occurred at or after this time, given with `Z` or a UTC offset such as `+09:00`. A request with `since` and without `after` is not refused when older events were pruned."
+            },
+            "required": false,
+            "description": "Keeps events that occurred at or after this time, given with `Z` or a UTC offset such as `+09:00`. A request with `since` and without `after` is not refused when older events were pruned.",
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Comma-separated event types or globs. Empty means all.",
               "example": "actor.*,webhook.disabled"
             },
@@ -32820,6 +33157,19 @@
             },
             "required": false,
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ],
+              "description": "With `me`, keeps only events that involve the caller: mentions, comments by others on tasks the caller holds, hand-offs involving the caller, and status, unblock, child-resolution, pull-request, and team-access events on the caller's tasks."
+            },
+            "required": false,
+            "description": "With `me`, keeps only events that involve the caller: mentions, comments by others on tasks the caller holds, hand-offs involving the caller, and status, unblock, child-resolution, pull-request, and team-access events on the caller's tasks.",
+            "name": "involves",
             "in": "query"
           },
           {

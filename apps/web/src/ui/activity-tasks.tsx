@@ -130,7 +130,6 @@ export function ActivityTasks(props: Props) {
 function ActivityTaskFeed({ search, change, filter }: Props) {
   const { teams, period, by, view } = search;
   const report = isReport(search);
-  const reviewOnly = search.report && !period;
   const online = useOnline();
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
@@ -139,7 +138,7 @@ function ActivityTaskFeed({ search, change, filter }: Props) {
   const [choice, choose] = useState<ReportChoice>();
   const feed = useQuery({
     queryKey: [key, period, report, view, me.workspaceRole, access, choice],
-    enabled: online && !reviewOnly,
+    enabled: online,
     gcTime: 0,
     retry: false,
     staleTime: Infinity,
@@ -172,18 +171,13 @@ function ActivityTaskFeed({ search, change, filter }: Props) {
       <div className="my-4 flex flex-wrap items-center gap-2">
         {filter(shown?.actors)}
         <Button
-          disabled={!online || isFetching || reviewOnly}
+          disabled={!online || isFetching}
           onClick={() => void feed.refetch()}
         >
           {feed.isError ? "Retry" : "Refresh"}
         </Button>
       </div>
-      {reviewOnly ? (
-        <p>
-          Since last review shows changes. Choose a dated period to see the
-          report.
-        </p>
-      ) : !online ? (
+      {!online ? (
         <p>Connect to review</p>
       ) : isFetching ? (
         <LoadingRows />
@@ -213,7 +207,12 @@ function ActivityTaskFeed({ search, change, filter }: Props) {
         </div>
       ) : snapshot && shown ? (
         <ReportList
-          key={JSON.stringify([feed.dataUpdatedAt, by, shown.filter])}
+          key={JSON.stringify([
+            feed.dataUpdatedAt,
+            by,
+            shown.filter,
+            search.sort,
+          ])}
           shown={shown}
           range={reportRange(snapshot.since, snapshot.asOf)}
           includeQuiet={() =>

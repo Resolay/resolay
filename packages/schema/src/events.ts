@@ -7,6 +7,7 @@ import {
 } from "./auth.ts";
 import { brandedId } from "./branded-id.ts";
 import { CommentResolution } from "./comments.ts";
+import { Instant } from "./dates.ts";
 import { Label, LabelGroup } from "./labels.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
@@ -634,6 +635,10 @@ export const EventTypePattern = z
 
 export const EventsQuery = z.object({
   after: z.coerce.number().int().min(0).default(0),
+  since: Instant.optional().openapi({
+    description:
+      "Keeps events that occurred at or after this time, given with `Z` or a UTC offset such as `+09:00`. A request with `since` and without `after` is not refused when older events were pruned.",
+  }),
   types: z
     .string()
     .optional()
@@ -645,6 +650,10 @@ export const EventsQuery = z.object({
       example: "actor.*,webhook.disabled",
     }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  involves: z.literal("me").optional().openapi({
+    description:
+      "With `me`, keeps only events that involve the caller: mentions, comments by others on tasks the caller holds, hand-offs involving the caller, and status, unblock, child-resolution, pull-request, and team-access events on the caller's tasks.",
+  }),
   changesOnly: z.enum(["true", "false"]).default("false").openapi({
     description:
       "With `true`, `data` is empty, `lastSeq` is the log head capped before the first event from the past minute awaiting notification fan-out and floored at `after` when `after` is at or below the head, and `changed` says whether to read again.",

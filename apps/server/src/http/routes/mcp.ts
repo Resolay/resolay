@@ -23,9 +23,11 @@ const ToolCall = z.object({
   params: z.object({ name: z.string(), arguments: z.unknown().optional() }),
 });
 
-function writeScopesOfCall(message: unknown): Scope[] {
+function writeScopesOfCall(message: unknown, agent: boolean): Scope[] {
   const { data } = ToolCall.safeParse(message);
-  return data ? writeScopesOf(data.params.name, data.params.arguments) : [];
+  return data
+    ? writeScopesOf(data.params.name, data.params.arguments, { agent })
+    : [];
 }
 
 const forwardedHeaders = ["user-agent", "x-forwarded-for"];
@@ -336,7 +338,8 @@ export function registerMcpRoutes(
       }
       const body = await oneMessageOf(c);
       if ("refused" in body) return body.refused;
-      const needed = readOnly ? [] : writeScopesOfCall(body.message);
+      const isAgent = caller.actor.kind === "agent";
+      const needed = readOnly ? [] : writeScopesOfCall(body.message, isAgent);
       if (needed.length && !needed.some((scope) => caller.scopes.has(scope))) {
         const { credential } = caller;
         const readAtMost =
@@ -360,6 +363,7 @@ export function registerMcpRoutes(
       });
       const server = createMcpServer(client, {
         readOnly,
+        actor: { id: caller.actor.id, kind: caller.actor.kind },
         signal: c.req.raw.signal,
       });
       const transport = new WebStandardStreamableHTTPServerTransport({
