@@ -267,6 +267,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
           </p>
         </div>
       </header>
+      <ClientId agent={agent} />
+      <Tokens agent={agent} />
+      <Connections agent={agent} />
+      <Webhook agent={agent} />
       <Section title="Teams">
         <div className="wrap-anywhere [&_a]:underline">
           {joined.length > 0 && <p>{joined}</p>}
@@ -280,10 +284,6 @@ function AgentDetail({ agent }: { agent: Agent }) {
         {failed.length > 0 && <p>Could not load every team.</p>}
         {failed.length > 0 && <Button onClick={retry}>Try again</Button>}
       </Section>
-      <ClientId agent={agent} />
-      <Tokens agent={agent} />
-      <Connections agent={agent} />
-      <Webhook agent={agent} />
     </div>
   );
 }
