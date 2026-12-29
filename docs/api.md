@@ -363,7 +363,7 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | `holder`      | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
 | `priority`    | `"0"` to `"4"`                                                                       |
 | `label`       | IDs of labels of the team or the workspace, `none`                                   |
-| `project`     | IDs of projects the team participates in, or `none` for tasks with no project         |
+| `project`     | IDs of projects the team participates in, or `none` for tasks with no project        |
 | `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
 | `updated`     | One of `last7`, `older30`, `older60`, or `older90`                                   |
 | `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
