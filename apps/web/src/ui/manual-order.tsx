@@ -6,7 +6,7 @@ import {
 } from "@resolay/schema";
 import { ProblemError } from "@resolay/sdk";
 import { type QueryFilters, useQueryClient } from "@tanstack/react-query";
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { problemMessage } from "../problem-message.ts";
 import { UndoNotice } from "../screens/inbox.tsx";
@@ -19,7 +19,7 @@ import {
 import { inTurn } from "../task-writes.ts";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { useOnline } from "./use-online.ts";
-import { rowSteps } from "./use-row-navigation.ts";
+import { rowSteps, rowsAround } from "./use-row-navigation.ts";
 
 function place(rows: ListedTask[], move: ReorderTask) {
   const task = rows.find((row) => row.id === move.taskId);
@@ -115,8 +115,13 @@ type HandleProps = {
 };
 
 export function OrderHandle({ task, rows, move }: HandleProps) {
+  const [open, setOpen] = useState(false);
   const online = useOnline();
   const button = useRef<HTMLButtonElement>(null);
+  const pointer = useRef<{
+    update: (x: number, y: number) => void;
+    finish: (drop: boolean) => void;
+  }>(null);
   const index = rows.indexOf(task);
   const placeAt = (at: number, before: boolean) => {
     const anchor = rows[at];
@@ -132,6 +137,9 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
       handle?.isConnected ? handle.focus() : focusPageHeading(),
     );
   };
+  const cancel = () => pointer.current?.finish(false);
+  const cleaned = useEffectEvent(cancel);
+  useEffect(() => () => cleaned(), []);
   const actions = [
     ["Move up", index - 1, true],
     ["Move down", index + 1, false],
@@ -139,12 +147,13 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
     ["Move to bottom", rows.length - 1, false],
   ] as const;
   return (
-    <Menu write modal={false}>
+    <Menu write modal={false} open={open} onOpenChange={setOpen}>
       <MenuTrigger
         ref={button}
         aria-label={`Move ${task.identifier}`}
-        className="absolute left-6 z-10 grid h-11 w-8 place-items-center rounded text-ink-muted hover:bg-tint focus-visible:outline-focus md:h-9 aria-disabled:opacity-50"
+        className="absolute left-6 z-10 grid h-11 w-8 touch-none select-none place-items-center rounded text-ink-muted hover:bg-tint focus-visible:outline-focus md:h-9 cursor-grab aria-disabled:cursor-default aria-disabled:opacity-50"
         onKeyDown={(event) => {
+          if (event.key === "Escape") cancel();
           const step = rowSteps[event.key];
           if (!event.altKey || !event.key.startsWith("Arrow") || !step) return;
           event.preventDefault();
@@ -153,8 +162,73 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
             step < 0,
           );
         }}
+        onPointerDown={(event) => {
+          const handle = event.currentTarget;
+          const row = handle.closest("li");
+          const group = row?.parentElement;
+          if (
+            !online ||
+            !event.isPrimary ||
+            event.button !== 0 ||
+            !row ||
+            !group
+          )
+            return;
+          event.preventDefault();
+          handle.focus({ preventScroll: true });
+          handle.setPointerCapture(event.pointerId);
+          const { clientY: start, clientX, pointerType } = event;
+          const ready = performance.now() + (pointerType === "touch" ? 250 : 0);
+          let x = clientX,
+            y = start,
+            frame = 0;
+          let gap: HTMLLIElement | null = null;
+          const finish = (drop: boolean) => {
+            pointer.current = null;
+            cancelAnimationFrame(frame);
+            delete row.dataset.dragging;
+            const before = gap?.dataset.orderGap === "before";
+            delete gap?.dataset.orderGap;
+            if (!drop) return;
+            if (!gap) setOpen(true);
+            else
+              placeAt(
+                rowsAround(group).findIndex((link) => gap?.contains(link)),
+                before,
+              );
+          };
+          const track = () => {
+            if (
+              performance.now() >= ready &&
+              (gap || Math.abs(y - start) >= 5)
+            ) {
+              delete gap?.dataset.orderGap;
+              gap = document.elementFromPoint(x, y)?.closest("li") ?? null;
+              if (gap?.parentElement !== group) return finish(false);
+              row.dataset.dragging = "";
+              const { top, height } = gap.getBoundingClientRect();
+              gap.dataset.orderGap = y < top + height / 2 ? "before" : "after";
+              window.scrollBy(0, y < 48 ? -12 : y > innerHeight - 48 ? 12 : 0);
+            }
+            frame = requestAnimationFrame(track);
+          };
+          pointer.current = {
+            update: (nextX, nextY) => {
+              x = nextX;
+              y = nextY;
+            },
+            finish,
+          };
+          frame = requestAnimationFrame(track);
+        }}
+        onPointerMove={(event) =>
+          pointer.current?.update(event.clientX, event.clientY)
+        }
+        onPointerUp={() => pointer.current?.finish(true)}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
       >
-        <span aria-hidden>↕</span>
+        <span aria-hidden>⠿</span>
       </MenuTrigger>
       <MenuContent align="start">
         {actions.map(([label, at, before]) => (
