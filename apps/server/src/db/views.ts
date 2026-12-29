@@ -198,6 +198,7 @@ function choices(view: SavedView, changes: Display = {}, next: Display = {}) {
     orderManually,
   };
   apply(order, orderOf(order) === orderOf(base));
+  if (!base.orderManually && !next.orderManually) delete next.orderManually;
   apply(
     { layout, showTimeline },
     showTimeline === base.showTimeline &&
