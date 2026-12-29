@@ -7,13 +7,13 @@ import {
   removeProjectMemberRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
-import { stopFollowingChanges } from "./api.ts";
+import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn, signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
-import { openWorkspaceMenu } from "./workspace-menu.ts";
+import { openSettings, openWorkspaceMenu } from "./workspace-menu.ts";
 
 const name = (page: Page) =>
   page.getByRole("textbox", { name: "Project name" });
@@ -160,12 +160,112 @@ test.describe("two people editing one project", () => {
   });
 });
 
+test.describe("a delayed project save", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a saved description clears its draft after leaving the page", async ({
+    page,
+  }) => {
+    const { api, project, path, stored } = await newProject();
+    await stopFollowingChanges(page);
+    await openSignedIn(page, api, path);
+    const save = await holdSave(page, project.id, true);
+    const reading = Promise.withResolvers<void>();
+    const allowRead = Promise.withResolvers<void>();
+    await description(page).fill("Count the pallets.");
+    await description(page).blur();
+    try {
+      await save.arrived;
+      const settings = await openSettings(page);
+      const person = answered(page, "GET", /\/api\/v1\/me$/);
+      await settings.getByRole("link", { name: "Members" }).click();
+      expect((await person).ok()).toBe(true);
+      await expect(
+        page.getByRole("heading", { name: "Members", exact: true }),
+      ).toBeVisible();
+      expect(await storedTexts(page)).toContain("Count the pallets.");
+      await page.route(`**/api/v1/outcomes/${project.id}`, async (route) => {
+        reading.resolve();
+        await allowRead.promise;
+        await route.fallback();
+      });
+      save.release();
+      await reading.promise;
+      expect((await stored()).description).toBe("Count the pallets.");
+      await expect.poll(() => storedTexts(page)).toBeNull();
+    } finally {
+      save.release();
+      allowRead.resolve();
+    }
+  });
+
+  test("a failed save leaves a discarded description cleared", async ({
+    page,
+  }) => {
+    const { api, project, team, path } = await newProject();
+    const reader = await newReader(api, team);
+    const sending = Promise.withResolvers<void>();
+    const disconnect = Promise.withResolvers<void>();
+    await page.exposeFunction("disconnectProjectSave", () => {
+      sending.resolve();
+      return disconnect.promise;
+    });
+    await page.addInitScript((path) => {
+      const send = window.fetch;
+      const browser: Window & { disconnectProjectSave?(): Promise<void> } =
+        window;
+      window.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        if (
+          request.method === "PATCH" &&
+          new URL(request.url).pathname === path
+        ) {
+          await browser.disconnectProjectSave?.();
+          throw new TypeError("Failed to fetch");
+        }
+        return send(request);
+      };
+    }, `/api/v1/outcomes/${project.id}`);
+    await openSignedIn(page, reader.api, path);
+    await description(page).fill("Count the pallets.");
+    await description(page).blur();
+    try {
+      await sending.promise;
+      await api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: reader.user.id },
+      });
+      await returnToWindow(page);
+      await expect(
+        page.getByRole("heading", { name: "Not found" }),
+      ).toBeVisible();
+      const draft = page.getByRole("region", { name: "Unsent project text" });
+      await expect(draft).toContainText("Count the pallets.");
+      await draft.getByRole("button", { name: "Discard changes" }).click();
+      expect(await storedTexts(page)).toBeNull();
+      const changes = page.waitForRequest(
+        /\/api\/v1\/events\?.*changesOnly=true/,
+      );
+      disconnect.resolve();
+      await changes;
+      expect(await storedTexts(page)).toBeNull();
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Not found" }),
+      ).toBeVisible();
+      await expect(draft).toHaveCount(0);
+    } finally {
+      disconnect.resolve();
+    }
+  });
+});
+
 for (const result of [
   "save when connected",
   "stay copyable after archive",
   "stay copyable after access is lost",
 ] as const) {
   test(`drafts survive an offline reload and ${result}`, async ({
+    browserName,
     context,
     page,
   }) => {
@@ -192,17 +292,22 @@ for (const result of [
         ),
       )
       .toBe(true);
+    const firefox = browserName === "firefox";
+    if (firefox) await context.unrouteAll();
     await setWorkerOffline(context, true);
     await name(page).fill("Winter warehouse");
     await name(page).blur();
     await description(page).fill("Make room for the pallets.");
     await description(page).blur();
-    if (result === "stay copyable after archive")
-      await api.request(archiveOutcomeRoute, { params });
-    if (reader)
-      await api.request(removeProjectMemberRoute, {
-        params: { key: team.key, actorId: reader.user.id },
-      });
+    const changeAccess = async () => {
+      if (result === "stay copyable after archive")
+        await api.request(archiveOutcomeRoute, { params });
+      if (reader)
+        await api.request(removeProjectMemberRoute, {
+          params: { key: team.key, actorId: reader.user.id },
+        });
+    };
+    if (!firefox) await changeAccess();
     await page.addInitScript(() => {
       const observer = new MutationObserver(() => {
         if (document.querySelector('[aria-label="Unsent project text"]'))
@@ -218,7 +323,43 @@ for (const result of [
     await expect(page.locator("html")).not.toHaveAttribute(
       "data-drafts-flashed",
     );
-    await setWorkerOffline(context, false);
+    if (firefox) await changeAccess();
+    const reconnect = async () => {
+      await setWorkerOffline(context, false);
+      if (firefox) {
+        await page.waitForFunction(() => navigator.onLine);
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      }
+    };
+    if (result === "save when connected") {
+      const save = await holdSave(page, project.id);
+      const refusal = answered(
+        page,
+        "PATCH",
+        new RegExp(`/api/v1/outcomes/${project.id}$`),
+      );
+      await reconnect();
+      try {
+        await save.arrived;
+        const saved = await api.request(updateOutcomeRoute, {
+          params,
+          body: { name: "Winter warehouse" },
+        });
+        expect(saved?.version).toBe(project.version + 1);
+      } finally {
+        save.release();
+      }
+      const first = await refusal;
+      expect(first.request().headers()["if-match"]).toBe(
+        `"${project.version}"`,
+      );
+      expect(first.request().postDataJSON()).toEqual({
+        name: "Winter warehouse",
+      });
+      expect(first.status()).toBe(412);
+    } else {
+      await reconnect();
+    }
     if (reader) {
       await expect(
         page.getByRole("heading", { name: "Not found" }),
@@ -255,6 +396,7 @@ for (const result of [
       await expect.poll(stored).toMatchObject({
         name: "Winter warehouse",
         description: "Make room for the pallets.",
+        version: project.version + 2,
       });
       await expect.poll(() => storedTexts(page)).toBeNull();
       await api.request(updateOutcomeRoute, {
