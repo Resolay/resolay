@@ -231,6 +231,10 @@ export const inventory = {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
   },
+  "inbox-write-burst": {
+    actions: ["enqueue", "settle", "startRead", "answerRead"],
+    invariants: ["visibleRowsMatchWrites", "oneRefreshPerDrain"],
+  },
   "notification-poll": {
     actions: ["publish", "fanOut", "look", "read"],
     invariants: ["settledPageHasNotifications"],
@@ -1004,6 +1008,11 @@ export const checks = {
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/inbox-write-burst.tla.ts": {
+    inventory: inventory["inbox-write-burst"],
+    minimumStates: 40,
     singleWorker: true,
   },
   "formal/notification-poll.tla.ts": {
@@ -1798,6 +1807,18 @@ export const checks = {
     "pendingReadStays",
     "markRead refresh",
     valueIs("shownRead", false),
+  ),
+  "formal/mutants/inbox-write-burst-early-refresh.tla.ts": mutant(
+    "inbox-write-burst",
+    "oneRefreshPerDrain",
+    "enqueue enqueue settle(*)",
+    valueIs("refreshes", 1),
+  ),
+  "formal/mutants/inbox-write-burst-stale-answer.tla.ts": mutant(
+    "inbox-write-burst",
+    "visibleRowsMatchWrites",
+    "startRead settle(true) answerRead",
+    valueIs("shown", 3),
   ),
   "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
     "notification-poll",
