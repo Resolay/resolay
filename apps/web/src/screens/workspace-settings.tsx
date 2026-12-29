@@ -91,8 +91,15 @@ function WorkspaceSettings({ owner }: { owner: boolean }) {
 function useWorkspaceWrite() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: UpdateWorkspace) =>
-      api.request(updateWorkspaceRoute, { body }),
+    mutationFn: async (body: UpdateWorkspace) => {
+      const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+      window.addEventListener("beforeunload", warn);
+      try {
+        return await api.request(updateWorkspaceRoute, { body });
+      } finally {
+        window.removeEventListener("beforeunload", warn);
+      }
+    },
     onSuccess: (updated, { auditRetentionDays }) => {
       if (auditRetentionDays !== undefined) {
         void queryClient.resetQueries({
