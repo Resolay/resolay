@@ -1247,53 +1247,56 @@ for (const resource of ["audit-entries", "audit-entry-types"] as const) {
     await aRoleChange();
     await signIn(page, admin);
     const table = await openAuditLog(page);
+    await expect(entriesIn(table).first()).toBeVisible();
     const hideSignIns = page.getByRole("switch", { name: "Hide sign-ins" });
     await hideSignIns.click();
     await expect(page).toHaveURL(/hideSignIns=true/);
     await expect(hideSignIns).toBeChecked();
     await expect(entriesIn(table).first()).toBeVisible();
-    await page.route(`**/api/v1/${resource}**`, (route) =>
-      route.fulfill({
-        status: 403,
-        contentType: "application/problem+json",
-        json: {
-          type: "urn:resolay:problem:forbidden",
-          title: "Not allowed",
+    const release = Promise.withResolvers<void>();
+    const requested = Promise.withResolvers<void>();
+    let refused = false;
+    await page.route(`**/api/v1/${resource}**`, async (route) => {
+      if (refused) await release.promise;
+      refused = true;
+      await route
+        .fulfill({
           status: 403,
-        },
-      }),
-    );
-    await page.clock.setFixedTime(Date.now() + 31_000);
-    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
-    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({
-      timeout: 15_000,
-    });
-    let release = () => {};
-    let started = () => {};
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const requested = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    await page.route("**/api/v1/audit-entries**", async (route) => {
-      if (new URL(route.request().url()).searchParams.has("hideSignIns"))
-        return route.fallback();
-      started();
-      await blocked;
-      await route.fallback().catch(() => {});
+          contentType: "application/problem+json",
+          json: {
+            type: "urn:resolay:problem:forbidden",
+            title: "Not allowed",
+            status: 403,
+          },
+        })
+        .catch(() => {});
     });
     try {
-      await page.getByRole("link", { name: "Audit log", exact: true }).click();
-      await requested;
-      await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(
-        0,
+      await page.clock.setFixedTime(Date.now() + 31_000);
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
       );
+      await expect(
+        page.getByRole("heading", { name: "Not found" }),
+      ).toBeVisible({
+        timeout: 15_000,
+      });
+      await page.route("**/api/v1/audit-entries**", async (route) => {
+        if (new URL(route.request().url()).searchParams.has("hideSignIns"))
+          return route.fallback();
+        requested.resolve();
+        await release.promise;
+        await route.fallback().catch(() => {});
+      });
+      await page.getByRole("link", { name: "Audit log", exact: true }).click();
+      await requested.promise;
+      await expect(page).toHaveURL(/\/settings\/admin\/audit-log$/);
+      await expect(table).toHaveCount(0);
       await expect(
         page.getByRole("heading", { name: "Not found" }),
       ).toBeVisible();
     } finally {
-      release();
+      release.resolve();
     }
   });
 }
