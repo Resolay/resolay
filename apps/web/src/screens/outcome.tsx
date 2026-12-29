@@ -52,7 +52,7 @@ import {
   type ShownOutcome,
   showSavedOutcome,
 } from "../outcome-cache.ts";
-import { useComposeProject } from "../shell/command-host.tsx";
+import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import {
   groupRows,
@@ -375,10 +375,12 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
     locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
-  if (locked && openPicker) {
+  useLayoutEffect(() => {
+    if (!locked || !openPicker) return;
     setOpenPicker(null);
     setDateVersion(null);
-  }
+    focusPageHeading();
+  }, [locked, openPicker]);
   const picker = (name: Picker) => ({
     open: !locked && openPicker === name,
     onOpenChange: (open: boolean) => {

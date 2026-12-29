@@ -1,6 +1,7 @@
 import {
   getTaskRoute,
   listTasksRoute,
+  type ProjectId,
   type ProjectKey,
   type Task,
   TaskIdentifier,
@@ -8,7 +9,14 @@ import {
 import { createClient, isProblem } from "@resolay/sdk";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useId, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   api,
   apiFetch,
@@ -139,6 +147,7 @@ function Marked({ text, query }: { text: string; query: string }) {
 export function CommandPalette({
   title = "Command menu",
   groups,
+  availableTeamIds,
   views = [],
   outcomes = [],
   people = [],
@@ -149,6 +158,7 @@ export function CommandPalette({
 }: {
   title?: string;
   groups: (online: boolean) => CommandGroup[];
+  availableTeamIds: ProjectId[];
   views?: Command[];
   outcomes?: Command[] | undefined;
   people?: Command[];
@@ -158,13 +168,38 @@ export function CommandPalette({
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const online = useOnline();
-  const commands = groups(online);
-  const onlyTasks = commands.length === 0;
+  const [{ online: wasOnline, commands: snapshot }, setSnapshot] = useState(
+    () => ({
+      online,
+      commands: groups(online),
+    }),
+  );
+  const refresh = useEffectEvent((next: boolean) => {
+    if (wasOnline !== next)
+      setSnapshot({ online: next, commands: groups(next) });
+  });
+  useEffect(() => refresh(online), [online]);
+  const onlyTasks = snapshot.length === 0;
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const listId = useId();
   const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const currentTeams = useMemo(
+    () => new Set(availableTeamIds),
+    [availableTeamIds],
+  );
+  const commands = useMemo(
+    () =>
+      snapshot.map((group) => ({
+        ...group,
+        commands: group.commands.filter(
+          ({ teamIds }) =>
+            teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
+        ),
+      })),
+    [currentTeams, snapshot],
+  );
   const tasks = search.exact ? [search.exact, ...search.tasks] : search.tasks;
   const statuses = useQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
@@ -173,8 +208,21 @@ export function CommandPalette({
   const listed = [
     ...commands,
     { label: "Templates", commands: online ? templates : [] },
-    { label: "Views", commands: views },
-    { label: "Find a project", commands: outcomes, searchOnly: true },
+    {
+      label: "Views",
+      commands: views.filter(
+        ({ teamIds }) =>
+          teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
+      ),
+    },
+    {
+      label: "Find a project",
+      commands: (outcomes ?? []).filter(
+        ({ teamIds }) =>
+          teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
+      ),
+      searchOnly: true,
+    },
   ];
   const directory = { label: "People and agents", afterTasks: true };
   if (query.trim()) listed.push({ ...directory, commands: people });
@@ -221,8 +269,19 @@ export function CommandPalette({
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const active = chosen === null ? options[0]?.key : chosen;
+  const active =
+    chosen === undefined
+      ? search.searching
+        ? undefined
+        : options[0]?.key
+      : chosen;
   const activeIndex = options.findIndex(({ key }) => key === active);
+  useLayoutEffect(() => {
+    if (chosen === undefined && !search.searching && options.length)
+      setChosen(options[0]?.key ?? null);
+    else if (chosen !== undefined && chosen !== null && activeIndex < 0)
+      setChosen(null);
+  }, [activeIndex, chosen, options, search.searching]);
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
@@ -279,7 +338,7 @@ export function CommandPalette({
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
-          setChosen(null);
+          setChosen(undefined);
         }}
         onKeyDown={(event) => {
           if (composing(event.nativeEvent)) return;

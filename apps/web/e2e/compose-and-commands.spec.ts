@@ -6,6 +6,7 @@ import {
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  createViewRoute,
   deleteLabelRoute,
   getTaskRoute,
   listStatusesRoute,
@@ -54,6 +55,27 @@ async function join(api: Client, project: Project, reader: Reader) {
     params: { key: project.key, actorId: reader.user.id },
     body: { role: "member" },
   });
+}
+
+async function removeReaderFromTeam(
+  page: Page,
+  api: Parameters<typeof openSignedIn>[1],
+  project: Project,
+  reader: Reader,
+) {
+  await openSignedIn(page, api, `/teams/${project.key}/settings#members`);
+  const remove = page.getByRole("button", {
+    name: `Remove ${reader.user.displayName}`,
+    exact: true,
+  });
+  await remove.click();
+  const confirmation = page.getByRole("dialog", {
+    name: `Remove ${reader.user.displayName} from ${project.name}?`,
+  });
+  await confirmation
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(remove).toHaveCount(0);
 }
 
 async function newTask(
@@ -125,63 +147,150 @@ test("enter on project opens the matching team before the Projects commands", as
   await expect(page).toHaveURL(`/teams/${team.key}`);
 });
 
-test("an open command menu drops a team removed in another session without moving Enter to another command", async ({
+test("an open command menu removes entries for a team no longer in the list", async ({
   page,
   browser,
 }) => {
   const { api } = await workspace();
-  const team = await newProject(api, "Project Operations");
-  const reader = await newReader(api, team);
+  const first = await newProject(api, `Projects Alpha ${suffix()}`);
+  const second = await newProject(api, `Projects Zulu ${suffix()}`);
+  const reader = await newReader(api, first);
+  await join(api, second, reader);
+  const firstView = `Projects Alpha view ${suffix()}`;
+  const secondView = `Projects Zulu view ${suffix()}`;
+  await api.request(createViewRoute, {
+    body: { teamId: first.id, name: firstView, shared: true },
+  });
+  await api.request(createViewRoute, {
+    body: { teamId: second.id, name: secondView, shared: true },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { leadTeamId: first.id, name: `Projects Alpha outcome ${suffix()}` },
+  });
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   const other = await elsewhere.newPage();
   try {
-    await page.clock.install();
     await openSignedIn(page, reader.api);
-    await openSignedIn(other, api, `/teams/${team.key}/settings#members`);
+    await openSignedIn(other, api, `/teams/${first.key}/settings#members`);
 
     await page.keyboard.press("Control+k");
     const menu = commandMenu(page);
     const search = menu.getByRole("combobox");
-    await search.fill(team.name);
-    const entry = menu.getByRole("option", {
-      name: `Go to ${team.name}`,
+    await search.fill("projects");
+    const firstEntry = menu.getByRole("option", {
+      name: `Go to ${first.name}`,
       exact: true,
     });
-    await expect(entry).toBeVisible();
-    const entries = await menu.getByRole("option").allTextContents();
-    const selected = entries.findIndex((label) => label.includes(team.name));
-    expect(selected).toBeGreaterThanOrEqual(0);
-    await page.keyboard.press("ArrowUp");
-    for (let index = 0; index <= selected; index++)
-      await page.keyboard.press("ArrowDown");
-    await expect(entry).toHaveAttribute("aria-selected", "true");
+    const firstViews = menu.getByRole("option", {
+      name: `Go to Views of ${first.name}`,
+      exact: true,
+    });
+    const firstSavedView = menu.getByRole("option", {
+      name: `Go to view: ${firstView}`,
+      exact: true,
+    });
+    const firstProject = menu.getByRole("option", {
+      name: `Go to project: ${outcome.name}`,
+      exact: true,
+    });
+    const secondEntry = menu.getByRole("option", {
+      name: `Go to ${second.name}`,
+      exact: true,
+    });
+    const secondViews = menu.getByRole("option", {
+      name: `Go to Views of ${second.name}`,
+      exact: true,
+    });
+    const secondSavedView = menu.getByRole("option", {
+      name: `Go to view: ${secondView}`,
+      exact: true,
+    });
+    const projects = menu.getByRole("option", {
+      name: "Go to Projects",
+      exact: true,
+    });
+    for (const entry of [
+      firstEntry,
+      firstViews,
+      firstSavedView,
+      firstProject,
+      secondEntry,
+      secondViews,
+      secondSavedView,
+      projects,
+    ])
+      await expect(entry).toBeVisible();
 
-    const remove = other.getByRole("button", {
-      name: `Remove ${reader.user.displayName}`,
-      exact: true,
-    });
-    await remove.click();
-    const confirmation = other.getByRole("dialog", {
-      name: `Remove ${reader.user.displayName} from ${team.name}?`,
-    });
-    await confirmation
-      .getByRole("button", { name: "Remove", exact: true })
-      .click();
-    await expect(remove).toHaveCount(0);
-    const refreshed = page.waitForResponse(
-      (response) =>
-        response.request().method() === "GET" &&
-        new URL(response.url()).pathname === "/api/v1/projects",
-    );
-    await page.clock.fastForward(30_001);
+    await removeReaderFromTeam(other, api, first, reader);
     await returnToWindow(page);
-    await refreshed;
 
-    await expect(entry).toHaveCount(0);
+    for (const entry of [firstEntry, firstViews, firstSavedView, firstProject])
+      await expect(entry).toHaveCount(0);
+    for (const entry of [secondEntry, secondViews, secondSavedView, projects])
+      await expect(entry).toBeVisible();
+  } finally {
+    await elsewhere.close();
+  }
+});
+
+test("a vanished default or arrow-selected team command leaves Enter inactive until another arrow", async ({
+  page,
+  browser,
+}) => {
+  const { api } = await workspace();
+  const first = await newProject(api, `Projects Alpha ${suffix()}`);
+  const second = await newProject(api, `Projects Zulu ${suffix()}`);
+  const reader = await newReader(api, first);
+  await join(api, second, reader);
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const other = await elsewhere.newPage();
+  try {
+    await openSignedIn(page, reader.api);
+    await openSignedIn(other, api, `/teams/${first.key}/settings#members`);
+
+    await page.keyboard.press("Control+k");
+    const menu = commandMenu(page);
+    const search = menu.getByRole("combobox");
+    await search.fill("projects");
+    const firstEntry = menu.getByRole("option", {
+      name: `Go to ${first.name}`,
+      exact: true,
+    });
+    const secondEntry = menu.getByRole("option", {
+      name: `Go to ${second.name}`,
+      exact: true,
+    });
+    const projects = menu.getByRole("option", {
+      name: "Go to Projects",
+      exact: true,
+    });
+    await expect(firstEntry).toHaveAttribute("aria-selected", "true");
+    await expect(secondEntry).toBeVisible();
+
+    await removeReaderFromTeam(other, api, first, reader);
+    await returnToWindow(page);
+    await expect(firstEntry).toHaveCount(0);
+    await expect(secondEntry).toBeVisible();
+    await expect(search).not.toHaveAttribute("aria-activedescendant");
     const address = page.url();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(address);
     await expect(menu).toBeVisible();
+
+    await page.keyboard.press("ArrowDown");
+    await expect(secondEntry).toHaveAttribute("aria-selected", "true");
+    await removeReaderFromTeam(other, api, second, reader);
+    await returnToWindow(page);
+    await expect(secondEntry).toHaveCount(0);
+    await expect(projects).toBeVisible();
+    await expect(search).not.toHaveAttribute("aria-activedescendant");
+    const unchanged = page.url();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(unchanged);
+    await page.keyboard.press("ArrowDown");
+    await expect(projects).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL("/projects");
   } finally {
     await elsewhere.close();
   }
@@ -1695,7 +1804,7 @@ test.describe("search answers arriving at different times", () => {
         await expect(exactFirst ? ordinary : exact).toHaveCount(0);
         await expect(menu.getByText("Searching tasks…")).toBeVisible();
         if (exactFirst) await team.hover();
-        else for (const _ of [1, 2]) await field.press("ArrowDown");
+        else await ordinary.hover();
         await expect(chosen).toHaveAttribute("aria-selected", "true");
         held.resolve();
         await expect(menu.getByText("Searching tasks…")).toHaveCount(0);

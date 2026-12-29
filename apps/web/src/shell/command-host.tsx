@@ -397,9 +397,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const closeAndNavigate = (go: () => Promise<void>) =>
     close({ kind: "navigated", navigate: go });
 
-  const jump = (id: string, label: string, href: string): Command => ({
+  const jump = (
+    id: string,
+    label: string,
+    href: string,
+    teamIds?: Command["teamIds"],
+  ): Command => ({
     id,
     label,
+    ...(teamIds ? { teamIds } : {}),
     icon: <Chevron className="-rotate-90" />,
     run: () => closeAndNavigate(() => navigate({ href })),
   });
@@ -422,6 +428,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
         .map(({ id, name }) => ({
           id,
           label: `Go to view: ${name}`,
+          teamIds: [teamId],
           icon: <Chevron className="-rotate-90" />,
           run: () => {
             const params = { key, id };
@@ -432,9 +439,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
     );
 
   function commandGroups(online: boolean): CommandGroup[] {
-    const goTo = (id: string, page: string, to: string) => ({
+    const goTo = (
+      id: string,
+      page: string,
+      to: string,
+      teamIds?: Command["teamIds"],
+    ) => ({
       id,
       label: `Go to ${page}`,
+      ...(teamIds ? { teamIds } : {}),
       icon: <Chevron className="-rotate-90" />,
       run: () => closeAndNavigate(() => navigate({ href: to })),
     });
@@ -496,6 +509,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,
+            teamIds: [project.id],
             icon: <TeamTile name={project.name} />,
             run: () =>
               closeAndNavigate(() =>
@@ -524,7 +538,12 @@ export function CommandHost({ children }: { children: ReactNode }) {
               }),
           })),
           ...projects.map(({ id, key, name }) =>
-            goTo(`team-views-${id}`, `Views of ${name}`, `/teams/${key}/views`),
+            goTo(
+              `team-views-${id}`,
+              `Views of ${name}`,
+              `/teams/${key}/views`,
+              [id],
+            ),
           ),
           goTo("waiting", "Waiting for you", "/my-tasks/assigned#waiting"),
           goTo("browse", "Browse teams", "/teams"),
@@ -630,11 +649,17 @@ export function CommandHost({ children }: { children: ReactNode }) {
         {overlay.kind === "commandMenu" ? (
           <CommandPalette
             groups={commandGroups}
+            availableTeamIds={projects.map(({ id }) => id)}
             views={viewCommands}
             outcomes={
               !outcomes.isError || networkFailures.has(outcomes.error)
-                ? outcomes.data?.map(({ id, name }) =>
-                    jump(id, `Go to project: ${name}`, `/project/${id}`),
+                ? outcomes.data?.map(({ id, name, teams }) =>
+                    jump(
+                      id,
+                      `Go to project: ${name}`,
+                      `/project/${id}`,
+                      teams.map(({ id }) => id),
+                    ),
                   )
                 : undefined
             }

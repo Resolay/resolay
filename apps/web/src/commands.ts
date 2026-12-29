@@ -1,4 +1,4 @@
-import type { Task } from "@resolay/schema";
+import type { ProjectId, Task } from "@resolay/schema";
 import type { ReactNode } from "react";
 
 export type Command = {
@@ -9,6 +9,7 @@ export type Command = {
   icon: ReactNode;
   shortcut?: string;
   worksOffline?: boolean;
+  teamIds?: ProjectId[];
   run: () => void;
 };
 
