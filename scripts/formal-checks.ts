@@ -191,6 +191,24 @@ export const inventory = {
     ],
     invariants: ["confirmedBoardStays"],
   },
+  "open-task-read": {
+    actions: [
+      "arrive",
+      "show",
+      "leave",
+      "returnToPage",
+      "startChange",
+      "finishChange",
+      "send",
+      "settle",
+    ],
+    invariants: [
+      "oneReadAtATime",
+      "readOnlyShown",
+      "successfulReadSentOnce",
+      "noReadDuringChange",
+    ],
+  },
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
@@ -937,6 +955,11 @@ export const checks = {
     minimumStates: 6,
     singleWorker: true,
   },
+  "formal/open-task-read.tla.ts": {
+    inventory: inventory["open-task-read"],
+    minimumStates: 10,
+    singleWorker: true,
+  },
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
@@ -1681,6 +1704,30 @@ export const checks = {
     "confirmedBoardStays",
     "saveBoard publishSave confirmSave",
     valueIs("shown", "list"),
+  ),
+  "formal/mutants/open-task-read-during-change.tla.ts": mutant(
+    "open-task-read",
+    "noReadDuringChange",
+    "startChange send",
+    valueIs("readDuringChange", true),
+  ),
+  "formal/mutants/open-task-read-stale-failure.tla.ts": mutant(
+    "open-task-read",
+    "successfulReadSentOnce",
+    "arrive send show settle(false) send returnToPage settle(true) send",
+    valueIs("duplicateSuccess", true),
+  ),
+  "formal/mutants/open-task-read-unshown.tla.ts": mutant(
+    "open-task-read",
+    "readOnlyShown",
+    "arrive send",
+    valueIs("readBeyondShown", true),
+  ),
+  "formal/mutants/open-task-read-overlap.tla.ts": mutant(
+    "open-task-read",
+    "oneReadAtATime",
+    "arrive send show send",
+    valueIs("pending", [0, 1]),
   ),
   "formal/mutants/inbox-pending-read-stale-list.tla.ts": mutant(
     "inbox-pending-read",

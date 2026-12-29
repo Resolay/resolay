@@ -491,8 +491,12 @@ test("a sub-task of a task in an archived project is refused once with its title
   const shown = await open(page, task);
   const keys = new Set<string | undefined>();
   page.on("request", (request) => {
-    if (request.method() === "POST")
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === createTaskRoute.path
+    ) {
       keys.add(request.headers()["idempotency-key"]);
+    }
   });
   await shown.add.click();
   await shown.field.fill("Sweep the barn");

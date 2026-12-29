@@ -5,6 +5,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   deleteCommentRoute,
+  listNotificationsRoute,
   resolveCommentRoute,
   setProjectMemberRoute,
   updateCommentRoute,
@@ -110,9 +111,16 @@ test("search jumps locally to folded entries and keeps the reply draft in place"
 
   const requests: string[] = [];
   page.on("request", (request) => {
+    const url = new URL(request.url());
+    const isBadgeRead =
+      request.method() === "GET" &&
+      url.pathname === listNotificationsRoute.path &&
+      url.searchParams.get("unreadOnly") === "true";
     if (
-      /\/(api|oauth)\//.test(new URL(request.url()).pathname) &&
-      !request.url().includes("changesOnly=true")
+      /\/(api|oauth)\//.test(url.pathname) &&
+      !isBadgeRead &&
+      url.pathname !== `/api/v1/tasks/${params.ref}/notifications/read` &&
+      url.searchParams.get("changesOnly") !== "true"
     )
       requests.push(request.url());
   });

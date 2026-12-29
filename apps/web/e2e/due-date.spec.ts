@@ -188,7 +188,12 @@ test("a partly typed due date creates no task until it is completed", async ({
   const date = dialog.getByLabel("Due date");
   const posts: unknown[] = [];
   page.on("request", (request) => {
-    if (request.method() === "POST") posts.push(request.postDataJSON());
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === createTaskRoute.path
+    ) {
+      posts.push(request.postDataJSON());
+    }
   });
 
   await page.keyboard.press("c");
