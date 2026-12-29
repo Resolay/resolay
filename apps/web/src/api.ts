@@ -151,7 +151,6 @@ import { mergeInSortOrder, teamViews, uniqueById } from "./task-list.ts";
 import {
   keepingANewerShownTask,
   keepingNewerShownTasks,
-  taskBatches,
   withNewerVersions,
 } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
@@ -800,9 +799,8 @@ export function showSavedTask(
   before = saved,
 ) {
   if (!session?.isCurrent()) return;
-  if (!taskBatches.has(queryClient))
-    for (const id of new Set([saved.outcomeId, before.outcomeId]))
-      invalidateOutcomeProgress(queryClient, session, id);
+  for (const id of new Set([saved.outcomeId, before.outcomeId]))
+    invalidateOutcomeProgress(queryClient, session, id);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
     !shown || shown.version >= saved.version ? shown : { ...shown, ...saved },
   );

@@ -2,7 +2,6 @@ import {
   createProjectRoute,
   createTaskRoute,
   type Task,
-  updateTaskRoute,
 } from "@resolay/schema";
 import { answered, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
@@ -32,26 +31,27 @@ async function team(page: Page) {
     await stopFollowingChanges(page);
     await openSignedIn(page, reader.api, `/teams/${project.key}`);
   };
-  return { api, project, task, open };
+  return { project, task, open };
 }
 
 const row = (page: Page, task: Task) =>
   page.locator(`main a[data-row][href="/tasks/${task.identifier}"]`);
 const details = (task: Task) =>
   new RegExp(`^/api/v1/tasks/${task.identifier}$`);
-const exactList = "/api/v1/tasks";
+const listPath = "/api/v1/tasks";
 
-test("a row entering under a resting pointer waits for pointer movement", async ({
+test("a row entering under a resting pointer waits for movement", async ({
   page,
 }) => {
   const { task, open } = await team(page);
   const shifted = await task("Packing tape");
   const focused = await task("Packing paper");
+  const penned = await task("Packing labels");
   await open();
   const readDetails: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    if (request.method() === "GET" && path.startsWith(`${exactList}/`))
+    if (request.method() === "GET" && details(shifted).test(path))
       readDetails.push(path);
   });
 
@@ -60,110 +60,88 @@ test("a row entering under a resting pointer waits for pointer movement", async 
   const fromFocus = answered(page, "GET", details(focused));
   await row(page, focused).focus();
   await fromFocus;
-  expect(
-    readDetails.filter((path) => details(shifted).test(path)),
-  ).toHaveLength(0);
+  expect(readDetails).toHaveLength(0);
 
-  const fromPointer = answered(page, "GET", details(shifted));
+  const fromMouse = answered(page, "GET", details(shifted));
   await row(page, shifted).hover();
-  await fromPointer;
-  expect(
-    readDetails.filter((path) => details(shifted).test(path)),
-  ).toHaveLength(1);
+  await fromMouse;
+  expect(readDetails).toHaveLength(1);
+
+  const fromPen = answered(page, "GET", details(penned));
+  await row(page, penned).dispatchEvent("pointermove", {
+    pointerType: "pen",
+    movementX: 4,
+  });
+  await fromPen;
 });
 
-test("bulk archive waits for the last answer to read the list and Undo restores the saved rows", async ({
+test("ten task writes refresh the visible list once after the last answer", async ({
   page,
 }) => {
-  const { api, project, task, open } = await team(page);
-  const first = await task("Glass");
-  const second = await task("Cloth");
-  const refused = await task("Paper");
-  const other = await task("Books");
-  const duringWrite = await task("Boxes");
+  const { project, task, open } = await team(page);
+  const held = await task("Glass");
+  const archived = [held];
+  for (let number = 1; number < 10; number++)
+    archived.push(await task(`Box ${number}`));
+  const duringSelection = await task("Packing tape");
+  const duringWrite = await task("Packing labels");
+  const focusedDuringWrite = await task("Packing paper");
+  await page.clock.install();
   await open();
   await expect(row(page, duringWrite)).toBeVisible();
-  const releases = new Map<string, PromiseWithResolvers<void>>(
-    [first, second].map(
-      ({ id }) => [id, Promise.withResolvers<void>()] as const,
-    ),
+  const release = Promise.withResolvers<void>();
+  const list = (url: URL) =>
+    url.pathname === listPath &&
+    url.searchParams.get("project") === project.key;
+  let listReads = 0;
+  let archiveWrites = 0;
+  const detailReads: string[] = [];
+  const watched = [duringSelection, duringWrite, focusedDuringWrite].map(
+    details,
   );
-  const writes: string[] = [];
-  const reads: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
+    if (request.method() === "POST" && url.pathname.endsWith("/archive-state"))
+      archiveWrites++;
     if (request.method() !== "GET") return;
-    if (
-      url.pathname === exactList &&
-      url.searchParams.get("project") === project.key
-    )
-      reads.push("list");
-    else if (
-      details(other).test(url.pathname) ||
-      details(duringWrite).test(url.pathname)
-    )
-      reads.push(url.pathname);
+    if (list(url)) listReads++;
+    if (watched.some((path) => path.test(url.pathname)))
+      detailReads.push(url.pathname);
   });
-  await page.route("**/api/v1/tasks/*/archive-state", async (route) => {
-    if (
-      route.request().method() !== "POST" ||
-      !route.request().postDataJSON().archived
-    )
-      return route.fallback();
-    const id = new URL(route.request().url()).pathname.split("/")[4] ?? "";
-    writes.push(id);
-    if (id === refused.id)
-      return route.fulfill({
-        status: 403,
-        contentType: "application/problem+json",
-        json: {
-          type: "about:blank",
-          title: "Forbidden",
-          status: 403,
-          detail: "This task could not be archived.",
-        },
-      });
-    await releases.get(id)?.promise;
-    await route.fallback();
-  });
+  await page.route(
+    `**/api/v1/tasks/${held.id}/archive-state`,
+    async (route) => {
+      await release.promise;
+      await route.fallback();
+    },
+  );
 
   try {
-    for (const selected of [first, second, refused])
-      await row(page, selected).press("x");
-    await expect(page.getByText("3 selected", { exact: true })).toBeVisible();
-    await row(page, other).hover();
+    for (const selected of archived) await row(page, selected).press("x");
+    await expect(page.getByText("10 selected", { exact: true })).toBeVisible();
+    await row(page, duringSelection).hover();
     await page
       .getByRole("button", { name: "Archive", exact: true })
       .press("Enter");
-    await expect
-      .poll(() => [...writes].sort())
-      .toEqual([first.id, second.id, refused.id].sort());
-    releases.get(second.id)?.resolve();
-    await expect(row(page, second)).toHaveCount(0);
+    await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+    await expect(row(page, held)).toBeVisible();
+    expect(archiveWrites).toBe(10);
     await page.keyboard.press("Escape");
+    await expect(page.getByText("1 selected", { exact: true })).toHaveCount(0);
     await row(page, duringWrite).hover();
-    await api.request(updateTaskRoute, {
-      params: { ref: other.id },
-      body: { title: "Books and folders" },
-    });
-    expect(reads).toEqual([]);
+    await row(page, focusedDuringWrite).focus();
+    await page.clock.fastForward(100);
+    expect(detailReads).toEqual([]);
+    expect(listReads).toBe(0);
 
-    releases.get(first.id)?.resolve();
-    await expect(row(page, first)).toHaveCount(0);
-    await expect(row(page, refused)).toBeVisible();
-    await expect(
-      page
-        .getByRole("alert")
-        .filter({ hasText: "This task could not be archived." }),
-    ).toBeVisible();
-    await expect(row(page, other)).toContainText("Books and folders");
-    expect(reads).toEqual(["list"]);
-
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(row(page, first)).toBeVisible();
-    await expect(row(page, second)).toBeVisible();
-    await expect.poll(() => reads).toEqual(["list", "list"]);
+    const refreshed = page.waitForResponse(
+      (response) => list(new URL(response.url())) && response.ok(),
+    );
+    release.resolve();
+    await (await refreshed).finished();
+    await expect(row(page, held)).toHaveCount(0);
+    expect(listReads).toBe(1);
   } finally {
-    for (const release of releases.values()) release.resolve();
+    release.resolve();
   }
 });

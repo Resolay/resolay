@@ -1,14 +1,9 @@
 import type { ListedTask } from "@resolay/schema";
-import type {
-  QueryClient,
-  QueryFunctionContext,
-  QueryKey,
-} from "@tanstack/react-query";
+import type { QueryFunctionContext, QueryKey } from "@tanstack/react-query";
 
 const queues = new Map<string, Promise<unknown>>();
 
 export const taskWritesUnderWay = () => queues.size > 0;
-export const taskBatches = new WeakMap<QueryClient, { pending: number }>();
 
 export function inTurn<Result>(
   taskId: string,

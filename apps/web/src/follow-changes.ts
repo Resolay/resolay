@@ -15,57 +15,11 @@ import {
   savedReads,
 } from "./api.ts";
 import { connectivity } from "./connectivity.ts";
-import { taskBatches, taskWritesUnderWay } from "./task-writes.ts";
+import { taskWritesUnderWay } from "./task-writes.ts";
 
 const unknown = { lastSeq: Number.MAX_SAFE_INTEGER, readOnceMore: true };
 const owed = new WeakMap<Query, object>();
 const reconnected = new WeakSet<QueryClient>();
-const batchReadsThrough = new WeakMap<QueryClient, number>();
-const batchReads = ({ queryKey: [subject] }: Query) =>
-  subject === "tasks" || subject === "outcomes";
-
-async function eventHead() {
-  const limit = 200;
-  const since = new Date().toISOString();
-  const signal = AbortSignal.timeout(10_000);
-  let after: number | undefined;
-  for (;;) {
-    const page = await api.request(listEventsRoute, {
-      query: { after, since, limit, types: "task.created" },
-      signal,
-    });
-    if (page.data.length < limit) return page.lastSeq;
-    after = page.lastSeq;
-  }
-}
-
-export function beginTaskBatch(client: QueryClient, isCurrent: () => boolean) {
-  const running = taskBatches.get(client);
-  const batch = running?.pending ? running : { pending: 0 };
-  taskBatches.set(client, batch);
-  if (batch.pending++ === 0) void client.cancelQueries(changesQuery);
-  return async (afterRead?: () => void) => {
-    const current = () => taskBatches.get(client) === batch;
-    --batch.pending;
-    try {
-      if (batch.pending || !isCurrent()) return;
-      const head = await eventHead().catch(() => undefined);
-      if (!current() || !isCurrent()) return;
-      if (head !== undefined) batchReadsThrough.set(client, head);
-      for (const query of client
-        .getQueryCache()
-        .findAll({ predicate: batchReads, type: "active" }))
-        owed.set(query, {});
-      await client.invalidateQueries({ predicate: batchReads });
-    } finally {
-      try {
-        afterRead?.();
-      } finally {
-        if (current() && !batch.pending) taskBatches.delete(client);
-      }
-    }
-  };
-}
 
 export const rememberRead: QueryPersister = async (read, context, query) => {
   const debt = owed.get(query);
@@ -92,7 +46,6 @@ const isBusy = (client: QueryClient) =>
   client.isMutating({
     predicate: ({ options }) => options.mutationKey !== readVisitKey,
   }) > 0 ||
-  taskBatches.has(client) ||
   taskWritesUnderWay() ||
   settingsPage.test(location.pathname) ||
   document.querySelector(openOverlay) !== null;
@@ -126,35 +79,21 @@ const pollOnReturn = ({
 
 export const changesQuery = queryOptions({
   queryKey: ["changes"],
-  queryFn: async ({ client, queryKey, signal }) => {
+  queryFn: async ({ client, queryKey }) => {
     let held = client.getQueryData<typeof unknown>(queryKey) ?? unknown;
     if (isBusy(client)) return held;
     void readAssignedAgain(client);
-    const check = (after: number) =>
-      api.request(listEventsRoute, {
-        query: { after, changesOnly: "true" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      });
-    const through = batchReadsThrough.get(client);
-    const { lastSeq, changed = false } = await check(held.lastSeq);
-    const tasksChanged =
-      changed && through !== undefined && held.lastSeq < through
-        ? (await check(through)).changed
-        : changed;
+    const { lastSeq, changed = false } = await api.request(listEventsRoute, {
+      query: { after: held.lastSeq, changesOnly: "true" },
+      signal: AbortSignal.timeout(10_000),
+    });
     held = client.getQueryData<typeof unknown>(queryKey) ?? held;
-    if (signal.aborted || isBusy(client)) return held;
-    if (through !== undefined && lastSeq >= through)
-      batchReadsThrough.delete(client);
-    const rejoined = reconnected.delete(client);
-    const readOnceMore = rejoined || held.readOnceMore;
+    if (isBusy(client)) return held;
+    const readOnceMore = reconnected.delete(client) || held.readOnceMore;
     const filters = { predicate: isFollowed };
     for (const query of client.getQueryCache().findAll(filters)) {
       const active = query.isActive() && !query.isStatic();
-      if (
-        batchReads(query) && through !== undefined
-          ? tasksChanged || rejoined
-          : changed || readOnceMore
-      ) {
+      if (changed || readOnceMore) {
         query.invalidate();
         if (active) owed.set(query, {});
       }

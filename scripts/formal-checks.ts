@@ -235,21 +235,6 @@ export const inventory = {
     actions: ["enqueue", "settle", "startRead", "answerRead"],
     invariants: ["visibleRowsMatchWrites", "oneRefreshPerDrain"],
   },
-  "task-batch-reads": {
-    actions: [
-      "startOldRead",
-      "startBatch",
-      "commitTask",
-      "answerTask",
-      "answerOldRead",
-      "teammateChangesTask",
-      "startFinalRead",
-      "answerFinalRead",
-      "fanOut",
-      "poll",
-    ],
-    invariants: ["rowsDoNotGoBack", "batchIsReadOnce", "batchReadSeesTeammate"],
-  },
   "notification-poll": {
     actions: ["publish", "fanOut", "look", "read"],
     invariants: ["settledPageHasNotifications"],
@@ -1041,11 +1026,6 @@ export const checks = {
   },
   "formal/inbox-write-burst.tla.ts": {
     inventory: inventory["inbox-write-burst"],
-    minimumStates: 40,
-    singleWorker: true,
-  },
-  "formal/task-batch-reads.tla.ts": {
-    inventory: inventory["task-batch-reads"],
     minimumStates: 40,
     singleWorker: true,
   },
@@ -1858,24 +1838,6 @@ export const checks = {
     "visibleRowsMatchWrites",
     "startRead settle(true) answerRead",
     valueIs("shown", 3),
-  ),
-  "formal/mutants/task-batch-reads-old-row.tla.ts": mutant(
-    "task-batch-reads",
-    "rowsDoNotGoBack",
-    "startOldRead startBatch commitTask(*) answerTask(*) answerOldRead",
-    valueIs("wentBack", true),
-  ),
-  "formal/mutants/task-batch-reads-repeat.tla.ts": mutant(
-    "task-batch-reads",
-    "batchIsReadOnce",
-    "startBatch commitTask(*) commitTask(*) answerTask(*) answerTask(*) startFinalRead answerFinalRead poll",
-    valueIs("repeated", true),
-  ),
-  "formal/mutants/task-batch-reads-miss-teammate.tla.ts": mutant(
-    "task-batch-reads",
-    "batchReadSeesTeammate",
-    "startBatch commitTask(*) teammateChangesTask startFinalRead answerFinalRead",
-    valueIs("refreshed", true),
   ),
   "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
     "notification-poll",
