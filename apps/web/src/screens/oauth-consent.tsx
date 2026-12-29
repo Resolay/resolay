@@ -165,7 +165,7 @@ function Consent({
           )}
         </dl>
         {consent.loopbackRedirect ? (
-          <p className="rounded-md border border-line bg-hover/60 p-3 text-[13px]">
+          <p className="text-[13px]">
             {`This app receives the approval on this device (${consent.redirectHost}). Approve only if you started this connection.`}
           </p>
         ) : null}

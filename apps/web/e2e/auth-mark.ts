@@ -26,7 +26,10 @@ function shapesOf(svg: string) {
 }
 
 export async function expectAuthMark(page: Page, theme: AuthMarkTheme) {
-  const mark = page.getByRole("img", { name: "Resolay", exact: true });
+  const bar = page.getByRole("main").locator("header");
+  await expect(bar.getByText("Resolay", { exact: true })).toBeVisible();
+  const mark = bar.locator("svg");
+  await expect(mark).toHaveAttribute("aria-hidden", "true");
   await expect(mark).toBeVisible();
   expect(await mark.boundingBox()).toMatchObject({ width: 32, height: 32 });
 
