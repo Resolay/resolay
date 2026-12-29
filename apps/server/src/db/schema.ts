@@ -1419,6 +1419,30 @@ export const taskDuplicate = pgTable(
   ],
 );
 
+export const taskRelation = pgTable(
+  "task_relation",
+  {
+    taskA: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    taskB: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    createdById: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskA, table.taskB] }),
+    check("task_relation_ordered", sql`${table.taskA} < ${table.taskB}`),
+    index("task_relation_task_b").on(table.taskB),
+  ],
+);
+
 export const dependency = pgTable(
   "dependency",
   {

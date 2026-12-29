@@ -1,6 +1,11 @@
 import "prosemirror-view/style/prosemirror.css";
 import type { MarkType, Node } from "prosemirror-model";
-import { EditorState, Plugin, type Transaction } from "prosemirror-state";
+import {
+  type Command,
+  EditorState,
+  Plugin,
+  type Transaction,
+} from "prosemirror-state";
 import {
   Decoration,
   DecorationSet,
@@ -9,6 +14,7 @@ import {
 } from "prosemirror-view";
 import {
   type CSSProperties,
+  Fragment,
   type ReactNode,
   useEffect,
   useId,
@@ -45,13 +51,23 @@ import {
   type Trigger,
   triggerAt,
 } from "../markdown/suggest.ts";
+import { type TableContext, tableContext } from "../markdown/table.ts";
 import { sessionEnded } from "../session-tabs.ts";
 import { composing } from "../shell-keys.ts";
 import type { MarkdownEditorProps } from "./markdown.tsx";
+import {
+  Menu as Dropdown,
+  MenuItem as DropdownItem,
+  MenuContent,
+  MenuLabel,
+  MenuSeparator,
+  MenuTrigger,
+} from "./menu.tsx";
 
 export { TaskDescription } from "../screens/task-description.tsx";
 
 type SelectionBar = { top: number; left: number; active: string[] };
+type TableControl = TableContext & { top: number; left: number };
 type LinkEditor = {
   from: number;
   to: number;
@@ -186,6 +202,9 @@ export function MarkdownEditor({
   const menuRef = useRef<Menu | null>(null);
   const refreshMentions = useRef<(() => void) | null>(null);
   const [bar, setBar] = useState<SelectionBar | null>(null);
+  const [tableControl, setTableControl] = useState<TableControl | null>(null);
+  const tableMenuOpen = useRef(false);
+  const afterTableMenu = useRef<(() => void) | null>(null);
   const [link, setLink] = useState<LinkEditor | null>(null);
   const [pasteNotice, setPasteNotice] = useState("");
   const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
@@ -221,7 +240,8 @@ export function MarkdownEditor({
 
   useImperativeHandle(ref, () => ({
     hasFocus: () =>
-      editorScope.current?.contains(document.activeElement) ?? false,
+      tableMenuOpen.current ||
+      (editorScope.current?.contains(document.activeElement) ?? false),
     focus: () => {
       view.current?.focus();
       view.current?.dom.scrollIntoView({ block: "center" });
@@ -232,6 +252,8 @@ export function MarkdownEditor({
       if (current === null) return;
       setLink(null);
       setBar(null);
+      tableMenuOpen.current = false;
+      setTableControl(null);
       current.updateState(
         EditorState.create({
           doc: parseMarkdown(markdown),
@@ -249,11 +271,13 @@ export function MarkdownEditor({
     const dismissPopupsOnFocusOut = (event: FocusEvent) => {
       if (
         !sessionEnded() &&
+        !tableMenuOpen.current &&
         !scope.contains(event.relatedTarget as globalThis.Node | null) &&
         !scope.contains(document.activeElement)
       ) {
         setBar(null);
         setLink(null);
+        setTableControl(null);
       }
     };
     scope.addEventListener("focusout", dismissPopupsOnFocusOut);
@@ -261,12 +285,12 @@ export function MarkdownEditor({
       menuRef.current = next;
       setMenuState(next);
     };
-    const itemsFor = (trigger: Trigger): MenuItem[] => {
+    const itemsFor = (trigger: Trigger, state: EditorState): MenuItem[] => {
       if (trigger.kind === "slash") {
-        return slashMatches(trigger.query).map((item) => ({
+        return slashMatches(trigger.query, state).map((item) => ({
           key: item.label,
           label: item.label,
-          run: (state) => applySlash(state, trigger, item),
+          run: (next) => applySlash(next, trigger, item),
         }));
       }
       const { people, tasks } = latest.current.mentions;
@@ -298,7 +322,7 @@ export function MarkdownEditor({
       if (typed && from !== undefined && from !== mentionFrom)
         latest.current.mentions.requestTasks?.();
       mentionFrom = from;
-      const items = trigger === null ? [] : itemsFor(trigger);
+      const items = trigger === null ? [] : itemsFor(trigger, editor.state);
       const screen = window.visualViewport;
       if (trigger === null || screen === null || items.length === 0) {
         setMenu(null);
@@ -339,6 +363,33 @@ export function MarkdownEditor({
         },
       );
       return found;
+    };
+    const refreshTable = (editor: EditorView) => {
+      const context =
+        editor.editable &&
+        (editor.hasFocus() ||
+          tableMenuOpen.current ||
+          scope.contains(document.activeElement))
+          ? tableContext(editor.state)
+          : null;
+      const dom = context ? editor.nodeDOM(context.tablePos) : null;
+      if (!context || !(dom instanceof HTMLElement)) {
+        setTableControl(null);
+        return;
+      }
+      const rect = dom.getBoundingClientRect();
+      const box = positioned.getBoundingClientRect();
+      const top =
+        rect.top >= 40
+          ? rect.top - 36
+          : Math.min(window.innerHeight - 36, rect.bottom + 4);
+      setTableControl({
+        ...context,
+        top: Math.max(4, top) - box.top,
+        left:
+          Math.max(4, Math.min(window.innerWidth - 36, rect.right - 32)) -
+          box.left,
+      });
     };
     const refreshBar = (editor: EditorView) => {
       const { selection, doc } = editor.state;
@@ -492,11 +543,11 @@ export function MarkdownEditor({
         },
         handleKeyDown: (target, event) => {
           if (event.altKey && event.key === "F10") {
-            const toolbar = scope.querySelector<HTMLElement>(
-              '[role="toolbar"] button',
-            );
-            if (toolbar) {
-              toolbar.focus();
+            const control =
+              scope.querySelector<HTMLElement>('[role="toolbar"] button') ??
+              scope.querySelector<HTMLElement>("[data-table-options]");
+            if (control) {
+              control.focus();
               event.preventDefault();
               return true;
             }
@@ -529,11 +580,17 @@ export function MarkdownEditor({
         handleDOMEvents: {
           focus: (target) => {
             refreshBar(target);
+            refreshTable(target);
             return false;
           },
           blur: (_view, event) => {
-            if (!scope.contains(event.relatedTarget as globalThis.Node | null))
+            if (
+              !tableMenuOpen.current &&
+              !scope.contains(event.relatedTarget as globalThis.Node | null)
+            ) {
               setBar(null);
+              setTableControl(null);
+            }
             setMenu(null);
             latest.current.onBlur?.();
             return false;
@@ -551,6 +608,7 @@ export function MarkdownEditor({
           }
           refreshMenu(editor, tr.docChanged);
           refreshBar(editor);
+          refreshTable(editor);
         },
       },
     );
@@ -564,6 +622,7 @@ export function MarkdownEditor({
     }
     const followCaret = () => {
       if (menuRef.current !== null) refreshMenu(editor);
+      if (scope.querySelector("[data-table-options]")) refreshTable(editor);
     };
     window.addEventListener("scroll", followCaret, true);
     window.addEventListener("resize", followCaret);
@@ -726,9 +785,81 @@ export function MarkdownEditor({
     editor.focus();
   };
 
+  const runTableCommand = (command: Command) => {
+    afterTableMenu.current = () => {
+      const current = view.current;
+      if (!current) return;
+      command(current.state, (tr) => current.dispatch(tr));
+      current.focus();
+    };
+  };
+
   const editor = (
     <div ref={editorScope}>
       <div ref={mount} />
+      {!readOnly && tableControl !== null && link === null ? (
+        <Dropdown
+          onOpenChange={(open) => {
+            tableMenuOpen.current = open;
+          }}
+        >
+          <MenuTrigger
+            aria-label="Table options"
+            data-table-options
+            onMouseDown={(event) => event.preventDefault()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                view.current?.focus();
+              }
+            }}
+            className="absolute z-40 grid size-8 place-items-center rounded-md border border-line bg-surface text-base text-ink-muted shadow-sm hover:bg-hover hover:text-ink"
+            style={{ top: tableControl.top, left: tableControl.left }}
+          >
+            <span aria-hidden>⋯</span>
+          </MenuTrigger>
+          <MenuContent
+            align="end"
+            onCloseAutoFocus={(event) => {
+              if (afterTableMenu.current) {
+                event.preventDefault();
+                afterTableMenu.current();
+                afterTableMenu.current = null;
+              } else if (
+                document.activeElement !== document.body &&
+                !editorScope.current?.contains(document.activeElement)
+              ) {
+                setTableControl(null);
+              }
+            }}
+          >
+            {(["add", "align", "delete"] as const).map((group) => (
+              <Fragment key={group}>
+                {group !== "add" && <MenuSeparator />}
+                {group === "align" && <MenuLabel>Align column</MenuLabel>}
+                {tableControl.actions
+                  .filter((action) => action.group === group)
+                  .map((action) => (
+                    <DropdownItem
+                      key={action.label}
+                      current={
+                        action.align !== undefined &&
+                        tableControl.align === action.align
+                      }
+                      className={
+                        action.label === "Delete table" ? "text-danger" : ""
+                      }
+                      onSelect={() => runTableCommand(action.command)}
+                    >
+                      {action.label}
+                    </DropdownItem>
+                  ))}
+              </Fragment>
+            ))}
+          </MenuContent>
+        </Dropdown>
+      ) : null}
       {!readOnly && bar !== null && link === null && menu === null ? (
         <div
           role="toolbar"
