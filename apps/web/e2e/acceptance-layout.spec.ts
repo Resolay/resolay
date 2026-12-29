@@ -385,7 +385,7 @@ test("at 390 pixels the first team task starts higher and Team settings is reach
       expect(item?.width).toBeGreaterThanOrEqual(24);
       expect(item?.height).toBeGreaterThanOrEqual(24);
       await page.keyboard.press("Enter");
-      await expect(page).toHaveURL(/\/teams\/[^/]+\/settings$/);
+      await expect(page).toHaveURL(/\/teams\/[^/]+\/settings\/general$/);
     },
   );
 });

@@ -420,10 +420,8 @@ for (const width of [1280, 390]) {
     const teamSettings = menu.getByRole("menuitem", { name: "Team settings" });
     await moveFocusTo(page, "ArrowDown", teamSettings);
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(`/teams/${team.key}/settings`);
-    await expect(
-      page.getByRole("region", { name: "Name and key" }),
-    ).toBeVisible();
+    await expect(page).toHaveURL(`/teams/${team.key}/settings/general`);
+    await expect(page.getByRole("region", { name: "General" })).toBeVisible();
     await expect(drawer).toBeHidden();
 
     await openSignedIn(page, member.api, taskPath);

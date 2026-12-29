@@ -387,9 +387,7 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
     await keys.tabTo(link);
     await keys.press("Enter");
     await keys.expectOn(url, heading);
-    await expect(
-      nav.getByRole("link", { name: heading, exact: true }),
-    ).toHaveAttribute("aria-current", "page");
+    await expect(link).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
   await keys.tabTo(teamActions);

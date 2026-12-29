@@ -47,7 +47,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(ada).toHaveURL(`/teams/${project.key}`);
   await ada.getByRole("link", { name: "Team settings", exact: true }).click();
 
-  const settings = ada.getByRole("navigation", { name: "Settings" });
+  const settings = ada
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("list", { name: project.name, exact: true });
   await settings.getByRole("link", { name: "Members", exact: true }).click();
   const members = ada.getByRole("region", { name: "Members" });
   await members

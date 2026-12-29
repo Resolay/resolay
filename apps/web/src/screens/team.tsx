@@ -449,7 +449,7 @@ export function ProjectTaskHeader({
               {managesProject(project, me) ? (
                 <Link
                   to="/teams/$key/settings/{-$section}"
-                  params={{ key: project.key }}
+                  params={{ key: project.key, section: "general" }}
                   className={teamHeaderLink}
                 >
                   Team settings

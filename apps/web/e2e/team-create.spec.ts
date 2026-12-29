@@ -87,7 +87,7 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
     page.getByRole("link", { name: `Garden ${fresh}`, exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Team settings", exact: true }).click();
-  await expect(page).toHaveURL(`/teams/${fresh}/settings`);
+  await expect(page).toHaveURL(`/teams/${fresh}/settings/general`);
   await expect(page.getByRole("region", { name: "General" })).toBeVisible();
   expect(submittedKeys).toEqual([existing, former, fresh]);
 });

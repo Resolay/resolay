@@ -32,6 +32,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -667,7 +668,21 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   const managed = projects.filter((project) => managesProject(project, me));
   const owner = me.workspaceRole === "owner";
   const { canCreateTeam } = useCommandHost();
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const list = useRef<HTMLDivElement>(null);
+  const revealed = useRef("");
+  useLayoutEffect(() => {
+    if (revealed.current === pathname) return;
+    const scroll = list.current;
+    const current = scroll?.querySelector('[aria-current="page"]');
+    if (!scroll || !current) return;
+    revealed.current = pathname;
+    const bounds = scroll.getBoundingClientRect();
+    const link = current.getBoundingClientRect();
+    if (link.top < bounds.top) scroll.scrollTop += link.top - bounds.top;
+    else if (link.bottom > bounds.bottom)
+      scroll.scrollTop += link.bottom - bounds.bottom;
+  });
   const [, openTeam, openSection = "general"] =
     /^\/teams\/([^/]+)\/settings(?:\/([^/]+))?/i.exec(pathname) ?? [];
   return (
@@ -685,7 +700,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
         <Chevron className="rotate-90" />
         Back to app
       </Link>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
             <Link to="/settings/account/preferences" className={sidebarItem}>
@@ -777,7 +792,10 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
                   <ProjectName project={project} />
                 </TeamSettingsLink>
                 {openTeam === project.key && (
-                  <ul className="ml-4 grid grid-cols-1 gap-px">
+                  <ul
+                    aria-label={project.name}
+                    className="ml-4 grid grid-cols-1 gap-px"
+                  >
                     {teamPages.map(([section, title]) => (
                       <li key={section}>
                         <Link
@@ -812,13 +830,18 @@ function SettingsSection({
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const heading = useId();
   return (
     <>
       <div className="flex items-end">
-        <h2 className={sidebarHeading}>{title}</h2>
+        <h2 id={heading} className={sidebarHeading}>
+          {title}
+        </h2>
         {action}
       </div>
-      <ul className="grid grid-cols-1 gap-px">{children}</ul>
+      <ul aria-labelledby={heading} className="grid grid-cols-1 gap-px">
+        {children}
+      </ul>
     </>
   );
 }

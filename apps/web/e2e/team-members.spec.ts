@@ -120,6 +120,7 @@ test("an admin of the team gets a link from the list to the members in the setti
   await expect(
     page
       .getByRole("navigation", { name: "Settings" })
+      .getByRole("list", { name: team.name, exact: true })
       .getByRole("link", { name: "Members", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(

@@ -13,7 +13,7 @@ import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -95,11 +95,12 @@ for (const [input, width] of [
     await following;
 
     await page.setViewportSize({ width, height: 844 });
-    await openSignedIn(page, owner.api, `/teams/${team.key}/settings/statuses`);
-    for (const [before, after] of [
-      ["Todo", "Up next"],
-      ["Fragile", "Handle with care"],
+    await installApiSession(page, owner.api);
+    for (const [section, heading, before, after] of [
+      ["statuses", "Statuses", "Todo", "Up next"],
+      ["labels", "Labels", "Fragile", "Handle with care"],
     ] as const) {
+      await page.goto(`/teams/${team.key}/settings/${section}`);
       const field = fieldOf(page, before);
       if (input === "keyboard") {
         await nameOf(page, before).focus();
@@ -112,7 +113,7 @@ for (const [input, width] of [
       } else {
         await nameOf(page, before).click();
         await field.fill(after);
-        await page.getByRole("heading", { name: "Settings", level: 1 }).click();
+        await page.getByRole("heading", { name: heading, level: 1 }).click();
         await expect(nameOf(page, after)).toBeVisible();
       }
       await expect(field).toHaveCount(0);
@@ -136,13 +137,14 @@ test("a name in use is refused beside the field, which keeps the text, and Esc b
   });
   try {
     const before = await names();
-    await openSignedIn(page, owner.api, `/teams/${team.key}/settings/statuses`);
+    await installApiSession(page, owner.api);
     const sent = renamesFrom(page);
-    for (const [name, taken] of [
-      ["Todo", "Done"],
-      ["Fragile", "Heavy"],
-      ["Fragile", everywhere.name],
+    for (const [section, name, taken] of [
+      ["statuses", "Todo", "Done"],
+      ["labels", "Fragile", "Heavy"],
+      ["labels", "Fragile", everywhere.name],
     ] as const) {
+      await page.goto(`/teams/${team.key}/settings/${section}`);
       const field = fieldOf(page, name);
       await nameOf(page, name).click();
       await field.fill(taken);
@@ -166,6 +168,7 @@ test("a name in use is refused beside the field, which keeps the text, and Esc b
     expect(sent).toHaveLength(3);
     expect(await names()).toEqual(before);
 
+    await page.goto(`/teams/${team.key}/settings/statuses`);
     await nameOf(page, "Todo").click();
     await fieldOf(page, "Todo").fill("Done");
     await fieldOf(page, "Todo").press("Enter");

@@ -10,6 +10,7 @@ import {
   updateWebhookRoute,
 } from "@resolay/schema";
 import { expectFocusShown, tabbableControls } from "./acceptance/keyboard.ts";
+import { test as isolatedTest } from "./empty-workspace.ts";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -175,7 +176,7 @@ test("a member sees only account pages and administered projects, hides Administ
     - navigation "Settings":
       - link "Back to app"
       - heading "Account"
-      - list:
+      - list "Account":
         - listitem:
           - link "Preferences"
         - listitem:
@@ -185,16 +186,16 @@ test("a member sees only account pages and administered projects, hides Administ
         - listitem:
           - link "API keys"
       - heading "Your teams"
-      - list:
+      - list "Your teams":
         - listitem:
           - link "${administered.name}"
   `);
   await expect(
     nav.getByRole("heading", { name: "Administration" }),
   ).toHaveCount(0);
-  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
-    accountLabels,
-  );
+  await expect(
+    nav.getByRole("list", { name: "Account", exact: true }).getByRole("link"),
+  ).toHaveText(accountLabels);
   for (const adminOnly of administrationLabels) {
     await expect(
       nav.getByRole("link", { name: adminOnly, exact: true }),
@@ -219,17 +220,17 @@ test("a member sees only account pages and administered projects, hides Administ
     "aria-current",
     "page",
   );
-  await nav.getByRole("link", { name: "Members" }).click();
+  const members = nav
+    .getByRole("list", { name: administered.name, exact: true })
+    .getByRole("link", { name: "Members", exact: true });
+  await members.click();
   await expect(page).toHaveURL(`/teams/${administered.key}/settings/members`);
   const readerRole = page.getByLabel(`Role of ${reader.user.displayName}`);
   await expect(readerRole).toHaveValue("admin");
   for (const role of [readerRole, page.getByLabel("Role", { exact: true })]) {
     await expect(role.getByRole("option")).toHaveText(["Team owner", "Member"]);
   }
-  await expect(nav.getByRole("link", { name: "Members" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  await expect(members).toHaveAttribute("aria-current", "page");
   await expect(
     nav.getByRole("link", { name: "Back to app" }),
   ).not.toHaveAttribute("aria-current");
@@ -311,12 +312,14 @@ test("a workspace admin sees Account, Administration and Your teams in order, ea
     "Administration",
     "Your teams",
   ]);
-  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
-    accountLabels,
-  );
-  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText(
-    administrationLabels,
-  );
+  await expect(
+    nav.getByRole("list", { name: "Account", exact: true }).getByRole("link"),
+  ).toHaveText(accountLabels);
+  await expect(
+    nav
+      .getByRole("list", { name: "Administration", exact: true })
+      .getByRole("link"),
+  ).toHaveText(administrationLabels);
   await expect(nav.getByRole("link", { name: project.name })).toBeVisible();
 
   for (const [name, url, heading = name] of [
@@ -374,12 +377,14 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   const drawer = page.getByRole("dialog", { name: "Settings" });
   const nav = drawer.getByRole("navigation", { name: "Settings" });
   await expect(nav).toBeVisible();
-  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
-    accountLabels,
-  );
-  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText(
-    administrationLabels,
-  );
+  await expect(
+    nav.getByRole("list", { name: "Account", exact: true }).getByRole("link"),
+  ).toHaveText(accountLabels);
+  await expect(
+    nav
+      .getByRole("list", { name: "Administration", exact: true })
+      .getByRole("link"),
+  ).toHaveText(administrationLabels);
   await expect(page).toHaveURL("/settings/admin/webhooks");
   await expect(nav.getByRole("link", { name: "Webhooks" })).toHaveAttribute(
     "aria-current",
@@ -424,6 +429,53 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
     page.getByRole("button", { name: "Open navigation" }),
   ).toBeVisible();
 });
+
+isolatedTest(
+  "the settings navigation reveals the current page in a short sidebar and drawer",
+  async ({ emptyWorkspace: { page, url } }) => {
+    const { api } = await workspace(url);
+    await api.request(createProjectRoute, {
+      body: { key: "BRK", name: "Brook" },
+    });
+    await api.request(createProjectRoute, {
+      body: { key: "HLL", name: "Hill" },
+    });
+    const team = await api.request(createProjectRoute, {
+      body: { key: "WST", name: "West" },
+    });
+    const path = `/teams/${team.key}/settings/delete-team`;
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await openSignedIn(page, api, path);
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    const current = nav.getByRole("link", { name: "Delete team", exact: true });
+    const expectCurrent = async () => {
+      await expect(current).toHaveAttribute("aria-current", "page");
+      await expect(current).toBeInViewport({ ratio: 1 });
+      await expect(sectionHeading(page, "Delete team")).toBeInViewport();
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+    };
+    await expectCurrent();
+    await page.reload();
+    await expectCurrent();
+
+    const webhooks = nav.locator(
+      `a[href="/teams/${team.key}/settings/webhooks"]`,
+    );
+    await expect(webhooks).toBeInViewport({ ratio: 1 });
+    const before = await webhooks.boundingBox();
+    await webhooks.click();
+    await expect(webhooks).toHaveAttribute("aria-current", "page");
+    await expect(sectionHeading(page, "Webhooks")).toBeVisible();
+    expect(await webhooks.boundingBox()).toEqual(before);
+
+    await page.setViewportSize({ width: 390, height: 600 });
+    await page.goto(path);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(current).toHaveAttribute("aria-current", "page");
+    await expect(current).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  },
+);
 
 for (const width of [1280, 390]) {
   test(`team settings pages open by keyboard and keep their addresses at ${width} pixels`, async ({
