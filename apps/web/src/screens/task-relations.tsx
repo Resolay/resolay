@@ -9,7 +9,7 @@ import {
   type Status,
   type TaskDetail,
   type TaskId,
-  type TaskRef,
+  type TaskIdentifier,
   type UpdateTask,
 } from "@resolay/schema";
 import { idempotencyKey, isHiddenTask, isProblem } from "@resolay/sdk";
@@ -57,10 +57,11 @@ import { inTurn } from "../task-writes.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
-import { Dialog } from "../ui/dialog.tsx";
+import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { isClosed } from "../ui/elapsed.tsx";
 import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
+import { useWriteTrigger } from "../ui/menu.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { PropertyChip } from "../ui/task-compose-dialog.tsx";
 import { BlockedSign, DueDate } from "../ui/task-views.tsx";
@@ -125,7 +126,7 @@ export function ParentLink({ task }: { task: TaskDetail }) {
 
 type Picker = {
   title: string;
-  change: (ref: TaskRef) => UpdateTask;
+  choose: (ref: TaskIdentifier) => void;
   focus: () => void;
 };
 
@@ -134,19 +135,36 @@ export const BlockerOpener = createContext<Open | null>(null);
 
 export function useRelations(task: TaskDetail) {
   const editable = useOnline();
+  const offline = useWriteTrigger();
   const trigger = useRef<HTMLButtonElement>(null);
-  const { mutate, error } = useTaskWrite(task);
+  const { mutate, record, error, isPending } = useTaskWrite(task);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const [original, setOriginal] = useState<TaskIdentifier | null>(null);
+  const focusActions = () => trigger.current?.focus();
+  const restoreFocus = (event: Event, focus = focusActions) => {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    focus();
+  };
   const open = (
     title: string,
-    change: Picker["change"],
-    focus = () => trigger.current?.focus(),
-  ) => setPicker({ title, change, focus });
-  const pick = (title: string, change: Picker["change"]) => ({
+    choose: Picker["choose"],
+    focus = focusActions,
+  ) => setPicker({ title, choose, focus });
+  const pick = (
+    title: string,
+    change: (ref: TaskIdentifier) => UpdateTask,
+  ) => ({
     id: title,
     label: `${title}…`,
-    run: () => open(title, change),
+    run: () => open(title, (ref) => mutate(() => change(ref))),
   });
+  const duplicateTitle = "Mark as duplicate of";
+  const duplicate = task.archivedAt === null && {
+    id: "mark-duplicate",
+    label: `${duplicateTitle}…`,
+    run: () => open(duplicateTitle, setOriginal),
+  };
   const id = "Remove parent";
   const remove = () => mutate(() => ({ parentId: null }));
   const commands = [
@@ -155,12 +173,38 @@ export function useRelations(task: TaskDetail) {
     pick("Add blocker", (ref) => ({ blockedBy: [ref] })),
     pick("Add blocked task", (ref) => ({ blocks: [ref] })),
   ].filter(() => editable);
-  usePageCommands("Relations", () => commands);
+  usePageCommands("Relations", () =>
+    editable && duplicate ? [...commands, duplicate] : commands,
+  );
   return {
     trigger,
     commands,
+    duplicate,
     addBlocker: (focus: () => void) =>
-      open("Add blocker", (ref) => ({ blockedBy: [ref] }), focus),
+      open("Add blocker", (ref) => mutate(() => ({ blockedBy: [ref] })), focus),
+    duplicateLink: task.duplicateOf && (
+      <div className="mb-3 flex flex-col items-start gap-2 text-[13px] sm:flex-row sm:items-center">
+        <Link
+          to="/tasks/$identifier"
+          params={{ identifier: task.duplicateOf }}
+          className="text-accent-text underline"
+        >
+          Duplicate of {task.duplicateOf}
+        </Link>
+        {duplicate && (
+          <Button
+            {...offline}
+            disabled={isPending}
+            onClick={() => {
+              focusActions();
+              mutate(() => ({ duplicateOf: null }));
+            }}
+          >
+            Remove duplicate
+          </Button>
+        )}
+      </div>
+    ),
     dialog: (
       <>
         <Dialog open={picker !== null} onOpenChange={() => setPicker(null)}>
@@ -170,13 +214,44 @@ export function useRelations(task: TaskDetail) {
               groups={() => []}
               onOpenTask={(ref) => {
                 setPicker(null);
-                mutate(() => picker.change(ref));
+                picker.choose(ref);
               }}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                picker.focus();
-              }}
+              onCloseAutoFocus={(event) => restoreFocus(event, picker.focus)}
             />
+          )}
+        </Dialog>
+        <Dialog open={original !== null} onOpenChange={() => setOriginal(null)}>
+          {original && (
+            <DialogContent
+              title={`Mark ${task.identifier} as a duplicate of ${original}?`}
+              {...(task.completedAt
+                ? { description: "This cancels the completed task." }
+                : !task.canceledAt
+                  ? {
+                      description:
+                        "This cancels the task and can unblock other tasks.",
+                    }
+                  : {})}
+              onCloseAutoFocus={restoreFocus}
+            >
+              <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+                <DialogClose asChild>
+                  <Button>Go back</Button>
+                </DialogClose>
+                <Button
+                  variant="primary"
+                  {...offline}
+                  disabled={!duplicate || isPending}
+                  onClick={() => {
+                    setOriginal(null);
+                    const body = { duplicateOf: original };
+                    void record(body, () => body);
+                  }}
+                >
+                  Mark as duplicate
+                </Button>
+              </div>
+            </DialogContent>
           )}
         </Dialog>
         <div className="basis-full empty:hidden">
@@ -211,6 +286,27 @@ type Shown = { task: TaskDetail; project: Project };
 export function TaskRelations({ task, project }: Shown) {
   return (
     <section tabIndex={-1} aria-label="Relations" className="mt-6 grid gap-4">
+      {!!task.duplicates?.length && (
+        <div className="text-[13px]">
+          <h2 className="font-medium text-ink-muted">Duplicates</h2>
+          <ul
+            aria-label="Duplicates"
+            className="flex flex-wrap gap-x-3 gap-y-1"
+          >
+            {task.duplicates.map((identifier) => (
+              <li key={identifier}>
+                <Link
+                  to="/tasks/$identifier"
+                  params={{ identifier }}
+                  className="text-accent-text underline"
+                >
+                  {identifier}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <RelatedTasks task={task} label="Sub-tasks" />
       <AddSubtask task={task} project={project} />
       <RelatedTasks task={task} label="Blocked by" />

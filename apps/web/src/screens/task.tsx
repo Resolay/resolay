@@ -56,6 +56,7 @@ import {
   connectionEventsQuery,
   discardRefusedOutcome,
   everyActorQuery,
+  inboxScope,
   invalidateOutcomeProgress,
   labelsQuery,
   managesProject,
@@ -66,6 +67,7 @@ import {
   outcomesQuery,
   projectById,
   projectsQuery,
+  refreshInbox,
   saveArchived,
   saveChange,
   showSavedTask,
@@ -102,7 +104,11 @@ import {
 import type { TaskKey } from "../shell-keys.ts";
 import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
-import { becomesOwner, duplicateNames, useTeamActors } from "../team-actors.ts";
+import {
+  becomesOwner,
+  delegateCandidates,
+  useTeamActors,
+} from "../team-actors.ts";
 import {
   ACTIVITY_HEAD_COUNT,
   hiddenHasTarget,
@@ -112,7 +118,7 @@ import {
   type TimelineRow,
 } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
-import { ActorChoices } from "../ui/actor-picker.tsx";
+import { ActorChoices, DelegateOptions } from "../ui/actor-picker.tsx";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
@@ -428,22 +434,24 @@ function useReadTaskNotifications(
   );
   const { mutate, isPending } = useMutation({
     mutationKey: readVisitKey,
-    scope: { id: "notifications" },
+    scope: inboxScope,
     mutationFn: (eventSeq: number) =>
       api.request(readTaskNotificationsRoute, {
         params: { ref: identifier },
         body: { upToEventSeq: eventSeq },
       }),
     onMutate: () => captureSession(queryClient),
-    onSuccess: async (_, seq, session) => {
+    onSuccess: (_, seq) => {
       confirmed.current = seq;
       failed.current = false;
-      if (!session?.isCurrent()) return;
-      await queryClient.cancelQueries({ queryKey: ["notifications"] });
-      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: () => {
       failed.current = true;
+    },
+    onSettled: (_, error, __, session) => {
+      if (!session?.isCurrent()) return;
+      if (!error) void queryClient.cancelQueries({ queryKey: [inboxScope.id] });
+      void refreshInbox(queryClient);
     },
   });
   useEffect(() => {
@@ -538,6 +546,7 @@ function TaskDetailView({
             {...{ task, mentions, returned, onSent: notification.onGiveBack }}
           />
         </Suspense>
+        {relations.duplicateLink}
         <TaskDescription key={task.id} task={task} mentions={mentions} />
         <BlockerOpener value={relations.addBlocker}>
           <TaskRelations task={task} project={project} />
@@ -721,8 +730,11 @@ function Properties({
   const priorityLabel = priorityOf(task.priority).label;
   const assigneeGroups = useTeamActors(project, members);
   const hasAgent = assigneeGroups.members.some((a) => a.kind === "agent");
-  const canDelegate = (actor: { id: ActorId }) =>
-    actor.id !== task.assigneeId && actor.id !== task.delegateId;
+  const candidates = delegateCandidates(
+    assigneeGroups,
+    task.assigneeId,
+    task.delegateId,
+  );
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const online = useOnline();
@@ -764,7 +776,11 @@ function Properties({
     ["due", "Change due date…", true],
     ["assignee", "Change assignee…", people.length > 0],
     ["labels", "Change labels…", online && labels.length > 0],
-    ["delegate", "Delegate to…", people.some(canDelegate)],
+    [
+      "delegate",
+      "Delegate to…",
+      online && (candidates.members.length > 0 || candidates.others.length > 0),
+    ],
     ["hand-back", backLabel, online && task.delegateId !== null],
   ];
   usePageCommands(task.identifier, () => [
@@ -967,10 +983,7 @@ function Properties({
           mentions={mentions}
           title="Delegate to…"
           reopenTo={statuses.find(({ type }) => type === "started")}
-          candidates={{
-            members: assigneeGroups.members.filter(canDelegate),
-            others: assigneeGroups.others.filter(canDelegate),
-          }}
+          candidates={candidates}
           dialog={pickerState("delegate")}
           onCloseAutoFocus={fromActions.current ? returnToActions : undefined}
           teamWithoutAgents={hasAgent ? undefined : project}
@@ -1242,6 +1255,16 @@ function TaskActions({
               {label}
             </MenuItem>
           ))}
+          {relations.duplicate && (
+            <MenuItem
+              disabled={!online}
+              title={reason}
+              aria-description={reason}
+              onSelect={defer(relations.duplicate.run)}
+            >
+              {relations.duplicate.label}
+            </MenuItem>
+          )}
         </MenuContent>
       </Menu>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -1532,7 +1555,6 @@ export function HandoffForm(
     return saved;
   };
   const over = "over" in props && props.over;
-  const actorText = useActorText();
   const { data: me } = useSuspenseQuery(meQuery);
   const [draftSaved, setDraftSaved] = useState(true);
   const manage = team && slot && draftSaved && managesProject(team, me);
@@ -1544,13 +1566,8 @@ export function HandoffForm(
   const reopen = closed && !task?.archivedAt && props.reopenTo;
   const [willReopen, setWillReopen] = useState(!draft || !!draft.statusId);
   const isPublic = "candidates" in props && props.isPublic;
-  const people = candidates?.members.filter((a) => a.kind === "human") ?? [];
-  const agents = candidates?.members.filter((a) => a.kind === "agent") ?? [];
-  const others = candidates?.others ?? [];
-  const all = [...people, ...others, ...agents];
+  const all = candidates ? [...candidates.members, ...candidates.others] : [];
   const empty = candidates !== null && all.length === 0;
-  const both = (people.length > 0 || others.length > 0) && agents.length > 0;
-  const duplicates = duplicateNames(all);
   const [selectedId, setSelectedId] = useState(
     slot ? keptDetail(me.id, slot) : (draft?.delegateId ?? ""),
   );
@@ -1563,23 +1580,6 @@ export function HandoffForm(
     const text = over ? "" : keptCommentDraft(me.id, slot);
     setDraftSaved(keepCommentDraft(me.id, slot, [text, selectedId]));
   }, [me.id, slot, selectedId, over]);
-  const option = (actor: (typeof all)[number]) => {
-    const name = actorText(actor.id);
-    const label = duplicates.has(actor.displayName)
-      ? `${name} (@${actor.handle})`
-      : name;
-    return (
-      <option key={actor.id} value={actor.id}>
-        {label}
-      </option>
-    );
-  };
-  const group = (label: string, list: typeof all) =>
-    !list.length ? null : both ? (
-      <optgroup label={label}>{list.map(option)}</optgroup>
-    ) : (
-      list.map(option)
-    );
   const formRef = useRef<HTMLFormElement>(null);
   const path = location.pathname;
   const [blank, setBlank] = useState(!note);
@@ -1654,11 +1654,7 @@ export function HandoffForm(
             <option value="" disabled>
               Choose a person or agent
             </option>
-            {group("People", people)}
-            {others.length > 0 && (
-              <optgroup label="Not in this team">{others.map(option)}</optgroup>
-            )}
-            {group("Agents", agents)}
+            <DelegateOptions {...candidates} />
           </SelectField>
         )}
         {reopen && (

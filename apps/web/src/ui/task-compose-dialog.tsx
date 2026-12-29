@@ -19,6 +19,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import {
+  type ComponentProps,
   type FormEvent,
   type ReactNode,
   Suspense,
@@ -68,8 +69,8 @@ import {
   stripTitleRetries,
 } from "../compose-draft.ts";
 import { composing } from "../shell-keys.ts";
-import { duplicateNames, useTeamActors } from "../team-actors.ts";
-import { ActorChoices } from "./actor-picker.tsx";
+import { delegateCandidates, useTeamActors } from "../team-actors.ts";
+import { ActorChoices, DelegateOptions } from "./actor-picker.tsx";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField, SelectField } from "./fields.tsx";
@@ -270,12 +271,15 @@ export function TaskComposeDialog({
   const carriesAssignee =
     assignedToMe ||
     (carriedAssignee !== null && carriedAssignee === chosenAssigneeId);
-  const assigneeOutsideMembers =
-    chosenAssigneeId !== null &&
+  const outsideMembers = (id: ActorId | null) =>
+    id !== null &&
     project?.visibility === "public" &&
     members?.isSuccess === true &&
-    !assigneeGroups.members.some(({ id }) => id === chosenAssigneeId);
-  const checksDirectory = needsHolder || assigneeOutsideMembers;
+    !assigneeGroups.members.some((member) => member.id === id);
+  const checksDirectory =
+    needsHolder ||
+    outsideMembers(chosenAssigneeId) ||
+    outsideMembers(draft.delegateId);
   const checkingActors =
     refreshing || (checksDirectory && (actors.isPending || actors.isFetching));
   const actorsFailed = checksDirectory && actors.isError;
@@ -291,11 +295,12 @@ export function TaskComposeDialog({
       ? chosenAssigneeId
       : null;
   if (teamLabels?.data) draft.labelIds = chosenLabels.map((label) => label.id);
-  const agents = assigneeGroups.members.filter(
-    (a) => a.kind === "agent" && a.id !== assigneeId,
-  );
-  const dupes = duplicateNames(agents);
-  const delegateId = agents.find((a) => a.id === draft.delegateId)?.id ?? null;
+  const candidates = delegateCandidates(assigneeGroups, assigneeId ?? me.id);
+  const delegateId = [...candidates.members, ...candidates.others].some(
+    ({ id }) => id === draft.delegateId,
+  )
+    ? draft.delegateId
+    : null;
   const resolved = { ...draft, assigneeId, statusId, delegateId };
   const outcomes = useQuery({
     ...outcomesQuery(me.id, project?.key),
@@ -709,7 +714,10 @@ export function TaskComposeDialog({
     const sent = event.nativeEvent as SubmitEvent;
     if (create.isPending || !session?.isCurrent()) return;
     if (refreshing) return setQueued(sent);
-    const missing = missingFields({ ...draft, projectId: project?.id ?? null });
+    const missing = missingFields({
+      ...resolved,
+      projectId: project?.id ?? null,
+    });
     if (problems.assigneeId === unavailableAssignee)
       missing.assigneeId = unavailableAssignee;
     if (project === null || firstProblem(missing) !== null) {
@@ -918,24 +926,16 @@ export function TaskComposeDialog({
           </div>
           <div key={`${created}-${revision}`} data-field="description">
             <Suspense fallback={<div className="min-h-24" />}>
-              {project === null ? (
-                <DescriptionEditor
-                  mentions={noMentions}
-                  draft={draft}
-                  readOnly={create.isPending}
-                  error={problems.description}
-                  edit={edit}
-                />
-              ) : (
-                <ProjectDescription
-                  key={project.id}
-                  project={project}
-                  draft={draft}
-                  readOnly={create.isPending}
-                  error={problems.description}
-                  edit={edit}
-                />
-              )}
+              <ComposeMarkdownField
+                key={project?.id}
+                project={project}
+                label="Description"
+                placeholder="Add description…"
+                defaultValue={draft.description}
+                readOnly={create.isPending}
+                error={problems.description}
+                onChange={(description) => edit({ description })}
+              />
             </Suspense>
           </div>
           <DraftWarning saved={draftSaved} />
@@ -970,16 +970,13 @@ export function TaskComposeDialog({
                 label="Delegate"
                 value={delegateId ?? ""}
                 error={problems.delegateId}
+                disabled={!members?.isSuccess || create.isPending}
                 onChange={(e) =>
                   edit({ delegateId: (e.target.value as ActorId) || null })
                 }
               >
                 <option value="">Delegate to…</option>
-                {agents.map(({ id, displayName: name, handle }) => (
-                  <option key={id} value={id}>
-                    Delegate: {dupes.has(name) ? `${name} (@${handle})` : name}
-                  </option>
-                ))}
+                <DelegateOptions {...candidates} prefix="Delegate: " />
               </SelectField>
             </div>
             <PropertyChip
@@ -1096,6 +1093,19 @@ export function TaskComposeDialog({
               </Menu>
             )}
           </div>
+          {project && delegateId && (
+            <div key={created} data-field="handoffNote">
+              <ProjectMarkdownField
+                project={project}
+                label="Hand-off note (optional)"
+                placeholder="What they need to know."
+                defaultValue={draft.handoffNote}
+                readOnly={create.isPending}
+                error={problems.handoffNote}
+                onChange={(handoffNote) => edit({ handoffNote })}
+              />
+            </div>
+          )}
         </div>
         <div className="px-4 empty:hidden">
           <ErrorAlert
@@ -1276,43 +1286,27 @@ const noMentions = {
   personName: () => undefined,
 };
 
-function ProjectDescription({
+type ComposeMarkdownProps = Omit<
+  ComponentProps<typeof MarkdownField>,
+  "mentions"
+>;
+
+function ComposeMarkdownField({
   project,
   ...props
-}: {
-  project: Project;
-  draft: ComposeDraft;
-  readOnly: boolean;
-  error: string | undefined;
-  edit: Edit;
-}) {
-  return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
+}: ComposeMarkdownProps & { project: Project | null }) {
+  return project ? (
+    <ProjectMarkdownField project={project} {...props} />
+  ) : (
+    <MarkdownField mentions={noMentions} {...props} />
+  );
 }
 
-function DescriptionEditor({
-  mentions,
-  draft,
-  readOnly,
-  error,
-  edit,
-}: {
-  mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
-  draft: ComposeDraft;
-  readOnly: boolean;
-  error: string | undefined;
-  edit: Edit;
-}) {
-  return (
-    <MarkdownField
-      label="Description"
-      placeholder="Add description…"
-      defaultValue={draft.description}
-      readOnly={readOnly}
-      mentions={mentions}
-      error={error}
-      onChange={(description) => edit({ description })}
-    />
-  );
+function ProjectMarkdownField({
+  project,
+  ...props
+}: ComposeMarkdownProps & { project: Project }) {
+  return <MarkdownField mentions={useMentionSource(project)} {...props} />;
 }
 
 function PropertyRow({

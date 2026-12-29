@@ -17,7 +17,12 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import {
   createContext,
   type Dispatch,
@@ -31,7 +36,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, inboxQuery, offlineMessage, pendingInboxReads } from "../api.ts";
+import {
+  api,
+  editInbox,
+  type InboxEdit,
+  inboxQuery,
+  inboxScope,
+  offlineMessage,
+  refreshInbox,
+} from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
   everyItemHasATab,
@@ -81,6 +94,7 @@ export type Undo = {
   paths: string[];
   request: () => Promise<unknown>;
   sent?: boolean;
+  onlineOnly?: boolean;
   problem?: string | null;
   waiting?: "pending" | "refused" | undefined;
 };
@@ -104,12 +118,11 @@ export const UndoNotice = createContext<Notice | null>(null);
 type Change = {
   send: () => Promise<unknown>;
   undo?: Undo;
+  settle?: ReturnType<typeof editInbox>;
   focusStayed: () => boolean;
 };
 type ArchiveTarget = { id: NotificationId; task: { identifier: string } };
 
-const scope = { id: "notifications" };
-const notifications = { queryKey: [scope.id] };
 const giveBackArchiveFailed =
   "Task given back. The notification could not be archived.";
 
@@ -118,21 +131,31 @@ export function useInboxChanges(
 ) {
   const notice = useContext(UndoNotice);
   const queryClient = useQueryClient();
+  const [error, setError] = useState<Error | null>(null);
   const change = useMutation({
     mutationFn: ({ send }: Change) => send(),
     onMutate: () => onDone,
-    onSettled: async (answer, error, { undo, focusStayed }, advance) => {
+    onSettled: async (
+      answer,
+      error,
+      { undo, settle, focusStayed },
+      advance,
+    ) => {
       const changed = error === null && answer !== null;
       if (undo) undo.waiting = changed ? undefined : "refused";
-      await queryClient.invalidateQueries(notifications);
+      settle?.(changed);
+      if (error) setError(undo?.failure ? new Error(undo.failure) : error);
+      const refreshed = refreshInbox(queryClient);
+      if (advance) await refreshed;
       if (undo && changed && !undo.sent) {
         notice?.show(undo);
         await advance?.(undo, focusStayed);
       }
     },
-    scope,
+    scope: inboxScope,
   });
-  const send = (request: Change["send"], undo?: Undo) => {
+  const send = (request: Change["send"], edit: InboxEdit, undo?: Undo) => {
+    setError(null);
     if (undo) {
       undo.waiting = "pending";
       notice?.steps.push(undo);
@@ -140,29 +163,33 @@ export function useInboxChanges(
     change.mutate({
       send: request,
       ...(undo && { undo }),
+      ...(onDone ? {} : { settle: editInbox(queryClient, edit) }),
       focusStayed: watchFocus(),
     });
   };
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
-  const failure = change.error && change.variables?.undo?.failure;
+  const through = ({ upToId, inboxTab }: NotificationsUpTo) => {
+    const items = queryClient.getQueryData(inboxQuery.queryKey) ?? [];
+    const start = items.findIndex(({ id }) => id === upToId);
+    const ids = new Set(
+      start === -1 ? [] : items.slice(start).map(({ id }) => id),
+    );
+    return (item: Notification) =>
+      ids.has(item.id) &&
+      item.snoozedUntilAt === null &&
+      (inboxTab === undefined || item.inboxTab === inboxTab);
+  };
   return {
-    error: failure ? new Error(failure) : change.error,
+    error,
     pending: change.isPending,
     markRead: (id: NotificationId, read: boolean) => {
       const readAt = read ? new Date().toISOString() : null;
-      void queryClient.cancelQueries(inboxQuery);
-      queryClient.setQueryData(inboxQuery.queryKey, (items) =>
-        items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
+      send(
+        () => update(id, { read }),
+        (items) =>
+          items.map((item) => (item.id === id ? { ...item, readAt } : item)),
       );
-      const pending = pendingInboxReads.get(queryClient) ?? new Map();
-      pendingInboxReads.set(queryClient, pending);
-      const latest = { readAt };
-      pending.set(id, latest);
-      const clear = () => {
-        if (pending.get(id) === latest) pending.delete(id);
-      };
-      send(() => update(id, { read }).finally(clear));
     },
     snooze: (
       { id, task, snoozedUntilAt }: Notification,
@@ -174,24 +201,45 @@ export function useInboxChanges(
         paths: ["/inbox"],
         request: () => update(id, { snoozedUntilAt }),
       };
-      send(() => update(id, { snoozedUntilAt: until }), undo);
+      send(
+        () => update(id, { snoozedUntilAt: until }),
+        (items) =>
+          items.map((item) =>
+            item.id === id ? { ...item, snoozedUntilAt: until } : item,
+          ),
+        undo,
+      );
     },
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
-      send(() => api.request(archiveNotificationRoute, { params: { id } }), {
-        done: `${givenBack ? "Task given back. " : ""}Notification archived · ${task.identifier}`,
-        ...(givenBack && {
-          undoLabel: "Undo notification archive",
-          failure: giveBackArchiveFailed,
-        }),
-        task,
-        paths: ["/inbox"],
-        request: () =>
-          api.request(restoreNotificationRoute, { params: { id } }),
-      }),
-    readAll: (body: NotificationsUpTo) =>
-      send(() => api.request(readAllNotificationsRoute, { body })),
+      send(
+        () => api.request(archiveNotificationRoute, { params: { id } }),
+        (items) => items.filter((item) => item.id !== id),
+        {
+          done: `${givenBack ? "Task given back. " : ""}Notification archived · ${task.identifier}`,
+          ...(givenBack && {
+            undoLabel: "Undo notification archive",
+            failure: giveBackArchiveFailed,
+          }),
+          task,
+          paths: ["/inbox"],
+          request: () =>
+            api.request(restoreNotificationRoute, { params: { id } }),
+        },
+      ),
+    readAll: (body: NotificationsUpTo) => {
+      const eligible = through(body);
+      const readAt = new Date().toISOString();
+      send(
+        () => api.request(readAllNotificationsRoute, { body }),
+        (items) =>
+          items.map((item) =>
+            eligible(item) && item.readAt === null ? { ...item, readAt } : item,
+          ),
+      );
+    },
     archiveRead: (body: NotificationsUpTo) => {
       let id: NotificationId | undefined;
+      const eligible = through(body);
       send(
         async () => {
           id = await api.request(archiveReadNotificationsRoute, {
@@ -200,6 +248,8 @@ export function useInboxChanges(
           });
           return id ?? null;
         },
+        (items) =>
+          items.filter((item) => !eligible(item) || item.readAt === null),
         {
           done: "Archived read notifications",
           paths: ["/inbox"],
@@ -369,8 +419,24 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
       focusAfterLeaving(focused.neighbor);
       inbox.archive(focused.item);
     },
-    archiveRead: () => {
-      if (upToId !== null) inbox.archiveRead({ upToId, inboxTab });
+    archiveRead: (focused) => {
+      if (upToId === null) return;
+      if (focused?.item.readAt && focused.item.snoozedUntilAt === null) {
+        const index = items.indexOf(focused.item);
+        const stays = (item: Notification) =>
+          item.readAt === null || item.snoozedUntilAt !== null;
+        const next =
+          items.slice(index + 1).find(stays) ??
+          items.slice(0, index).findLast(stays);
+        focusAfterLeaving(
+          next
+            ? (listRef.current?.querySelector<HTMLElement>(
+                `[data-row]${linkTo(next.task.identifier)}`,
+              ) ?? null)
+            : null,
+        );
+      }
+      inbox.archiveRead({ upToId, inboxTab });
     },
   };
 
@@ -767,7 +833,7 @@ export function useInboxUndo(
   const online = useOnline();
   const queryClient = useQueryClient();
   const undoing = useMutation({
-    scope,
+    scope: inboxScope,
     onMutate: () => ({
       session: currentSession(),
       active: document.activeElement,
@@ -777,9 +843,9 @@ export function useInboxUndo(
     mutationFn: async (step: Undo) => {
       if (step.waiting !== "refused") await step.request();
     },
-    onSettled: async (_, error, step, start) => {
+    onSettled: (_, error, step, start) => {
+      void refreshInbox(queryClient);
       if (step.waiting === "refused") return;
-      await queryClient.invalidateQueries(notifications);
       if (error) step.sent = false;
       if (start?.session !== currentSession()) return;
       if (error) return setMessage({ step, error: problemMessage(error) });
@@ -827,7 +893,7 @@ export function useInboxUndo(
       );
   }, [online, setMessage]);
   function takeBack(step: Undo) {
-    if (step.sent) return;
+    if (step.sent || (step.onlineOnly && !online)) return;
     step.sent = true;
     undoing.mutate(step);
   }
@@ -856,6 +922,7 @@ export function useInboxUndo(
   });
   return {
     takeBack,
+    online,
     context: {
       steps,
       restored,
@@ -877,7 +944,9 @@ export function useInboxUndo(
         const step = undoOf(queryClient, change, sent, asked);
         const modal =
           typeof change === "object" &&
-          ("dueOn" in change || "delegateId" in change);
+          ("dueOn" in change ||
+            "delegateId" in change ||
+            "duplicateOf" in change);
         const show = asked > 1 || told || typeof change === "string" || modal;
         if (!step) return;
         steps.push(step);
@@ -912,6 +981,7 @@ export function useOpenedNotification(
   const neighbors = index < 0 ? [] : [visible[index - 1], visible[index + 1]];
   const from = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
+  const router = useRouter();
   const [snoozing, setSnoozing] = useState(false);
   const session = currentSession();
   const here = () =>
@@ -958,6 +1028,17 @@ export function useOpenedNotification(
       search={tab === "other" ? { tab: "other" } : {}}
       aria-label="Back to Inbox"
       className={buttonStyles("ghost")}
+      onClick={(event) => {
+        if (
+          opened?.from &&
+          router.history.canGoBack() &&
+          event.button === 0 &&
+          !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+        ) {
+          event.preventDefault();
+          router.history.back();
+        }
+      }}
     >
       <span aria-hidden>‹</span> Inbox
     </Link>
