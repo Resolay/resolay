@@ -151,10 +151,13 @@ export function inProject(
   };
 }
 
-export function defaultStatusOf(statuses: readonly Status[]): Status | null {
+export function defaultStatusOf(
+  statuses: readonly Status[],
+  member = false,
+): Status | null {
   const ordered = [...statuses].sort((a, b) => a.position - b.position);
   return (
-    ordered.find((status) => status.type === "triage") ??
+    (member ? undefined : ordered.find((status) => status.type === "triage")) ??
     ordered.find((status) => status.type === "backlog") ??
     null
   );
@@ -240,8 +243,10 @@ export function eligibleOutcomeId(
 export function createBody(
   draft: ComposeDraft & { projectId: ProjectId },
   outcomes: readonly Pick<Outcome, "id">[],
+  defaultStatusId?: StatusId | null,
 ): CreateTask {
   const outcomeId = eligibleOutcomeId(draft, outcomes);
+  const statusId = draft.statusId ?? defaultStatusId ?? null;
   const note = draft.delegateId && draft.handoffNote.trim();
   return {
     projectId: draft.projectId,
@@ -250,7 +255,7 @@ export function createBody(
     priority: draft.priority,
     ...(draft.labelIds.length === 0 ? {} : { labelIds: draft.labelIds }),
     ...(outcomeId === null ? {} : { outcomeId }),
-    ...(draft.statusId === null ? {} : { statusId: draft.statusId }),
+    ...(statusId === null ? {} : { statusId }),
     ...(draft.assigneeId === null ? {} : { assigneeId: draft.assigneeId }),
     ...(draft.delegateId && { delegateId: draft.delegateId }),
     ...(note && { handoffNote: note }),

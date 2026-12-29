@@ -450,3 +450,131 @@ test("when sessionStorage cannot store, the draft still works in memory", async 
     page.getByText("Memory fallback", { exact: true }),
   ).toBeVisible();
 });
+
+test("a team member starts new tasks and sub-tasks in Backlog even when the team has Triage, and changing teams updates the default", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "MemberTriage", "public");
+  const other = await newProject(api, "OtherTriage", "public");
+  await api.request(createStatusRoute, {
+    params: { key: team.key },
+    body: { name: "Triage", type: "triage", color: "#82868e", position: 0 },
+  });
+  await api.request(createStatusRoute, {
+    params: { key: other.key },
+    body: { name: "Triage", type: "triage", color: "#82868e", position: 0 },
+  });
+  const statuses = await api.request(listStatusesRoute, {
+    params: { key: team.key },
+  });
+  const backlog = statuses.data.find((s) => s.type === "backlog");
+  expect(backlog).toBeDefined();
+  const member = await newReader(api, team);
+
+  await installApiSession(page, member.api);
+  await visit(page, `/teams/${team.key}`);
+  await page.keyboard.press("c");
+
+  const dialog = composer(page);
+  const statusChip = propertyChip(dialog, "Status");
+  await expect(statusChip).toHaveAccessibleName("Status: Default (Backlog)");
+
+  await dialog.getByRole("combobox", { name: "Team" }).selectOption(other.id);
+  await expect(statusChip).toHaveAccessibleName("Status: Default (Triage)");
+
+  await dialog.getByRole("combobox", { name: "Team" }).selectOption(team.id);
+  await expect(statusChip).toHaveAccessibleName("Status: Default (Backlog)");
+
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Member task");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
+    "Member task",
+  );
+  await expect(statusChip).toHaveAccessibleName("Status: Default (Backlog)");
+
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+
+  const tasks = await api.requestAll(listTasksRoute, {
+    query: { project: team.key },
+  });
+  const created = tasks.find((t) => t.title === "Member task");
+  expect(created?.statusId).toBe(backlog?.id);
+
+  await visit(page, `/tasks/${created?.identifier}`);
+  await page.getByRole("button", { name: "Add sub-task" }).click();
+  await page
+    .getByRole("textbox", { name: "Sub-task title" })
+    .fill("Member sub-task");
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("list", { name: "Sub-tasks" })
+      .getByRole("link", { name: /Member sub-task/ }),
+  ).toBeVisible();
+
+  const updated = await api.requestAll(listTasksRoute, {
+    query: { project: team.key },
+  });
+  const subtask = updated.find((t) => t.title === "Member sub-task");
+  expect(subtask?.statusId).toBe(backlog?.id);
+});
+
+test("a visitor of a public team starts new tasks and sub-tasks in Triage", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "PublicTriage", "public");
+  const home = await newProject(api, "VisitorHome", "private");
+  const triage = await api.request(createStatusRoute, {
+    params: { key: team.key },
+    body: { name: "Triage", type: "triage", color: "#82868e", position: 0 },
+  });
+  const visitor = await newReader(api, home);
+
+  await installApiSession(page, visitor.api);
+  await visit(page, `/teams/${team.key}`);
+  await page.keyboard.press("c");
+
+  const dialog = composer(page);
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: Default (Triage)",
+  );
+
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Visitor task");
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+
+  const tasks = await api.requestAll(listTasksRoute, {
+    query: { project: team.key },
+  });
+  const created = tasks.find((t) => t.title === "Visitor task");
+  expect(created?.statusId).toBe(triage.id);
+
+  await visit(page, `/tasks/${created?.identifier}`);
+  await page.getByRole("button", { name: "Add sub-task" }).click();
+  await page
+    .getByRole("textbox", { name: "Sub-task title" })
+    .fill("Visitor sub-task");
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("list", { name: "Sub-tasks" })
+      .getByRole("link", { name: /Visitor sub-task/ }),
+  ).toBeVisible();
+
+  const updated = await api.requestAll(listTasksRoute, {
+    query: { project: team.key },
+  });
+  const subtask = updated.find((t) => t.title === "Visitor sub-task");
+  expect(subtask?.statusId).toBe(triage.id);
+});

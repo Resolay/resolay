@@ -7,6 +7,7 @@ import {
   type ProjectId,
   type ProjectMember,
   type Status,
+  type StatusId,
   type TaskTemplate,
 } from "@resolay/schema";
 import { idempotencyKey } from "@resolay/sdk";
@@ -266,6 +267,8 @@ export function TaskComposeDialog({
   const chosenLabels = labels.filter(({ id }) => draft.labelIds.includes(id));
   const statusId =
     statuses?.data?.find(({ id }) => id === draft.statusId)?.id ?? null;
+  const isMember = project !== null && project.myRole !== null;
+  const fallback = defaultStatusOf(statuses?.data ?? [], isMember);
   const chosenAssigneeId = draft.assigneeId;
   const assignedToMe = chosenAssigneeId === me.id;
   const carriesAssignee =
@@ -511,6 +514,7 @@ export function TaskComposeDialog({
       items,
     }: {
       body: CreateTask;
+      chosenStatusId: StatusId | null;
       more: boolean;
       items?: readonly ComposeTitle[];
     }) => {
@@ -588,7 +592,7 @@ export function TaskComposeDialog({
       }
       return { batch: { first, last, count: done } };
     },
-    onSuccess: async (result, { body, more }) => {
+    onSuccess: async (result, { chosenStatusId, more }) => {
       if ("cancelled" in result || !session?.isCurrent()) return;
       if ("batch" in result) {
         await queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -629,7 +633,7 @@ export function TaskComposeDialog({
         ...start
       } = context?.start ?? {};
       const { projectId, assigneeId, priority } = task;
-      const statusId = body.statusId ?? null;
+      const statusId = chosenStatusId;
       start.delegateId = task.delegateId;
       setDraft({
         ...emptyDraft,
@@ -733,9 +737,11 @@ export function TaskComposeDialog({
     setProblems({});
     create.mutate({
       more: !draft.titles && sent.submitter === moreButton.current,
+      chosenStatusId: resolved.statusId,
       body: createBody(
         { ...resolved, projectId: project.id },
         eligibleOutcomes ?? [],
+        isMember ? fallback?.id : null,
       ),
       ...(draft.titles ? { items: draft.titles } : {}),
     });
@@ -945,6 +951,7 @@ export function TaskComposeDialog({
           <div className="flex flex-wrap items-start gap-2 *:min-w-0">
             <PropertyRow
               statuses={statuses?.data ?? []}
+              fallback={fallback}
               assigneeGroups={assigneeGroups}
               checkingName={checkingName}
               draft={{
@@ -1311,6 +1318,7 @@ function ProjectMarkdownField({
 
 function PropertyRow({
   statuses,
+  fallback,
   assigneeGroups,
   checkingName,
   draft,
@@ -1323,6 +1331,7 @@ function PropertyRow({
   retryMembers,
 }: {
   statuses: readonly Status[];
+  fallback: Status | null;
   assigneeGroups: ReturnType<typeof useTeamActors>;
   checkingName: string | null;
   draft: ComposeDraft;
@@ -1334,7 +1343,6 @@ function PropertyRow({
   retryStatuses: () => void;
   retryMembers: () => void;
 }) {
-  const fallback = defaultStatusOf(statuses);
   const defaultLabel =
     fallback === null ? "Default" : `Default (${fallback.name})`;
   const status = statuses.find(({ id }) => id === draft.statusId);

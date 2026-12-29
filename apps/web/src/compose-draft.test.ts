@@ -91,7 +91,7 @@ describe("inProject", () => {
 });
 
 describe("defaultStatusOf", () => {
-  test("is the first triage status, as the server picks it", () => {
+  test("is the first triage status for a non-member, as the server picks it", () => {
     expect(
       defaultStatusOf([
         status("Backlog", "backlog", 1),
@@ -101,14 +101,27 @@ describe("defaultStatusOf", () => {
     ).toBe("Triage");
   });
 
-  test("is the first backlog status when there is no triage", () => {
+  test("is the first backlog status for a team member even when the team has triage", () => {
     expect(
-      defaultStatusOf([
-        status("Todo", "unstarted", 1),
-        status("Icebox", "backlog", 3),
-        status("Backlog", "backlog", 2),
-      ])?.name,
+      defaultStatusOf(
+        [
+          status("Triage", "triage", 0),
+          status("Icebox", "backlog", 3),
+          status("Backlog", "backlog", 2),
+        ],
+        true,
+      )?.name,
     ).toBe("Backlog");
+  });
+
+  test("is the first backlog status when there is no triage", () => {
+    const statuses = [
+      status("Todo", "unstarted", 1),
+      status("Icebox", "backlog", 3),
+      status("Backlog", "backlog", 2),
+    ];
+    expect(defaultStatusOf(statuses)?.name).toBe("Backlog");
+    expect(defaultStatusOf(statuses, true)?.name).toBe("Backlog");
   });
 });
 
@@ -186,6 +199,17 @@ describe("createBody", () => {
       assigneeId: ada,
       dueOn: "2026-12-31",
     });
+  });
+
+  test("uses the fallback status only when no status was chosen", () => {
+    const backlog = status("Backlog", "backlog", 1).id;
+    expect(createBody({ ...draft, statusId: null }, [], backlog).statusId).toBe(
+      backlog,
+    );
+    expect(createBody(draft, [], backlog).statusId).toBe(todo);
+    expect(
+      createBody({ ...draft, statusId: null }, [], null),
+    ).not.toHaveProperty("statusId");
   });
 
   test("sends a project only when it is eligible for the chosen team", () => {
