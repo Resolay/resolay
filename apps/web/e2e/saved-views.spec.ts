@@ -6,12 +6,14 @@ import {
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
   createViewRoute,
   deleteLabelRoute,
   deleteStatusRoute,
   deleteViewRoute,
   getViewRoute,
   type Label,
+  listOutcomesRoute,
   listStatusesRoute,
   listViewsRoute,
   problemType,
@@ -1767,6 +1769,46 @@ test("a display-only team list can be saved and published with the keyboard", as
     .toBe("priority");
 });
 
+test("a phone saves the shared board unless its reader chooses List", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { api, ada, key, team, task } = await seed();
+  const pump = await task("Pump", { priority: 1 });
+  await api.request(createViewPreferencesRoute, {
+    body: {
+      project: key,
+      viewType: "allTasks",
+      type: "workspace",
+      preferences: { layout: "board" },
+    },
+  });
+  await openSignedIn(page, ada.api, `/teams/${key}?priority=1`);
+  await expect(taskLink(page, pump)).toBeVisible();
+  await expect(button(page, "List")).toHaveAttribute("aria-pressed", "true");
+  const save = async (name: string) => {
+    await page.keyboard.press("Alt+KeyV");
+    await typeViewName(page, name);
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toHaveText(name);
+    const { data } = await ada.api.request(listViewsRoute, {
+      query: { team: team.key },
+    });
+    return data.find((view) => view.name === name)?.display.layout;
+  };
+  expect(await save("Board by priority")).toBe("board");
+
+  await page.goto(`/teams/${key}?priority=1&view=list`);
+  await expect(taskLink(page, pump)).toBeVisible();
+  expect(await save("Linked list")).toBe("list");
+
+  await page.goto(`/teams/${key}?priority=1`);
+  await expect(taskLink(page, pump)).toBeVisible();
+  await button(page, "Board").click();
+  await button(page, "List").click();
+  expect(await save("Chosen list")).toBe("list");
+});
+
 test("the project filter is linked, works offline, and treats a lost project as unknown", async ({
   page,
 }) => {
@@ -1786,8 +1828,32 @@ test("the project filter is linked, works offline, and treats a lost project as 
   const second = await make("Estuary");
   const linked = await task("Pump", { outcomeId: second.id });
   const plain = await task("Buoy");
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === listOutcomesRoute.path)
+      reads.push(request.url());
+  });
   await openSignedIn(page, ada.api, `/teams/${key}`);
   await expect(taskLink(page, plain)).toBeVisible();
+  expect(reads).toEqual([]);
+
+  const release = Promise.withResolvers<void>();
+  const projects = /\/api\/v1\/outcomes\?/;
+  await page.route(projects, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(`/teams/${key}?project=${second.id}`);
+    await expect(conditions(page)).toContainText("Project is …");
+    await expect(taskLink(page, linked)).toBeVisible();
+    await expect(taskLink(page, plain)).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(conditions(page)).toContainText("Project is Estuary");
+  await page.unroute(projects);
+  await button(page, "Remove Project filter").click();
   await filterBy(page, "Project", "Harbor");
   await filterBy(page, "Project", "Estuary");
   await expect(conditions(page)).toContainText("Harbor, Estuary");
@@ -1815,6 +1881,13 @@ test("the project filter is linked, works offline, and treats a lost project as 
   await page.reload();
   await expect(conditions(page)).toContainText("Unknown project");
   await expect(page.getByText("No tasks in this view")).toBeVisible();
+
+  await page.goto(`/teams/${key}?project=!${first.id}`);
+  await expect(conditions(page)).toContainText(
+    "Project is not Unknown project",
+  );
+  await expect(taskLink(page, plain)).toHaveCount(0);
+  await expect(taskLink(page, linked)).toHaveCount(0);
 
   await page.goto(`/teams/${key}?project=none`);
   await expect(conditions(page)).toContainText("No project");

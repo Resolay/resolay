@@ -235,8 +235,8 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
         >
           {(newView ||
             hasFilters(filters) ||
-            !sameDisplay(options.display, saved.shared)) && (
-            <SaveView {...view} filters={filters} display={options.display} />
+            !sameDisplay(saved.chosen, saved.shared)) && (
+            <SaveView {...view} filters={filters} display={saved.chosen} />
           )}
         </TaskFilterChips>
       )}
@@ -278,7 +278,10 @@ export function TeamTasks({
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
-  const projects = new Set(useFilterProjects(project.key).map(({ id }) => id));
+  const hasProjects = filters.project.length || shownFilters.project.length;
+  const projects = useFilterProjects(hasProjects ? project.key : undefined);
+  const projectIds = projects && new Set(projects.map(({ id }) => id));
+  const scope = [statuses, today, results.timeZone, projectIds] as const;
   const resolved = forReader(filters, me.id);
   const start = startOf(resolved);
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
@@ -294,24 +297,14 @@ export function TeamTasks({
       const holderId = draft.delegateId ?? draft.assigneeId;
       const task = { ...draft, statusId, holderId };
       if (!shown.statuses.some((s) => s.id === statusId)) return true;
-      return !filterTasks(
-        [task],
-        resolved,
-        statuses,
-        today,
-        results.timeZone,
-        projects,
-      ).length;
+      return !filterTasks([task], resolved, ...scope).length;
     },
   };
   useComposeProject(project.id, newTask);
   const filtered = filterTasks(
     shown.tasks,
     forReader(shownFilters, me.id),
-    statuses,
-    today,
-    results.timeZone,
-    projects,
+    ...scope,
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (

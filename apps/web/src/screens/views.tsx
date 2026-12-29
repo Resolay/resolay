@@ -167,10 +167,13 @@ function NotShown({
   );
 }
 
-function useViewWords(project: Project) {
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { conditionsOf } = useFilterWords(project.key, statuses);
-  return ({ viewType, filter }: SavedView) => {
+const namesProject = ({ filter }: Pick<SavedView, "filter">) =>
+  filter.some(({ field }) => field === "project");
+
+function useViewWords({ key }: Project, withProjects?: boolean) {
+  const { data: statuses } = useSuspenseQuery(statusesQuery(key));
+  const { conditionsOf, goneIn } = useFilterWords(key, statuses, withProjects);
+  const wordsOf = ({ viewType, filter }: SavedView) => {
     const filters = filtersOfView(filter);
     if (filters === null) return [new ReloadNeeded().message];
     const conditions = conditionsOf(filters);
@@ -178,6 +181,7 @@ function useViewWords(project: Project) {
       ? conditions
       : [teamViews[viewType].label, ...conditions];
   };
+  return { wordsOf, goneIn, statuses };
 }
 
 function useLinkCopy({ key }: Project) {
@@ -245,7 +249,7 @@ function ViewList({ project }: { project: Project }) {
     if (changed) whenNothingHasFocus(() => focusView(changed));
   }, [changed]);
   const views = useQuery(viewsQuery(project.key));
-  const wordsOf = useViewWords(project);
+  const { wordsOf } = useViewWords(project, views.data?.some(namesProject));
   const actorName = useActorNames();
   const today = calendarDay(new Date());
   const { key } = project;
@@ -419,9 +423,10 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
   const navigate = useNavigate();
   const actorName = useActorNames();
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { goneIn } = useFilterWords(project.key, statuses);
-  const wordsOf = useViewWords(project);
+  const { goneIn, wordsOf, statuses } = useViewWords(
+    project,
+    namesProject(view) || (!!draft && namesProject(draft)),
+  );
   const { copyLink, said } = useLinkCopy(project);
   const save = useViewChange(view.id);
   const personal = useViewChange(view.id);

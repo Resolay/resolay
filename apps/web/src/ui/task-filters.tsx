@@ -109,14 +109,11 @@ const useActors = (k?: ProjectKey) =>
 
 export function useFilterProjects(key?: ProjectKey) {
   const { data: me } = useSuspenseQuery(meQuery);
-  return useQueries({
-    queries: key
-      ? [false, true].map((archived) =>
-          outcomesQuery(me.id, key, undefined, archived),
-        )
-      : [],
-    combine: (queries) => queries.flatMap(({ data }) => data ?? []),
-  });
+  const options = [false, true].map((archived) =>
+    outcomesQuery(me.id, key, undefined, archived),
+  );
+  const [active, archived] = useQueries({ queries: key ? options : [] });
+  return active?.data && archived?.data && [...active.data, ...archived.data];
 }
 
 export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
@@ -129,8 +126,8 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     })[0]?.data ?? [];
   const actors = useActors(projectKey);
   const labels = useLabels(projectKey);
-  const projects = useFilterProjects(projectKey);
   const [open, setOpen] = useState(false);
+  const projects = useFilterProjects(open ? projectKey : undefined);
   const [editing, edit] = useState(false);
   const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
   const narrow =
@@ -181,7 +178,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     ],
     project: [
       ["none", "No project"],
-      ...projects.map(({ id, name }): [string, string] => [id, name]),
+      ...(projects ?? []).map(({ id, name }): [string, string] => [id, name]),
     ],
     due: Object.entries(dueText),
     updated: Object.entries(updatedText),
@@ -311,15 +308,22 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
 }
 
 export function useFilterWords(
-  key?: ProjectKey,
-  statuses: readonly Status[] = [],
+  key: ProjectKey | undefined,
+  statuses: readonly Status[] | undefined,
+  withProjects?: boolean,
 ) {
   const labels = useLabels(key);
-  const projects = useFilterProjects(key);
+  const projects = useFilterProjects(withProjects ? key : undefined);
   const actors = useActors(key);
   const dupes = duplicateNames(actors ?? []);
+  const named = (
+    v: string,
+    items: readonly { id: string; name: string }[] | undefined,
+    none: string,
+  ) =>
+    v === "none" ? none : items ? items.find(({ id }) => id === v)?.name : "…";
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
-    status: (v) => statuses.find((s) => s.id === v)?.name,
+    status: (v) => statuses?.find((s) => s.id === v)?.name,
     assignee: (v) =>
       v === "me"
         ? "Me"
@@ -333,14 +337,8 @@ export function useFilterWords(
               ),
     holder: (v) => nameOf.assignee(v),
     priority: (v) => priorityOf(Number(v)).label,
-    label: (v) =>
-      v === "none"
-        ? "No label"
-        : labels
-          ? labels.find((l) => l.id === v)?.name
-          : "…",
-    project: (v) =>
-      v === "none" ? "No project" : projects.find(({ id }) => id === v)?.name,
+    label: (v) => named(v, labels, "No label"),
+    project: (v) => named(v, projects, "No project"),
     due: (v) => dueText[v] ?? v,
     updated: (v) => updatedText[v],
     pullRequest: (v) => pullRequestText[v],
@@ -363,8 +361,8 @@ export function useFilterWords(
 }
 
 export function TaskFilterChips(p: Props & { count: number | undefined }) {
-  const { projectKey, filters, statuses, count, onChange } = p;
-  const { valuesOf } = useFilterWords(projectKey, statuses);
+  const { projectKey: key, filters, statuses, count, onChange } = p;
+  const { valuesOf } = useFilterWords(key, statuses, !!filters.project.length);
   if (!hasFilters(filters) && !p.start && !p.children) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
@@ -421,7 +419,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       <Button
         variant="ghost"
         className="h-7 px-2 text-xs"
-        hidden={!projectKey || !hasFilters(filters)}
+        hidden={!key || !hasFilters(filters)}
         onClick={() => update(filtersFromSearch({}))}
       >
         Clear filters

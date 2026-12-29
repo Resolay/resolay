@@ -155,7 +155,8 @@ export function filterTasks<T extends FilterTask>(
   projects?: ReadonlySet<string>,
 ): T[] {
   if (!hasFilters(f)) return [...tasks];
-  if (f.project.some((id) => id !== "none" && !projects?.has(id))) return [];
+  if (projects && f.project.some((id) => id !== "none" && !projects.has(id)))
+    return [];
   const byId = f.due.length ? new Map(statuses.map((s) => [s.id, s])) : null;
   const window = UpdatedWindow.safeParse(f.updated[0]).data;
   const updated = window && {
