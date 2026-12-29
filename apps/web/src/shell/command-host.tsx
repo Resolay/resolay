@@ -52,7 +52,7 @@ import { Button, buttonStyles } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { CommandPalette } from "../ui/command-palette.tsx";
 import { Dialog } from "../ui/dialog.tsx";
-import { ComposeIcon, MenuIcon, TeamTile } from "../ui/icons.tsx";
+import { ComposeIcon, TeamTile } from "../ui/icons.tsx";
 import { ShortcutHelpDialog } from "../ui/shortcut-help.tsx";
 import { TaskComposeDialog, useTemplates } from "../ui/task-compose-dialog.tsx";
 import { entryOf, saveRow } from "../ui/use-return-focus.ts";
@@ -511,7 +511,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
         label: group,
         commands: commands(invoker.current).map((command) => ({
           ...command,
-          icon: <MenuIcon />,
           run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
@@ -596,7 +595,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
             id: name,
             label: `Appearance: ${name === "System" ? "Same as the system" : name}${document.documentElement.dataset.appearance === name.toLowerCase() ? " (current)" : ""}`,
             keywords: "theme",
-            icon: <MenuIcon />,
             run: () =>
               close({
                 kind: "ranPageCommand",
@@ -624,7 +622,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
           {
             id: "keyboard-shortcuts",
             label: "Keyboard shortcuts",
-            icon: <MenuIcon />,
             ...(shortcutsOn ? { shortcut: "?" } : {}),
             run: () => host.openShortcutHelp(),
           },
@@ -634,7 +631,6 @@ export function CommandHost({ children }: { children: ReactNode }) {
               ? "Turn off single-key shortcuts"
               : "Turn on single-key shortcuts",
             note: "Applies to this browser only.",
-            icon: <MenuIcon />,
             run: () => {
               setSingleKeyShortcuts(!shortcutsOn);
               close();

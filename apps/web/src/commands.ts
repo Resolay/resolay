@@ -20,7 +20,7 @@ export type Command = {
   label: string;
   keywords?: string;
   note?: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   shortcut?: string;
   worksOffline?: boolean;
   teamIds?: ProjectId[];
