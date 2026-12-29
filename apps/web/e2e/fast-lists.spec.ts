@@ -793,13 +793,13 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
       sidebar.getByRole("heading", { name: "Favorites" }),
     ).toHaveCount(0);
     const teamsButton = sidebar.getByRole("button", { name: "Teams" });
-    const [projectsBox, collapsedTeamsBox] = await boxesOf(
-      sidebar.getByRole("link", { name: "Projects", exact: true }),
+    const [activityBox, collapsedTeamsBox] = await boxesOf(
+      sidebar.getByRole("link", { name: "Activity", exact: true }),
       teamsButton,
     );
     expect(
       (collapsedTeamsBox?.y ?? 999) -
-        ((projectsBox?.y ?? 0) + (projectsBox?.height ?? 0)),
+        ((activityBox?.y ?? 0) + (activityBox?.height ?? 0)),
     ).toBeLessThanOrEqual(24);
     await context.close();
   }

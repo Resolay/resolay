@@ -354,7 +354,7 @@ test("at 390 pixels Tab visits a task row's checkbox, priority, status and title
   );
 });
 
-test("at 390 pixels the first team task starts higher and Settings is reachable by keyboard", async ({
+test("at 390 pixels the first team task starts higher and Team settings is reachable by keyboard", async ({
   browser,
 }) => {
   await showScreen(
@@ -372,14 +372,14 @@ test("at 390 pixels the first team task starts higher and Settings is reachable 
       expect((await first.boundingBox())?.y).toBeLessThan(270);
       await page.getByRole("link", { name: "Views", exact: true }).focus();
       await page.keyboard.press("Tab");
-      const actions = page.getByRole("button", { name: / actions$/ });
+      const actions = page.getByRole("button", { name: / page actions$/ });
       await expect(actions).toBeFocused();
       const trigger = await actions.boundingBox();
       expect(trigger?.width).toBeGreaterThanOrEqual(24);
       expect(trigger?.height).toBeGreaterThanOrEqual(24);
       await page.keyboard.press("Enter");
       await page.keyboard.press("ArrowDown");
-      const settings = page.getByRole("menuitem", { name: "Settings" });
+      const settings = page.getByRole("menuitem", { name: "Team settings" });
       await expect(settings).toBeFocused();
       const item = await settings.boundingBox();
       expect(item?.width).toBeGreaterThanOrEqual(24);
@@ -392,7 +392,11 @@ test("at 390 pixels the first team task starts higher and Settings is reachable 
 
 const myTasksLinks = ["Assigned", "Created", "Subscribed", "Activity"];
 const teamTabs = ["All", "Active", "Backlog", "Views", "Members"];
-const teamPages = ["Settings", "Projects", expect.stringMatching(/ actions$/)];
+const teamPages = [
+  "Team settings",
+  "Projects",
+  expect.stringMatching(/ page actions$/),
+];
 const teamLinks = [...teamTabs, ...teamPages];
 const phoneTeamLinks = [...teamTabs.slice(0, -1), teamPages[2]];
 

@@ -45,7 +45,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     .getByRole("link", { name: project.name, exact: true })
     .click();
   await expect(ada).toHaveURL(`/teams/${project.key}`);
-  await ada.getByRole("link", { name: "Settings" }).click();
+  await ada.getByRole("link", { name: "Team settings", exact: true }).click();
 
   const members = ada.getByRole("region", { name: "Members" });
   await members
@@ -178,7 +178,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(bobActivity).toContainText("Ready to ship.");
 
   await bob.goto(`/teams/${project.key}`);
-  await expect(bob.getByRole("link", { name: "Settings" })).toHaveCount(0);
+  await expect(
+    bob.getByRole("link", { name: "Team settings", exact: true }),
+  ).toHaveCount(0);
   await bob.goto(`/teams/${project.key}/settings`);
   await expect(bob.getByRole("alert")).toContainText(
     "Only team owners and workspace admins",

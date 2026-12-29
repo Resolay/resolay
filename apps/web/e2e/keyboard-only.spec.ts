@@ -349,7 +349,7 @@ test("signing in takes only keys: Tab reaches Email, the address is typed, Tab r
   await keys.expectOn("/my-tasks/assigned", "My tasks");
 });
 
-test("the first Tab shows Skip to main content and Enter focuses main; Tab reaches Inbox, My tasks, a project and its Views in the sidebar, Enter opens each, the opened page's link is marked current, and focus stays on it", async ({
+test("the first Tab shows Skip to main content and Enter focuses main; Tab reaches Inbox, My tasks, a project and its Views in the sidebar, Enter opens each, the opened page is marked current, and focus stays in the navigation", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
@@ -362,8 +362,8 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
     name: world.project.name,
     exact: true,
   });
-  const viewsLink = nav.getByRole("link", {
-    name: `Views of ${world.project.name}`,
+  const teamActions = nav.getByRole("button", {
+    name: `${world.project.name} actions`,
     exact: true,
   });
   const pages = [
@@ -382,11 +382,6 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
       url: `/teams/${world.project.key}`,
       heading: world.project.name,
     },
-    {
-      link: viewsLink,
-      url: `/teams/${world.project.key}/views`,
-      heading: world.project.name,
-    },
   ];
   for (const { link, url, heading } of pages) {
     await keys.tabTo(link);
@@ -395,6 +390,16 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
     await expect(link).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
+  await keys.tabTo(teamActions);
+  await keys.press("Enter");
+  await keys.stepTo(
+    "ArrowDown",
+    keys.screen.getByRole("menuitem", { name: "Views", exact: true }),
+  );
+  await keys.press("Enter");
+  await keys.expectOn(`/teams/${world.project.key}/views`, world.project.name);
+  await expect(teamActions).toHaveAttribute("aria-current", "page");
+  await keys.expectFocusOn(teamActions);
   await expect(teamLink).not.toHaveAttribute("aria-current");
 
   await keys.tabBackTo(skip);
@@ -884,7 +889,7 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     keys.screen.getByRole("menuitem", { name: "Settings" }),
   );
   await keys.press("Enter");
-  await keys.expectAt("/settings/account/notifications");
+  await keys.expectOn("/settings/account/preferences", "Preferences");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
     {
