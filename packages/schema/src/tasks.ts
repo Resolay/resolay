@@ -653,13 +653,7 @@ export const TaskListQuery = PageQuery.extend({
       description:
         "A visible shared project's ID, or `none` for unlinked tasks.",
     }),
-  project: z
-    .preprocess((value: string, context) => {
-      if (!Array.isArray(value)) return value;
-      context.addIssue({ code: "custom", message: "Specify only one team." });
-      return z.NEVER;
-    }, ProjectKey)
-    .optional(),
+  project: ProjectKey.optional(),
   status: StatusId.optional(),
   statusType: z
     .union([StatusType, z.array(StatusType).min(1)])
