@@ -6,15 +6,8 @@ import {
   createProjectRoute,
   createTaskRoute,
   createViewRoute,
-  listAgentsRoute,
-  listLabelsRoute,
-  listOutcomesRoute,
-  listOutcomeUpdatesRoute,
   listProjectsRoute,
   listStatusesRoute,
-  listTasksRoute,
-  listUsersRoute,
-  listViewsRoute,
   meRoute,
   removeProjectMemberRoute,
   setProjectMemberRoute,
@@ -53,98 +46,45 @@ async function signInWithPassword(): Promise<Client | null> {
 }
 
 async function seedOtherPeopleWork(adminApi: Client, adminId: string) {
-  const [projects, users, agents] = await Promise.all([
-    adminApi.requestAll(listProjectsRoute),
-    adminApi.requestAll(listUsersRoute, { query: { limit: 200 } }),
-    adminApi.requestAll(listAgentsRoute, { query: { limit: 200 } }),
+  const projects = await adminApi.requestAll(listProjectsRoute);
+  if (projects.some((project) => project.key === sharedTeam.key)) return;
+
+  const [person, agent, team] = await Promise.all([
+    joinByInvite(adminApi, otherPerson),
+    adminApi.request(createAgentRoute, { body: sharedAgent }),
+    adminApi.request(createProjectRoute, {
+      body: { ...sharedTeam, visibility: "public" },
+    }),
   ]);
 
-  const person =
-    users.find((user) => user.email === otherPerson.email) ??
-    (await joinByInvite(adminApi, otherPerson));
-  const agent =
-    agents.find((listed) => listed.handle === sharedAgent.handle) ??
-    (await adminApi.request(createAgentRoute, { body: sharedAgent }));
-
-  let team = projects.find((project) => project.key === sharedTeam.key);
-  if (!team) {
-    team = await adminApi.request(createProjectRoute, {
-      body: { ...sharedTeam, visibility: "public" },
-    });
-    await Promise.all([
-      adminApi.request(setProjectMemberRoute, {
-        params: { key: team.key, actorId: person.id },
-        body: { role: "admin" },
-      }),
-      adminApi.request(setProjectMemberRoute, {
-        params: { key: team.key, actorId: agent.id },
-        body: { role: "member" },
-      }),
-    ]);
-    await adminApi.request(removeProjectMemberRoute, {
-      params: { key: team.key, actorId: adminId },
-    });
-  }
-
-  const [{ data: statuses }, { data: labels }, tasks, outcomes, views] =
-    await Promise.all([
-      adminApi.request(listStatusesRoute, { params: { key: team.key } }),
-      adminApi.request(listLabelsRoute, { query: { project: team.key } }),
-      adminApi.requestAll(listTasksRoute, {
-        query: { project: team.key, limit: 50 },
-      }),
-      adminApi.requestAll(listOutcomesRoute, { query: { limit: 200 } }),
-      adminApi.requestAll(listViewsRoute, { query: { team: team.key } }),
-    ]);
-
-  const existingLabel = labels.find(
-    (listed) => listed.name === sharedLabelName,
-  );
-  const existingOutcome = outcomes.find(
-    (listed) => listed.name === sharedOutcomeName,
-  );
-  const existingView = views.find((view) => view.name === sharedViewName);
-  const existingTitles = new Set(tasks.map((task) => task.title));
-  const wantedTitles = [
-    "00 Verify relay logs",
-    "Zzz Archive old telemetry",
-    "Zzz Close previous quarter",
-    "00 Review shared runbook",
-  ];
-  const hasAllTasks = wantedTitles.every((title) => existingTitles.has(title));
-  const hasUpdate = existingOutcome
-    ? (
-        await adminApi.request(listOutcomeUpdatesRoute, {
-          params: { id: existingOutcome.id },
-          query: { limit: 1 },
-        })
-      ).data.length > 0
-    : false;
-  if (
-    existingLabel &&
-    existingOutcome &&
-    hasUpdate &&
-    existingView &&
-    hasAllTasks
-  )
-    return;
-
-  const personApi = await signedInApi({
-    email: otherPerson.email,
-    password: otherPerson.password,
+  const [, , { data: statuses }, personApi] = await Promise.all([
+    adminApi.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: person.id },
+      body: { role: "admin" },
+    }),
+    adminApi.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: agent.id },
+      body: { role: "member" },
+    }),
+    adminApi.request(listStatusesRoute, { params: { key: team.key } }),
+    signedInApi({
+      email: otherPerson.email,
+      password: otherPerson.password,
+    }),
+  ]);
+  await adminApi.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: adminId },
   });
 
   const startedId = statuses.find((status) => status.type === "started")?.id;
   const completedId = statuses.find(
     (status) => status.type === "completed",
   )?.id;
-  const label =
-    existingLabel ??
-    (await personApi.request(createLabelRoute, {
-      body: { projectId: team.id, name: sharedLabelName, color: "#64748b" },
-    }));
+  const label = await personApi.request(createLabelRoute, {
+    body: { projectId: team.id, name: sharedLabelName, color: "#64748b" },
+  });
 
-  const wantedTasks = [
+  const tasks = [
     {
       title: "00 Verify relay logs",
       statusId: startedId,
@@ -168,44 +108,31 @@ async function seedOtherPeopleWork(adminApi: Client, adminId: string) {
       labelIds: [label.id],
     },
   ];
-  const missingTasks = wantedTasks.filter(
-    (wanted) => !existingTitles.has(wanted.title),
-  );
 
-  const ensureOutcome = async () => {
-    const outcome =
-      existingOutcome ??
-      (await personApi.request(createOutcomeRoute, {
+  await Promise.all([
+    ...tasks.map((body) =>
+      personApi.request(createTaskRoute, {
+        body: { projectId: team.id, ...body },
+      }),
+    ),
+    personApi
+      .request(createOutcomeRoute, {
         body: { name: sharedOutcomeName, leadTeamId: team.id, teamIds: [] },
-      }));
-    if (!hasUpdate) {
-      await personApi.request(createOutcomeUpdateRoute, {
-        params: { id: outcome.id },
-        body: { health: "onTrack", body: "Baseline checks are running." },
-      });
-    }
-  };
-
-  const ensureView = async () => {
-    if (existingView) return;
-    await personApi.request(createViewRoute, {
+      })
+      .then((outcome) =>
+        personApi.request(createOutcomeUpdateRoute, {
+          params: { id: outcome.id },
+          body: { health: "onTrack", body: "Baseline checks are running." },
+        }),
+      ),
+    personApi.request(createViewRoute, {
       body: {
         teamId: team.id,
         name: sharedViewName,
         shared: true,
         filter: [],
       },
-    });
-  };
-
-  await Promise.all([
-    ...missingTasks.map((body) =>
-      personApi.request(createTaskRoute, {
-        body: { projectId: team.id, ...body },
-      }),
-    ),
-    ensureOutcome(),
-    ensureView(),
+    }),
   ]);
 }
 

@@ -1,4 +1,9 @@
-import type { Page } from "@playwright/test";
+import {
+  expect,
+  type Page,
+  type Request,
+  type Response,
+} from "@playwright/test";
 import {
   loginRoute,
   OAuthTokenResponse,
@@ -13,6 +18,29 @@ export function answered(page: Page, method: string, path: RegExp) {
       response.request().method() === method &&
       path.test(new URL(response.url()).pathname),
   );
+}
+
+export function watchReads(page: Page, matches: (request: Request) => boolean) {
+  const pending = new Set<Request>();
+  page.on("request", (request) => {
+    if (request.method() === "GET" && matches(request)) pending.add(request);
+  });
+  const done = (request: Request) => {
+    pending.delete(request);
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return {
+    next: () =>
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" && matches(response.request()),
+      ),
+    settled: async (after?: Promise<Response>) => {
+      if (after) await (await after).finished();
+      await expect.poll(() => pending.size).toBe(0);
+    },
+  };
 }
 
 const changesRequest = /\/api\/v1\/events\?.*changesOnly=true/;

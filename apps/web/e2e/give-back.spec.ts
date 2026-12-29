@@ -178,6 +178,40 @@ for (const width of [1280, 390])
     );
   });
 
+test("a task delegated at creation can be given back", async ({ page }) => {
+  const seeded = await seed();
+  const { agent, reader, team, api } = seeded;
+  const { task } = await agent.api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: "Repair the south pier",
+      assigneeId: agent.id,
+      delegateId: reader.user.id,
+      handoffNote: "Check the planks.",
+    },
+  });
+  await open(page, seeded, task.identifier);
+  await expect(handed(page)).toContainText("Check the planks.");
+  await handed(page)
+    .getByRole("button", { name: "Give back to Cobalt…" })
+    .click();
+  await note(page).fill("Use oak.");
+  await giveBack(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      api.request(getTaskRoute, {
+        params: { ref: task.identifier },
+        query: {},
+      }),
+    )
+    .toMatchObject({
+      assigneeId: agent.id,
+      delegateId: null,
+      holderId: agent.id,
+    });
+});
+
 test("an agent that is the assignee gets its task back only with a note", async ({
   page,
 }) => {

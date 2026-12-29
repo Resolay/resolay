@@ -1100,7 +1100,7 @@ function useArchive(task: TaskDetail) {
   const notice = useContext(UndoNotice);
   const { mutateAsync, error } = useMutation({
     onMutate: () => captureSession(queryClient),
-    mutationFn: () =>
+    mutationFn: (archivedAt: TaskDetail["archivedAt"]) =>
       inTurn(id, async () => {
         const params = { ref: identifier };
         const key = taskQuery(identifier).queryKey;
@@ -1110,7 +1110,7 @@ function useArchive(task: TaskDetail) {
         const restored = await api.request(restoreTaskRoute, { params });
         return { before, task: restored, changed: true };
       }),
-    onSuccess: ({ task: saved }, _, session) => {
+    onSuccess: ({ task: saved }, archivedAt, session) => {
       showSavedTask(queryClient, saved, session);
       if (archivedAt) notice?.forgetArchive(id);
     },
@@ -1121,7 +1121,7 @@ function useArchive(task: TaskDetail) {
   });
   const label = archivedAt ? "Restore task" : "Archive task";
   const run = () => {
-    const sent = mutateAsync().then(
+    const sent = mutateAsync(archivedAt).then(
       ({ before, task: saved, changed }) =>
         changed ? [{ before, saved }] : [],
       () => [],
