@@ -241,6 +241,7 @@ import {
   deleteViewRoute,
   getViewRoute,
   listViewsRoute,
+  previewWorkspaceViewRoute,
   updateViewRoute,
   ViewFilter,
 } from "./views.ts";
@@ -488,6 +489,7 @@ export const contractRoutes = [
   templates.updateTemplateRoute,
   templates.deleteTemplateRoute,
   listViewsRoute,
+  previewWorkspaceViewRoute,
   createViewRoute,
   getViewRoute,
   updateViewRoute,
