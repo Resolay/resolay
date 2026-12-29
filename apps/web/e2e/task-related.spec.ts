@@ -176,6 +176,7 @@ test("by keyboard alone a related task is added, shown on both tasks, excluded f
 
   await actions(page).click();
   await page.getByRole("menuitem", { name: command }).click();
+  await expect(picker(page)).toBeFocused();
   await picker(page).fill(second.identifier);
   await page.getByRole("option", { name: second.identifier }).click();
   await expect(link).toBeVisible();
@@ -221,6 +222,7 @@ test("refusals from an archived task or lost team access explain why and refresh
 
   await actions(page).click();
   await page.getByRole("menuitem", { name: command }).click();
+  await expect(picker(page)).toBeFocused();
   await picker(page).fill(second.identifier);
   await expect(
     page.getByRole("option", { name: second.identifier }),
@@ -334,6 +336,7 @@ test.describe("at 390 pixels by touch", () => {
 
     await actions(page).tap();
     await page.getByRole("menuitem", { name: command }).tap();
+    await expect(picker(page)).toBeFocused();
     await picker(page).fill(long.identifier);
     await page.getByRole("option", { name: long.identifier }).tap();
 
