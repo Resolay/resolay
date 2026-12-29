@@ -10,12 +10,18 @@ import {
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Fragment, useRef, useState } from "react";
-import { api, captureSession, invalidateOutcomeProgress } from "../api.ts";
+import {
+  api,
+  captureSession,
+  invalidateOutcomeProgress,
+  savedReads,
+} from "../api.ts";
 import { uniqueById } from "../task-list.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
@@ -41,7 +47,7 @@ export const healthLabels: Record<OutcomeHealth, string> = {
 };
 
 type Action =
-  | { kind: "post"; key: string }
+  | { kind: "post"; key: string; health: OutcomeHealth | undefined }
   | { kind: "edit" | "delete"; update: OutcomeUpdate };
 
 const headingId = "project-updates-heading";
@@ -78,11 +84,14 @@ export function OutcomeUpdates({
     queryFn: async ({ pageParam, signal }) => {
       const session = captureSession(client);
       try {
-        return await api.request(listOutcomeUpdatesRoute, {
+        const next = await api.request(listOutcomeUpdatesRoute, {
           params: { id },
           query: { limit: 20, cursor: pageParam },
           signal,
         });
+        if (!savedReads.has(signal)) return next;
+        const shown = client.getQueryData<InfiniteData<typeof next>>(queryKey);
+        return shown?.pages[shown.pageParams.indexOf(pageParam)] ?? next;
       } catch (error) {
         if (
           !signal.aborted &&
@@ -93,7 +102,6 @@ export function OutcomeUpdates({
       }
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    enabled: online,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: "always",
@@ -118,7 +126,14 @@ export function OutcomeUpdates({
           <Button
             {...writeTrigger}
             id={triggerId()}
-            onClick={() => open({ kind: "post", key: idempotencyKey() })}
+            disabled={online && list.isPending}
+            onClick={() =>
+              open({
+                kind: "post",
+                key: idempotencyKey(),
+                health: rows[0]?.health,
+              })
+            }
           >
             Write update
           </Button>
@@ -127,7 +142,7 @@ export function OutcomeUpdates({
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {!online ? (
+      {!online && list.isError && !pagingError ? (
         <p className="mt-2 text-ink-muted">
           Connect to the internet to see project updates.
         </p>
@@ -232,7 +247,7 @@ function UpdateRow({
         <When at={update.createdAt} />
         {update.editedAt && <small>Edited</small>}
         {(author || manager) && (
-          <Menu>
+          <Menu write>
             <MenuTrigger asChild>
               <Button
                 id={triggerId(update)}
@@ -282,6 +297,8 @@ function UpdateDialog({
   const form = useRef<HTMLFormElement>(null);
   const after = useRef<string | null>(null);
   const initial = action.kind === "post" ? undefined : action.update;
+  const health =
+    (action.kind === "post" ? action.health : initial?.health) ?? "";
   const [current, setCurrent] = useState(initial);
   const latest = useRef<OutcomeUpdate | undefined>(undefined);
   const [blank, setBlank] = useState(false);
@@ -348,7 +365,7 @@ function UpdateDialog({
     if (deleting) return close();
     const fields = new FormData(form.current ?? undefined);
     const unchanged =
-      (fields.get("health") ?? "") === (initial?.health ?? "") &&
+      (fields.get("health") ?? "") === health &&
       fields.get("body") === (initial?.body ?? "");
     const prompt = initial ? "Discard changes?" : "Discard this update?";
     if (unchanged || window.confirm(prompt)) close();
@@ -400,7 +417,7 @@ function UpdateDialog({
                 name="health"
                 required
                 disabled={write.isPending}
-                defaultValue={initial?.health ?? ""}
+                defaultValue={health}
               >
                 <option value="" disabled>
                   Choose health

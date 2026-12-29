@@ -14,6 +14,7 @@ import {
   networkFailures,
   outcomesQuery,
   projectsQuery,
+  savedReads,
 } from "../api.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
@@ -23,6 +24,7 @@ import { SelectField } from "../ui/fields.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { Markdown } from "../ui/markdown.tsx";
+import { useWriteTrigger } from "../ui/menu.tsx";
 import {
   preserveOverlayFocus,
   trackOverlayFocus,
@@ -94,6 +96,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   });
   const navigate = useNavigate();
   const { openOutcomeCreate } = useCommandHost();
+  const offline = useWriteTrigger();
   const change = (next: OutcomeSearch) =>
     void navigate({ to: "/projects", search: { ...search, ...next } });
   return (
@@ -101,6 +104,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
       <header className="flex items-center gap-2">
         <h1 className="text-base font-semibold">Projects</h1>
         <Button
+          {...offline}
           className="ml-auto"
           variant="primary"
           onClick={() =>
@@ -108,7 +112,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
               teams.find((team) => team.key === search.team)?.id,
             )
           }
-          disabled={teams.length === 0}
+          disabled={!offline["aria-disabled"] && teams.length === 0}
         >
           Create project
         </Button>
@@ -228,13 +232,14 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
             title="No projects yet"
             action={
               <Button
+                {...offline}
                 variant="primary"
                 onClick={() =>
                   openOutcomeCreate(
                     teams.find((team) => team.key === search.team)?.id,
                   )
                 }
-                disabled={teams.length === 0}
+                disabled={!offline["aria-disabled"] && teams.length === 0}
               >
                 Create project
               </Button>
@@ -322,12 +327,16 @@ function LatestUpdate({ outcome }: { outcome: Outcome }) {
       outcome.id,
       update?.createdAt ?? null,
     ],
-    queryFn: ({ signal }) =>
-      api.request(listOutcomeUpdatesRoute, {
+    queryFn: async ({ signal }) => {
+      const result = await api.request(listOutcomeUpdatesRoute, {
         params: { id: outcome.id },
         query: { limit: 1 },
         signal,
-      }),
+      });
+      if (savedReads.has(signal))
+        throw new Error("The latest update could not load.");
+      return result;
+    },
     enabled: open && online && update !== null,
     staleTime: 0,
     gcTime: 0,

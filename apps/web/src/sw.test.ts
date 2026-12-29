@@ -2364,3 +2364,82 @@ test("push is available only with Web Locks", async () => {
   vi.resetModules();
   expect((await browser("missing")).pushManagerOn).toBe(false);
 });
+
+describe("saved project answers", () => {
+  const outcomeId = "0190f6a0-0000-7000-8000-00000000000b";
+  const otherId = "0190f6a0-0000-7000-8000-00000000000c";
+  const listPath = "/api/v1/outcomes?limit=200&archived=false";
+  const detailPath = `/api/v1/outcomes/${outcomeId}`;
+  const updatesPath = `/api/v1/outcomes/${outcomeId}/updates?limit=20`;
+  const tasksPath = `/api/v1/tasks?outcome=${outcomeId}&limit=200&archived=false`;
+  const otherPath = `/api/v1/outcomes/${otherId}`;
+
+  test.each([403, 404])(
+    "a %i refusal on a project removes that project, its updates, its tasks, and the project list while keeping other projects",
+    async (status) => {
+      const device = await adaSignedIn();
+      for (const path of [
+        listPath,
+        detailPath,
+        updatesPath,
+        tasksPath,
+        otherPath,
+      ]) {
+        device.answer.mockResolvedValueOnce(Response.json({ path }));
+        await device.open(path);
+      }
+      await device.failures();
+      expect(await device.shownOffline(detailPath)).toEqual({
+        path: detailPath,
+      });
+      expect(await device.shownOffline(updatesPath)).toEqual({
+        path: updatesPath,
+      });
+      expect(await device.shownOffline(tasksPath)).toEqual({ path: tasksPath });
+
+      device.answer.mockResolvedValueOnce(new Response(null, { status }));
+      expect((await device.open(detailPath)).status).toBe(status);
+      expect(await device.failures()).toEqual([]);
+
+      expect(await device.shownOffline(detailPath)).toBeNull();
+      expect(await device.shownOffline(updatesPath)).toBeNull();
+      expect(await device.shownOffline(tasksPath)).toBeNull();
+      expect(await device.shownOffline(listPath)).toBeNull();
+      expect(await device.shownOffline(otherPath)).toEqual({ path: otherPath });
+    },
+  );
+
+  test("leaving a team removes saved project lists and opened project pages", async () => {
+    const device = await adaSignedIn();
+    for (const path of [listPath, detailPath, updatesPath]) {
+      device.answer.mockResolvedValueOnce(Response.json({ path }));
+      await device.open(path);
+    }
+    await device.failures();
+
+    device.postMessage({ forget: "GAR-" });
+    expect(await device.failures()).toEqual([]);
+
+    expect(await device.shownOffline(listPath)).toBeNull();
+    expect(await device.shownOffline(detailPath)).toBeNull();
+    expect(await device.shownOffline(updatesPath)).toBeNull();
+  });
+
+  test("keeps the 50 most recently opened projects and evicts the oldest", async () => {
+    const device = await adaSignedIn();
+    for (let index = 1; index <= 51; index++) {
+      const path = `/api/v1/outcomes/p-${index}`;
+      device.answer.mockResolvedValueOnce(Response.json({ index }));
+      await device.open(path);
+    }
+    await device.failures();
+
+    expect(await device.shownOffline("/api/v1/outcomes/p-1")).toBeNull();
+    expect(await device.shownOffline("/api/v1/outcomes/p-2")).toEqual({
+      index: 2,
+    });
+    expect(await device.shownOffline("/api/v1/outcomes/p-51")).toEqual({
+      index: 51,
+    });
+  });
+});

@@ -6,6 +6,7 @@ import { composing } from "../shell-keys.ts";
 import { Button } from "../ui/button.tsx";
 import { useFavorite } from "../ui/favorite-button.tsx";
 import { FormAlert } from "../ui/form-alert.tsx";
+import { TitleHeading, titleInputStyle } from "../ui/title-field.tsx";
 import { forgetText, sendText, useUnsent } from "../unsent.ts";
 
 type Draft = { text: string; over: string[] };
@@ -67,17 +68,14 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
   useEffect(() => () => leaveThePage(), []);
   return (
     <>
-      <h1
-        data-title={`${shown} `}
-        className="grid text-xl font-semibold tracking-tight wrap-anywhere *:[grid-area:1/1] after:invisible after:whitespace-pre-wrap after:content-[attr(data-title)] after:[grid-area:1/1]"
-      >
+      <TitleHeading title={shown}>
         <textarea
           dir="auto"
           ref={field}
           rows={1}
           maxLength={500}
           aria-label="Task title"
-          className="resize-none overflow-hidden rounded-md outline-offset-2 hover:bg-hover focus:bg-hover"
+          className={titleInputStyle}
           value={shown}
           onChange={({ target }) => {
             const text = target.value.replace(/\s*\n\s*/g, " ");
@@ -95,7 +93,7 @@ export function TaskTitle({ task }: { task: TaskDetail }) {
             event.currentTarget.blur();
           }}
         />
-      </h1>
+      </TitleHeading>
       {star}
       {conflict ? (
         <FormAlert>

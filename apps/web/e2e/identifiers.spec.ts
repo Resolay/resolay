@@ -199,7 +199,7 @@ test("the move warning waits for the project to load", async ({
   const requested = Promise.withResolvers<void>();
   const matches = (url: URL) =>
     url.pathname === `/api/v1/outcomes/${project.id}`;
-  await page.route(matches, async (route) => {
+  await page.context().route(matches, async (route) => {
     requested.resolve();
     await release.promise;
     await route.continue();
@@ -221,10 +221,10 @@ test("the move warning waits for the project to load", async ({
       "The task leaves the project Launch.",
     );
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    await page.unroute(matches);
+    await page.context().unroute(matches);
     const refresh = Promise.withResolvers<void>();
     const refreshing = Promise.withResolvers<void>();
-    await page.route(matches, async (route) => {
+    await page.context().route(matches, async (route) => {
       refreshing.resolve();
       await refresh.promise;
       await route.continue();

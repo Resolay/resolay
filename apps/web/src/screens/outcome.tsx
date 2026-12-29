@@ -23,7 +23,13 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   captureSession,
@@ -31,9 +37,11 @@ import {
   membersQuery,
   meQuery,
   networkFailures,
+  offlineMessage,
   outcomeQuery,
   outcomeTasksQuery,
   projectsQuery,
+  readAfterConflict,
   statusesQuery,
 } from "../api.ts";
 import {
@@ -85,7 +93,15 @@ import {
   MenuItem,
   MenuTrigger,
 } from "../ui/menu.tsx";
+import { NewerVersion } from "../ui/newer-version.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
+import { TitleHeading, titleInputStyle } from "../ui/title-field.tsx";
+import { useOnline } from "../ui/use-online.ts";
+import {
+  keepProjectDraft,
+  type ProjectDraft,
+  projectDrafts,
+} from "../unsent.ts";
 import { NotFound } from "./not-found.tsx";
 import { OutcomeUpdates } from "./outcome-updates.tsx";
 import { Progress, ProgressExplanation, stateLabels } from "./outcomes.tsx";
@@ -108,19 +124,45 @@ export function OutcomeScreen({ id }: { id: string }) {
 }
 function LoadedOutcome({ id }: { id: OutcomeId }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const query = useQuery(outcomeQuery(me.id, id));
-  if (outcomeNotFound(query.error)) return <NotFound />;
+  const { data, error, refetch } = useQuery(outcomeQuery(me.id, id));
+  const online = useOnline();
+  useEffect(() => {
+    if (online && error && networkFailures.has(error)) void refetch();
+  }, [online, error, refetch]);
   const failure =
-    query.isError && !(query.data && networkFailures.has(query.error)) ? (
-      <LoadError error={query.error} onRetry={() => void query.refetch()} />
+    error && !(data && networkFailures.has(error)) ? (
+      <LoadError error={error} onRetry={() => void refetch()} />
     ) : null;
-  if (isProblem(query.error) && query.error.status < 500) return failure;
-  if (!query.data) return failure ?? <LoadingRows />;
+  const outcome = isProblem(error) && error.status < 500 ? undefined : data;
   return (
     <>
-      {failure}
-      <OutcomeDetail key={`${me.id}-${id}`} outcome={query.data} />
+      {outcomeNotFound(error) ? <NotFound /> : failure}
+      {outcome && <OutcomeDetail key={`${me.id}-${id}`} outcome={outcome} />}
+      {!outcome && !failure && <LoadingRows />}
+      {!outcome && error && (
+        <UnavailableDrafts key={id} person={me.id} id={id} />
+      )}
     </>
+  );
+}
+
+function UnavailableDrafts({ person, id }: { person: ActorId; id: OutcomeId }) {
+  const [discarded, discard] = useState(false);
+  const drafts = projectDrafts(person).filter(({ projectSlot }) =>
+    projectSlot.startsWith(`${id}/`),
+  );
+  if (discarded || !drafts.length) return null;
+  const clear = () => {
+    for (const { projectSlot } of drafts) keepProjectDraft(person, projectSlot);
+    discard(true);
+  };
+  return (
+    <section aria-label="Unsent project text" className="mx-6 mt-4">
+      <pre className="whitespace-pre-wrap wrap-anywhere">
+        {drafts.map(({ value }) => value).join("\n\n")}
+      </pre>
+      <Button onClick={clear}>Discard changes</Button>
+    </section>
   );
 }
 
@@ -130,6 +172,8 @@ type Edit = {
   version?: number | undefined;
   focus?: FocusAfter | undefined;
   refocus?: "startOn" | "targetOn" | undefined;
+  retryVersion?: (error: unknown) => Promise<number>;
+  session?: ReturnType<typeof captureSession>;
   finish?: (error: Error | null) => void;
 };
 
@@ -146,52 +190,99 @@ function useOutcomeText(
   field: "name" | "description",
   save: (edit: Edit) => void,
   disabled: boolean,
+  person: ActorId,
 ) {
-  const [draft, setDraft] = useState<{
-    value: string;
-    original: string;
-    version: number;
-    error: Error | null;
-  } | null>(null);
+  const projectSlot = `${outcome.id}/${field}`;
+  const [draft, setDraft] = useState(() =>
+    projectDrafts(person).find((text) => text.projectSlot === projectSlot),
+  );
+  const [error, setError] = useState<Error | null>(null);
+  const sending = useRef(false);
+  const online = useOnline();
+  const client = useQueryClient();
   const current = outcome[field];
-  const change = (value: string) => {
-    setDraft((previous) => {
-      const base = previous ?? {
-        original: current,
-        version: outcome.version,
-        error: null,
-      };
-      return value === base.original && !base.error ? null : { ...base, value };
-    });
+  const keep = (next?: ProjectDraft) => {
+    keepProjectDraft(person, projectSlot, next);
+    setDraft(next);
   };
-  const submit = (retry: boolean) => {
-    if (!draft || disabled || (draft.error && !retry)) return;
-    const value = field === "name" ? draft.value.trim() : draft.value;
+  const change = (value: string) => {
+    const original = draft?.original ?? current;
+    keep(value === original ? undefined : { projectSlot, value, original });
+    setError(null);
+  };
+  const value = draft && (field === "name" ? draft.value.trim() : draft.value);
+  const conflict = draft && current !== draft.original && current !== value;
+  const submit = (retry: boolean, original = draft?.original) => {
+    if (
+      !draft ||
+      value === undefined ||
+      sending.current ||
+      disabled ||
+      original === undefined ||
+      (error && !retry)
+    )
+      return;
     if (value === current || (field === "name" && !value)) {
-      setDraft(null);
+      keep();
       return;
     }
+    if (current !== original) return;
+    const pending = { ...draft, original, queued: true };
+    if (!online || original !== draft.original) keep(pending);
+    if (!online) return;
+    const session = captureSession(client);
+    sending.current = true;
     save({
       body: { [field]: value },
-      version: retry ? outcome.version : draft.version,
-      finish: (error) => setDraft(error ? { ...draft, error } : null),
+      version: outcome.version,
+      session,
+      retryVersion: async (error) => {
+        const latest = await readAfterConflict(error, () =>
+          client.fetchQuery(outcomeQuery(person, outcome.id)),
+        );
+        if (
+          !session?.isCurrent() ||
+          latest.archivedAt ||
+          latest[field] !== original
+        )
+          throw error;
+        return latest.version;
+      },
+      finish: (error) => {
+        sending.current = false;
+        setError(error?.message === offlineMessage ? null : error);
+        if (!error) keep();
+        if (error?.message === offlineMessage) keep(pending);
+      },
     });
   };
+  const resume = useEffectEvent(() => submit(false));
+  const ready = draft?.queued && online && !disabled && !conflict && !error;
+  useEffect(() => {
+    if (ready) resume();
+  }, [ready]);
   return {
     value: draft?.value ?? current,
-    dirty: draft !== null,
+    dirty: draft !== undefined,
     change,
     blur: () => submit(false),
-    alert: draft?.error ? (
+    alert: !draft ? null : outcome.archivedAt ? (
+      <Button onClick={() => keep()}>Discard {field} draft</Button>
+    ) : disabled ? null : conflict ? (
+      <NewerVersion
+        of={`project ${field}`}
+        source={current}
+        plain={field === "name"}
+        blank={field === "name" && !value}
+        onUse={() => keep()}
+        onKeep={() => submit(true, current)}
+      />
+    ) : error ? (
       <FormAlert>
-        {isProblem(draft.error, "precondition-failed")
-          ? "This project changed while you were editing. Your changes were not saved."
-          : draft.error.message}
+        {error.message}
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button disabled={disabled} onClick={() => submit(true)}>
-            Retry save
-          </Button>
-          <Button onClick={() => setDraft(null)}>Discard changes</Button>
+          <Button onClick={() => submit(true)}>Retry save</Button>
+          <Button onClick={() => keep()}>Discard changes</Button>
         </div>
       </FormAlert>
     ) : null,
@@ -285,14 +376,22 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
       setRemovalError(null);
       return { session: captureSession(queryClient) };
     },
-    mutationFn: ({ body, version }: Edit) =>
-      api.request(updateOutcomeRoute, {
-        params: { id: outcome.id },
-        headers: {
-          "if-match": `"${version ?? queryClient.getQueryData<Outcome>(outcomeQuery(me.id, outcome.id).queryKey)?.version ?? outcome.version}"`,
-        },
-        body,
-      }),
+    mutationFn: ({ body, version, retryVersion, session }: Edit) => {
+      if (retryVersion && !session?.isCurrent())
+        throw new Error("Sign in again to save the project.");
+      const send = (expected = version) =>
+        api.request(updateOutcomeRoute, {
+          params: { id: outcome.id },
+          headers: {
+            "if-match": `"${expected ?? queryClient.getQueryData<Outcome>(outcomeQuery(me.id, outcome.id).queryKey)?.version ?? outcome.version}"`,
+          },
+          body,
+        });
+      return send().catch(async (error) => {
+        if (!retryVersion) throw error;
+        return send(await retryVersion(error));
+      });
+    },
     onSuccess: async (next, { finish, focus }, { session }) => {
       if (focus && session?.isCurrent()) setFocusAfter(focus);
       if (
@@ -314,7 +413,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           ?.querySelector<HTMLButtonElement>(`button[aria-label^="${name}: "]`)
           ?.focus();
       }
-      if (outcomeNotFound(error)) {
+      if (outcomeNotFound(error) && !finish) {
         void queryClient.invalidateQueries({
           queryKey: projectsQuery.queryKey,
           exact: true,
@@ -332,10 +431,14 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         )
           setRemovalError({ count: problem.count, teamId: problem.teamId });
       }
-      if (isProblem(error, "precondition-failed"))
+      if (
+        isProblem(error, "precondition-failed") ||
+        (finish && outcomeNotFound(error))
+      )
         await queryClient.invalidateQueries({
           queryKey: outcomeQuery(me.id, outcome.id).queryKey,
           exact: true,
+          refetchType: finish ? "all" : "active",
         });
     },
   });
@@ -368,9 +471,11 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         );
     },
   });
+  const online = useOnline();
   const locked = archive.isPending || outcome.archivedAt !== null;
   const lead = teams.data.find((team) => team.id === outcome.leadTeamId);
-  const disabled = edit.isPending || locked;
+  const textDisabled = edit.isPending || locked;
+  const disabled = textDisabled || !online;
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
     locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
@@ -395,12 +500,19 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     className: `${pickerTrigger} aria-busy:cursor-progress! aria-busy:transition-opacity aria-busy:delay-300 aria-busy:opacity-50`,
   };
   const favorite = useFavorite("outcome", outcome.id);
-  const name = useOutcomeText(outcome, "name", edit.mutate, disabled);
+  const name = useOutcomeText(
+    outcome,
+    "name",
+    edit.mutate,
+    textDisabled,
+    me.id,
+  );
   const description = useOutcomeText(
     outcome,
     "description",
     edit.mutate,
-    disabled,
+    textDisabled,
+    me.id,
   );
   const editor = useRef<MarkdownEditorHandle>(null);
   useLayoutEffect(() => {
@@ -471,23 +583,30 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:gap-x-10">
       <div className="grid min-w-0 content-start gap-6 lg:col-start-1 lg:row-start-1">
         <header className="flex min-w-0 items-start gap-3">
-          <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight">
-            <input
+          <TitleHeading title={name.value}>
+            <textarea
               aria-label="Project name"
-              className="w-full min-w-0 rounded-md bg-transparent outline-offset-2 hover:bg-hover focus:bg-hover"
+              className={titleInputStyle}
+              dir="auto"
+              rows={1}
               value={name.value}
-              disabled={disabled}
-              onChange={(event) => name.change(event.target.value)}
+              disabled={textDisabled && !(outcome.archivedAt && name.dirty)}
+              readOnly={!!outcome.archivedAt}
+              onChange={(event) =>
+                name.change(event.target.value.replace(/\s*\n\s*/g, " "))
+              }
               onBlur={name.blur}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !composing(event.nativeEvent))
+                if (event.key === "Enter" && !composing(event.nativeEvent)) {
+                  event.preventDefault();
                   event.currentTarget.blur();
+                }
               }}
             />
-          </h1>
+          </TitleHeading>
           {favorite.star}
           {outcome.leadTeamId ? (
-            <Menu>
+            <Menu write>
               <MenuTrigger asChild>
                 <Button
                   aria-label="Project actions"
@@ -513,12 +632,16 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           editable={!locked}
           managesLead={!!lead && !teams.isError && managesProject(lead, me)}
         />
-        <section aria-label="Description" inert={disabled}>
+        <section
+          aria-label="Description"
+          inert={textDisabled && !(outcome.archivedAt && description.dirty)}
+        >
           <MarkdownEditor
             label={{ "aria-label": "Description" }}
             variant="bare"
             ref={editor}
             defaultValue={description.value}
+            readOnly={!!outcome.archivedAt}
             placeholder="Add description…"
             mentions={mentions}
             onChange={description.change}
@@ -611,7 +734,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           onToggle={() => setExpanded((value) => !value)}
         >
           <Property label="State">
-            <Menu {...picker("state")}>
+            <Menu write {...picker("state")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -636,7 +759,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </Menu>
           </Property>
           <Property label="Lead">
-            <Menu {...picker("lead")}>
+            <Menu write {...picker("lead")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -675,7 +798,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </Property>
           {outcome.leadTeamId === null ? null : (
             <Property label="Lead team">
-              <Menu {...picker("leadTeam")}>
+              <Menu write {...picker("leadTeam")}>
                 <MenuTrigger
                   {...menuTrigger}
                   ref={leadTeam}
@@ -761,7 +884,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </div>
           </Property>
           <Property label="">
-            <Menu {...picker("addTeam")}>
+            <Menu write {...picker("addTeam")}>
               <MenuTrigger
                 {...menuTrigger}
                 ref={addTeam}
