@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vitepress";
 
 const repository = "https://github.com/Resolay/resolay";
+const mark = readFileSync(
+  new URL("../../apps/web/public/favicon.svg", import.meta.url),
+  "base64",
+);
+const logo = `data:image/svg+xml;base64,${mark}`;
 
 const sidebar = [
   {
@@ -62,6 +68,14 @@ const sidebar = [
     text: "Security",
     items: [{ text: "Threat model", link: "/security/threat-model" }],
   },
+  {
+    text: "Project",
+    items: [
+      { text: "Contributing", link: `${repository}/blob/main/CONTRIBUTING.md` },
+      { text: "Security policy", link: `${repository}/blob/main/SECURITY.md` },
+      { text: "Releasing", link: `${repository}/blob/main/RELEASING.md` },
+    ],
+  },
 ];
 
 export default defineConfig({
@@ -70,7 +84,9 @@ export default defineConfig({
   title: "Resolay",
   description:
     "A self-hosted, open-source task tracker for teams of people and AI agents.",
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: logo }]],
   themeConfig: {
+    logo,
     nav: [
       { text: "Install", link: "/install/docker-compose" },
       { text: "API", link: "/api" },
