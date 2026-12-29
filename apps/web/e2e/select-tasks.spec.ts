@@ -621,6 +621,13 @@ test("the command menu and the bar set and clear the due date of the selected ta
   page,
 }) => {
   const { project, me, newTasks, stored } = await team();
+  await me.api.request(createProjectRoute, {
+    body: {
+      key: `T${project.key.slice(1)}`,
+      name: "Transit",
+      visibility: "private",
+    },
+  });
   const tasks = await newTasks(2);
   await installApiSession(page, me.api);
   await openTeam(page, `/teams/${project.key}`, 2);
@@ -644,6 +651,7 @@ test("the command menu and the bar set and clear the due date of the selected ta
     ["Change labels…", "L"],
     ["Change due date…", "Shift+D"],
     ["Delegate to…", "D"],
+    ["Move to team…", ""],
     ["Archive", ""],
   ] as const;
   await expect(options).toHaveCount(keys.length);

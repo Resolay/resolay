@@ -769,15 +769,21 @@ export function showSavedTask(
     if (!Array.isArray(data) || !data.some(({ id }) => id === saved.id))
       continue;
     const row = { ...saved, parentIdentifier: undefined };
-    const rows = data.map((shown: ListedTask) => {
-      if (shown.id !== saved.id || shown.version >= saved.version) return shown;
+    const rows = data.flatMap((shown: ListedTask) => {
+      if (shown.id !== saved.id || shown.version >= saved.version)
+        return [shown];
+      if (
+        query.queryKey[1] === "project" &&
+        shown.projectId !== saved.projectId
+      )
+        return [];
       const merged = { ...shown, ...row };
       if (
         shown.assigneeId !== saved.assigneeId ||
         shown.delegateId !== saved.delegateId
       )
         delete merged.lastHandoff;
-      return merged;
+      return [merged];
     });
     queryClient.setQueryData(query.queryKey, rows, { updatedAt });
     if (isInvalidated) query.invalidate();

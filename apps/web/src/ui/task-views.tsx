@@ -1,11 +1,12 @@
-import type {
-  ActorId,
-  Label,
-  ListedTask,
-  Status,
-  StatusId,
-  Task,
-  UpdateTask,
+import {
+  type ActorId,
+  getTaskRoute,
+  type Label,
+  type ListedTask,
+  type Status,
+  type StatusId,
+  type Task,
+  type UpdateTask,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useQueryClient } from "@tanstack/react-query";
@@ -30,6 +31,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  api,
   captureSession,
   saveArchived,
   saveChange,
@@ -58,7 +60,7 @@ import type {
 } from "../task-list.ts";
 import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import { type Written, taskChangeWords as words } from "../task-undo.ts";
-import { inTurn, notChanged, withASlot } from "../task-writes.ts";
+import { inTurn, moveInOrder, notChanged, withASlot } from "../task-writes.ts";
 import {
   ActorName,
   ClippedName,
@@ -127,7 +129,7 @@ export type TaskWrite = {
     ownerFor?: (task: ListedTask, to: string) => UpdateTask | null,
   ) => Promise<Set<string>>;
   problem: string | null;
-  followFocus: (task: ListedTask) => void;
+  followFocus: (task: ListedTask, moved?: boolean) => void;
   revealMoved: (task: ListedTask) => boolean;
   pick?: (k: "status" | "priority", r: TaskRowData, el: HTMLElement) => void;
 };
@@ -265,13 +267,22 @@ function useTaskWrite(
     return lastOrder.current[0] === path ? lastOrder.current : [path];
   };
   if (peek) orderOf(peek);
-  const followFocus = (task: ListedTask) => restoreFocus(orderOf(task));
+  const followFocus = (task: ListedTask, moved = false) => {
+    if (moved) {
+      const rows = taskLinks(region.current);
+      if (!rows.length) return focusPageHeading();
+      const saved = rows.find((row) => row.dataset.row === task.id);
+      if (saved) return restoreFocus([saved.pathname]);
+    }
+    restoreFocus(orderOf(task));
+  };
   const change: TaskWrite["change"] = async (tasks, body, ownerFor) => {
     const session = captureSession(queryClient);
     const signedIn = currentSession();
     const heading = pageHeading();
     const order = tasks[0] && orderOf(tasks[0]);
     const byTouch = board && tasks.length === 1 && input.current === "touch";
+    const target = typeof body === "object" ? body.projectId : undefined;
     const status = typeof body === "object" && "statusId" in body;
     const reveal =
       input.current === "key" || (byTouch && status) ? revealed.current : null;
@@ -279,7 +290,7 @@ function useTaskWrite(
     const reasons = new Set<string>();
     const done: Written[] = [];
     setProblem(null);
-    const sendOne = async (task: ListedTask) => {
+    const sendOne = async (task: ListedTask, recheck: boolean) => {
       if (signedIn.ended || !session?.isCurrent())
         throw new Error("Your session ended before this change was sent.");
       const last = written.current.get(task.id);
@@ -291,6 +302,7 @@ function useTaskWrite(
         typeof now === "object" && now && "delegateId" in now && now.delegateId;
       if (
         now === null ||
+        target === task.projectId ||
         (held && (seen.assigneeId === held || seen.delegateId === held))
       )
         return void changed.add(task.id);
@@ -298,13 +310,22 @@ function useTaskWrite(
       const sent = owner ? { ...(now as UpdateTask), ...owner } : now;
       const fields = (sent === "archive" ? {} : sent) as Partial<Task>;
       const at = now === "archive" && own ? { ...seen, ...own } : seen;
-      const answer = await send(at, sent, body);
+      const latest =
+        recheck &&
+        (await api.request(getTaskRoute, {
+          params: { ref: task.id },
+          query: {},
+        }));
+      const answer =
+        latest && latest.projectId === target
+          ? { before: task, task: latest, changed: true }
+          : await send(at, sent, body);
       const { before, task: saved } = answer;
       const { assigneeId, delegateId, version } = saved;
       written.current.set(task.id, {
         ...own,
         ...fields,
-        ...(("assigneeId" in fields || "delegateId" in fields) && {
+        ...((target || "assigneeId" in fields || "delegateId" in fields) && {
           assigneeId,
           delegateId,
         }),
@@ -316,21 +337,26 @@ function useTaskWrite(
       release();
       showSavedTask(queryClient, saved, session, task);
     };
-    const changeOne = (task: ListedTask) =>
-      inTurn(task.id, () => withASlot(() => sendOne(task))).catch(
-        (error: Error) =>
-          reasons.add(
-            isProblem(error, "precondition-failed")
-              ? `${tasks.length === 1 ? task.identifier : "A task"} changed since the list loaded, so your change was not saved. The list now shows the latest.`
-              : problemMessage(error),
-          ),
+    const refuse = (task: ListedTask, error: Error) =>
+      reasons.add(
+        isProblem(error, "precondition-failed")
+          ? `${tasks.length === 1 ? task.identifier : "A task"} changed since the list loaded, so your change was not saved. The list now shows the latest.`
+          : problemMessage(error),
       );
-    const writing = Promise.all(tasks.map(changeOne)).then(() =>
+    const changeOne = (task: ListedTask, recheck = false) =>
+      inTurn(task.id, () => withASlot(() => sendOne(task, recheck))).catch(
+        (error: Error) => refuse(task, error),
+      );
+    const sending =
+      target && tasks.length > 1
+        ? moveInOrder(tasks, changeOne)
+        : Promise.all(tasks.map((task) => changeOne(task)));
+    const writing = sending.then(() =>
       tasks.flatMap(({ id }) => done.filter(({ saved }) => saved.id === id)),
     );
     const undo = typeof body === "function" ? "labelIds" : body;
     const step = undo === "archive" ? "archivedAt" : undo;
-    notice?.record(step, writing, tasks.length);
+    if (!target) notice?.record(step, writing, tasks.length);
     await writing;
     if (!session?.isCurrent()) return changed;
     const refused = notChanged(tasks, changed, reasons);
@@ -339,7 +365,9 @@ function useTaskWrite(
         const keys = typeof step === "string" ? [step] : Object.keys(step);
         const name = Object.entries(words).find(([key]) => keys.includes(key));
         const action = name?.[1] ?? "task";
-        reportRefusal(`${refused} Could not save the ${action} change.`);
+        reportRefusal(
+          target ? refused : `${refused} Could not save the ${action} change.`,
+        );
       } else setProblem(refused);
     } else if (!done.length && typeof body === "object" && body.delegateId) {
       setProblem("The selected tasks already have this recipient.");
@@ -357,7 +385,14 @@ function useTaskWrite(
       showRow(next);
     return changed;
   };
-  return { available, offline, change, problem, followFocus, revealMoved };
+  return {
+    available,
+    offline,
+    change,
+    problem,
+    followFocus,
+    revealMoved,
+  };
 }
 
 const pickerTrigger =

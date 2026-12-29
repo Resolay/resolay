@@ -85,7 +85,7 @@ type Host = {
   addPageCommands: (entry: PageCommands) => () => void;
   addComposeProject: (context: () => ComposeContext) => () => void;
   reportRefusal: (text: string | null) => void;
-  announce: (text: string) => void;
+  announce: (text: string, visible?: boolean) => void;
 };
 
 const HostContext = createContext<Host | null>(null);
@@ -213,12 +213,16 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const lastHref = useRef(href);
   const [message, setMessage] = useState<CommandNotice | null>(null);
   const [refusal, reportRefusal] = useState<string | null>(null);
-  const [announcement, announce] = useState("");
+  const [announcement, setAnnouncement] = useState<{
+    text: string;
+    visible: boolean;
+  } | null>(null);
   useEffect(() => {
     if (!announcement) return;
-    const timer = setTimeout(announce, 8000, "");
+    const timer = setTimeout(setAnnouncement, 8000, null);
     return () => clearTimeout(timer);
   }, [announcement]);
+  const visibleAnnouncement = announcement?.visible ? announcement.text : null;
   const dismissRefusal = () => reportRefusal(null);
   const notice = useRef<HTMLDivElement>(null);
   const undo = useInboxUndo(message, setMessage);
@@ -349,7 +353,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const [host] = useState<Omit<Host, "canCreate" | "canCreateTeam">>(() => ({
     reportRefusal,
-    announce,
+    announce: (text, visible = false) => setAnnouncement({ text, visible }),
     openCommandMenu: () => show({ kind: "commandMenu" }),
     openShortcutHelp: (opener) => show({ kind: "shortcutHelp" }, opener),
     openOutcomeCreate: (teamId) =>
@@ -594,14 +598,15 @@ export function CommandHost({ children }: { children: ReactNode }) {
       <UndoNotice value={undo.context}>
         {children}
         <span role="status" className="sr-only">
-          {announcement}
+          {visibleAnnouncement ? null : announcement?.text}
         </span>
         <div ref={notice} role="status" className={`${noticeStyle} top-4`}>
-          {message &&
-            (typeof message === "string"
-              ? `${message} created`
-              : `${message.step.done}${message.error ? `. ${message.error}` : ""}`)}
-          {typeof message === "string" ? (
+          {visibleAnnouncement ??
+            (message &&
+              (typeof message === "string"
+                ? `${message} created`
+                : `${message.step.done}${message.error ? `. ${message.error}` : ""}`))}
+          {visibleAnnouncement ? null : typeof message === "string" ? (
             <Link
               className={`${buttonStyles("ghost")} any-pointer-coarse:h-11`}
               to="/tasks/$identifier"
