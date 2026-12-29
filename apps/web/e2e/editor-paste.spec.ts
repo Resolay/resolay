@@ -189,3 +189,40 @@ test("typed checklist markers set continued items and Undo restores the marker",
   await editor.pressSequentially("- [ ] Third");
   await expect.poll(saved).toBe("- [ ] First\n- [x] Second\n- [ ] Third");
 });
+
+test("pasting right after moving the caret lands at the browser caret before selectionchange runs", async ({
+  page,
+}) => {
+  const { editor, saved } = await taskEditor(page, "Paste after End");
+  await editor.pressSequentially("The key is under the pot");
+  await expect.poll(saved).toBe("The key is under the pot");
+  await page.reload();
+  await expect(editor).toHaveText("The key is under the pot");
+  await page.evaluate(() => {
+    let hold = true;
+    document.addEventListener(
+      "selectionchange",
+      (event) => {
+        if (hold) event.stopImmediatePropagation();
+      },
+      true,
+    );
+    document.addEventListener(
+      "paste",
+      () => {
+        hold = false;
+      },
+      true,
+    );
+  });
+  await editor.press("End");
+  await editor.evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", ".");
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+    );
+  });
+  await expect(editor).toHaveText("The key is under the pot.");
+  await expect.poll(saved).toBe("The key is under the pot.");
+});
