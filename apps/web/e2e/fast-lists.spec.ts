@@ -85,14 +85,14 @@ type CommitTrace = {
   __flushed?: { before: number; after: number };
 };
 
-async function trackRowCommits(page: Page) {
-  await page.addInitScript(() => {
+async function trackRowCommits(page: Page, selector = "main a[data-row]") {
+  await page.addInitScript((rowSelector) => {
     const w = window as unknown as CommitTrace;
     w.__rowCommits = [];
     w.__firstSet = null;
     let last = 0;
     new MutationObserver(() => {
-      const links = document.querySelectorAll("main a[data-row]");
+      const links = document.querySelectorAll(rowSelector);
       const count = links.length;
       if (count === last) return;
       last = count;
@@ -136,7 +136,7 @@ async function trackRowCommits(page: Page) {
         }
       }
     }).observe(document, { childList: true, subtree: true });
-  });
+  }, selector);
 }
 
 test("500 tasks mount 25 rows first, flush on a key, keep all rows once shown, and give titles and statuses bounded room", async ({
@@ -570,7 +570,10 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     const page = await context.newPage();
     await stopFollowingChanges(page);
     await trackLayoutShift(page);
-    await trackRowCommits(page);
+    await trackRowCommits(
+      page,
+      `main a[data-row][href^="/tasks/${project.key}-"]`,
+    );
     const main = page.getByRole("main");
     const loading = main.getByRole("status").filter({ hasText: "Loading…" });
     const matches = {
