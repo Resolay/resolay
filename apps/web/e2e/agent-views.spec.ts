@@ -322,7 +322,7 @@ test("the timeline refreshes a stale holding once and can retry missing spans", 
   page,
 }) => {
   const { api, reader, first, create, view } = await setup();
-  const { task } = await create("Inspect the frame");
+  const { task } = await create("Inspect the frame", first, true);
   const { id } = await view("Frames");
   await stopFollowingChanges(page);
   await openSignedIn(page, reader.api);

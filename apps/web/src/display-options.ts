@@ -182,12 +182,12 @@ export const displayViews: Record<ViewType, ViewDisplay> = {
   },
 };
 
-export const sortOf: Record<Ordering, TaskSort> = {
+export const sortOf = {
   priority: "priority",
   dateUpdated: "-updatedAt",
   dateCreated: "-createdAt",
   dateMyActivity: "-myActivityAt",
-};
+} as const satisfies Record<Ordering, TaskSort>;
 
 export function boardGrouping(grouping: Grouping): Grouping {
   return grouping === "none" ? "status" : grouping;

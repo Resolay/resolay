@@ -3,6 +3,7 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  listStatusesRoute,
   setProjectMemberRoute,
   updateAgentRoute,
   updateTaskRoute,
@@ -527,6 +528,50 @@ test("an interrupted first batch is read again on return online", async ({
   }
 });
 
+test("started work appears first ahead of a long backlog", async ({
+  page,
+  emptyInstance: { listenUrl },
+}) => {
+  const { api, project } = await workspace(listenUrl);
+  const { reader, first } = await listedAgents(listenUrl);
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const backlog = data.find(({ type }) => type === "backlog");
+  const started = data.find(({ type }) => type === "started");
+  if (!backlog || !started) throw new Error("Missing statuses");
+  for (let number = 1; number <= 59; number++)
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Queue item ${number}`,
+        assigneeId: first.agent.id,
+        statusId: backlog.id,
+      },
+    });
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Check the shipment",
+      assigneeId: first.agent.id,
+      statusId: started.id,
+    },
+  });
+  await page.clock.setFixedTime(Date.now() + 20 * 24 * 60 * 60_000);
+  await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
+  const group = page.getByRole("region", {
+    name: first.agent.displayName,
+    exact: true,
+  });
+  const rows = group.locator("a[data-row]");
+  await expect(rows).toHaveCount(50);
+  await expect(rows.first()).toHaveText(task.title);
+  await expect(rows.first()).toHaveAccessibleDescription(/no update in 24 h/);
+  await expect(rows.nth(1)).toHaveAccessibleDescription(
+    /no update yet, 20 days/,
+  );
+});
+
 test("Show more and a failed refresh retain the loaded rows", async ({
   emptyWorkspace: { page, url },
 }) => {
@@ -621,9 +666,15 @@ test("a row says when the agent last wrote on the task", async ({ page }) => {
     params: { key: project.key, actorId: agent.id },
     body: { role: "member" },
   });
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const started = statuses.find(({ type }) => type === "started");
+  if (!started) throw new Error("Missing started status");
   const { task } = await api.request(createTaskRoute, {
     body: {
       projectId: project.id,
+      statusId: started.id,
       title: `Fold leaflets ${tag}`,
       assigneeId: agent.id,
     },
