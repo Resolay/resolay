@@ -98,7 +98,6 @@ export function useReactions(
             }),
     onSuccess: ({ reactions: saved = [] }, _, session) => {
       if (!session?.isCurrent() || !target || !key) return;
-      setError(null);
       const filter = { queryKey: key, exact: true };
       const reading = client.isFetching(filter) > 0;
       void client.cancelQueries(filter);
