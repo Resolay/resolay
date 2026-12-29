@@ -159,6 +159,7 @@ import {
 import { NewerVersion } from "../ui/newer-version.tsx";
 import { PriorityChoices, PriorityIcon, priorityOf } from "../ui/priority.tsx";
 import { PullRequests, RowActions } from "../ui/pull-requests.tsx";
+import { useReactions } from "../ui/reactions.tsx";
 import { commandShortcut } from "../ui/shortcut-help.tsx";
 import { StatusChoices, StatusDot } from "../ui/status-dot.tsx";
 import { taskCopyCommands } from "../ui/task-copy.ts";
@@ -1714,17 +1715,28 @@ export function HandoffForm(
   );
 }
 
-type NoteProps = { item: ChangeTimelineItem; id?: string };
+type NoteProps = { item: ChangeTimelineItem; id?: string; identifier: string };
 
-function HandoffNote({ item, id }: NoteProps) {
-  if (item.handoff === null) return null;
-  return item.handoff.deletedAt === null ? (
+function HandoffNote({ item: { handoff }, id, identifier }: NoteProps) {
+  const live = handoff !== null && handoff.deletedAt === null;
+  const { trigger, bar } = useReactions(
+    live ? { id: handoff.id, identifier } : null,
+    handoff?.reactions,
+  );
+  if (handoff === null) return null;
+  return live ? (
     <div
       id={id}
       tabIndex={-1}
       className="mt-1.5 scroll-mt-16 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]"
     >
-      <Markdown source={item.handoff.body} />
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <Markdown source={handoff.body} />
+        </div>
+        {trigger}
+      </div>
+      {bar}
     </div>
   ) : (
     <p className="mt-1.5 text-xs text-ink-muted">The note was deleted.</p>
@@ -1929,7 +1941,11 @@ function Activity({
           />
           <div className="min-w-0 flex-1">
             <ChangeLine item={row} names={names} />
-            <HandoffNote item={row} id={`comment-${row.handoff?.id}`} />
+            <HandoffNote
+              item={row}
+              id={`comment-${row.handoff?.id}`}
+              identifier={identifier}
+            />
           </div>
         </>
       ) : row.kind === "comment" ? (
@@ -1943,7 +1959,11 @@ function Activity({
           identifier={identifier}
         />
       ) : (
-        <ProgressRun comments={row.comments} names={names} />
+        <ProgressRun
+          comments={row.comments}
+          names={names}
+          identifier={identifier}
+        />
       )}
     </li>
   );
@@ -2141,8 +2161,12 @@ export function CommentCard({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const live = comment.deletedAt === null;
+  const reactions = useReactions(
+    live && identifier ? { id: comment.id, identifier } : null,
+    comment.reactions,
+  );
   const head = (
-    <p className="flex flex-wrap items-baseline gap-x-2">
+    <p className="mr-auto flex flex-wrap items-baseline gap-x-2">
       <span className="font-medium">{names.actor(comment.authorId)}</span>
       <ShortWhen at={comment.createdAt} />
       {live && comment.editedAt ? (
@@ -2151,13 +2175,19 @@ export function CommentCard({
       {note && <span className="text-xs text-ink-muted">{note}</span>}
     </p>
   );
+  const own =
+    live &&
+    mentions &&
+    identifier &&
+    comment.type !== "agent_progress" &&
+    comment.authorId === me.id;
   return (
     <article
       id={live ? `comment-${comment.id}` : undefined}
       tabIndex={-1}
       className="scroll-mt-16 rounded-lg border border-line bg-surface px-3 py-2.5 [&>.markdown]:mt-1"
     >
-      {live && mentions && identifier && comment.authorId === me.id ? (
+      {own ? (
         <OwnComment
           comment={comment}
           mentions={mentions}
@@ -2166,13 +2196,17 @@ export function CommentCard({
           drafts={drafts}
         >
           {head}
+          {reactions.trigger}
         </OwnComment>
       ) : (
         <>
-          {live && extraActions ? (
-            <div className="-my-1 flex items-center justify-between">
+          {live && (reactions.trigger || extraActions) ? (
+            <div className="-my-1 flex items-center gap-1">
               {head}
-              <RowActions label="Comment actions" choices={extraActions} />
+              {reactions.trigger}
+              {extraActions && (
+                <RowActions label="Comment actions" choices={extraActions} />
+              )}
             </div>
           ) : (
             head
@@ -2184,6 +2218,7 @@ export function CommentCard({
           )}
         </>
       )}
+      {reactions.bar}
     </article>
   );
 }
@@ -2294,7 +2329,7 @@ function OwnComment({
   const blocked = write.isPending || conflict || edit.text?.trim() === "";
   return (
     <>
-      <div data-open={open} className="-my-1 flex items-center justify-between">
+      <div data-open={open} className="-my-1 flex items-center gap-1">
         {children}
         {open === "edit" ? null : (
           <RowActions
@@ -2388,9 +2423,11 @@ function OwnComment({
 function ProgressRun({
   comments,
   names,
+  identifier,
 }: {
   comments: [DiscussionComment, ...DiscussionComment[]];
   names: Names;
+  identifier: string;
 }) {
   const authors = [
     ...new Set(comments.map((comment) => names.actor(comment.authorId))),
@@ -2413,7 +2450,11 @@ function ProgressRun({
         <ol className="mt-2 grid gap-2">
           {comments.map((comment) => (
             <li key={comment.id}>
-              <CommentCard comment={comment} names={names} />
+              <CommentCard
+                comment={comment}
+                names={names}
+                identifier={identifier}
+              />
             </li>
           ))}
         </ol>

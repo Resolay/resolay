@@ -33,6 +33,7 @@ const allowedLabels: Record<string, readonly string[]> = {
     "Connect to the internet to see project updates.",
     "Project updates could not load.",
     "Everyone who can open this project can read this, also people who join later.",
+    "This project is archived",
   ],
   "/screens/team.tsx": ["Projects"],
   "/screens/teams.tsx": [
