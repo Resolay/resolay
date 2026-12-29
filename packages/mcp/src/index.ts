@@ -50,12 +50,15 @@ import {
   meRoute,
   OutcomeListQuery,
   OutcomeState,
+  ReactionEmoji,
   ReorderTask,
   reopenCommentRoute,
   reorderTaskRoute,
   resolveCommentRoute,
   type Scope,
   StatusId,
+  setCommentReactionRoute,
+  setOutcomeUpdateReactionRoute,
   TaskId,
   TaskListInput,
   teamAlias,
@@ -707,7 +710,7 @@ export function createMcpServer(
     "save_comment",
     {
       description:
-        "Post a comment on a task, edit the comment named by `id`, or set `resolved` with `id` to resolve or reopen a root comment thread. Pass `ifMatch` with `id` and `body` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost. To ask while you keep working, mention the person in a `comment`, which may stay unanswered. Report progress as `agent_progress` without a mention.",
+        "Post a comment on a task, edit the comment named by `id`, set `resolved` with `id` to resolve or reopen a root comment thread, or pass `id` with only `addReaction` or `removeReaction` to toggle your reaction. Pass `ifMatch` with `id` and `body` to require the comment you last read: its `editedAt`, or its `createdAt` if it was never edited. Pass `idempotencyKey` on a new comment when retrying a call whose answer may have been lost. To ask while you keep working, mention the person in a `comment`, which may stay unanswered. Report progress as `agent_progress` without a mention.",
       inputSchema: z
         .strictObject({
           id: updateCommentRoute.request.params.shape.id,
@@ -721,11 +724,46 @@ export function createMcpServer(
             .describe(
               "With id alone, true resolves the root comment thread and false reopens it.",
             ),
+          addReaction: ReactionEmoji.describe(
+            "With id alone, add this reaction to the comment.",
+          ),
+          removeReaction: ReactionEmoji.describe(
+            "With id alone, remove this reaction from the comment.",
+          ),
           idempotencyKey: IdempotencyKey,
         })
         .partial(),
     },
-    ({ id, ifMatch, idempotencyKey, resolved, ...fields }) => {
+    ({
+      id,
+      ifMatch,
+      idempotencyKey,
+      resolved,
+      addReaction,
+      removeReaction,
+      ...fields
+    }) => {
+      if (addReaction !== undefined || removeReaction !== undefined) {
+        const emoji = addReaction ?? removeReaction;
+        if (
+          id === undefined ||
+          emoji === undefined ||
+          (addReaction !== undefined && removeReaction !== undefined) ||
+          ifMatch !== undefined ||
+          idempotencyKey !== undefined ||
+          resolved !== undefined ||
+          Object.keys(fields).length > 0
+        )
+          return invalid(
+            "Pass only id and either addReaction or removeReaction.",
+          );
+        return answer(() =>
+          client.request(setCommentReactionRoute, {
+            params: { id },
+            body: { emoji, active: addReaction !== undefined },
+          }),
+        );
+      }
       if (id === undefined) {
         if (ifMatch !== undefined)
           return invalid(
@@ -982,27 +1020,65 @@ export function createMcpServer(
     "save_outcome_update",
     {
       description:
-        "Post an update on a project, or edit your own with `updateId` and `version`. Everyone who can open the project can read its updates, including people from other teams and people who join later. Post only when asked and to report a real change, a change in health, or a concrete request. Leave out names, counts, and facts from private teams.",
+        "Post an update on a project, edit your own with `updateId` and `version`, or pass `outcomeId`, `updateId`, and only `addReaction` or `removeReaction` to toggle your reaction. Everyone who can open the project can read its updates, including people from other teams and people who join later. Post only when asked and to report a real change, a change in health, or a concrete request. Leave out names, counts, and facts from private teams.",
       inputSchema: z.strictObject({
         outcomeId: createOutcomeUpdateRoute.request.params.shape.id,
         updateId: editOutcomeUpdateRoute.request.params.shape.updateId
           .optional()
-          .describe("Omit to post, or pass the ID of your own update to edit."),
+          .describe(
+            "Omit to post, or pass the ID of an update to edit or react.",
+          ),
         version: z
           .int()
           .positive()
           .optional()
-          .describe("Required to edit: the version last read. Omit to post."),
+          .describe(
+            "Required to edit: the version last read. Omit to post or react.",
+          ),
         health: EditOutcomeUpdate.shape.health.describe("Required to post."),
         body: EditOutcomeUpdate.shape.body.describe(
           "Markdown. Required to post.",
+        ),
+        addReaction: ReactionEmoji.optional().describe(
+          "With outcomeId and updateId alone, add this reaction to the update.",
+        ),
+        removeReaction: ReactionEmoji.optional().describe(
+          "With outcomeId and updateId alone, remove this reaction from the update.",
         ),
         idempotencyKey: IdempotencyKey.optional().describe(
           "For a new update, reuse the key when retrying the same call.",
         ),
       }),
     },
-    ({ outcomeId: id, updateId, version, idempotencyKey, ...fields }) => {
+    ({
+      outcomeId: id,
+      updateId,
+      version,
+      idempotencyKey,
+      addReaction,
+      removeReaction,
+      ...fields
+    }) => {
+      if (addReaction !== undefined || removeReaction !== undefined) {
+        const emoji = addReaction ?? removeReaction;
+        if (
+          updateId === undefined ||
+          emoji === undefined ||
+          (addReaction !== undefined && removeReaction !== undefined) ||
+          version !== undefined ||
+          idempotencyKey !== undefined ||
+          Object.keys(fields).length > 0
+        )
+          return invalid(
+            "Pass only outcomeId, updateId, and either addReaction or removeReaction.",
+          );
+        return answer(() =>
+          client.request(setOutcomeUpdateReactionRoute, {
+            params: { id, updateId },
+            body: { emoji, active: addReaction !== undefined },
+          }),
+        );
+      }
       if (updateId === undefined) {
         if (version !== undefined) return invalid("Omit version to post.");
         const body = CreateOutcomeUpdate.safeParse(fields);

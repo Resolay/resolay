@@ -4,6 +4,8 @@ import {
   type CommentListQuery,
   type CreateComment,
   type ProjectId,
+  type ReactionSummary,
+  type SetReaction,
   type TaskRef,
 } from "@resolay/schema";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
@@ -26,7 +28,8 @@ import type { Refusable } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { holdTask } from "./held-teams.ts";
 import { readAnsweredMentions } from "./notifications.ts";
-import { comment, task } from "./schema.ts";
+import { reactionsForComments, toggleReaction } from "./reactions.ts";
+import { comment, reaction, task } from "./schema.ts";
 import { locateTask, resolveMentions, visibleTo } from "./tasks.ts";
 
 type NotFound = { problem: "not-found" };
@@ -84,8 +87,11 @@ export async function commentsAfter(
   return rows.flatMap((row) => (row.comment ? [row.comment] : []));
 }
 
-export function shownRow(row: CommentRow): Comment {
-  return shownComment(toComment(row));
+export function shownRow(
+  row: CommentRow,
+  reactions: ReactionSummary[] = [],
+): Comment {
+  return shownComment({ ...toComment(row), reactions });
 }
 
 export async function addComment(
@@ -167,14 +173,30 @@ export async function reviseComment(
     expected,
     { at, mentions: [...(await resolveMentions(tx, body)).values()] },
   );
-  if ("problem" in written) return { refusal: written };
+  if ("problem" in written) {
+    if (written.problem === "precondition-failed") {
+      const reactions =
+        (await reactionsForComments(tx, [id], by.id)).get(id) ?? [];
+      return {
+        refusal: {
+          ...written,
+          comment: { ...written.comment, reactions },
+        },
+      };
+    }
+    return { refusal: written };
+  }
   if (written.events.length > 0) {
     await tx
       .update(comment)
       .set({ body, editedAt: new Date(lastWrittenAt(written.comment)) })
       .where(eq(comment.id, id));
   }
-  return { result: written, events: written.events };
+  const reactions = (await reactionsForComments(tx, [id], by.id)).get(id) ?? [];
+  return {
+    result: { ...written, comment: { ...written.comment, reactions } },
+    events: written.events,
+  };
 }
 
 export async function retractComment(
@@ -196,6 +218,7 @@ export async function retractComment(
       .update(comment)
       .set({ deletedAt: new Date(at), resolvedById: null, resolvedAt: null })
       .where(eq(comment.id, id));
+    await tx.delete(reaction).where(eq(reaction.commentId, id));
   }
   return { result: written, events: written.events };
 }
@@ -241,4 +264,30 @@ export async function changeCommentResolution(
       ]);
   }
   return { result: written, events: written.events };
+}
+
+export async function setCommentReaction(
+  tx: Transaction,
+  caller: Reader,
+  id: CommentId,
+  request: SetReaction,
+): Promise<Refusable<Comment, { problem: "comment-deleted" } | NotFound>> {
+  const [found] = await tx
+    .select({ taskId: comment.taskId })
+    .from(comment)
+    .where(eq(comment.id, id));
+  if (!found || !(await holdTask(tx, caller, found.taskId)))
+    return { refusal: { problem: "not-found" } };
+  const [stored] = await tx
+    .select()
+    .from(comment)
+    .where(eq(comment.id, id))
+    .for("share");
+  if (!stored) return { refusal: { problem: "not-found" } };
+  if (stored.deletedAt !== null)
+    return { refusal: { problem: "comment-deleted" } };
+  await toggleReaction(tx, { commentId: id }, caller.actor.id, request);
+  const reactions =
+    (await reactionsForComments(tx, [id], caller.actor.id)).get(id) ?? [];
+  return { result: shownRow(stored, reactions), events: [] };
 }

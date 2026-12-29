@@ -15,8 +15,12 @@ import type { Queryable } from "./client.ts";
 import { shownRow } from "./comments.ts";
 import { outcomeVisibility, showChangeOutcome } from "./outcome-visibility.ts";
 import type { TeamReader } from "./projects.ts";
+import { reactionsForComments } from "./reactions.ts";
 import { actor, comment, status, task, taskChange } from "./schema.ts";
 import { holdsHandoff, visibleTo } from "./tasks.ts";
+
+const viewerOf = (reader?: TeamReader) =>
+  reader && "actor" in reader ? reader.actor.id : undefined;
 
 export async function changeItemsOf(
   db: Queryable,
@@ -57,6 +61,14 @@ export async function changeItemsOf(
     reader && changes.some(({ change }) => change.changes.outcomeId)
       ? await outcomeVisibility(db, reader)
       : undefined;
+  const handoffIds = changes.flatMap(({ handoff }) =>
+    handoff && handoff.deletedAt === null ? [handoff.id] : [],
+  );
+  const reactions = await reactionsForComments(
+    db,
+    handoffIds,
+    viewerOf(reader),
+  );
   return changes.map(({ change, handoff, by }) => {
     const stored = TaskChange.parse({
       ...change,
@@ -66,7 +78,11 @@ export async function changeItemsOf(
     return {
       kind: "change",
       change: visible ? showChangeOutcome(stored, visible) : stored,
-      handoff: handoff && HandoffComment.parse(shownRow(handoff)),
+      handoff:
+        handoff &&
+        HandoffComment.parse(
+          shownRow(handoff, reactions.get(handoff.id) ?? []),
+        ),
     };
   });
 }
@@ -106,11 +122,16 @@ export async function latestDiscussion(
     .limit(latestCommentsShown + 1);
   if (reader && rows.length === 0) return null;
   const comments = rows.flatMap(({ comment: row }) => (row ? [row] : []));
+  const shown = comments.slice(0, latestCommentsShown).reverse();
+  const reactions = await reactionsForComments(
+    db,
+    shown.filter((row) => row.deletedAt === null).map((row) => row.id),
+    viewerOf(reader),
+  );
   return {
-    comments: comments
-      .slice(0, latestCommentsShown)
-      .reverse()
-      .map((row) => DiscussionComment.parse(shownRow(row))),
+    comments: shown.map((row) =>
+      DiscussionComment.parse(shownRow(row, reactions.get(row.id) ?? [])),
+    ),
     hasOlderComments: comments.length > latestCommentsShown,
   };
 }
@@ -173,12 +194,18 @@ export async function timelineOf(
   if (!changes) return null;
   const commentRows = await discussionRows(db, taskId, reader);
   if (commentRows.length === 0) return null;
-  const comments: CommentTimelineItem[] = commentRows.flatMap(
-    ({ comment: row }) =>
-      row
-        ? [{ kind: "comment", comment: DiscussionComment.parse(shownRow(row)) }]
-        : [],
+  const rows = commentRows.flatMap(({ comment: row }) => (row ? [row] : []));
+  const reactions = await reactionsForComments(
+    db,
+    rows.filter((row) => row.deletedAt === null).map((row) => row.id),
+    viewerOf(reader),
   );
+  const comments: CommentTimelineItem[] = rows.map((row) => ({
+    kind: "comment",
+    comment: DiscussionComment.parse(
+      shownRow(row, reactions.get(row.id) ?? []),
+    ),
+  }));
   return [...changes, ...comments].sort((a, b) =>
     timeOf(a) < timeOf(b) ? -1 : 1,
   );
