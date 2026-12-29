@@ -5,11 +5,15 @@ import {
   type Notification,
   type NotificationId,
   type NotificationsUpTo,
+  type OutcomeHealth,
+  type OutcomeNoticeId,
   readAllNotificationsRoute,
+  readAllOutcomeNoticesRoute,
   restoreNotificationRoute,
   type TaskId,
   type UpdateNotification,
   updateNotificationRoute,
+  updateOutcomeNoticeRoute,
 } from "@resolay/schema";
 import {
   useMutation,
@@ -39,21 +43,31 @@ import {
 import {
   api,
   editInbox,
+  editOutcomeNotices,
   type InboxEdit,
   inboxQuery,
   inboxScope,
   offlineMessage,
+  outcomeNoticesQuery,
   refreshInbox,
 } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
+  canReadAllNotices,
   everyItemHasATab,
   firstWakeAt,
   type InboxCommand,
+  type InboxEntry,
   inboxCommandOf,
   inboxSentence,
   localDateTimeInput,
+  mergeInbox,
   newestShownId,
+  noticeHash,
+  noticeRowId,
+  noticeSentence,
+  noticeTabOf,
+  type OutcomeNotice,
   snoozeChoices,
   snoozeChoiceTime,
   taskHref,
@@ -75,8 +89,8 @@ import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
-import { NotificationIcon, WaitingIcon } from "../ui/icons.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { NotificationIcon, OutcomeIcon, WaitingIcon } from "../ui/icons.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -84,6 +98,13 @@ import { useOnline } from "../ui/use-online.ts";
 import { linkTo, saveRow, useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation, useRowOrder } from "../ui/use-row-navigation.ts";
 import { ShortWhen, When } from "../ui/when.tsx";
+import { healthLabels } from "./outcome-updates.tsx";
+
+const healthDots: Record<OutcomeHealth, string> = {
+  onTrack: "bg-focus",
+  atRisk: "bg-star",
+  offTrack: "bg-danger",
+};
 
 export type Undo = {
   done: string;
@@ -154,7 +175,11 @@ export function useInboxChanges(
     },
     scope: inboxScope,
   });
-  const send = (request: Change["send"], edit: InboxEdit, undo?: Undo) => {
+  const sendWith = (
+    request: Change["send"],
+    settle?: ReturnType<typeof editInbox>,
+    undo?: Undo,
+  ) => {
     setError(null);
     if (undo) {
       undo.waiting = "pending";
@@ -163,12 +188,18 @@ export function useInboxChanges(
     change.mutate({
       send: request,
       ...(undo && { undo }),
-      ...(onDone ? {} : { settle: editInbox(queryClient, edit) }),
+      ...(settle && { settle }),
       focusStayed: watchFocus(),
     });
   };
+  const send = (request: Change["send"], edit: InboxEdit, undo?: Undo) =>
+    sendWith(request, onDone ? undefined : editInbox(queryClient, edit), undo);
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
+  const updateNotice = (
+    id: OutcomeNoticeId,
+    body: { read?: boolean; archived?: boolean },
+  ) => api.request(updateOutcomeNoticeRoute, { params: { id }, body });
   const through = ({ upToId, inboxTab }: NotificationsUpTo) => {
     const items = queryClient.getQueryData(inboxQuery.queryKey) ?? [];
     const start = items.findIndex(({ id }) => id === upToId);
@@ -180,17 +211,37 @@ export function useInboxChanges(
       item.snoozedUntilAt === null &&
       (inboxTab === undefined || item.inboxTab === inboxTab);
   };
+  const setRead =
+    <T extends { readAt: string | null }>(
+      match: (item: T) => boolean,
+      readAt: string | null,
+      onlyUnread = false,
+    ) =>
+    (items: T[]) =>
+      items.map((i) =>
+        match(i) && (!onlyUnread || i.readAt === null) ? { ...i, readAt } : i,
+      );
   return {
     error,
     pending: change.isPending,
-    markRead: (id: NotificationId, read: boolean) => {
-      const readAt = read ? new Date().toISOString() : null;
+    markRead: (id: NotificationId, read: boolean) =>
       send(
         () => update(id, { read }),
-        (items) =>
-          items.map((item) => (item.id === id ? { ...item, readAt } : item)),
-      );
-    },
+        setRead((i) => i.id === id, read ? new Date().toISOString() : null),
+      ),
+    markNoticeRead: (id: OutcomeNoticeId, read: boolean) =>
+      sendWith(
+        () => updateNotice(id, { read }),
+        onDone
+          ? undefined
+          : editOutcomeNotices(
+              queryClient,
+              setRead(
+                (i) => i.id === id,
+                read ? new Date().toISOString() : null,
+              ),
+            ),
+      ),
     snooze: (
       { id, task, snoozedUntilAt }: Notification,
       until: string | null,
@@ -226,15 +277,61 @@ export function useInboxChanges(
             api.request(restoreNotificationRoute, { params: { id } }),
         },
       ),
-    readAll: (body: NotificationsUpTo) => {
-      const eligible = through(body);
+    archiveNotice: (item: OutcomeNotice) =>
+      sendWith(
+        () => updateNotice(item.id, { archived: true }),
+        onDone
+          ? undefined
+          : editOutcomeNotices(queryClient, (items) =>
+              items.filter((each) => each.id !== item.id),
+            ),
+        {
+          done: `Notification archived · ${item.outcome.name}`,
+          task: { identifier: noticeRowId(item) },
+          paths: ["/inbox"],
+          request: () => updateNotice(item.id, { archived: false }),
+        },
+      ),
+    readAll: (
+      upToId: NotificationId | null,
+      inboxTab: InboxTab | undefined,
+      notices: readonly OutcomeNotice[],
+    ) => {
+      const body = upToId ? { upToId, inboxTab } : null;
+      const eligible = body ? through(body) : null;
+      const ids = new Set(notices.map(({ id }) => id));
       const readAt = new Date().toISOString();
-      send(
-        () => api.request(readAllNotificationsRoute, { body }),
-        (items) =>
-          items.map((item) =>
-            eligible(item) && item.readAt === null ? { ...item, readAt } : item,
-          ),
+      const first = notices[0];
+      const all = queryClient.getQueryData(outcomeNoticesQuery.queryKey) ?? [];
+      const batch = first && canReadAllNotices(inboxTab, all, first);
+      const t =
+        !onDone && eligible
+          ? editInbox(queryClient, setRead(eligible, readAt, true))
+          : undefined;
+      const n =
+        !onDone && ids.size
+          ? editOutcomeNotices(
+              queryClient,
+              setRead((i) => ids.has(i.id), readAt, true),
+            )
+          : undefined;
+      sendWith(
+        () =>
+          Promise.all([
+            body && api.request(readAllNotificationsRoute, { body }),
+            first &&
+              (batch
+                ? api.request(readAllOutcomeNoticesRoute, {
+                    body: { through: first.id },
+                  })
+                : Promise.all(
+                    notices.map(({ id }) => updateNotice(id, { read: true })),
+                  )),
+          ]),
+        (saved) => {
+          t?.(saved);
+          n?.(saved);
+        },
       );
     },
     archiveRead: (body: NotificationsUpTo) => {
@@ -297,10 +394,13 @@ function useKeyDown(handle: (event: KeyboardEvent) => void) {
 }
 
 type Focused = {
-  item: Notification;
+  entry: InboxEntry;
   row: HTMLElement;
   neighbor: HTMLElement | null;
 };
+
+const entryHrefId = (entry: InboxEntry) =>
+  entry.kind === "task" ? entry.item.task.identifier : noticeRowId(entry.item);
 
 function focusAfterLeaving(neighbor: HTMLElement | null) {
   const next =
@@ -357,18 +457,25 @@ export function useRestoredRow(listRef: RefObject<HTMLElement | null>) {
 
 export function InboxScreen({ tab }: { tab: InboxTab }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
+  const online = useOnline();
   const { data: everyGroup } = useSuspenseQuery(inboxQuery);
+  const notices = useQuery(outcomeNoticesQuery);
+  const everyNotice = notices.data ?? [];
   const inboxTab = everyItemHasATab(everyGroup) ? tab : undefined;
-  const visible = everyGroup.filter(
+  const visibleTasks = everyGroup.filter(
     (item) =>
       (showSnoozed || item.snoozedUntilAt === null) &&
       (inboxTab === undefined || item.inboxTab === inboxTab),
   );
+  const visibleNotices = everyNotice.filter(
+    (item) => inboxTab === undefined || noticeTabOf(item) === inboxTab,
+  );
+  const visible = mergeInbox(visibleTasks, visibleNotices);
   const [events, groups] = useRowOrder([{ key: tab, rows: visible }], {
     showSnoozed,
   });
   const items = groups[0]?.rows ?? visible;
-  const unreadInOther = unreadCountOf("other", everyGroup);
+  const unreadInOther = unreadCountOf("other", everyGroup, everyNotice);
   const otherTab = useRef<HTMLAnchorElement>(null);
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
@@ -377,7 +484,10 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   useRestoredRow(listRef);
   const inbox = useInboxChanges();
   useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
-  const [snoozing, setSnoozing] = useState<Focused | null>(null);
+  const [snoozing, setSnoozing] = useState<{
+    item: Notification;
+    neighbor: HTMLElement | null;
+  } | null>(null);
   const focusAfterSnooze = useRef<HTMLElement | null>(null);
 
   function focusedRow(): Focused | null {
@@ -386,52 +496,83 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
     );
     const active = document.activeElement;
     const index = active instanceof HTMLElement ? shown.indexOf(active) : -1;
-    const item = items[index];
+    const entry = items[index];
     const row = shown[index];
-    if (item === undefined || row === undefined) return null;
+    if (entry === undefined || row === undefined) return null;
     return {
-      item,
+      entry,
       row,
       neighbor: shown[index + 1] ?? shown[index - 1] ?? null,
     };
   }
 
-  const upToId = newestShownId(items);
-  const awake = items.filter(({ snoozedUntilAt }) => snoozedUntilAt === null);
-  const canRead = awake.some(({ readAt }) => readAt === null);
+  const shownTasks = items.flatMap((entry) =>
+    entry.kind === "task" ? [entry.item] : [],
+  );
+  const shownNotices = items.flatMap((entry) =>
+    entry.kind === "notice" ? [entry.item] : [],
+  );
+  const upToId = newestShownId(shownTasks);
+  const awake = shownTasks.filter(
+    ({ snoozedUntilAt }) => snoozedUntilAt === null,
+  );
+  const unreadTasks = awake.some(({ readAt }) => readAt === null);
+  const unreadNotices = shownNotices.filter(({ readAt }) => readAt === null);
+  const canRead = unreadTasks || unreadNotices.length > 0;
   const read = awake.filter(({ readAt }) => readAt !== null);
 
   const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
+    open: (focused) => {
+      focused?.row.click();
+    },
     toggleRead: (focused) => {
       if (focused === null) return;
-      inbox.markRead(focused.item.id, focused.item.readAt === null);
+      if (focused.entry.kind === "task") {
+        inbox.markRead(
+          focused.entry.item.id,
+          focused.entry.item.readAt === null,
+        );
+      } else {
+        inbox.markNoticeRead(
+          focused.entry.item.id,
+          focused.entry.item.readAt === null,
+        );
+      }
     },
     readAll: () => {
-      if (upToId !== null) inbox.readAll({ upToId, inboxTab });
+      if (!canRead) return;
+      inbox.readAll(unreadTasks ? upToId : null, inboxTab, unreadNotices);
     },
     snooze: (focused) => {
-      if (focused === null) return;
+      if (focused === null || focused.entry.kind !== "task") return;
       focusAfterSnooze.current = focused.row;
-      setSnoozing(focused);
+      setSnoozing({ item: focused.entry.item, neighbor: focused.neighbor });
     },
     archive: (focused) => {
       if (focused === null) return;
       focusAfterLeaving(focused.neighbor);
-      inbox.archive(focused.item);
+      if (focused.entry.kind === "task") inbox.archive(focused.entry.item);
+      else inbox.archiveNotice(focused.entry.item);
     },
     archiveRead: (focused) => {
       if (upToId === null) return;
-      if (focused?.item.readAt && focused.item.snoozedUntilAt === null) {
-        const index = items.indexOf(focused.item);
-        const stays = (item: Notification) =>
-          item.readAt === null || item.snoozedUntilAt !== null;
+      if (
+        focused?.entry.kind === "task" &&
+        focused.entry.item.readAt &&
+        focused.entry.item.snoozedUntilAt === null
+      ) {
+        const index = items.indexOf(focused.entry);
+        const stays = (entry: InboxEntry) =>
+          entry.kind === "notice" ||
+          entry.item.readAt === null ||
+          entry.item.snoozedUntilAt !== null;
         const next =
           items.slice(index + 1).find(stays) ??
           items.slice(0, index).findLast(stays);
         focusAfterLeaving(
           next
             ? (listRef.current?.querySelector<HTMLElement>(
-                `[data-row]${linkTo(next.task.identifier)}`,
+                `[data-row]${linkTo(entryHrefId(next))}`,
               ) ?? null)
             : null,
         );
@@ -454,11 +595,17 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   useKeyDown((event) => {
     const command = inboxCommandOf(event);
     if (command === null) return;
-    commands[command](focusedRow());
+    const focused = focusedRow();
+    if (command === "open" && (focused === null || !singleKeyShortcutsOn()))
+      return;
+    commands[command](focused);
     event.preventDefault();
   });
 
-  function snooze({ item, neighbor }: Focused, until: string | null) {
+  function snooze(
+    { item, neighbor }: { item: Notification; neighbor: HTMLElement | null },
+    until: string | null,
+  ) {
     if (until !== null && !showSnoozed) focusAfterSnooze.current = neighbor;
     inbox.snooze(item, until);
     setSnoozing(null);
@@ -511,7 +658,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
         links={
           inboxTab &&
           inboxTabs.map(({ tab, label, search }) => {
-            const unread = unreadCountOf(tab, everyGroup);
+            const unread = unreadCountOf(tab, everyGroup, everyNotice);
             return (
               <Link
                 key={tab}
@@ -535,8 +682,22 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
           })
         }
       />
-      <div className="mt-2 empty:hidden">
+      <div className="mt-2 grid gap-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
+        {notices.isError && (
+          <FormAlert>
+            <span className="flex flex-wrap items-center gap-2">
+              <span>Project updates could not load.</span>
+              <Button
+                className="any-pointer-coarse:min-h-11"
+                disabled={notices.isFetching}
+                onClick={() => void notices.refetch()}
+              >
+                Try again
+              </Button>
+            </span>
+          </FormAlert>
+        )}
       </div>
       {items.length === 0 ? (
         <EmptyState
@@ -560,13 +721,31 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
         </EmptyState>
       ) : (
         <ul {...list} aria-label="Notifications" className={`mt-4 ${rows}`}>
-          {items.map((item) => (
+          {items.map((entry) => (
             <InboxRow
-              key={item.task.id}
-              item={item}
-              opened={{ id: item.id, tab, showSnoozed }}
+              key={entry.task.id}
+              entry={entry}
+              opened={
+                entry.kind === "task"
+                  ? { id: entry.item.id, tab, showSnoozed }
+                  : undefined
+              }
               onOpen={(click) => {
-                rememberOpened(item.task.identifier, click);
+                rememberOpened(entryHrefId(entry), click);
+                if (
+                  entry.kind === "notice" &&
+                  online &&
+                  entry.item.readAt === null &&
+                  click.button === 0 &&
+                  !(
+                    click.metaKey ||
+                    click.ctrlKey ||
+                    click.shiftKey ||
+                    click.altKey
+                  )
+                ) {
+                  inbox.markNoticeRead(entry.item.id, true);
+                }
               }}
               onCommand={(command) => commands[command](focusedRow())}
             />
@@ -595,38 +774,125 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
 }
 
 function InboxRow({
-  item,
+  entry,
   opened,
   onOpen,
   onCommand,
 }: {
-  item: Notification;
-  opened: Opened;
+  entry: InboxEntry;
+  opened?: Opened | undefined;
   onOpen: (click: MouseEvent) => void;
   onCommand: (command: InboxCommand) => void;
 }) {
   const link = useRef<HTMLAnchorElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const chosen = useRef<InboxCommand | null>(null);
-  const unread = item.readAt === null;
-  const preview = unread ? item.mentionPreview : undefined;
-  const activity = preview
-    ? { ...item, actor: preview.actor, type: "taskCommentMention" as const }
-    : item;
-  const { holderId } = item.task;
+  const unread = entry.item.readAt === null;
+  const notice = entry.kind === "notice" ? entry.item : null;
+  const task = entry.kind === "task" ? entry.item : null;
+  const preview = task && unread ? task.mentionPreview : undefined;
+  const activity =
+    task && preview
+      ? { ...task, actor: preview.actor, type: "taskCommentMention" as const }
+      : task;
+  const holderId = task?.task.holderId ?? null;
   const moved =
+    !!task &&
     !unread &&
-    item.type === "taskReturnedToYou" &&
+    task.type === "taskReturnedToYou" &&
     holderId !== confirmedPerson();
-  let commentText: ReactNode =
-    preview?.text ?? item.comment?.text ?? item.comment?.excerpt;
+  let commentText: ReactNode = task
+    ? (preview?.text ?? task.comment?.text ?? task.comment?.excerpt)
+    : notice?.update.text || notice?.update.excerpt;
   if (moved)
     commentText = holderId ? <ActorName id={holderId} /> : "Unassigned";
+  const title = task ? task.task.title : (notice?.outcome.name ?? "");
   const actions = [
     ["toggleRead", unread ? "Mark as read" : "Mark as unread", "U"],
-    ["snooze", "Snooze…", "H"],
+    ...(task ? ([["snooze", "Snooze…", "H"]] as const) : []),
     ["archive", "Archive", "Backspace"],
   ] as const;
+  const linkClass =
+    "@container flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px] any-pointer-coarse:min-h-11";
+  const body = (
+    <>
+      <span className="mt-1.5 size-2 shrink-0">
+        {unread ? (
+          <>
+            <span aria-hidden className="block size-2 rounded-full bg-focus" />
+            <span className="sr-only">Unread</span>
+          </>
+        ) : null}
+      </span>
+      {activity ? (
+        <NotificationIcon type={activity.type} />
+      ) : (
+        <OutcomeIcon className="mt-0.5 text-ink-muted" />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
+        <bdi className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
+          {title}
+        </bdi>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
+          <span>
+            {activity
+              ? inboxSentence(activity)
+              : notice
+                ? noticeSentence(notice)
+                : ""}
+          </span>
+          {task &&
+          unread &&
+          !preview &&
+          task.unreadMention &&
+          task.category !== "mentions" ? (
+            <span className="font-medium text-ink">Mentioned you</span>
+          ) : null}
+          {commentText ? (
+            <span
+              dir="auto"
+              className="min-w-0 grow basis-32 max-md:basis-full max-md:line-clamp-2 md:truncate"
+            >
+              {moved && holderId && "Now with "}
+              {commentText}
+            </span>
+          ) : null}
+          {task?.snoozedUntilAt ? (
+            <span className="text-xs">
+              Snoozed until <When at={task.snoozedUntilAt} />
+            </span>
+          ) : null}
+        </span>
+        <span className="flex shrink-0 items-baseline gap-3 @max-[17rem]:flex-wrap md:col-start-2 md:row-start-1">
+          {task ? (
+            <>
+              <span className="font-mono text-xs text-ink-muted">
+                {task.task.identifier}
+              </span>
+              {task.waitingForYou && (
+                <span
+                  role="img"
+                  aria-label="Waiting for you"
+                  title="Waiting for you"
+                >
+                  <WaitingIcon />
+                </span>
+              )}
+            </>
+          ) : notice ? (
+            <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+              <span
+                aria-hidden
+                className={`size-2 shrink-0 rounded-full ${healthDots[notice.update.health]}`}
+              />
+              {healthLabels[notice.update.health]}
+            </span>
+          ) : null}
+          <ShortWhen at={entry.item.createdAt} />
+        </span>
+      </span>
+    </>
+  );
   return (
     <li
       className="group flex border-line border-b last:border-b-0 hover:bg-hover has-focus-visible:bg-hover"
@@ -635,75 +901,37 @@ function InboxRow({
         setMenuOpen(true);
       }}
     >
-      <Link
-        ref={link}
-        to="/tasks/$identifier"
-        params={{ identifier: item.task.identifier }}
-        hash={taskHref(item).hash}
-        state={({ __TSR_key: from }) => ({ opened: { ...opened, from } })}
-        data-row
-        onClick={onOpen}
-        className="@container flex min-w-0 flex-1 items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px]"
-      >
-        <span className="mt-1.5 size-2 shrink-0">
-          {unread ? (
-            <>
-              <span
-                aria-hidden
-                className="block size-2 rounded-full bg-focus"
-              />
-              <span className="sr-only">Unread</span>
-            </>
-          ) : null}
-        </span>
-        <NotificationIcon type={activity.type} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
-          <bdi className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
-            {item.task.title}
-          </bdi>
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
-            <span>{inboxSentence(activity)}</span>
-            {unread &&
-            !preview &&
-            item.unreadMention &&
-            item.category !== "mentions" ? (
-              <span className="font-medium text-ink">Mentioned you</span>
-            ) : null}
-            {commentText ? (
-              <span
-                dir="auto"
-                className="min-w-0 grow basis-32 max-md:basis-full max-md:line-clamp-2 md:truncate"
-              >
-                {moved && holderId && "Now with "}
-                {commentText}
-              </span>
-            ) : null}
-            {item.snoozedUntilAt === null ? null : (
-              <span className="text-xs">
-                Snoozed until <When at={item.snoozedUntilAt} />
-              </span>
-            )}
-          </span>
-          <span className="flex shrink-0 items-baseline gap-3 @max-[17rem]:flex-wrap md:col-start-2 md:row-start-1">
-            <span className="font-mono text-xs text-ink-muted">
-              {item.task.identifier}
-            </span>
-            {item.waitingForYou && (
-              <span
-                role="img"
-                aria-label="Waiting for you"
-                title="Waiting for you"
-              >
-                <WaitingIcon />
-              </span>
-            )}
-            <ShortWhen at={item.createdAt} />
-          </span>
-        </span>
-      </Link>
+      {task ? (
+        <Link
+          ref={link}
+          to="/tasks/$identifier"
+          params={{ identifier: task.task.identifier }}
+          hash={taskHref(task).hash}
+          state={({ __TSR_key: from }) => ({
+            ...(opened && { opened: { ...opened, from } }),
+          })}
+          data-row
+          onClick={onOpen}
+          className={linkClass}
+        >
+          {body}
+        </Link>
+      ) : notice ? (
+        <Link
+          ref={link}
+          to="/project/$id"
+          params={{ id: notice.outcome.id }}
+          hash={noticeHash(notice)}
+          data-row
+          onClick={onOpen}
+          className={linkClass}
+        >
+          {body}
+        </Link>
+      ) : null}
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger
-          aria-label={`Actions for ${item.task.title}`}
+          aria-label={`Actions for ${title}`}
           className="grid w-8 shrink-0 place-items-center text-base text-ink-muted opacity-0 outline-offset-[-2px] hover:text-ink group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 any-pointer-coarse:min-h-11 any-pointer-coarse:w-11 any-pointer-coarse:opacity-100"
         >
           <span aria-hidden>⋯</span>

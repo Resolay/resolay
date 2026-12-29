@@ -54,6 +54,7 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
     "/api/v1/notifications?includeSnoozed=true&limit=200",
     "/api/v1/notifications?unreadOnly=true&limit=200",
+    "/api/v1/outcome-notices",
   ])("GET %s is saved as rows from all teams of the person", (path) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "acrossTeams" });
   });

@@ -44,6 +44,7 @@ import {
   listNotificationsRoute,
   listOAuthClientApprovalsRoute,
   listOAuthGrantsRoute,
+  listOutcomeNoticesRoute,
   listOutcomesRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
@@ -113,7 +114,12 @@ import {
   sortOf,
   taskSort,
 } from "./display-options.ts";
-import { unreadBadgeOf, unreadBadgePageSize, unreadCountOf } from "./inbox.ts";
+import {
+  type OutcomeNotice,
+  unreadBadgeOf,
+  unreadBadgePageSize,
+  unreadCountOf,
+} from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import {
   changesSession,
@@ -1077,43 +1083,83 @@ export function refreshInbox(client: QueryClient) {
 }
 
 export type InboxEdit = (items: Notification[]) => Notification[];
-type InboxEdits = { base: Notification[] | undefined; pending: Set<InboxEdit> };
-const inboxEdits = new WeakMap<QueryClient, InboxEdits>();
-
-function previewInbox({ base, pending }: InboxEdits) {
-  return base && [...pending].reduce((items, edit) => edit(items), base);
+export type NoticeEdit = (items: OutcomeNotice[]) => OutcomeNotice[];
+type ListEdits<T> = { base?: T[]; pending: Set<(items: T[]) => T[]> };
+const listEdits = new WeakMap<QueryClient, Map<string, ListEdits<unknown>>>();
+const previewList = <T>({ base, pending }: ListEdits<T>) =>
+  base && [...pending].reduce((items, edit) => edit(items), base);
+function applyPending<T>(
+  client: QueryClient,
+  key: readonly unknown[],
+  items: T[],
+  signal: AbortSignal,
+) {
+  const edits = listEdits.get(client)?.get(hashKey(key)) as
+    | ListEdits<T>
+    | undefined;
+  if (!edits || signal.aborted) return items;
+  edits.base = items;
+  return previewList(edits) ?? items;
 }
-
-export function editInbox(client: QueryClient, edit: InboxEdit) {
-  void client.cancelQueries(inboxQuery);
-  const edits = inboxEdits.get(client) ?? {
-    base: client.getQueryData(inboxQuery.queryKey),
-    pending: new Set<InboxEdit>(),
+function editList<T>(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  edit: (items: T[]) => T[],
+) {
+  const key = hashKey(queryKey);
+  void client.cancelQueries({ queryKey });
+  const byKey = listEdits.get(client) ?? new Map<string, ListEdits<unknown>>();
+  listEdits.set(client, byKey);
+  const base = client.getQueryData<T[]>(queryKey);
+  const edits = (byKey.get(key) as ListEdits<T> | undefined) ?? {
+    ...(base && { base }),
+    pending: new Set<(items: T[]) => T[]>(),
   };
-  inboxEdits.set(client, edits);
+  byKey.set(key, edits as ListEdits<unknown>);
   edits.pending.add(edit);
-  client.setQueryData(inboxQuery.queryKey, previewInbox(edits));
+  client.setQueryData(queryKey, previewList(edits));
   return (saved: boolean) => {
-    void client.cancelQueries(inboxQuery);
+    void client.cancelQueries({ queryKey });
     if (saved && edits.base) edits.base = edit(edits.base);
     edits.pending.delete(edit);
-    if (!edits.pending.size) inboxEdits.delete(client);
-    client.setQueryData(inboxQuery.queryKey, previewInbox(edits));
+    if (!edits.pending.size) byKey.delete(key);
+    client.setQueryData(queryKey, previewList(edits));
   };
 }
+const inboxKey = ["notifications", "inbox"] as const;
+const outcomeNoticesKey = ["notifications", "outcome-notices"] as const;
+export const editInbox = (client: QueryClient, edit: InboxEdit) =>
+  editList(client, inboxKey, edit);
+export const editOutcomeNotices = (client: QueryClient, edit: NoticeEdit) =>
+  editList(client, outcomeNoticesKey, edit);
 
 export const inboxQuery = queryOptions({
-  queryKey: ["notifications", "inbox"],
-  queryFn: async ({ client, signal }) => {
-    const items = await api.requestAll(listNotificationsRoute, {
-      query: { includeSnoozed: "true", limit: 200 },
+  queryKey: inboxKey,
+  queryFn: async ({ client, signal }): Promise<Notification[]> =>
+    applyPending(
+      client,
+      inboxKey,
+      await api.requestAll(listNotificationsRoute, {
+        query: { includeSnoozed: "true", limit: 200 },
+        signal,
+      }),
       signal,
-    });
-    const edits = inboxEdits.get(client);
-    if (!edits || signal.aborted) return items;
-    edits.base = items;
-    return previewInbox(edits) ?? items;
+    ),
+});
+
+export const outcomeNoticesQuery = queryOptions({
+  queryKey: outcomeNoticesKey,
+  queryFn: async ({ client, signal }): Promise<OutcomeNotice[]> => {
+    try {
+      const { data } = await api.request(listOutcomeNoticesRoute, { signal });
+      return applyPending(client, outcomeNoticesKey, data, signal);
+    } catch (error) {
+      if (isProblem(error) && error.status === 404) return [];
+      throw error;
+    }
   },
+  retry: false,
+  refetchInterval: 30_000,
 });
 
 export const holderMentionsQuery = queryOptions({

@@ -2,10 +2,14 @@ import {
   ActivityStatus,
   ActorId,
   Handle,
+  Notification,
   NotificationId,
+  OutcomeNotice,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
+  canReadAllNotices,
+  combineBadge,
   everyItemHasATab,
   firstWakeAt,
   type InboxCommand,
@@ -13,7 +17,10 @@ import {
   inboxSentence,
   type KeyPress,
   localDateTimeInput,
+  mergeInbox,
   newestShownId,
+  noticeSentence,
+  noticeTabOf,
   snoozeChoices,
   snoozeChoiceTime,
   unreadBadgeOf,
@@ -42,6 +49,7 @@ function inside(selector: string): EventTarget {
 
 describe("inboxCommandOf", () => {
   test.each<[string, Partial<KeyPress>, InboxCommand]>([
+    ["KeyO", {}, "open"],
     ["KeyU", {}, "toggleRead"],
     ["KeyU", { altKey: true }, "readAll"],
     ["KeyH", {}, "snooze"],
@@ -469,5 +477,137 @@ describe("inboxSentence", () => {
         task: { statusType: "completed" },
       }),
     ).toBe("Relay assigned you · now completed");
+  });
+});
+
+describe("project update notices in the Inbox", () => {
+  const uuid = (n: number) =>
+    `0190f6a0-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const author = {
+    id: ActorId.parse(uuid(10)),
+    kind: "human" as const,
+    handle: Handle.parse("ada"),
+    displayName: "Ada Admin",
+  };
+  const taskAt = (n: number, createdAt: string) =>
+    Notification.parse({
+      id: uuid(n),
+      type: "taskAssignedToYou",
+      category: "assignments",
+      inboxTab: "priority",
+      createdAt,
+      readAt: null,
+      snoozedUntilAt: null,
+      archivedAt: null,
+      emailedAt: null,
+      actor: author,
+      comment: null,
+      pullRequest: null,
+      task: {
+        id: uuid(100 + n),
+        identifier: `ENG-${n}`,
+        title: `Task ${n}`,
+        priority: 0,
+        statusType: "unstarted",
+        holderId: null,
+        isBlocked: false,
+        parentId: null,
+        projectId: uuid(99),
+        teamId: uuid(99),
+        assigneeId: null,
+        delegateId: null,
+      },
+    });
+  const noticeAt = (
+    n: number,
+    createdAt: string,
+    kind: "mention" | "posted" = "mention",
+    readAt: string | null = null,
+  ) =>
+    OutcomeNotice.parse({
+      id: uuid(200 + n),
+      kind,
+      createdAt,
+      readAt,
+      archivedAt: null,
+      outcome: { id: uuid(300 + n), name: `Project ${n}` },
+      update: {
+        id: uuid(400 + n),
+        health: "atRisk",
+        author,
+        excerpt: `Excerpt ${n}`,
+        text: `Excerpt ${n}`,
+      },
+    });
+
+  test("maps mention to priority and posted to other, and formats sentences", () => {
+    expect(noticeTabOf({ kind: "mention" })).toBe("priority");
+    expect(noticeTabOf({ kind: "posted" })).toBe("other");
+    expect(noticeSentence(noticeAt(1, "2026-12-09T10:00:00Z", "mention"))).toBe(
+      "Ada Admin mentioned you in an update",
+    );
+    expect(noticeSentence(noticeAt(1, "2026-12-09T10:00:00Z", "posted"))).toBe(
+      "Ada Admin posted an update",
+    );
+    expect(
+      noticeSentence({
+        kind: "posted",
+        update: { ...noticeAt(1, "2026-12-09T10:00:00Z").update, author: null },
+      }),
+    ).toBe("Resolay posted an update");
+  });
+
+  test("merges tasks and notices newest first and holds back older notices while more task pages exist", () => {
+    const tNew = taskAt(1, "2026-12-09T12:00:00Z");
+    const tOld = taskAt(2, "2026-12-09T10:00:00Z");
+    const nMid = noticeAt(1, "2026-12-09T11:00:00Z");
+    const nOlder = noticeAt(2, "2026-12-09T09:00:00Z");
+
+    expect(
+      mergeInbox([tNew, tOld], [nMid, nOlder], true).map((e) => e.item.id),
+    ).toEqual([tNew.id, nMid.id, tOld.id]);
+
+    expect(
+      mergeInbox([tNew, tOld], [nMid, nOlder], false).map((e) => e.item.id),
+    ).toEqual([tNew.id, nMid.id, tOld.id, nOlder.id]);
+
+    expect(mergeInbox([], [nMid, nOlder], true).map((e) => e.item.id)).toEqual([
+      nMid.id,
+      nOlder.id,
+    ]);
+  });
+
+  test("combines badge counts and tab unread counts with notices", () => {
+    expect(combineBadge(null, 0)).toBeNull();
+    expect(combineBadge(null, 2)).toBe("2");
+    expect(combineBadge("98", 2)).toBe("99+");
+    expect(combineBadge("99+", 1)).toBe("99+");
+
+    const m = noticeAt(1, "2026-12-09T10:00:00Z", "mention");
+    const p = noticeAt(2, "2026-12-09T09:00:00Z", "posted");
+    const pRead = noticeAt(
+      3,
+      "2026-12-09T08:00:00Z",
+      "posted",
+      "2026-12-09T08:05:00Z",
+    );
+    expect(unreadCountOf("priority", [], [m, p, pRead])).toBe("1");
+    expect(unreadCountOf("other", [], [m, p, pRead])).toBe("1");
+    expect(unreadCountOf(undefined, [], [m, p, pRead])).toBe("2");
+  });
+
+  test("canReadAllNotices refuses batch read-all when an unread notice in the other tab is at or before through", () => {
+    const m = noticeAt(1, "2026-12-09T11:00:00Z", "mention");
+    const pOld = noticeAt(2, "2026-12-09T10:00:00Z", "posted");
+    const pNew = noticeAt(3, "2026-12-09T12:00:00Z", "posted");
+    const pRead = noticeAt(
+      4,
+      "2026-12-09T09:00:00Z",
+      "posted",
+      "2026-12-09T09:05:00Z",
+    );
+    expect(canReadAllNotices(undefined, [m, pOld], m)).toBe(true);
+    expect(canReadAllNotices("priority", [m, pOld], m)).toBe(false);
+    expect(canReadAllNotices("priority", [m, pNew, pRead], m)).toBe(true);
   });
 });

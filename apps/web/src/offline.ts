@@ -63,7 +63,7 @@ const savedRoutes: readonly SavedRoute[] = [
     ruleOf: () => personal,
   },
   {
-    path: /^\/api\/v1\/(?:favorites|notifications|outcomes)$/,
+    path: /^\/api\/v1\/(?:favorites|notifications|outcome-notices|outcomes)$/,
     ruleOf: () => acrossTeams,
   },
   {

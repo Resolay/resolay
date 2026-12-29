@@ -1,6 +1,7 @@
 import {
   ActorId,
   OutcomeId,
+  OutcomeNotice,
   problemCatalog,
   problemMediaType,
   problemType,
@@ -12,10 +13,12 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   apiFetch,
+  editOutcomeNotices,
   holderMentionsQuery,
   inboxQuery,
   myTasksQuery,
   offlineMessage,
+  outcomeNoticesQuery,
   outcomeQuery,
   saveChange,
   shouldRetry,
@@ -858,5 +861,72 @@ describe("saveChange", () => {
     expect(keys).toHaveLength(4);
     expect(keys[3]).not.toBe(keys[0]);
     expect(versions[3]).toBe('"8"');
+  });
+});
+
+describe("outcomeNoticesQuery", () => {
+  const sampleNotice = OutcomeNotice.parse({
+    id: id(11),
+    kind: "mention",
+    createdAt: "2026-12-25T10:00:00.000Z",
+    readAt: null,
+    archivedAt: null,
+    outcome: { id: id(12), name: "Launch" },
+    update: {
+      id: id(13),
+      health: "onTrack",
+      author: null,
+      excerpt: "All green",
+      text: "All green",
+    },
+  });
+
+  test("returns an empty list when the server answers 404, and throws on 500", async () => {
+    vi.stubGlobal("location", {
+      href: "https://resolay.example.test/inbox",
+      origin: "https://resolay.example.test",
+    });
+    vi.stubGlobal("fetch", async () =>
+      Response.json(
+        { type: problemType("not-found"), title: "Not found", status: 404 },
+        { status: 404, headers: { "content-type": problemMediaType } },
+      ),
+    );
+    expect(await new QueryClient().fetchQuery(outcomeNoticesQuery)).toEqual([]);
+
+    vi.stubGlobal("fetch", async () =>
+      Response.json(
+        { type: problemType("internal"), title: "Error", status: 500 },
+        { status: 500, headers: { "content-type": problemMediaType } },
+      ),
+    );
+    await expect(
+      new QueryClient().fetchQuery(outcomeNoticesQuery),
+    ).rejects.toThrow();
+  });
+
+  test("editOutcomeNotices keeps pending optimistic updates across an in-flight read", async () => {
+    vi.stubGlobal("location", {
+      href: "https://resolay.example.test/inbox",
+      origin: "https://resolay.example.test",
+    });
+    const release = Promise.withResolvers<void>();
+    vi.stubGlobal("fetch", async () => {
+      await release.promise;
+      return Response.json({ data: [sampleNotice] });
+    });
+    const client = new QueryClient();
+    client.setQueryData(outcomeNoticesQuery.queryKey, [sampleNotice]);
+    const reading = client.fetchQuery(outcomeNoticesQuery);
+    const settle = editOutcomeNotices(client, (items) =>
+      items.map((each) => ({ ...each, readAt: "2026-12-25T11:00:00.000Z" })),
+    );
+    release.resolve();
+    const fetched = await reading;
+    expect(fetched[0]?.readAt).toBe("2026-12-25T11:00:00.000Z");
+    settle(true);
+    expect(client.getQueryData(outcomeNoticesQuery.queryKey)?.[0]?.readAt).toBe(
+      "2026-12-25T11:00:00.000Z",
+    );
   });
 });
