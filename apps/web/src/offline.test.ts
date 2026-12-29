@@ -47,6 +47,7 @@ describe("offlineRuleFor", () => {
   test.each([
     "/api/v1/favorites",
     "/api/v1/outcomes?limit=200&archived=false",
+    "/api/v1/outcomes?limit=200&archived=false&timeZone=Asia%2FTokyo",
     "/api/v1/outcomes?limit=200&team=ENG&archived=false",
     "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
@@ -78,6 +79,10 @@ describe("offlineRuleFor", () => {
   test.each([
     [
       "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b",
+      "0190f6a0-0000-7000-8000-00000000000b",
+    ],
+    [
+      "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b?timeZone=Asia%2FTokyo",
       "0190f6a0-0000-7000-8000-00000000000b",
     ],
     [

@@ -2146,3 +2146,125 @@ test.describe("projects offline", () => {
     await expect(page.getByText(projectName)).toHaveCount(0);
   });
 });
+
+test.describe("projects outside UTC", () => {
+  test.use({ timezoneId: "Asia/Tokyo" });
+
+  test("in Asia/Tokyo, projects and project pages open offline, accepted changes stay saved, and overdue follows Tokyo day", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    skipWhereTheWorkerCannotGoOffline(browserName);
+    const suffix = uniqueSuffix(8);
+    const projectName = `Tokyo Cutover ${suffix}`;
+    const renamed = `Tokyo Cutover Updated ${suffix}`;
+    const team = await hullTeam("private", []);
+    const { api, reader } = await readerOf([team]);
+    const outcome = await api.request(createOutcomeRoute, {
+      body: { name: projectName, leadTeamId: team.id, state: "started" },
+    });
+    const tokyoToday = new Date().toLocaleDateString("sv-SE", {
+      timeZone: "Asia/Tokyo",
+    });
+    const tokyoYesterday = new Date(Date.parse(tokyoToday) - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        title: `Overdue in Tokyo ${suffix}`,
+        outcomeId: outcome.id,
+        dueOn: tokyoYesterday,
+      },
+    });
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: team.id,
+        title: `Due today in Tokyo ${suffix}`,
+        outcomeId: outcome.id,
+        dueOn: tokyoToday,
+      },
+    });
+
+    const requestedUrls: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/v1/outcomes")) requestedUrls.push(req.url());
+    });
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+
+    await page.goto("/projects");
+    const row = page.locator("tbody tr", { hasText: projectName });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("1 overdue");
+    expect(
+      requestedUrls.some(
+        (u) =>
+          u.includes("/api/v1/outcomes?") &&
+          u.includes("timeZone=Asia%2FTokyo"),
+      ),
+    ).toBe(true);
+
+    await row.getByRole("link", { name: projectName }).click();
+    await expect(page.getByLabel("Project name")).toHaveValue(projectName);
+    await expect(
+      page.getByRole("link", { name: "1 overdue", exact: true }),
+    ).toBeVisible();
+    expect(
+      requestedUrls.some(
+        (u) =>
+          u.includes(`/api/v1/outcomes/${outcome.id}`) &&
+          u.includes("timeZone=Asia%2FTokyo"),
+      ),
+    ).toBe(true);
+
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/outcomes",
+      `/api/v1/outcomes/${outcome.id}`,
+      "/api/v1/tasks",
+    ]);
+
+    await setWorkerOffline(context, true);
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(page.getByLabel("Project name")).toHaveValue(projectName);
+    await expect(
+      page.getByRole("link", { name: "1 overdue", exact: true }),
+    ).toBeVisible();
+
+    await page.goto("/projects");
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(
+      page.locator("tbody tr", { hasText: projectName }),
+    ).toContainText("1 overdue");
+
+    await setWorkerOffline(context, false);
+    await page.goto(`/project/${outcome.id}`);
+    const nameField = page.getByLabel("Project name");
+    await expect(nameField).toHaveValue(projectName);
+    const savedDetail = page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET" &&
+        res.url().includes(`/api/v1/outcomes/${outcome.id}`) &&
+        res.url().includes("timeZone=Asia%2FTokyo") &&
+        res.ok(),
+    );
+    await nameField.fill(renamed);
+    await nameField.press("Enter");
+    await savedDetail;
+    await expect(nameField).toHaveValue(renamed);
+    await untilTheWorkerHasSaved(page, unsaved, [
+      `/api/v1/outcomes/${outcome.id}`,
+    ]);
+
+    await setWorkerOffline(context, true);
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(page.getByLabel("Project name")).toHaveValue(renamed);
+    await expect(
+      page.getByRole("link", { name: "1 overdue", exact: true }),
+    ).toBeVisible();
+  });
+});

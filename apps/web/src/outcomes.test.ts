@@ -33,10 +33,19 @@ describe("visibleOutcomes", () => {
   const gamma = { ...sampleOutcome("Gamma"), targetOn: "2026-12-31" };
   const all = [beta, alpha, gamma];
 
-  test("filters by case-insensitive name substring", () => {
+  test("filters by case-insensitive, NFKC-normalized words with spaces around", () => {
+    const jp = {
+      ...sampleOutcome("請求書カットオーバー API2"),
+      targetOn: null,
+    };
     expect(
-      visibleOutcomes(all, { q: " ALPH " }).map((item) => item.name),
+      visibleOutcomes([...all, jp], { q: " ALPH " }).map((item) => item.name),
     ).toEqual(["Alpha"]);
+    expect(
+      visibleOutcomes([...all, jp], { q: "  ａｐｉ２　ｶｯﾄｵｰﾊﾞｰ  " }).map(
+        (item) => item.name,
+      ),
+    ).toEqual(["請求書カットオーバー API2"]);
   });
 
   test("orders by target date with missing target dates last", () => {

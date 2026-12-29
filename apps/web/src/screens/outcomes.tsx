@@ -7,7 +7,7 @@ import {
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   api,
   meQuery,
@@ -22,6 +22,7 @@ import {
   visibleOutcomes,
 } from "../outcome-search.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
+import { composing } from "../shell-keys.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -109,6 +110,31 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
       search: outcomeSearch({ ...search, ...next }),
       replace,
     });
+  const urlQuery = search.q ?? "";
+  const [draft, setDraft] = useState(urlQuery);
+  const [seenUrl, setSeenUrl] = useState(urlQuery);
+  const composingRef = useRef(false);
+  const sentRef = useRef<string[]>([]);
+  if (urlQuery !== seenUrl) {
+    setSeenUrl(urlQuery);
+    const idx = sentRef.current.indexOf(urlQuery);
+    if (idx >= 0) {
+      sentRef.current.splice(0, idx + 1);
+    } else if (!composingRef.current) {
+      sentRef.current = [];
+      setDraft(urlQuery);
+    }
+  }
+  const commitQuery = (value: string) => {
+    const next = value || undefined;
+    sentRef.current.push(next ?? "");
+    change({ q: next }, true);
+  };
+  const clearSearch = () => {
+    sentRef.current = [];
+    setDraft("");
+    change({ q: undefined });
+  };
   const shown = query.data ? visibleOutcomes(query.data, search) : undefined;
   return (
     <div className="mx-auto max-w-6xl px-4 py-6">
@@ -136,10 +162,28 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
             placeholder="Search by name"
             autoComplete="off"
             spellCheck={false}
-            value={search.q ?? ""}
-            onChange={(event) =>
-              change({ q: event.currentTarget.value || undefined }, true)
-            }
+            value={draft}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              const value = event.currentTarget.value;
+              setDraft(value);
+              commitQuery(value);
+            }}
+            onKeyDown={(event) => {
+              if (composing(event.nativeEvent)) return;
+            }}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setDraft(value);
+              if (
+                !composingRef.current &&
+                !(event.nativeEvent as InputEvent).isComposing
+              )
+                commitQuery(value);
+            }}
           />
         </div>
         <SelectField
@@ -274,14 +318,10 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
               </table>
             </div>
           </>
-        ) : search.q?.trim() && query.data?.length ? (
+        ) : search.q?.normalize("NFKC").trim() && query.data?.length ? (
           <EmptyState
             title="No matching projects"
-            action={
-              <Button onClick={() => change({ q: undefined })}>
-                Clear search
-              </Button>
-            }
+            action={<Button onClick={clearSearch}>Clear search</Button>}
           >
             No projects match "{search.q.trim()}".
           </EmptyState>

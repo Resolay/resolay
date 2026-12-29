@@ -35,13 +35,18 @@ export function outcomeSearch(search: Record<string, unknown>): OutcomeSearch {
   };
 }
 
+const fold = (text: string) => text.normalize("NFKC").toLowerCase();
+
 export function visibleOutcomes(
   outcomes: readonly Outcome[],
   { q, sort }: Pick<OutcomeSearch, "q" | "sort">,
 ): Outcome[] {
-  const term = q?.trim().toLowerCase();
-  const filtered = term
-    ? outcomes.filter((item) => item.name.toLowerCase().includes(term))
+  const words = q ? fold(q).split(/\s+/).filter(Boolean) : [];
+  const filtered = words.length
+    ? outcomes.filter((item) => {
+        const name = fold(item.name);
+        return words.every((word) => name.includes(word));
+      })
     : [...outcomes];
   if (!sort) return filtered;
   const byName = (a: Outcome, b: Outcome) =>

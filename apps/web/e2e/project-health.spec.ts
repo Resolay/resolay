@@ -291,4 +291,126 @@ test("Project page links overdue, blocked, and weekly finished counts to filtere
   await page.goBack();
   await expect(page).not.toHaveURL(/priority=1/);
   await expect(tasksSection).toContainText(blockedTask.title);
+
+  if (process.env.CAPTURE_DIR) {
+    await page.goto(`/teams/${teamA.key}`);
+    await expect(
+      page.getByRole("link", { name: overdueTask.title }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({
+      path: `${process.env.CAPTURE_DIR}/team-list-1440.png`,
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.screenshot({
+      path: `${process.env.CAPTURE_DIR}/team-list-1280.png`,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({
+      path: `${process.env.CAPTURE_DIR}/team-list-390.png`,
+    });
+  }
+});
+
+test("Projects search does not navigate during IME composition, matches width/case/spaces, and follows Back and Clear search", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { api } = await workspace();
+  const suffix = uniqueSuffix().toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `J${suffix}`, name: `Japan ${suffix}` },
+  });
+  const reader = await newReader(api, team);
+  const japanese = await api.request(createOutcomeRoute, {
+    body: {
+      leadTeamId: team.id,
+      name: `請求書カットオーバー API2 ${suffix}`,
+      state: "started",
+    },
+  });
+  await api.request(createOutcomeRoute, {
+    body: {
+      leadTeamId: team.id,
+      name: `Other Launch ${suffix}`,
+      state: "started",
+    },
+  });
+
+  await openSignedIn(page, reader.api, `/projects?team=${team.key}`);
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+
+  const search = page.getByLabel("Search");
+  await search.focus();
+  await search.evaluate((el: HTMLInputElement) => {
+    el.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true, data: "" }),
+    );
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    setter?.call(el, "せいきゅう");
+    el.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        data: "せいきゅう",
+        inputType: "insertCompositionText",
+        isComposing: true,
+      }),
+    );
+  });
+
+  await expect(search).toHaveValue("せいきゅう");
+  expect(page.url()).not.toContain("q=");
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+
+  await search.evaluate((el: HTMLInputElement) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    setter?.call(el, "請求書");
+    el.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true, data: "請求書" }),
+    );
+    el.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        data: "請求書",
+        inputType: "insertFromComposition",
+        isComposing: false,
+      }),
+    );
+  });
+
+  await expect(page).toHaveURL(/q=/);
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody tr").first()).toContainText(japanese.name);
+
+  await search.fill("  ａｐｉ２  ");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody tr").first()).toContainText(japanese.name);
+
+  await search.fill("  ｶｯﾄｵｰﾊﾞｰ  ");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody tr").first()).toContainText(japanese.name);
+
+  await search.fill("no-such-project-xyz");
+  await expect(
+    page.getByRole("button", { name: "Clear search" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search).toHaveValue("");
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+
+  await page.getByLabel("Order").selectOption("name");
+  await expect(page).toHaveURL(/sort=name/);
+  await page.goto(
+    `/projects?team=${team.key}&q=${encodeURIComponent("請求書")}`,
+  );
+  await expect(search).toHaveValue("請求書");
+  await page.goBack();
+  await expect(search).toHaveValue("");
 });
