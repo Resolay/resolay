@@ -52,6 +52,7 @@ function onCompactSearch(notify: () => void) {
   compactSearch.addEventListener("change", notify);
   return () => compactSearch.removeEventListener("change", notify);
 }
+
 type Option = Omit<Command, "id" | "label"> & {
   key: string;
   label: ReactNode;
