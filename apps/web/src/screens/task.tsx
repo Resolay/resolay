@@ -82,6 +82,7 @@ import {
   type DraftSlot,
   keepCommentDraft,
   keptCommentDraft,
+  keptCommentDrafts,
   keptDetail,
   keptTaskDrafts,
   restoreCommentDraft,
@@ -102,9 +103,16 @@ import type { TaskKey } from "../shell-keys.ts";
 import type { UndoChange } from "../task-undo.ts";
 import { inTurn } from "../task-writes.ts";
 import { becomesOwner, duplicateNames, useTeamActors } from "../team-actors.ts";
-import { rowsOf, type TimelineRow } from "../timeline.ts";
+import {
+  ACTIVITY_FOLD_LIMIT,
+  ACTIVITY_HEAD_COUNT,
+  rowsOf,
+  sliceActivity,
+  type TimelineRow,
+} from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { ActorChoices } from "../ui/actor-picker.tsx";
+import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { DateField } from "../ui/date-field.tsx";
@@ -556,6 +564,8 @@ function TaskDetailView({
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
         <AgentMentionBox key={`mention-${task.id}`} taskId={task.id} />
         <Activity
+          key={task.id}
+          taskId={task.id}
           identifier={task.identifier}
           names={names}
           mentions={mentions}
@@ -1800,19 +1810,23 @@ declare module "@tanstack/react-router" {
 }
 
 function Activity({
+  taskId,
   identifier,
   names,
   mentions,
 }: {
+  taskId: TaskId;
   identifier: string;
   names: Names;
   mentions: MentionSource;
 }) {
+  const { data: me } = useSuspenseQuery(meQuery);
   const { data: items, refetch } = useSuspenseQuery({
     ...timelineQuery(identifier),
     select: ({ data }) => data,
   });
   const { data: actors } = useSuspenseQuery(everyActorQuery);
+  const { byTask } = useAgentMentions();
   const {
     hash,
     state: { commentVisit },
@@ -1825,6 +1839,12 @@ function Activity({
     commentVisit: number | undefined;
     focusStayed: () => boolean;
   } | null>(null);
+  const rows = rowsOf(items, actors);
+  const drafts = keptCommentDrafts(me.id);
+  const [expanded, setExpanded] = useState(
+    () => rows.length <= ACTIVITY_FOLD_LIMIT,
+  );
+  const firstHiddenRef = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
     setChecked(null);
     setJump(null);
@@ -1848,46 +1868,110 @@ function Activity({
     hasLiveComment(items, anchor)
       ? checked
       : null;
+  const targetCommentIds = [
+    anchor,
+    jump?.id,
+    byTask.get(taskId)?.commentId,
+  ].flatMap((id) => (id ? [id.replace(/^comment-/, "")] : []));
+  const slice = sliceActivity(rows, {
+    expanded,
+    targetCommentIds,
+    drafts,
+  });
+  useEffect(() => {
+    if (!slice.folded) return;
+    const showAll = () => flushSync(() => setExpanded(true));
+    const media = window.matchMedia?.("print");
+    if (media?.matches) {
+      setExpanded(true);
+      return;
+    }
+    const onMedia = (event: MediaQueryListEvent) => {
+      if (event.matches) showAll();
+    };
+    window.addEventListener("beforeprint", showAll);
+    media?.addEventListener("change", onMedia);
+    return () => {
+      window.removeEventListener("beforeprint", showAll);
+      media?.removeEventListener("change", onMedia);
+    };
+  }, [slice.folded]);
+
+  const reveal = (button: HTMLButtonElement) => {
+    const beforeTop = button.getBoundingClientRect().top;
+    flushSync(() => setExpanded(true));
+    const first = firstHiddenRef.current;
+    if (!first) return;
+    const delta = first.getBoundingClientRect().top - beforeTop;
+    if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+    first.focus({ preventScroll: true });
+  };
+
+  const renderRow = (row: TimelineRow, focusTarget = false) => (
+    <li
+      key={keyOf(row)}
+      ref={focusTarget ? firstHiddenRef : undefined}
+      tabIndex={focusTarget ? -1 : undefined}
+      data-thread={row.kind === "comment" ? "" : undefined}
+      className={
+        row.kind === "change"
+          ? "flex gap-2.5 px-3 text-xs focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus"
+          : "min-w-0 text-[13px] focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus"
+      }
+    >
+      {row.kind === "change" ? (
+        <>
+          <span
+            aria-hidden
+            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-ink-faint"
+          />
+          <div className="min-w-0 flex-1">
+            <ChangeLine item={row} names={names} />
+            <HandoffNote item={row} id={`comment-${row.handoff?.id}`} />
+          </div>
+        </>
+      ) : row.kind === "comment" ? (
+        <CommentThread
+          first={row.comment}
+          replies={row.replies}
+          anchor={jump ?? commentAnchor?.anchor ?? null}
+          drafts={drafts}
+          names={names}
+          mentions={mentions}
+          identifier={identifier}
+        />
+      ) : (
+        <ProgressRun comments={row.comments} names={names} />
+      )}
+    </li>
+  );
+
   return (
     <section aria-label="Activity">
       <Subscription identifier={identifier} />
       <FindComments items={items} names={names} jump={setJump} />
       <ol className="mt-3 grid gap-3 wrap-anywhere">
-        {rowsOf(items, actors).map((row) => (
-          <li
-            key={keyOf(row)}
-            data-thread={row.kind === "comment" ? "" : undefined}
-            className={
-              row.kind === "change"
-                ? "flex gap-2.5 px-3 text-xs"
-                : "min-w-0 text-[13px]"
-            }
-          >
-            {row.kind === "change" ? (
-              <>
-                <span
-                  aria-hidden
-                  className="mt-1.5 size-1.5 shrink-0 rounded-full bg-ink-faint"
-                />
-                <div className="min-w-0 flex-1">
-                  <ChangeLine item={row} names={names} />
-                  <HandoffNote item={row} id={`comment-${row.handoff?.id}`} />
-                </div>
-              </>
-            ) : row.kind === "comment" ? (
-              <CommentThread
-                first={row.comment}
-                replies={row.replies}
-                anchor={jump ?? commentAnchor?.anchor ?? null}
-                names={names}
-                mentions={mentions}
-                identifier={identifier}
-              />
-            ) : (
-              <ProgressRun comments={row.comments} names={names} />
-            )}
-          </li>
-        ))}
+        {slice.folded ? (
+          <>
+            {slice.head.map((row) => renderRow(row))}
+            <li key="earlier-entries">
+              <Button
+                variant="secondary"
+                className="w-full justify-center py-2 font-medium"
+                onClick={({ currentTarget }) => reveal(currentTarget)}
+              >
+                {slice.hidden.length === 1
+                  ? "Show 1 earlier entry"
+                  : `Show ${slice.hidden.length} earlier entries`}
+              </Button>
+            </li>
+            {slice.tail.map((row) => renderRow(row))}
+          </>
+        ) : (
+          slice.rows.map((row, index) =>
+            renderRow(row, index === ACTIVITY_HEAD_COUNT),
+          )
+        )}
       </ol>
       {jump && hasLiveComment(items, jump.id) && <ShowComment anchor={jump} />}
       {commentAnchor && (
@@ -2045,6 +2129,7 @@ export function CommentCard({
   identifier,
   note,
   extraActions,
+  drafts,
 }: {
   comment: DiscussionComment;
   names: Names;
@@ -2052,6 +2137,7 @@ export function CommentCard({
   identifier?: string;
   note?: string | null;
   extraActions?: ExtraActions | undefined;
+  drafts?: Readonly<Record<string, string>> | undefined;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const live = comment.deletedAt === null;
@@ -2077,6 +2163,7 @@ export function CommentCard({
           mentions={mentions}
           identifier={identifier}
           extraActions={extraActions}
+          drafts={drafts}
         >
           {head}
         </OwnComment>
@@ -2108,12 +2195,14 @@ function OwnComment({
   mentions,
   identifier,
   extraActions,
+  drafts,
   children,
 }: {
   comment: DiscussionComment;
   mentions: MentionSource;
   identifier: string;
   extraActions?: ExtraActions | undefined;
+  drafts?: Readonly<Record<string, string>> | undefined;
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
@@ -2121,8 +2210,10 @@ function OwnComment({
   const slot: DraftSlot = `${taskId}/${id}/edit`;
   const newest = comment.editedAt ?? comment.createdAt;
   const [edit, setEdit] = useState<CommentEdit>(() => ({
-    base: keptDetail(authorId, slot) || newest,
-    text: keptCommentDraft(authorId, slot) || null,
+    base:
+      (drafts ? drafts[`recipient/${slot}`] : keptDetail(authorId, slot)) ||
+      newest,
+    text: (drafts ? drafts[slot] : keptCommentDraft(authorId, slot)) || null,
   }));
   const [open, setOpen] = useState<"edit" | "delete" | null>(
     edit.text === null ? null : "edit",
@@ -2141,10 +2232,16 @@ function OwnComment({
     setDraftSaved(saved);
   };
   const close = () => {
+    const wasDelete = open === "delete";
     setOpen(null);
     keepCommentDraft(authorId, slot, "");
     const focused = document.activeElement ?? document.body;
-    if (focused !== document.body && !form.current?.contains(focused)) return;
+    if (
+      !wasDelete &&
+      focused !== document.body &&
+      !form.current?.contains(focused)
+    )
+      return;
     card.current ??= form.current?.closest("article") ?? null;
     (opener.current?.isConnected ? opener : card).current?.focus();
   };
@@ -2260,28 +2357,30 @@ function OwnComment({
       ) : (
         <Markdown source={comment.body} />
       )}
-      <Dialog open={open === "delete"} onOpenChange={close}>
-        <DialogContent
-          title="Delete this comment?"
-          description="Its text is removed for everyone, and this cannot be undone. The activity keeps its place and says that the comment was deleted."
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            close();
-          }}
-        >
-          <ErrorAlert error={write.error} />
-          <div className="flex justify-end gap-2">
-            <Button onClick={close}>Cancel</Button>
-            <Button
-              variant="primary"
-              disabled={write.isPending}
-              onClick={() => write.mutate(null)}
-            >
-              Delete
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {open === "delete" && (
+        <Dialog open onOpenChange={close}>
+          <DialogContent
+            title="Delete this comment?"
+            description="Its text is removed for everyone, and this cannot be undone. The activity keeps its place and says that the comment was deleted."
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              close();
+            }}
+          >
+            <ErrorAlert error={write.error} />
+            <div className="flex justify-end gap-2">
+              <Button onClick={close}>Cancel</Button>
+              <Button
+                variant="primary"
+                disabled={write.isPending}
+                onClick={() => write.mutate(null)}
+              >
+                Delete
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

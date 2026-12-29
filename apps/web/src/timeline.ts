@@ -57,3 +57,63 @@ export function rowsOf(
   }
   return rows;
 }
+
+export const ACTIVITY_FOLD_LIMIT = 40;
+export const ACTIVITY_HEAD_COUNT = 3;
+export const ACTIVITY_TAIL_COUNT = 30;
+
+export type ActivitySlice =
+  | { folded: false; rows: readonly TimelineRow[] }
+  | {
+      folded: true;
+      head: readonly TimelineRow[];
+      hidden: readonly TimelineRow[];
+      tail: readonly TimelineRow[];
+    };
+
+function rowComments(row: TimelineRow) {
+  if (row.kind === "comment") return [row.comment, ...row.replies];
+  if (row.kind === "progress") return row.comments;
+  return row.handoff ? [row.handoff] : [];
+}
+
+function rowHasComment(row: TimelineRow, commentId: string): boolean {
+  return rowComments(row).some(
+    (comment) => comment.deletedAt === null && comment.id === commentId,
+  );
+}
+
+function rowHasDraft(
+  row: TimelineRow,
+  drafts: Readonly<Record<string, string>>,
+): boolean {
+  if (row.kind !== "comment") return false;
+  if (drafts[`${row.comment.taskId}/${row.comment.id}`]) return true;
+  return rowComments(row).some((comment) =>
+    Boolean(drafts[`${comment.taskId}/${comment.id}/edit`]),
+  );
+}
+
+export function sliceActivity(
+  rows: readonly TimelineRow[],
+  options: {
+    expanded: boolean;
+    targetCommentIds: readonly string[];
+    drafts: Readonly<Record<string, string>>;
+  },
+): ActivitySlice {
+  if (options.expanded || rows.length <= ACTIVITY_FOLD_LIMIT) {
+    return { folded: false, rows };
+  }
+  const tailStart = rows.length - ACTIVITY_TAIL_COUNT;
+  const head = rows.slice(0, ACTIVITY_HEAD_COUNT);
+  const hidden = rows.slice(ACTIVITY_HEAD_COUNT, tailStart);
+  const tail = rows.slice(tailStart);
+  const needsOpen = hidden.some(
+    (row) =>
+      options.targetCommentIds.some((id) => rowHasComment(row, id)) ||
+      rowHasDraft(row, options.drafts),
+  );
+  if (needsOpen) return { folded: false, rows };
+  return { folded: true, head, hidden, tail };
+}

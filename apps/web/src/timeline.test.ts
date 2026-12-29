@@ -1,6 +1,12 @@
 import { Handle, TimelineItem } from "@resolay/schema";
 import { expect, test } from "vitest";
-import { rowsOf } from "./timeline.ts";
+import {
+  ACTIVITY_FOLD_LIMIT,
+  ACTIVITY_HEAD_COUNT,
+  ACTIVITY_TAIL_COUNT,
+  rowsOf,
+  sliceActivity,
+} from "./timeline.ts";
 
 const agent = "0190f6a0-0000-7000-8000-00000000000c";
 const person = "0190f6a0-0000-7000-8000-00000000000a";
@@ -133,4 +139,82 @@ test("a reply whose first comment is not in the list starts a row of its own tha
   expect(threads([reply, comment("comment", "Joined.", reply)])).toEqual([
     ["Alone.", "Joined."],
   ]);
+});
+
+function manyRows(count: number) {
+  return rowsOf(
+    Array.from({ length: count }, (_, i) =>
+      comment("comment", `Entry ${i + 1}`),
+    ),
+    actors,
+  );
+}
+
+test("sliceActivity leaves up to 40 entries unfolded and folds middle entries above 40", () => {
+  const atLimit = manyRows(ACTIVITY_FOLD_LIMIT);
+  expect(
+    sliceActivity(atLimit, {
+      expanded: false,
+      targetCommentIds: [],
+      drafts: {},
+    }),
+  ).toEqual({ folded: false, rows: atLimit });
+
+  const over = manyRows(ACTIVITY_FOLD_LIMIT + 5);
+  const sliced = sliceActivity(over, {
+    expanded: false,
+    targetCommentIds: [],
+    drafts: {},
+  });
+  expect(sliced.folded).toBe(true);
+  if (!sliced.folded) return;
+  expect(sliced.head).toHaveLength(ACTIVITY_HEAD_COUNT);
+  expect(sliced.tail).toHaveLength(ACTIVITY_TAIL_COUNT);
+  expect(sliced.hidden).toHaveLength(
+    over.length - ACTIVITY_HEAD_COUNT - ACTIVITY_TAIL_COUNT,
+  );
+  expect([...sliced.head, ...sliced.hidden, ...sliced.tail]).toEqual(over);
+});
+
+test("sliceActivity unfolds when a target comment or draft lives in the hidden range", () => {
+  const items = Array.from({ length: 45 }, (_, i) =>
+    comment("comment", `Entry ${i + 1}`),
+  );
+  const middle = items[10];
+  if (middle?.kind !== "comment") throw new Error("expected comment");
+  const reply = comment("comment", "Middle reply", middle);
+  const rows = rowsOf([...items, reply], actors);
+  const replyId = reply.kind === "comment" ? reply.comment.id : "";
+
+  expect(
+    sliceActivity(rows, {
+      expanded: false,
+      targetCommentIds: [replyId],
+      drafts: {},
+    }).folded,
+  ).toBe(false);
+
+  expect(
+    sliceActivity(rows, {
+      expanded: false,
+      targetCommentIds: [],
+      drafts: { [`${taskId}/${middle.comment.id}`]: "unsent reply" },
+    }).folded,
+  ).toBe(false);
+
+  expect(
+    sliceActivity(rows, {
+      expanded: false,
+      targetCommentIds: [],
+      drafts: { [`${taskId}/${replyId}/edit`]: "unsent edit" },
+    }).folded,
+  ).toBe(false);
+
+  expect(
+    sliceActivity(rows, {
+      expanded: false,
+      targetCommentIds: [],
+      drafts: { [taskId]: "new comment draft" },
+    }).folded,
+  ).toBe(true);
 });
