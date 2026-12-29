@@ -25,7 +25,7 @@ import { returnToWindow, signedInApi, stopFollowingChanges } from "./api.ts";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { clickAfterSessionEnds, signIn } from "./sign-in.ts";
+import { clickAfterSessionEnds, installApiSession, signIn } from "./sign-in.ts";
 import {
   type BrowserContext,
   expect,
@@ -1125,7 +1125,10 @@ async function replaceTheFirstPersonsSession(page: Page) {
   const secondTitle = `Rent the bikes ${suffix}`;
   const first = await readerHolding(firstTitle);
   const second = await readerHolding(secondTitle);
-  await signInWithTheWorker(page, first.credentials);
+  await page.goto("/sign-in");
+  await untilControlled(page);
+  await installApiSession(page, first.api);
+  await page.goto("/");
   await page.getByRole("link", { name: firstTitle }).click();
   await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
   const firstTaskPath = new URL(page.url()).pathname;
@@ -1135,13 +1138,8 @@ async function replaceTheFirstPersonsSession(page: Page) {
 
   await page.goto("/appearance.js");
   await untilControlled(page);
-  await page.evaluate(
-    `fetch(${JSON.stringify(loginRoute.path)}, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: ${JSON.stringify(JSON.stringify(second.credentials))},
-    })`,
-  );
+  await installApiSession(page, second.api);
+  expect((await answerTo(page, "/api/v1/me")).status).toBe(200);
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .not.toContain(`/api/v1${firstTaskPath}`);
