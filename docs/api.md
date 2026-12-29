@@ -363,16 +363,19 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | `holder`      | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
 | `priority`    | `"0"` to `"4"`                                                                       |
 | `label`       | IDs of labels of the team or the workspace, `none`                                   |
+| `project`     | IDs of projects the team participates in, or `none` for tasks with no project         |
 | `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
 | `updated`     | One of `last7`, `older30`, `older60`, or `older90`                                   |
 | `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
 | `text`        | One search string with `is`, matched as in `GET /tasks?q=...`                        |
 
+If the team no longer participates in a named project, `missing` includes `project`, and the condition matches no tasks with either operator.
+
 A task whose linked pull requests show no `details` has no value of `pullRequest`, so `isNot` keeps it.
 
 A later version can add fields, operators, values and other keys of a condition. If you do not know every part of a condition, show no tasks instead of leaving the condition or that part out. `timeZone` is the IANA name of the zone whose days `due` and `updated` use, and it cannot be changed later. For `updated`, `last7` includes today and the seven previous dates. The other values match dates strictly before the date that many days ago.
 
-An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
+An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. A new project ID must name a project the team participates in. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
 
 An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit or a deletion, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`, and nothing changes. A write that changes nothing keeps the version. Views write no events.
 

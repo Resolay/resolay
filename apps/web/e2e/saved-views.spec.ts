@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type CreateView,
   createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
@@ -18,6 +19,7 @@ import {
   type SavedView,
   setProjectMemberRoute,
   type Task,
+  updateOutcomeRoute,
   updateProjectRoute,
   updateTaskRoute,
   updateViewRoute,
@@ -844,11 +846,15 @@ test("an absent view, a personal view of someone else, a view of another team an
   await page.keyboard.press("Enter");
   await expect(page.getByText("No views yet.")).toBeVisible();
   await expect(
-    page.getByText("Filter the team's tasks, then choose Save view."),
+    page.getByText(
+      "Choose New view to filter or change how the team's tasks are displayed.",
+    ),
   ).toBeVisible();
-  await page.getByRole("link", { name: "All tasks" }).focus();
+  await page.getByRole("link", { name: "New view" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(`/teams/${key}`);
+  await expect(page).toHaveURL(`/teams/${key}?newView=true`);
+  await expect(button(page, "Filter")).toBeVisible();
+  await expect(button(page, "Save view")).toBeVisible();
 });
 
 test("someone who has not joined a public team opens its shared views", async ({
@@ -869,6 +875,14 @@ test("someone who has not joined a public team opens its shared views", async ({
   await rows.getByRole("link", { name: "Bugs" }).focus();
   await page.keyboard.press("Enter");
   await expect(taskLink(page, shown)).toBeVisible();
+  await displayBy(page, "Grouping", "Priority");
+  const own = main(page).getByRole("group", { name: "Your display" });
+  await expect(
+    own.getByRole("button", { name: "Reset your display" }),
+  ).toBeVisible();
+  await expect(
+    own.getByRole("button", { name: "Save for everyone" }),
+  ).toHaveCount(0);
 });
 
 test("a deleted status and label show as unknown, match nothing, and the page says so", async ({
@@ -1687,7 +1701,128 @@ test("a filter with a deleted label is not saved until the label is out of it, a
   await expect(heading(page)).toHaveText("Urgent");
 });
 
-test("the command menu saves a view and copies the link of an open one, and Alt+V needs a filter and no open field", async ({
+test("a display-only team list can be saved and published with the keyboard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { key, ada, ben, task } = await seed();
+  const pump = await task("Pump");
+  await openSignedIn(page, ada.api, `/teams/${key}/active`);
+  await expect(taskLink(page, pump)).toBeVisible();
+  await expect(button(page, "Save view")).toHaveCount(0);
+  await button(page, "Display options").focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu");
+  await expect(
+    menu.getByRole("menuitem", { name: "Reset to default" }),
+  ).toBeInViewport({ ratio: 1 });
+  const assignee = menu
+    .getByRole("group", { name: "Grouping" })
+    .getByRole("menuitemradio", { name: "Assignee" });
+  await assignee.focus();
+  await page.keyboard.press("Enter");
+  await expect(assignee).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Save view")).toBeVisible();
+  await page.keyboard.press("Alt+KeyV");
+  const dialog = page.getByRole("dialog", { name: "Save view" });
+  await dialog.getByLabel("Who can see it").selectOption("true");
+  await dialog.getByLabel("Name").fill("Current work");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Current work");
+  const { data } = await ada.api.request(listViewsRoute, {
+    query: { team: key },
+  });
+  const created = data.find(({ name }) => name === "Current work");
+  if (!created) throw new Error("The saved view was not listed");
+  expect(created).toMatchObject({
+    filter: [],
+    display: { taskGrouping: "assignee" },
+    viewType: "activeTasks",
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const own = main(page).getByRole("group", { name: "Your display" });
+  await expect(own).toHaveCount(0);
+  await displayBy(page, "Grouping", "Priority");
+  await expect(own).toBeVisible();
+  const saved = () =>
+    ada.api.request(getViewRoute, { params: { id: created.id } });
+  await expect
+    .poll(async () => (await saved()).personalDisplay?.taskGrouping)
+    .toBe("priority");
+  await own.getByRole("button", { name: "Reset your display" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(own).toHaveCount(0);
+  await expect.poll(async () => (await saved()).personalDisplay).toEqual({});
+  await displayBy(page, "Grouping", "Priority");
+  await expect
+    .poll(async () => (await saved()).personalDisplay?.taskGrouping)
+    .toBe("priority");
+  await own.getByRole("button", { name: "Save for everyone" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(own).toHaveCount(0);
+  await expect
+    .poll(async () => (await storedView(ben, created.id)).display.taskGrouping)
+    .toBe("priority");
+});
+
+test("the project filter is linked, works offline, and treats a lost project as unknown", async ({
+  page,
+}) => {
+  const { api, ada, key, task, team } = await seed();
+  const other = await api.request(createProjectRoute, {
+    body: {
+      key: `P${uniqueSuffix().toUpperCase()}`,
+      name: "Other team",
+      visibility: "private",
+    },
+  });
+  const make = (name: string) =>
+    api.request(createOutcomeRoute, {
+      body: { name, leadTeamId: other.id, teamIds: [team.id] },
+    });
+  const first = await make("Harbor");
+  const second = await make("Estuary");
+  const linked = await task("Pump", { outcomeId: second.id });
+  const plain = await task("Buoy");
+  await openSignedIn(page, ada.api, `/teams/${key}`);
+  await expect(taskLink(page, plain)).toBeVisible();
+  await filterBy(page, "Project", "Harbor");
+  await filterBy(page, "Project", "Estuary");
+  await expect(conditions(page)).toContainText("Harbor, Estuary");
+  await expect(taskLink(page, linked)).toBeVisible();
+  await expect(taskLink(page, plain)).toHaveCount(0);
+  const address = page.url();
+  await page.reload();
+  await expect(page).toHaveURL(address);
+  await expect(taskLink(page, linked)).toBeVisible();
+  await expect(conditions(page)).toContainText("Harbor, Estuary");
+  await page.context().setOffline(true);
+  await button(page, "Project is, switch to is not").click();
+  await expect(taskLink(page, plain)).toBeVisible();
+  await expect(taskLink(page, linked)).toHaveCount(0);
+  await page.context().setOffline(false);
+  await button(page, "Save view").click();
+  await typeViewName(page, "Outside the projects");
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Outside the projects");
+  await expect(taskLink(page, plain)).toBeVisible();
+  await api.request(updateOutcomeRoute, {
+    params: { id: first.id },
+    body: { teamIds: [other.id] },
+  });
+  await page.reload();
+  await expect(conditions(page)).toContainText("Unknown project");
+  await expect(page.getByText("No tasks in this view")).toBeVisible();
+
+  await page.goto(`/teams/${key}?project=none`);
+  await expect(conditions(page)).toContainText("No project");
+  await expect(taskLink(page, plain)).toBeVisible();
+  await expect(taskLink(page, linked)).toHaveCount(0);
+});
+
+test("the command menu saves a view and copies the link of an open one, and Alt+V needs a changed list and no open field", async ({
   page,
 }) => {
   const { key, ada, task } = await seed();

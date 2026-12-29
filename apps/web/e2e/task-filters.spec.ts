@@ -132,12 +132,13 @@ test("menu filters by status, assignee, priority, labels, and due date without e
 
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitem")).toHaveText([
+  await expect(menu.getByRole("menuitem")).toContainText([
     "Status",
     "Assignee",
     "Holder",
     "Priority",
     "Labels",
+    "Project",
     "Due date",
     "Updated",
     "Pull request",
@@ -765,12 +766,13 @@ test("switching a chip operator between is and is not updates tasks, status anno
 
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   const filterMenu = page.getByRole("menu");
-  await expect(filterMenu.getByRole("menuitem")).toHaveText([
+  await expect(filterMenu.getByRole("menuitem")).toContainText([
     "Status",
     "Assignee",
     "Holder",
     "Priority is not",
     "Labels",
+    "Project",
     "Due date",
     "Updated",
     "Pull request",

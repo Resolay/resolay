@@ -42,6 +42,7 @@ import {
   taskSort,
   untouched,
 } from "../display-options.ts";
+import { sameDisplay } from "../saved-view.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
@@ -76,6 +77,7 @@ import {
   focusFilterButton,
   TaskFilterChips,
   TaskFilterMenu,
+  useFilterProjects,
 } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import {
@@ -159,7 +161,7 @@ export function ProjectScreen({
 function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
-  const layout = search.view;
+  const { view: layout, newView } = search;
   const filters = filtersFromSearch(search);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
@@ -168,7 +170,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const setFilters = (next: TaskFilters) =>
     void navigate({
       to: ".",
-      search: searchWithFilters(next, layout),
+      search: { ...searchWithFilters(next, layout), newView },
       resetScroll: false,
     });
   const clearFilters = () => {
@@ -181,7 +183,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       if (changes.layout && layout !== undefined) {
         void navigate({
           to: ".",
-          search: searchWithFilters(filters),
+          search: { ...searchWithFilters(filters), newView },
           replace: true,
         });
       }
@@ -227,8 +229,15 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           statuses={statuses}
           count={count}
           onChange={setFilters}
+          {...(newView && {
+            start: "Use Filter or Display, then choose Save view.",
+          })}
         >
-          <SaveView {...view} filters={filters} display={saved.persisted} />
+          {(newView ||
+            hasFilters(filters) ||
+            !sameDisplay(options.display, saved.shared)) && (
+            <SaveView {...view} filters={filters} display={options.display} />
+          )}
         </TaskFilterChips>
       )}
     />
@@ -269,6 +278,7 @@ export function TeamTasks({
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
+  const projects = new Set(useFilterProjects(project.key).map(({ id }) => id));
   const resolved = forReader(filters, me.id);
   const start = startOf(resolved);
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
@@ -284,8 +294,14 @@ export function TeamTasks({
       const holderId = draft.delegateId ?? draft.assigneeId;
       const task = { ...draft, statusId, holderId };
       if (!shown.statuses.some((s) => s.id === statusId)) return true;
-      return !filterTasks([task], resolved, statuses, today, results.timeZone)
-        .length;
+      return !filterTasks(
+        [task],
+        resolved,
+        statuses,
+        today,
+        results.timeZone,
+        projects,
+      ).length;
     },
   };
   useComposeProject(project.id, newTask);
@@ -295,6 +311,7 @@ export function TeamTasks({
     statuses,
     today,
     results.timeZone,
+    projects,
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (

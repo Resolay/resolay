@@ -2380,6 +2380,7 @@ function meets(
   db: Queryable,
   condition: ViewFilter[number],
   me: ActorId,
+  teamId: ProjectId,
   today: string,
   timeZone: string,
 ): SQL {
@@ -2396,6 +2397,29 @@ function meets(
       );
     case "priority":
       return inArray(task.priority, condition.values.map(Number));
+    case "project": {
+      const ids = [
+        ...new Set(
+          condition.values.filter(
+            (value): value is OutcomeId => value !== "none",
+          ),
+        ),
+      ];
+      const known = db
+        .select({ count: sql`count(*)` })
+        .from(outcomeTeam)
+        .where(
+          and(
+            eq(outcomeTeam.teamId, teamId),
+            inArray(outcomeTeam.outcomeId, ids),
+          ),
+        );
+      const matches = inArray(
+        sql`coalesce(${task.outcomeId}::text, 'none')`,
+        condition.values,
+      );
+      return sql`case when (${known}) = ${ids.length} then ${matches} end`;
+    }
     case "label": {
       const ids = condition.values.flatMap((value) =>
         value === "none" ? [] : [value],
@@ -2444,7 +2468,14 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
   const { timeZone } = view;
   const today = now.toLocaleDateString("sv-SE", { timeZone });
   const conditions = filter.data.map((condition) => {
-    const met = meets(db, condition, caller.actor.id, today, timeZone);
+    const met = meets(
+      db,
+      condition,
+      caller.actor.id,
+      view.projectId,
+      today,
+      timeZone,
+    );
     return condition.operator === "is" ? met : not(met);
   });
   const shown = { id: view.id, version: view.version };

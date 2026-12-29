@@ -6,7 +6,13 @@ import {
 } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { everyActorQuery, labelsQuery, membersQuery, meQuery } from "../api.ts";
+import {
+  everyActorQuery,
+  labelsQuery,
+  membersQuery,
+  meQuery,
+  outcomesQuery,
+} from "../api.ts";
 import { commentSearchHint, taskSearchScope } from "../commands.ts";
 import { shownName } from "../names.ts";
 import { singleKeyShortcutsOn } from "../shell-keys.ts";
@@ -63,6 +69,7 @@ const fields: readonly [FilterKey, string][] = [
   ["holder", "Holder"],
   ["priority", "Priority"],
   ["label", "Labels"],
+  ["project", "Project"],
   ["due", "Due date"],
   ["updated", "Updated"],
   ["pullRequest", "Pull request"],
@@ -100,6 +107,18 @@ const useLabels = (k?: ProjectKey) =>
 const useActors = (k?: ProjectKey) =>
   useQueries({ queries: k ? Array.of(everyActorQuery) : [] })[0]?.data;
 
+export function useFilterProjects(key?: ProjectKey) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  return useQueries({
+    queries: key
+      ? [false, true].map((archived) =>
+          outcomesQuery(me.id, key, undefined, archived),
+        )
+      : [],
+    combine: (queries) => queries.flatMap(({ data }) => data ?? []),
+  });
+}
+
 export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const { projectKey, filters, statuses = [], onChange, tasks = [] } = p;
   const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
@@ -110,6 +129,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     })[0]?.data ?? [];
   const actors = useActors(projectKey);
   const labels = useLabels(projectKey);
+  const projects = useFilterProjects(projectKey);
   const [open, setOpen] = useState(false);
   const [editing, edit] = useState(false);
   const place = useRef<{ from: HTMLElement; y: number; at: string }>(null);
@@ -158,6 +178,10 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     label: [
       ["none", "No label"],
       ...(labels ?? []).map((l): [string, string] => [l.id, l.name]),
+    ],
+    project: [
+      ["none", "No project"],
+      ...projects.map(({ id, name }): [string, string] => [id, name]),
     ],
     due: Object.entries(dueText),
     updated: Object.entries(updatedText),
@@ -291,6 +315,7 @@ export function useFilterWords(
   statuses: readonly Status[] = [],
 ) {
   const labels = useLabels(key);
+  const projects = useFilterProjects(key);
   const actors = useActors(key);
   const dupes = duplicateNames(actors ?? []);
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
@@ -314,6 +339,8 @@ export function useFilterWords(
         : labels
           ? labels.find((l) => l.id === v)?.name
           : "…",
+    project: (v) =>
+      v === "none" ? "No project" : projects.find(({ id }) => id === v)?.name,
     due: (v) => dueText[v] ?? v,
     updated: (v) => updatedText[v],
     pullRequest: (v) => pullRequestText[v],
@@ -338,7 +365,7 @@ export function useFilterWords(
 export function TaskFilterChips(p: Props & { count: number | undefined }) {
   const { projectKey, filters, statuses, count, onChange } = p;
   const { valuesOf } = useFilterWords(projectKey, statuses);
-  if (!hasFilters(filters) && !p.start) return null;
+  if (!hasFilters(filters) && !p.start && !p.children) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
     focusFilterButton();
