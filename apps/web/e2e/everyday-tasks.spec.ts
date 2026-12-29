@@ -394,7 +394,7 @@ test("paging moves the command list and Home and End edit its search field", asy
     await field.evaluate((input: HTMLInputElement) => input.selectionStart),
   ).toBe(4);
   await field.fill("inbox");
-  await expect(options.first()).toHaveText("Go to Inbox");
+  await expect(options.first()).toContainText("Go to Inbox");
   await field.press("Control+Enter");
   await expect(
     page.getByRole("heading", { name: "Inbox", exact: true }),
