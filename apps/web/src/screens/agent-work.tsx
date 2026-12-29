@@ -16,7 +16,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Suspense, useId, useRef, useState } from "react";
+import { Suspense, useId, useRef, useState, useSyncExternalStore } from "react";
 import { thisWeek } from "../activity.ts";
 import * as queries from "../api.ts";
 import { displayViews, teamLayouts } from "../display-options.ts";
@@ -33,7 +33,7 @@ import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskAxis } from "../ui/task-axis.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useOnline } from "../ui/use-online.ts";
-import { useClock, useToday } from "../ui/when.tsx";
+import { everyTenSeconds, useToday } from "../ui/when.tsx";
 import { useSnoozed } from "./inbox.tsx";
 
 const agentScopes = [
@@ -219,7 +219,8 @@ export function AgentWorkScreen() {
         (a) => a.kind === "agent" && !a.deactivatedAt && a.ownerId === me,
       ),
   );
-  const activeScope: AgentScope = search.scope ?? (ownsAgent ? "mine" : "all");
+  const activeScope: AgentScope =
+    search.scope ?? (ownsAgent && view === undefined ? "mine" : "all");
   const chooseScope = (next: AgentScope) => {
     if (search.scope === next) return;
     void navigate({ search: { ...search, scope: next } });
@@ -335,7 +336,10 @@ function AgentGroups({
   const { agent: only, blocked = false, view, timeline } = search;
   const scoped = view !== undefined;
   const today = useToday(found?.timeZone);
-  const now = useClock();
+  const now = useSyncExternalStore(
+    everyTenSeconds,
+    () => Math.floor(Date.now() / 60_000) * 60_000,
+  );
   const [expandedDormant, setExpandedDormant] = useState<ReadonlySet<ActorId>>(
     () => new Set(),
   );
@@ -353,7 +357,8 @@ function AgentGroups({
   const ownsAgent = actors.some(
     (a) => a.kind === "agent" && !a.deactivatedAt && a.ownerId === me,
   );
-  const activeScope: AgentScope = search.scope ?? (ownsAgent ? "mine" : "all");
+  const activeScope: AgentScope =
+    search.scope ?? (ownsAgent && view === undefined ? "mine" : "all");
   const agents = actors
     .filter(
       ({ kind, id, ownerId }) =>

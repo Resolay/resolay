@@ -2,6 +2,7 @@ import type {
   ListedTask,
   Status,
   StatusId,
+  StatusType,
   TimelineItem,
 } from "@resolay/schema";
 
@@ -53,18 +54,29 @@ export function lastUpdate(
   return `last update ${age < minute ? "just now" : `${elapsed(age)} ago`}`;
 }
 
+type HeldRow = {
+  task: Pick<ListedTask, "holderId" | "holderActedAt" | "holderSince">;
+  status: Pick<Status, "type"> | null;
+};
+
+export const isClosed = (type: StatusType | null | undefined) =>
+  type === "completed" || type === "canceled";
+
+export function heldSince({ task, status }: HeldRow): string | null {
+  return isClosed(status?.type) || !task.holderId
+    ? null
+    : (task.holderSince ?? null);
+}
+
+export function holderActivityAt(row: HeldRow): string | null {
+  return row.task.holderActedAt ?? heldSince(row);
+}
+
 export function partitionAgentRows<
-  Row extends {
-    task: Pick<ListedTask, "id" | "holderId" | "holderActedAt" | "holderSince">;
-    status: Pick<Status, "type"> | null;
-  },
+  Row extends HeldRow & { task: Pick<ListedTask, "id"> },
 >(rows: readonly Row[], now: number): { shown: Row[]; dormant: Row[] } {
   const activity = (row: Row) => {
-    const closed =
-      row.status?.type === "completed" || row.status?.type === "canceled";
-    const at =
-      row.task.holderActedAt ??
-      (closed || !row.task.holderId ? null : (row.task.holderSince ?? null));
+    const at = holderActivityAt(row);
     return at ? Date.parse(at) : 0;
   };
   const quiet: Row[] = [];

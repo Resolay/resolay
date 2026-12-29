@@ -25,21 +25,12 @@ export function When({
   );
 }
 
-let tick = 0;
 const renewals = new Set<() => void>();
-setInterval(() => {
-  tick += 1;
-  renewals.forEach((renew) => void renew());
-}, 10_000);
+setInterval(() => renewals.forEach((renew) => void renew()), 10_000);
 
 export function everyTenSeconds(renew: () => void) {
   renewals.add(renew);
   return () => void renewals.delete(renew);
-}
-
-export function useClock(): number {
-  useSyncExternalStore(everyTenSeconds, () => tick);
-  return Date.now();
 }
 
 export const useToday = (timeZone?: string) =>

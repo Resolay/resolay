@@ -1,20 +1,21 @@
-import type {
-  ActorId,
-  StatusId,
-  StatusType,
-  TimelineItem,
-} from "@resolay/schema";
+import type { ActorId, StatusId, TimelineItem } from "@resolay/schema";
 import { useContext, useState, useSyncExternalStore } from "react";
 import type { Names } from "../changes.ts";
 import {
   duration,
   elapsed,
+  heldSince,
+  holderActivityAt,
+  isClosed,
   isQuietUpdate,
   lastUpdate,
   millisecondsSince,
   type StatusTotal,
   statusTotals,
 } from "../elapsed.ts";
+
+export { heldSince, isClosed };
+
 import type { TaskRowData } from "../task-list.ts";
 import { RowActorLookup, useActorLookup } from "./actor-name.tsx";
 import { DetailDisclosure } from "./detail-properties.tsx";
@@ -64,15 +65,6 @@ function Since({
   );
 }
 
-export const isClosed = (type: StatusType | null | undefined) =>
-  type === "completed" || type === "canceled";
-
-export function heldSince({ task, status }: Row): string | null {
-  return isClosed(status?.type) || !task.holderId
-    ? null
-    : (task.holderSince ?? null);
-}
-
 const holderWordsOf =
   (lookup: ReturnType<typeof useActorLookup>) =>
   (holderId: ActorId | null, isWaiting = false) => {
@@ -114,7 +106,7 @@ export const ShownHolderTime = (props: Parameters<typeof showHolderTime>[1]) =>
 export function LastUpdate({ row, id, className = "" }: Place & { row: Row }) {
   const { holderId, holderActedAt } = row.task;
   const { name } = useContext(RowActorLookup)(holderId, "a former member");
-  const at = holderActedAt ?? heldSince(row);
+  const at = holderActivityAt(row);
   const started = row.status?.type === "started";
   const words = useSyncExternalStore(everyTenSeconds, () =>
     at ? lastUpdate(at, holderActedAt ? null : name, started) : "",

@@ -3,6 +3,7 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  createViewRoute,
   listStatusesRoute,
   setProjectMemberRoute,
   updateAgentRoute,
@@ -795,6 +796,13 @@ test("My agents and All agents switch defaults by ownership, stays in the addres
   await expect(page).toHaveURL(new RegExp(`agent=${otherAgent.id}`));
   await expect(rows).toHaveText([`Audit Linden ${tag}`]);
   await page.getByRole("link", { name: "All agents" }).click();
+  await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
+
+  const savedView = await api.request(createViewRoute, {
+    body: { teamId: project.id, name: `Open ${tag}`, shared: true, filter: [] },
+  });
+  await page.goto(new URL(`/agents?view=${savedView.id}`, listenUrl).href);
+  await expect(allButton).toHaveAttribute("aria-pressed", "true");
   await expect(rows).toHaveText([`Audit Cedar ${tag}`, `Audit Linden ${tag}`]);
 
   await openSignedIn(page, reader.api, new URL("/agents", listenUrl).href);
