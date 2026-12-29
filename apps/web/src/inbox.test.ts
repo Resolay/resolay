@@ -11,6 +11,7 @@ import {
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
+  isLatestUndo,
   type KeyPress,
   localDateTimeInput,
   newestShownId,
@@ -469,5 +470,33 @@ describe("inboxSentence", () => {
         task: { statusType: "completed" },
       }),
     ).toBe("Relay assigned you · now completed");
+  });
+});
+
+describe("isLatestUndo", () => {
+  test("hides an earlier undo only for a newer marked Inbox action, unless refused or already undone", () => {
+    const snooze = { waiting: undefined as "pending" | "refused" | undefined };
+    const archive = {
+      waiting: "pending" as "pending" | "refused" | undefined,
+      replaces: true,
+    };
+    const silentTaskChange = { waiting: undefined };
+    expect(isLatestUndo([snooze], snooze)).toBe(true);
+    expect(isLatestUndo([snooze, silentTaskChange], snooze)).toBe(true);
+    expect(isLatestUndo([snooze, archive], snooze)).toBe(false);
+    expect(
+      isLatestUndo(
+        [snooze, { waiting: "pending", sent: true, replaces: true }],
+        snooze,
+      ),
+    ).toBe(false);
+    expect(isLatestUndo([snooze, archive], archive)).toBe(true);
+    expect(
+      isLatestUndo([snooze, { waiting: "refused", replaces: true }], snooze),
+    ).toBe(true);
+    expect(isLatestUndo([snooze, { sent: true, replaces: true }], snooze)).toBe(
+      true,
+    );
+    expect(isLatestUndo([], snooze)).toBe(false);
   });
 });
