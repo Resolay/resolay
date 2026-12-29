@@ -131,6 +131,7 @@ export type CardDrop = UpdateTask | "same" | "refused";
 export function cardDropWrite(
   { task, statusChoices }: Pick<TaskRowData, "task" | "statusChoices">,
   h: GroupHeading | null,
+  first = false,
 ): CardDrop {
   if (!h || h.kind === "text" || h.kind === "holder") return "refused";
   if (h.kind === "agent") return "refused";
@@ -148,7 +149,9 @@ export function cardDropWrite(
       (h.kind === "status" ? s.id === h.status.id : s.type === h.type),
   );
   if (hit.some((s) => s.id === task.statusId)) return "same";
-  return hit.length === 1 && hit[0] ? { statusId: hit[0].id } : "refused";
+  return (first || hit.length === 1) && hit[0]
+    ? { statusId: hit[0].id }
+    : "refused";
 }
 
 export type TaskGroup<Row> = {
@@ -188,7 +191,7 @@ export function identifierWidth(
 export function taskRows(
   tasks: readonly ListedTask[],
   statuses: readonly Status[],
-  me: ActorId,
+  me: ActorId | undefined,
 ): TaskRowData[] {
   const statusById = new Map(statuses.map((status) => [status.id, status]));
   const choicesByProject = new Map<string, Status[]>();
@@ -224,14 +227,15 @@ export const localActivityDate = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
 });
 
-const statusTypeGroups: readonly { type: StatusType; label: string }[] = [
-  { type: "started", label: "In Progress" },
-  { type: "unstarted", label: "Todo" },
-  { type: "triage", label: "Triage" },
-  { type: "backlog", label: "Backlog" },
-  { type: "completed", label: "Done" },
-  { type: "canceled", label: "Canceled" },
-];
+export const statusTypeGroups: readonly { type: StatusType; label: string }[] =
+  [
+    { type: "started", label: "In Progress" },
+    { type: "unstarted", label: "Todo" },
+    { type: "triage", label: "Triage" },
+    { type: "backlog", label: "Backlog" },
+    { type: "completed", label: "Done" },
+    { type: "canceled", label: "Canceled" },
+  ];
 
 export const teamViews = {
   allTasks: { label: "All", to: "/teams/$key", types: null },

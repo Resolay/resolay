@@ -372,6 +372,10 @@ function WorkspaceSidebar({
           <InboxLink />
           <MyTasksLink />
           <h2 className={sidebarHeading}>Workspace</h2>
+          <Link to="/views" search={{}} className={sidebarItem}>
+            <ViewsIcon />
+            Views
+          </Link>
           <Link to="/projects" search={{}} className={sidebarItem}>
             <OutcomeIcon className="mx-px" />
             Projects

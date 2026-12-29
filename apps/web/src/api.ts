@@ -434,13 +434,19 @@ export const deletedTeamsQuery = queryOptions({
       }),
 });
 
-export function statusesQuery(key: ProjectKey) {
-  return queryOptions({
-    queryKey: ["projects", key, "statuses"],
-    queryFn: async ({ signal }) =>
-      (await api.request(listStatusesRoute, { params: { key }, signal })).data,
-  });
-}
+const readStatuses =
+  (client: typeof api, scope?: string) => (key: ProjectKey) =>
+    queryOptions({
+      queryKey: ["projects", key, "statuses", ...(scope ? [scope] : [])],
+      ...(scope && { gcTime: 0 }),
+      queryFn: async ({ signal }) =>
+        (await client.request(listStatusesRoute, { params: { key }, signal }))
+          .data,
+    });
+
+export const statusesQuery = readStatuses(api);
+export const workspaceStatusesQuery = (scope: string) =>
+  readStatuses(workspaceReads, scope);
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
 const rowContext = "true";
@@ -688,6 +694,8 @@ const clientFor = (understands: (answer: unknown) => boolean, live = false) =>
       return response;
     },
   });
+
+export const workspaceReads = clientFor(() => true, true);
 
 const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
   queryFn: async (context: QueryFunctionContext) => {

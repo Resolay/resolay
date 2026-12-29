@@ -389,6 +389,10 @@ export const inventory = {
     actions: ["startRead", "learnAboutDeletion", "restoreTeam", "finishRead"],
     invariants: ["deletedAnswersStayGone"],
   },
+  "workspace-view-reads": {
+    actions: ["startPage", "loseTeam", "finishPage"],
+    invariants: ["onlyReadableTasksAppear"],
+  },
   "team-list-answers": {
     actions: [
       "selectSavedList",
@@ -1145,6 +1149,11 @@ export const checks = {
   "formal/team-saved-answers.tla.ts": {
     inventory: inventory["team-saved-answers"],
     minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/workspace-view-reads.tla.ts": {
+    inventory: inventory["workspace-view-reads"],
+    minimumStates: 5,
     singleWorker: true,
   },
   "formal/team-list-answers.tla.ts": {
@@ -2114,6 +2123,12 @@ export const checks = {
     "startRead learnAboutDeletion finishRead",
     valueIs("saved", 0),
     valueIs("showedLateAnswer", true),
+  ),
+  "formal/mutants/workspace-view-reads-accepts-old-page.tla.ts": mutant(
+    "workspace-view-reads",
+    "onlyReadableTasksAppear",
+    "startPage loseTeam finishPage",
+    valueIs("shown", true),
   ),
   "formal/mutants/team-list-answers-no-account-check.tla.ts": mutant(
     "team-list-answers",
