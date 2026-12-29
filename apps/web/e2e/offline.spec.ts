@@ -12,7 +12,6 @@ import {
   listStatusesRoute,
   listTasksRoute,
   listViewPreferencesRoute,
-  loginRoute,
   type Project,
   removeProjectMemberRoute,
   setProjectMemberRoute,
@@ -21,11 +20,21 @@ import {
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
 import { withDatabase } from "./acceptance/world.ts";
-import { returnToWindow, signedInApi, stopFollowingChanges } from "./api.ts";
+import {
+  returnToWindow,
+  signedInApi,
+  stopFollowingChanges,
+  watchReads,
+} from "./api.ts";
 import { details, readAcmeWebFromGitHub } from "./github-details.ts";
 import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
-import { clickAfterSessionEnds, installApiSession, signIn } from "./sign-in.ts";
+import {
+  clickAfterSessionEnds,
+  installApiSession,
+  openSignedIn,
+  signIn,
+} from "./sign-in.ts";
 import {
   type BrowserContext,
   expect,
@@ -50,13 +59,10 @@ function untilControlled(page: Page) {
     .toBe(true);
 }
 
-async function signInWithTheWorker(
-  page: Page,
-  credentials: { email: string; password: string },
-) {
+async function signInWithTheWorker(page: Page, api: Reader["api"]) {
   await page.goto("/sign-in");
   await untilControlled(page);
-  await signIn(page, credentials);
+  await openSignedIn(page, api);
 }
 
 function offlineBanner(page: Page) {
@@ -346,7 +352,7 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   skipWhereTheWorkerCannotGoOffline(browserName);
   const title = `Pack the tent ${uniqueSuffix(8)}`;
   const reader = await readerHolding(title);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
   await page
     .getByRole("navigation", { name: "Main" })
@@ -380,7 +386,7 @@ test("the command menu looks up a task number without saving or using a saved an
     body: { projectId: project.id, title: "Label the storage boxes" },
   });
   const path = `/api/v1/tasks/${task.identifier}`;
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const menu = page.getByRole("dialog", { name: "Command menu" });
   const option = menu.getByRole("option", {
     name: `${task.identifier} ${task.title}`,
@@ -413,7 +419,7 @@ test("the app opens offline with a team list that an earlier version saved witho
   const title = `Fold the map ${uniqueSuffix(8)}`;
   const reader = await readerHolding(title);
   const unsaved = savingOf(page);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
   await untilTheWorkerHasSaved(page, unsaved, [
     "/api/v1/me",
@@ -456,7 +462,7 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   skipWhereTheWorkerCannotGoOffline(browserName);
   const title = `Stake the tomatoes ${uniqueSuffix(8)}`;
   const reader = await readerHolding(title);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
   const tabs = page.getByRole("navigation", { name: "My tasks" });
   await tabs.getByRole("link", { name: "Activity" }).click();
@@ -509,7 +515,7 @@ test("offline, Assigned ordered by time in status starts with Waiting for you, a
     },
   });
   const unsaved = savingOf(page);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const group = page.getByRole("region", { name: "Waiting for you" });
   await expect(group.getByRole("link", { name: title })).toBeVisible();
   await untilTheWorkerHasSaved(page, unsaved, ["/api/v1/me", "/api/v1/tasks"]);
@@ -553,11 +559,12 @@ test("a recently opened task page opens offline with its comments", async ({
   skipWhereTheWorkerCannotGoOffline(browserName);
   const title = `Fold the map ${uniqueSuffix(8)}`;
   const task = await newTask(title);
-  await (await signedInApi(admin)).request(createCommentRoute, {
+  const api = await signedInApi(admin);
+  await api.request(createCommentRoute, {
     params: { ref: task.identifier },
     body: { body: "The map is in the car." },
   });
-  await signInWithTheWorker(page, admin);
+  await signInWithTheWorker(page, api);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page.getByText("The map is in the car.")).toBeVisible();
@@ -593,7 +600,8 @@ test("a comment written offline waits through a reload and is sent once back onl
       return send(request);
     };
   }, `/api/v1/tasks/${task.identifier}/comments`);
-  await signInWithTheWorker(page, admin);
+  const api = await signedInApi(admin);
+  await signInWithTheWorker(page, api);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
 
@@ -614,7 +622,6 @@ test("a comment written offline waits through a reload and is sent once back onl
   await page.reload();
   await expect(offlineBanner(page)).toBeVisible();
   await expect(waiting).toContainText("Written without a network");
-  const api = await signedInApi(admin);
   const comments = async () => {
     const { data } = await api.request(getTaskTimelineRoute, {
       params: { ref: task.identifier },
@@ -649,7 +656,7 @@ test("offline, a favorite opens its task from the saved list, and signing out re
     body: { type: "task", id: task.id },
   });
   const favorites = page.getByRole("list", { name: "Favorites" });
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const favorite = favorites.getByRole("link", { name: title });
   const heading = page.getByRole("heading", { name: title });
   await favorite.click();
@@ -684,7 +691,7 @@ test("offline, a favorite opens its task from the saved list, and signing out re
 async function signOutLeavingNothingOfThePersonSaved(page: Page) {
   const title = `Water the plants ${uniqueSuffix(8)}`;
   const reader = await readerHolding(title);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
   await expect
     .poll(() => savedOutsideTheAppShell(page))
@@ -705,7 +712,7 @@ test("a page whose list is refused because the session ended clears the person's
   const reader = await readerHolding("Sweep the porch");
   await page.clock.setFixedTime(Date.now());
   await stopFollowingChanges(page);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/labels"]));
@@ -796,7 +803,7 @@ test("a team list that the server gives in three pages opens whole in a new tab 
     ),
   );
   const { reader } = await readerOf([project]);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const pagesAskedFor: (string | null)[] = [];
   page.on("request", (request) => {
     const { pathname, searchParams } = new URL(request.url());
@@ -865,7 +872,7 @@ test("a link that the pointer only touched neither stores a sixth team nor takes
     Array.from({ length: 6 }, () => hullTeam("private", ["Sand"])),
   );
   const { reader } = await readerOf(teams);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const five = teams.slice(0, 5);
   for (const team of five) await openTheHull(page, team, 1);
   const sixth = teams[5]?.key;
@@ -899,7 +906,7 @@ test("a list that was first read for the suggestions of an editor is stored when
     params: { ref: `${project.key}-1` },
     body: { statusId: done.id },
   });
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await stopFollowingChanges(page);
   const taskList = (url: string) =>
     url.includes(`tasks?project=${project.key}`);
@@ -980,7 +987,7 @@ test("leaving a public team takes its stored list away at once, and My tasks ope
   const left = await hullTeam("public");
   const kept = await hullTeam();
   const { reader } = await readerOf([left, kept]);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await openTheHull(page, kept, hullTasks.length);
   await openTheHull(page, left, hullTasks.length);
@@ -1015,7 +1022,7 @@ test("when the connection is lost right after the person left a private team, no
   const { reader } = await readerOf([left, kept]);
   const { id } = await holdsATaskOf(left, reader);
   await reader.api.request(createFavoriteRoute, { body: { type: "task", id } });
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const personalPages = ["/my-tasks/assigned", "/inbox"];
   for (const path of personalPages) {
     await page.goto(path);
@@ -1080,10 +1087,14 @@ test("a team that the person lost while offline shows its saved list until the n
   skipWhereTheWorkerCannotGoOffline(browserName);
   const project = await hullTeam();
   const { api, reader } = await readerOf([project]);
-  await signInWithTheWorker(page, reader.credentials);
+  const reads = watchReads(context, (request) =>
+    new URL(request.url()).pathname.startsWith("/api/v1/"),
+  );
+  await signInWithTheWorker(page, reader.api);
   await openTheHull(page, project, hullTasks.length);
 
   await setWorkerOffline(context, true);
+  await reads.settled();
   await api.request(removeProjectMemberRoute, {
     params: { key: project.key, actorId: reader.user.id },
   });
@@ -1125,10 +1136,7 @@ async function replaceTheFirstPersonsSession(page: Page) {
   const secondTitle = `Rent the bikes ${suffix}`;
   const first = await readerHolding(firstTitle);
   const second = await readerHolding(secondTitle);
-  await page.goto("/sign-in");
-  await untilControlled(page);
-  await installApiSession(page, first.api);
-  await page.goto("/");
+  await signInWithTheWorker(page, first.api);
   await page.getByRole("link", { name: firstTitle }).click();
   await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
   const firstTaskPath = new URL(page.url()).pathname;
@@ -1243,7 +1251,7 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
     `/api/v1/tasks/${first}`,
     `/api/v1/tasks/${last}`,
   ];
-  await signInWithTheWorker(page, admin);
+  await signInWithTheWorker(page, api);
   await page.evaluate(`(async () => {
     for (const path of ${JSON.stringify(opened)}) await fetch(path);
   })()`);
@@ -1363,7 +1371,7 @@ test("a pull request that the app reads shows its address and typed title only w
   });
   const stopReading = await readAcmeWebFromGitHub(context);
   const unsaved = savingOf(page);
-  await signInWithTheWorker(page, reader.credentials);
+  await signInWithTheWorker(page, reader.api);
   const row = page.getByRole("link", { name: title });
   await expect(row).toHaveAccessibleDescription(/1 pull request, open/);
   await row.click();
@@ -1406,7 +1414,7 @@ test.describe("when the worker's own requests fail", () => {
     const title = `Pitch the tent ${uniqueSuffix(8)}`;
     const reader = await readerHolding(title);
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     await page
       .getByRole("navigation", { name: "Main" })
@@ -1456,7 +1464,7 @@ test.describe("when the worker's own requests fail", () => {
       const title = `Mend the net ${uniqueSuffix(8)}`;
       const reader = await readerHolding(title);
       const unsaved = savingOf(page);
-      await signInWithTheWorker(page, reader.credentials);
+      await signInWithTheWorker(page, reader.api);
       await page.goto(await path());
       const row = page
         .getByRole("main")
@@ -1508,7 +1516,7 @@ test.describe("when the worker's own requests fail", () => {
       },
     });
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     const group = (name: string) => page.getByRole("region", { name });
     const leaveAndComeBack = async () => {
       await page
@@ -1566,7 +1574,7 @@ test.describe("when the worker's own requests fail", () => {
     const title = `Charge the lantern ${uniqueSuffix(8)}`;
     const reader = await readerHolding(title);
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await page.getByRole("link", { name: title }).click();
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     const taskAnswer = `/api/v1${new URL(page.url()).pathname}`;
@@ -1670,7 +1678,7 @@ test.describe("when the worker's own requests fail", () => {
     const title = `Refill the stove ${uniqueSuffix(8)}`;
     const reader = await readerHolding(title);
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     await untilTheWorkerHasSaved(page, unsaved, [
       "/api/v1/instance",
@@ -1726,7 +1734,7 @@ test.describe("when the worker's own requests fail", () => {
         }),
         () => "failed",
       )`;
-    await signInWithTheWorker(page, first.credentials);
+    await signInWithTheWorker(page, first.api);
     await expect(
       page.getByRole("link", { name: `Wax the skis ${suffix}` }),
     ).toBeVisible();
@@ -1752,22 +1760,21 @@ test.describe("when the worker's own requests fail", () => {
       .poll(() => [me.reachedTheNetwork(), projects.reachedTheNetwork()])
       .toEqual([true, true]);
 
-    await page.evaluate(
-      `fetch(${JSON.stringify(loginRoute.path)}, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: ${JSON.stringify(JSON.stringify(second.credentials))},
-      })`,
-    );
-    expect(
-      await page.evaluate<HeldAnswer[]>(`Promise.all([
-        ${answerOf(mePath, {})},
-        ${answerOf(projectsPath, {})},
-      ])`),
-    ).toMatchObject([
-      { status: 200, savedAnswer: null, body: { id: second.user.id } },
-      { status: 200, savedAnswer: null },
-    ]);
+    await installApiSession(page, second.api);
+    expect(await answerTo(page, mePath)).toMatchObject({
+      status: 200,
+      savedAnswer: null,
+      body: { id: second.user.id },
+    });
+    await expect
+      .poll(async () =>
+        (await savedApiAnswersInFull(page)).find(({ key }) => key === mePath),
+      )
+      .toMatchObject({ body: expect.stringContaining(second.user.id) });
+    expect(await answerTo(page, projectsPath)).toMatchObject({
+      status: 200,
+      savedAnswer: null,
+    });
     await expect
       .poll(() => savedApiAnswers(page))
       .toEqual(expect.arrayContaining([mePath, projectsPath]));
@@ -1807,7 +1814,7 @@ test.describe("when the worker's own requests fail", () => {
   }) => {
     const title = `Dry the boots ${uniqueSuffix(8)}`;
     const reader = await readerHolding(title);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await expect(page.getByRole("link", { name: title })).toBeVisible();
 
     let navigationsAnswered = 0;
@@ -1861,7 +1868,7 @@ test.describe("projects offline", () => {
         (await savedApiAnswersInFull(page)).find(({ key }) =>
           key.startsWith(`${address}?`),
         );
-      await signInWithTheWorker(page, reader.credentials);
+      await signInWithTheWorker(page, reader.api);
       await stopFollowingChanges(page);
       await page.goto(
         screen === "list" ? "/projects" : `/project/${outcome.id}`,
@@ -1937,7 +1944,7 @@ test.describe("projects offline", () => {
       });
     const earlier = await add("Earlier preview");
     await add("Current preview");
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await page.goto("/projects");
     const preview = page.getByRole("button", {
       name: /latest update for Project with updates/,
@@ -1995,7 +2002,7 @@ test.describe("projects offline", () => {
       body: { health: "onTrack", body: updateBody },
     });
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await page.goto("/projects");
     await expect(page.getByRole("link", { name: projectName })).toBeVisible();
     await page.getByRole("link", { name: projectName }).click();
@@ -2097,7 +2104,7 @@ test.describe("projects offline", () => {
       body: { health: "onTrack", body: updateBody },
     });
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, first.credentials);
+    await signInWithTheWorker(page, first.api);
     await page.goto("/projects");
     await expect(page.getByRole("link", { name: projectName })).toBeVisible();
     await page.getByRole("link", { name: projectName }).click();
@@ -2110,13 +2117,8 @@ test.describe("projects offline", () => {
 
     await page.goto("/appearance.js");
     await untilControlled(page);
-    await page.evaluate(
-      `fetch(${JSON.stringify(loginRoute.path)}, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: ${JSON.stringify(JSON.stringify(second.credentials))},
-      })`,
-    );
+    await installApiSession(page, second.api);
+    expect((await answerTo(page, "/api/v1/me")).status).toBe(200);
     await expect
       .poll(() => savedOutsideTheAppShell(page))
       .not.toContain(`/api/v1/outcomes/${outcome.id}`);
@@ -2166,7 +2168,7 @@ test.describe("projects offline", () => {
       body: { health: "onTrack", body: updateBody },
     });
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
     await page.goto("/projects");
     await expect(page.getByRole("link", { name: projectName })).toBeVisible();
     await page.getByRole("link", { name: projectName }).click();
@@ -2246,7 +2248,7 @@ test.describe("projects outside UTC", () => {
       if (req.url().includes("/api/v1/outcomes")) requestedUrls.push(req.url());
     });
     const unsaved = savingOf(page);
-    await signInWithTheWorker(page, reader.credentials);
+    await signInWithTheWorker(page, reader.api);
 
     await page.goto("/projects");
     const row = page.locator("tbody tr", { hasText: projectName });
@@ -2371,7 +2373,7 @@ for (const large of [false, true])
           title: `Launch the hull ${key.replace("HULL", "")}`,
         },
       });
-      await signInWithTheWorker(page, reader.credentials);
+      await signInWithTheWorker(page, reader.api);
       await openTheHull(page, project, 3);
       const choose = (name: string) =>
         page
