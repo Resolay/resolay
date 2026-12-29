@@ -13,7 +13,7 @@ import { changeCheckAnswered, nextChangeCheck } from "./api.ts";
 import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { installApiSession, openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -95,11 +95,12 @@ for (const [input, width] of [
     await following;
 
     await page.setViewportSize({ width, height: 844 });
-    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
-    for (const [before, after] of [
-      ["Todo", "Up next"],
-      ["Fragile", "Handle with care"],
+    await installApiSession(page, owner.api);
+    for (const [section, heading, before, after] of [
+      ["statuses", "Statuses", "Todo", "Up next"],
+      ["labels", "Labels", "Fragile", "Handle with care"],
     ] as const) {
+      await page.goto(`/teams/${team.key}/settings/${section}`);
       const field = fieldOf(page, before);
       if (input === "keyboard") {
         await nameOf(page, before).focus();
@@ -112,7 +113,7 @@ for (const [input, width] of [
       } else {
         await nameOf(page, before).click();
         await field.fill(after);
-        await page.getByRole("heading", { name: "Settings", level: 1 }).click();
+        await page.getByRole("heading", { name: heading, level: 1 }).click();
         await expect(nameOf(page, after)).toBeVisible();
       }
       await expect(field).toHaveCount(0);
@@ -136,13 +137,14 @@ test("a name in use is refused beside the field, which keeps the text, and Esc b
   });
   try {
     const before = await names();
-    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
+    await installApiSession(page, owner.api);
     const sent = renamesFrom(page);
-    for (const [name, taken] of [
-      ["Todo", "Done"],
-      ["Fragile", "Heavy"],
-      ["Fragile", everywhere.name],
+    for (const [section, name, taken] of [
+      ["statuses", "Todo", "Done"],
+      ["labels", "Fragile", "Heavy"],
+      ["labels", "Fragile", everywhere.name],
     ] as const) {
+      await page.goto(`/teams/${team.key}/settings/${section}`);
       const field = fieldOf(page, name);
       await nameOf(page, name).click();
       await field.fill(taken);
@@ -166,6 +168,7 @@ test("a name in use is refused beside the field, which keeps the text, and Esc b
     expect(sent).toHaveLength(3);
     expect(await names()).toEqual(before);
 
+    await page.goto(`/teams/${team.key}/settings/statuses`);
     await nameOf(page, "Todo").click();
     await fieldOf(page, "Todo").fill("Done");
     await fieldOf(page, "Todo").press("Enter");
@@ -185,7 +188,7 @@ test("a label may take the name of a label group", async ({ page }) => {
     body: { name: "Weight", projectId: team.id },
   });
   await newLabel("Heavy");
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#labels`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/labels`);
   await nameOf(page, "Heavy").click();
   await fieldOf(page, "Heavy").fill("Weight");
   await fieldOf(page, "Heavy").press("Enter");
@@ -203,7 +206,7 @@ test("a workspace label is plain text for a team owner and renamed by a workspac
   });
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
   try {
-    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#labels`);
+    await openSignedIn(page, owner.api, `/teams/${team.key}/settings/labels`);
     await expect(nameOf(page, `Fragile ${suffix}`)).toBeVisible();
     await expect(page.getByText(name, { exact: true })).toBeVisible();
     await expect(
@@ -211,7 +214,7 @@ test("a workspace label is plain text for a team owner and renamed by a workspac
     ).toHaveCount(0);
 
     const asAdmin = await elsewhere.newPage();
-    await openSignedIn(asAdmin, api, `/teams/${team.key}/settings#labels`);
+    await openSignedIn(asAdmin, api, `/teams/${team.key}/settings/labels`);
     await nameOf(asAdmin, name).click();
     const field = fieldOf(asAdmin, name);
     await field.fill(`Fragile ${suffix}`);
@@ -238,7 +241,7 @@ test("Esc, an empty name and an unchanged name keep the old name and send nothin
   page,
 }) => {
   const { owner, team } = await newTeam();
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/statuses`);
   const sent = renamesFrom(page);
   for (const [text, key] of [
     ["Up next", "Escape"],
@@ -259,7 +262,7 @@ test("a member who does not manage the team finds no name to change", async ({
   page,
 }) => {
   const { member, team } = await newTeam();
-  await openSignedIn(page, member.api, `/teams/${team.key}/settings#statuses`);
+  await openSignedIn(page, member.api, `/teams/${team.key}/settings/statuses`);
   await expect(page.getByRole("alert")).toHaveText(
     "Only team owners and workspace admins manage this team's settings.",
   );
@@ -279,7 +282,7 @@ test("at 768 pixels a long group name leaves room for the name of its label, als
     body: { name, color, projectId, groupId: group.id },
   });
   await page.setViewportSize({ width: 768, height: 844 });
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#labels`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/labels`);
   const row = page.getByRole("listitem").filter({ hasText: group.name });
   const remove = page.getByRole("button", { name: `Delete label ${name}` });
   const fits = async (shown: typeof row) => {
@@ -303,7 +306,7 @@ for (const typed of [false, true]) {
     const { owner, team, statuses, names } = await newTeam();
     const todo = (await statuses()).find(({ name }) => name === "Todo");
     if (!todo) throw new Error("A team starts with Todo");
-    await openSignedIn(page, owner.api, `/teams/${team.key}/settings#statuses`);
+    await openSignedIn(page, owner.api, `/teams/${team.key}/settings/statuses`);
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;

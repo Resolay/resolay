@@ -44,6 +44,7 @@ export function ChatChannels({
   query,
   create,
   createField,
+  showHeading = true,
 }: {
   description: string;
   query:
@@ -51,6 +52,7 @@ export function ChatChannels({
     | ReturnType<typeof projectChatIntegrationsQuery>;
   create: (channel: NewChannel, form: FormData) => Promise<unknown>;
   createField?: ReactNode;
+  showHeading?: boolean;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: integrations } = useSuspenseQuery(query);
@@ -94,9 +96,10 @@ export function ChatChannels({
     onSuccess: refresh,
   });
   const urlError = fieldErrors(add.error).get("/url");
-  return (
-    <Section title="Chat channels">
-      <p className="-mt-2 text-[13px] text-ink-muted">{description}</p>
+  const margin = showHeading ? "-mt-2 " : "";
+  const content = (
+    <>
+      <p className={`${margin}text-[13px] text-ink-muted`}>{description}</p>
       {integrations.length === 0 ? (
         <p className="text-[13px] text-ink-muted">No channels.</p>
       ) : (
@@ -213,6 +216,8 @@ export function ChatChannels({
           </div>
         ) : null}
       </form>
-    </Section>
+    </>
   );
+  if (!showHeading) return content;
+  return <Section title="Chat channels">{content}</Section>;
 }

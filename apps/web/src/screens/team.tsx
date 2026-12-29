@@ -448,8 +448,8 @@ export function ProjectTaskHeader({
             <div className="flex flex-wrap gap-1 md:ml-1 md:border-l md:border-line md:pl-2 max-md:[&>a]:hidden">
               {managesProject(project, me) ? (
                 <Link
-                  to="/teams/$key/settings"
-                  params={{ key: project.key }}
+                  to="/teams/$key/settings/{-$section}"
+                  params={{ key: project.key, section: "general" }}
                   className={teamHeaderLink}
                 >
                   Team settings

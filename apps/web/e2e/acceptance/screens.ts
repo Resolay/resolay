@@ -347,7 +347,7 @@ async function openVisibilityDialog(
   world: World,
   next: "public" | "private",
 ) {
-  await visit(page, `/teams/${world.project.key}/settings`, "Settings");
+  await visit(page, `/teams/${world.project.key}/settings/access`, "Access");
   await page.getByRole("button", { name: `Make ${next}`, exact: true }).click();
   const dialog = page.getByRole("dialog", {
     name: `Make ${world.project.name} ${next}?`,
@@ -754,10 +754,25 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "viewer",
     async open(page, world) {
-      await visit(page, `/teams/${world.project.key}/settings`, "Settings");
-      await expect(
-        page.getByRole("region", { name: "Name and key" }),
-      ).toBeVisible();
+      await visit(
+        page,
+        `/teams/${world.project.key}/settings/general`,
+        "General",
+      );
+      await expect(page.getByRole("region", { name: "General" })).toBeVisible();
+    },
+  },
+  {
+    id: "settings-project-statuses",
+    title: "Team settings Statuses",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(
+        page,
+        `/teams/${world.project.key}/settings/statuses`,
+        "Statuses",
+      );
     },
   },
   {
@@ -798,14 +813,17 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-project-webhooks",
-    title: "Team settings scrolled to Webhooks",
+    title: "Team settings Webhooks",
     areas: ["settings"],
     viewer: "viewer",
     async open(page, world) {
-      await visit(page, `/teams/${world.project.key}/settings`, "Settings");
+      await visit(
+        page,
+        `/teams/${world.project.key}/settings/webhooks`,
+        "Webhooks",
+      );
       const webhooks = page.getByRole("region", { name: "Webhooks" });
       await expect(webhooks.getByRole("listitem").first()).toBeVisible();
-      await scrollToTop(webhooks);
     },
   },
   {

@@ -87,7 +87,7 @@ test("the Add status color starts at the default color of the chosen type and fo
 }) => {
   const api = await signedInApi(admin);
   const project = await newProject(api);
-  await openSignedIn(page, api, `/teams/${project.key}/settings`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings/statuses`);
 
   const type = page.getByLabel("Type", { exact: true });
   const color = page.getByLabel("Color", { exact: true });
@@ -120,7 +120,7 @@ test("a team owner chooses the status for each stage of a pull request with the 
 }) => {
   const api = await signedInApi(admin);
   const project = await newProject(api);
-  await openSignedIn(page, api, `/teams/${project.key}/settings#pull-requests`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings/pull-requests`);
   const section = page.getByRole("region", { name: "Pull requests" });
   const shown = async () =>
     Promise.all(
@@ -186,7 +186,7 @@ test.describe("default branch setting", () => {
     const api = await signedInApi(admin);
     const { key } = await newProject(api);
     await page.setViewportSize({ width: 390, height: 844 });
-    await openSignedIn(page, api, `/teams/${key}/settings#pull-requests`);
+    await openSignedIn(page, api, `/teams/${key}/settings/pull-requests`);
     const section = page.getByRole("region", { name: "Pull requests" });
     const rule = section.getByRole("checkbox", {
       name: "Only merges into the default branch",
@@ -230,7 +230,7 @@ test.describe("default branch setting", () => {
         await route.fulfill({ response, json });
       },
     );
-    await openSignedIn(page, api, `/teams/${key}/settings#pull-requests`);
+    await openSignedIn(page, api, `/teams/${key}/settings/pull-requests`);
     const section = page.getByRole("region", { name: "Pull requests" });
     await expect(
       section.getByRole("combobox", { name: "Merged" }),

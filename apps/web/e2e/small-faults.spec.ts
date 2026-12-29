@@ -105,7 +105,7 @@ for (const method of ["button", "shortcut", "command", "manual choice"]) {
   });
 }
 
-for (const kind of ["status", "label", "view"]) {
+for (const kind of ["status", "label", "view"] as const) {
   for (const refused of [false, true]) {
     test(`typing during a ${refused ? "refused" : "successful"} ${kind} rename keeps the newer text`, async ({
       page,
@@ -136,11 +136,12 @@ for (const kind of ["status", "label", "view"]) {
         });
       }
 
-      await openSignedIn(
-        page,
-        api,
-        `/teams/${team.key}/${kind === "view" ? "views" : "settings"}`,
-      );
+      const paths = {
+        view: "views",
+        label: "settings/labels",
+        status: "settings/statuses",
+      };
+      await openSignedIn(page, api, `/teams/${team.key}/${paths[kind]}`);
       const field = page.getByRole("textbox", {
         name: kind === "view" ? "Name" : /^Name of /,
         exact: true,

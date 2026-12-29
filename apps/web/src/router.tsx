@@ -83,6 +83,7 @@ import {
   teamSearchOf,
   textOf,
 } from "./task-filters.ts";
+import { isTeamSettingsSection } from "./team-settings-sections.ts";
 import { LoadingRows } from "./ui/loading-rows.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
 
@@ -489,20 +490,27 @@ const settingsRoute = createRoute({
 
 const projectSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/teams/$key/settings",
+  path: "/teams/$key/settings/{-$section}",
   beforeLoad: async ({ context: { queryClient }, params, location }) => {
+    const section = params.section ?? "general";
+    if (!isTeamSettingsSection(section)) return {};
     const project = await findProject(queryClient, params.key);
-    if (project !== undefined && project.key !== params.key) {
-      throw redirect({
-        href: `/teams/${encodeURIComponent(project.key)}/settings${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
-        replace: true,
-      });
+    const key = project?.key ?? params.key;
+    const fragment =
+      location.hash === "name-and-key" ? "general" : location.hash;
+    const legacy =
+      params.section === undefined && isTeamSettingsSection(fragment);
+    if (legacy || key !== params.key) {
+      const page = legacy ? fragment : params.section;
+      const path = `/teams/${encodeURIComponent(key)}/settings${page ? `/${page}` : ""}`;
+      const hash = !legacy && location.hash ? `#${location.hash}` : "";
+      throw redirect({ href: path + location.searchStr + hash, replace: true });
     }
-    return { project };
+    return { project, section };
   },
-  loader: async ({ context: { queryClient, project } }) => {
-    if (project === undefined) return null;
-    await (await settings()).loadProjectSettings(queryClient, project);
+  loader: async ({ context: { queryClient, project, section } }) => {
+    if (!project || !section) return null;
+    await (await settings()).loadProjectSettings(queryClient, project, section);
     return project.id;
   },
   component: settingsScreen(
@@ -510,6 +518,7 @@ const projectSettingsRoute = createRoute({
       () => (
         <ProjectSettingsScreen
           projectId={projectSettingsRoute.useLoaderData()}
+          section={projectSettingsRoute.useRouteContext().section}
         />
       ),
   ),

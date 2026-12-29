@@ -32,7 +32,7 @@ Stop every 0.9.0 process before 0.10.0 serves requests. On 0.9.0, saved views wi
 
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).
 
-From 0.8.0, linked pull requests also [change the status of their tasks](../integrations/github.md#status-changes). The upgrade itself moves no task whose open pull requests the server has read, and merges from before it count for nothing. To keep the statuses of a team as they are, set all four stages to **No change** under **Pull requests** in its settings.
+From 0.8.0, linked pull requests also [change the status of their tasks](../integrations/github.md#status-changes). The upgrade itself moves no task whose open pull requests the server has read, and merges from before it count for nothing. To keep the statuses of a team as they are, set all four stages to **No change** on the team’s **Pull requests** settings page.
 
 From 0.7.0 a browser session ends 30 days after its sign-in. Using a session no longer extends it and no longer sets the cookie again, so a script that keeps a session cookie signs in again within 30 days. A sign-in that sends the cookie of a session ends that session. A session from before the upgrade also ends 30 days after its sign-in, but not in the first 7 days after the upgrade unless it would have expired by then. A replica older than 0.7.0 goes on extending the sessions that it serves, so stop it. A session that is past its end is refused as soon as 0.7.0 serves it.
 

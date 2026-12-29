@@ -745,7 +745,11 @@ test("a team owner who is a member creates, sees the creator of, pings, edits, a
 
     const label = `Team deploys ${suffix}`;
     const url = `${receiver.origin}/team/${suffix}`;
-    await openSignedIn(page, teamOwner.api, `/teams/${owned.key}/settings`);
+    await openSignedIn(
+      page,
+      teamOwner.api,
+      `/teams/${owned.key}/settings/webhooks`,
+    );
     const section = page.getByRole("region", { name: "Webhooks" });
     await expect(section).toBeVisible();
     const existingRow = section
@@ -784,6 +788,11 @@ test("a team owner who is a member creates, sees the creator of, pings, edits, a
     await expect(
       page.getByRole("heading", { name: label, level: 1 }),
     ).toBeVisible();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("link", { name: "Webhooks", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
     await expect(page.getByText(/^Created by: /)).toContainText(
       teamOwner.user.displayName,
     );
@@ -812,7 +821,7 @@ test("a team owner who is a member creates, sees the creator of, pings, edits, a
       .getByRole("dialog", { name: "Delete webhook" })
       .getByRole("button", { name: "Delete" })
       .click();
-    await expect(page).toHaveURL(`/teams/${owned.key}/settings#webhooks`);
+    await expect(page).toHaveURL(`/teams/${owned.key}/settings/webhooks`);
     await expect(existingRow).toBeVisible();
     await expect(
       section.getByRole("listitem").filter({ hasText: label }),

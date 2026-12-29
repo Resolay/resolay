@@ -28,7 +28,6 @@ import {
 } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { useWriteTrigger } from "../ui/menu.tsx";
-import { Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 
 const summary =
@@ -197,7 +196,7 @@ export function DeleteTeam({ project }: { project: Project }) {
       : summary;
 
   return (
-    <Section title="Delete team">
+    <>
       <p>{summary}</p>
       <Dialog
         open={!read.isIdle}
@@ -303,6 +302,6 @@ export function DeleteTeam({ project }: { project: Project }) {
           </div>
         </DialogContent>
       </Dialog>
-    </Section>
+    </>
   );
 }

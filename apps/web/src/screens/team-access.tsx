@@ -37,7 +37,7 @@ import {
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { row, rows, Section } from "../ui/section.tsx";
+import { row, rows } from "../ui/section.tsx";
 import { visibilities } from "../ui/team-visibility.tsx";
 import { webhookStatusOf } from "../webhooks.ts";
 import { targetNames } from "./chat-channels.tsx";
@@ -80,7 +80,7 @@ export function TeamAccess({ project }: { project: Project }) {
   const next = project.visibility === "public" ? "private" : "public";
   const Content = target === "public" ? OpenTeam : CloseTeam;
   return (
-    <Section title="Access">
+    <>
       <p className="text-[13px] text-ink-muted">
         <span className="font-medium text-ink">{label}.</span> {hint}
       </p>
@@ -106,7 +106,7 @@ export function TeamAccess({ project }: { project: Project }) {
           />
         )}
       </Dialog>
-    </Section>
+    </>
   );
 }
 

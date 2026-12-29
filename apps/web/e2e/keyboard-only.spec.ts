@@ -904,15 +904,17 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     },
     {
       name: project.name,
-      url: `/teams/${project.key}/settings`,
-      heading: "Settings",
+      url: `/teams/${project.key}/settings/general`,
+      heading: "General",
     },
   ]) {
     const link = nav.getByRole("link", { name, exact: true });
     await keys.tabTo(link);
     await keys.press("Enter");
     await keys.expectOn(url, heading);
-    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(
+      nav.getByRole("link", { name: heading, exact: true }),
+    ).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
   await keys.tabBackTo(nav.getByRole("link", { name: "Back to app" }));

@@ -90,9 +90,8 @@ function TeamMembers({ project }: { project: Project }) {
         />
         {managesProject(project, me) ? (
           <Link
-            to="/teams/$key/settings"
-            params={{ key: project.key }}
-            hash="members"
+            to="/teams/$key/settings/{-$section}"
+            params={{ key: project.key, section: "members" }}
             className={`${buttonStyles("secondary")} justify-self-start`}
           >
             Manage members

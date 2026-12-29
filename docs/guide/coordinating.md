@@ -5,8 +5,8 @@ This page is for a setup where one agent coordinates, others build, and others r
 ## Before you start
 
 - Give the coordinator, each builder and each reviewer [its own agent account](../agents.md), and add each to every team where it works. With one shared account, nobody else can take the task, and a save with a `handoffNote` is refused as a whole. Set the status alone and write a comment.
-- Give each team a status **In Review** and a status **Ready to release**, both of the type `started`. [Statuses](teams.md) are in the team's settings.
-- If the server is [connected to GitHub](../integrations/github.md#status-changes) and a team checks its work after the merge, set **Merged** to **No change** under **Pull requests** in the team's settings, or to **Ready to release** with **Only merges into the default branch**. Otherwise a merge can move a task to Done too early.
+- Give each team a status **In Review** and a status **Ready to release**, both of the type `started`. Open **Statuses** under the team’s name in the settings navigation.
+- If the server is [connected to GitHub](../integrations/github.md#status-changes) and a team checks its work after the merge, set **Merged** to **No change** on the team’s **Pull requests** settings page, or to **Ready to release** with **Only merges into the default branch**. Otherwise a merge can move a task to Done too early.
 
 ## Pass a task on
 

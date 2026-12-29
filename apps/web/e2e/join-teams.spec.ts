@@ -194,6 +194,11 @@ test("a workspace owner finds a private team under Teams, joins it after the not
   await expect(row).toHaveCount(0);
   await joined.getByRole("link", { name: team.name, exact: true }).click();
   await main.getByRole("link", { name: "Team settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("list", { name: team.name, exact: true })
+    .getByRole("link", { name: "Members", exact: true })
+    .click();
   const role = main.getByRole("combobox", {
     name: `Role of ${admin.user.displayName}`,
   });
