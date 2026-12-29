@@ -1,6 +1,14 @@
 import { Handle, TimelineItem } from "@resolay/schema";
 import { expect, test } from "vitest";
-import { rowsOf } from "./timeline.ts";
+import {
+  ACTIVITY_FOLD_LIMIT,
+  ACTIVITY_HEAD_COUNT,
+  ACTIVITY_TAIL_COUNT,
+  hiddenHasTarget,
+  initialHiddenCount,
+  rowsOf,
+  sliceActivity,
+} from "./timeline.ts";
 
 const agent = "0190f6a0-0000-7000-8000-00000000000c";
 const person = "0190f6a0-0000-7000-8000-00000000000a";
@@ -133,4 +141,71 @@ test("a reply whose first comment is not in the list starts a row of its own tha
   expect(threads([reply, comment("comment", "Joined.", reply)])).toEqual([
     ["Alone.", "Joined."],
   ]);
+});
+
+function manyRows(count: number) {
+  return rowsOf(
+    Array.from({ length: count }, (_, i) =>
+      comment("comment", `Entry ${i + 1}`),
+    ),
+    actors,
+  );
+}
+
+test("sliceActivity leaves up to 40 entries unfolded, folds middle entries above 40, and keeps tail start fixed as new entries arrive", () => {
+  const atLimit = manyRows(ACTIVITY_FOLD_LIMIT);
+  expect(initialHiddenCount(atLimit)).toBe(0);
+  expect(sliceActivity(atLimit, initialHiddenCount(atLimit))).toEqual({
+    folded: false,
+    rows: atLimit,
+  });
+
+  const over = manyRows(ACTIVITY_FOLD_LIMIT + 5);
+  const hiddenCount = initialHiddenCount(over);
+  const sliced = sliceActivity(over, hiddenCount);
+  expect(sliced.folded).toBe(true);
+  if (!sliced.folded) return;
+  expect(sliced.head).toHaveLength(ACTIVITY_HEAD_COUNT);
+  expect(sliced.tail).toHaveLength(ACTIVITY_TAIL_COUNT);
+  expect(sliced.hidden).toHaveLength(
+    over.length - ACTIVITY_HEAD_COUNT - ACTIVITY_TAIL_COUNT,
+  );
+  expect([...sliced.head, ...sliced.hidden, ...sliced.tail]).toEqual(over);
+
+  const grown = [...over, ...manyRows(10)];
+  const afterArrival = sliceActivity(grown, hiddenCount);
+  expect(afterArrival.folded).toBe(true);
+  if (!afterArrival.folded) return;
+  expect(afterArrival.hidden).toHaveLength(hiddenCount);
+  expect(afterArrival.tail[0]).toBe(sliced.tail[0]);
+  expect(afterArrival.tail).toHaveLength(ACTIVITY_TAIL_COUNT + 10);
+});
+
+test("hiddenHasTarget detects a target comment or draft in the hidden range", () => {
+  const items = Array.from({ length: 45 }, (_, i) =>
+    comment("comment", `Entry ${i + 1}`),
+  );
+  const middle = items[10];
+  if (middle?.kind !== "comment") throw new Error("expected comment");
+  const reply = comment("comment", "Middle reply", middle);
+  const rows = rowsOf([...items, reply], actors);
+  const replyId = reply.kind === "comment" ? reply.comment.id : "";
+  const sliced = sliceActivity(rows, initialHiddenCount(rows));
+  expect(sliced.folded).toBe(true);
+  if (!sliced.folded) return;
+
+  expect(hiddenHasTarget(sliced.hidden, [replyId], {})).toBe(true);
+  expect(
+    hiddenHasTarget(sliced.hidden, [], {
+      [`${taskId}/${middle.comment.id}`]: "unsent reply",
+    }),
+  ).toBe(true);
+  expect(
+    hiddenHasTarget(sliced.hidden, [], {
+      [`${taskId}/${replyId}/edit`]: "unsent edit",
+    }),
+  ).toBe(true);
+  expect(
+    hiddenHasTarget(sliced.hidden, [], { [taskId]: "new comment draft" }),
+  ).toBe(false);
 });

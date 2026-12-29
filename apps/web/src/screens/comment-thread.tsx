@@ -39,11 +39,13 @@ export function CommentThread({
   first,
   replies,
   anchor = null,
+  drafts,
   ...shared
 }: {
   first: DiscussionComment;
   replies: readonly DiscussionComment[];
   anchor?: string | { id: string } | null;
+  drafts?: Readonly<Record<string, string>> | undefined;
   names: Names;
   mentions: MentionSource;
   identifier: string;
@@ -51,8 +53,10 @@ export function CommentThread({
   const client = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
   const replySlot = `${first.taskId}/${first.id}` as const;
+  const initialDraft = (slot: `${typeof first.taskId}/${string}`) =>
+    drafts ? (drafts[slot] ?? "") : keptCommentDraft(me.id, slot as never);
   const [replying, setReplying] = useState<"kept" | "asked" | null>(() =>
-    keptCommentDraft(me.id, replySlot) ? "kept" : null,
+    initialDraft(replySlot) ? "kept" : null,
   );
   const resolvable = !first.parentId && !first.deletedAt;
   const resolved =
@@ -62,10 +66,13 @@ export function CommentThread({
   const hasAnchor = Boolean(
     target && all.some((c) => !c.deletedAt && target === `comment-${c.id}`),
   );
-  const hasEditDraft = () =>
-    all.some((c) =>
-      Boolean(keptCommentDraft(me.id, `${c.taskId}/${c.id}/edit`)),
-    );
+  const hasEditDraft = (fromInitial = false) =>
+    all.some((c) => {
+      const slot = `${c.taskId}/${c.id}/edit` as const;
+      return Boolean(
+        fromInitial ? initialDraft(slot) : keptCommentDraft(me.id, slot),
+      );
+    });
   const wrapper = useRef<HTMLDetailsElement>(null);
   const line = useRef<HTMLElement>(null);
   const thread = useRef<HTMLDivElement>(null);
@@ -75,7 +82,7 @@ export function CommentThread({
   const sending = useRef(false);
   const [source, setSource] = useState<"menu" | "end">("end");
   const [expanded, setExpanded] = useState(
-    () => hasAnchor || replying !== null || (resolved && hasEditDraft()),
+    () => hasAnchor || replying !== null || (resolved && hasEditDraft(true)),
   );
   const [seen, setSeen] = useState({ anchor, resolved });
   if (anchor !== seen.anchor || resolved !== seen.resolved) {
@@ -199,6 +206,7 @@ export function CommentThread({
             : first.parentId && "Reply to an earlier entry"
         }
         extraActions={actions}
+        drafts={drafts}
         {...shared}
       />
       <div className="mt-2 empty:hidden">
@@ -212,7 +220,7 @@ export function CommentThread({
           <ol aria-label={`Replies to ${name}`} className="grid gap-2">
             {replies.map((reply) => (
               <li key={reply.id}>
-                <CommentCard comment={reply} {...shared} />
+                <CommentCard comment={reply} drafts={drafts} {...shared} />
               </li>
             ))}
           </ol>
