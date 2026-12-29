@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import {
   createCommentRoute,
   createTaskRoute,
@@ -830,4 +831,161 @@ test("a task number in a comment opens that task without changing saved text or 
   await link.click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${target.identifier}$`));
   await expect(page.getByRole("heading", { name: target.title })).toBeVisible();
+});
+
+const wcagAa = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+test("table options adds a column, deletes a row with undo, deletes the table, and stays off rendered comments", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const initial = "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |";
+  const task = await newTask(api, "Table options", initial);
+  await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "| C1 | C2 |\n| --- | --- |\n| v1 | v2 |" },
+  });
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
+
+  const options = page.getByRole("button", { name: "Table options" });
+  await page.getByRole("article").getByText("v1", { exact: true }).click();
+  await expect(options).toHaveCount(0);
+
+  const description = page.getByRole("textbox", { name: "Description" });
+  await description.getByText("2", { exact: true }).click();
+  await expect(options).toBeVisible();
+  await options.click();
+  await page.getByRole("menuitem", { name: "Add column after" }).click();
+  await expect(description).toBeFocused();
+  await page.keyboard.type("X");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("| A | B |  |\n| --- | --- | --- |\n| 1 | 2 | X |\n| 3 | 4 |  |");
+
+  await description.getByText("3", { exact: true }).click();
+  await options.click();
+  await page.getByRole("menuitem", { name: "Delete row" }).click();
+  await expect(description).toBeFocused();
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("| A | B |  |\n| --- | --- | --- |\n| 1 | 2 | X |");
+
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("| A | B |  |\n| --- | --- | --- |\n| 1 | 2 | X |\n| 3 | 4 |  |");
+
+  await options.click();
+  await page.getByRole("menuitem", { name: "Delete table" }).click();
+  await expect(description).toBeFocused();
+  await expect(options).toHaveCount(0);
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("");
+});
+
+test("table options menu works by keyboard alone and passes accessibility checks", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Table keyboard",
+    "| H1 | H2 |\n| --- | --- |\n| R1 | R2 |",
+  );
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
+  const description = page.getByRole("textbox", { name: "Description" });
+  const options = page.getByRole("button", { name: "Table options" });
+
+  await description.getByText("H1", { exact: true }).click();
+  await page.keyboard.press("Alt+F10");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Table options" });
+  await expect(menu).toBeVisible();
+  await expect(
+    menu.getByRole("menuitem", { name: "Add row above" }),
+  ).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "Delete row" })).toHaveCount(
+    0,
+  );
+
+  const { violations } = await new AxeBuilder({ page })
+    .include('[role="menu"]')
+    .setLegacyMode()
+    .withTags(wcagAa)
+    .options({ resultTypes: ["violations"] })
+    .analyze();
+  expect(violations).toEqual([]);
+
+  await page.keyboard.press("Enter");
+  await expect(description).toBeFocused();
+  await page.keyboard.type("New");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("| H1 | H2 |\n| --- | --- |\n| New |  |\n| R1 | R2 |");
+
+  await page.keyboard.press("Alt+F10");
+  await expect(options).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(description).toBeFocused();
+});
+
+test.describe("table options with touch at 390px", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("wide table scrolls inside itself and the menu stays reachable without page overflow", async ({
+    page,
+  }) => {
+    const api = await signedInApi(admin);
+    const cols = Array.from({ length: 8 }, (_, i) => `Column${i + 1}`);
+    const wide = [
+      `| ${cols.join(" | ")} |`,
+      `| ${cols.map(() => "---").join(" | ")} |`,
+      `| ${cols.map((_, i) => `Cell${i + 1}`).join(" | ")} |`,
+    ].join("\n");
+    const task = await newTask(api, "Wide table touch", wide);
+    await openSignedIn(page, api, `/tasks/${task.identifier}`);
+
+    const description = page.getByRole("textbox", { name: "Description" });
+    const table = description.locator("table");
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+    const tableScrolls = await table.evaluate(
+      (el) => el.scrollWidth > el.clientWidth,
+    );
+    expect(tableScrolls).toBe(true);
+
+    await description.getByText("Cell1", { exact: true }).tap();
+    const options = page.getByRole("button", { name: "Table options" });
+    await expect(options).toBeVisible();
+    const buttonBox = await options.boundingBox();
+    if (!buttonBox) throw new Error("Table options button has no bounding box");
+    expect(buttonBox.x).toBeGreaterThanOrEqual(0);
+    expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(390);
+
+    await options.tap();
+    const menu = page.getByRole("menu", { name: "Table options" });
+    await expect(menu).toBeVisible();
+    const menuBox = await menu.boundingBox();
+    if (!menuBox) throw new Error("Table options menu has no bounding box");
+    expect(menuBox.x).toBeGreaterThanOrEqual(0);
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390);
+    expect(menuBox.y).toBeGreaterThanOrEqual(0);
+    expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(844);
+
+    const overflowWithMenu = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(overflowWithMenu).toBe(false);
+
+    await menu.getByRole("menuitem", { name: "Add column after" }).tap();
+    await expect(description.locator("tr").first().locator("th")).toHaveCount(
+      9,
+    );
+  });
 });
