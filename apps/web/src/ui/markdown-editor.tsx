@@ -4,7 +4,6 @@ import {
   type Command,
   EditorState,
   Plugin,
-  TextSelection,
   type Transaction,
 } from "prosemirror-state";
 import {
@@ -515,33 +514,6 @@ export function MarkdownEditor({
           },
         },
         handlePaste: (target, event) => {
-          const domSelection = window.getSelection();
-          if (
-            target.state.selection instanceof TextSelection &&
-            domSelection?.anchorNode &&
-            domSelection.focusNode &&
-            target.dom.contains(domSelection.anchorNode) &&
-            target.dom.contains(domSelection.focusNode)
-          ) {
-            try {
-              const next = TextSelection.between(
-                target.state.doc.resolve(
-                  target.posAtDOM(
-                    domSelection.anchorNode,
-                    domSelection.anchorOffset,
-                  ),
-                ),
-                target.state.doc.resolve(
-                  target.posAtDOM(
-                    domSelection.focusNode,
-                    domSelection.focusOffset,
-                  ),
-                ),
-              );
-              if (!next.eq(target.state.selection))
-                target.dispatch(target.state.tr.setSelection(next));
-            } catch {}
-          }
           const clipboard = event.clipboardData;
           const text = clipboard?.getData("text/plain") ?? "";
           const html = clipboard?.getData("text/html") ?? "";
