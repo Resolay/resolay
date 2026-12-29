@@ -27,6 +27,8 @@ const testPoolScope = new AsyncLocalStorage<PoolScope>();
 
 export class TestPool extends pg.Pool {
   declare readonly _pendingQueue: { callback: (error: Error) => void }[];
+  declare readonly _remove: (client: pg.Client, callback?: () => void) => void;
+  declare readonly _pulseQueue: () => void;
   readonly scopeName: string;
   readonly sockets = new Map<pg.Client, Promise<void>>();
   readonly checkedOut = new Set<pg.Client>();
@@ -111,20 +113,26 @@ async function drainPool(pool: TestPool) {
     const message = `Failed to close pool for "${scopeName}" (${checkedOut.size} checked out, ${pending} pending)`;
     const error = new Error(message, { cause });
     const backendExit = Promise.withResolvers<void>();
+    void backendExit.promise.catch(() => {});
     const pids: number[] = [];
     for (const client of sockets.keys()) {
       const pid = retainPermitUntilBackendExit(client, backendExit.promise);
       if (pid !== undefined) pids.push(pid);
-      client.end(() => {});
+      pool._remove(client);
       client.connection.stream.destroy();
     }
     for (const request of pool._pendingQueue.splice(0)) request.callback(error);
+    pool._pulseQueue();
     try {
       await withDeadline(
         Promise.all([
           ...sockets.values(),
           terminateBackends(pids, AbortSignal.timeout(forcedPoolCloseMs)).then(
             backendExit.resolve,
+            (terminateError) => {
+              backendExit.reject(terminateError);
+              throw terminateError;
+            },
           ),
         ]),
         forcedPoolCloseMs,

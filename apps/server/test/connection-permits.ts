@@ -9,6 +9,7 @@ import {
 const connectionPermitWaitMs = 1_000;
 export const connectionPermitTimeoutCode = "TEST_CONNECTION_PERMIT_TIMEOUT";
 const backendExitPollMs = 10;
+const backendExitTimeoutMs = 1_000;
 const realSetTimeout = setTimeout;
 const realClearTimeout = clearTimeout;
 const realDelay = delay;
@@ -16,6 +17,7 @@ const realDelay = delay;
 export class ConnectionPermits {
   #held = 0;
   #waiters = new Set<() => void>();
+  #failure?: Error;
   readonly #limit: number;
 
   constructor(limit: number) {
@@ -30,7 +32,17 @@ export class ConnectionPermits {
     return this.#waiters.size;
   }
 
+  poison(cause: unknown) {
+    if (this.#failure) return;
+    this.#failure = new Error(
+      "Test connection permits are unusable because backend termination could not be confirmed",
+      { cause },
+    );
+    for (const wake of [...this.#waiters]) wake();
+  }
+
   async acquire(signal: AbortSignal): Promise<() => void> {
+    if (this.#failure) throw this.#failure;
     signal.throwIfAborted();
     if (this.#held < this.#limit) return this.#hold();
 
@@ -46,7 +58,8 @@ export class ConnectionPermits {
       };
       const grant = () => {
         clear();
-        resolve(this.#hold());
+        if (this.#failure) reject(this.#failure);
+        else resolve(this.#hold());
       };
       const timeout = realSetTimeout(() => {
         clear();
@@ -66,7 +79,10 @@ export class ConnectionPermits {
 
   #hold(): () => void {
     this.#held++;
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
       this.#held--;
       this.#waiters.values().next().value?.();
     };
@@ -76,8 +92,10 @@ export class ConnectionPermits {
 const workerBudgetKey = Symbol.for("resolay.test.workerConnectionBudget");
 type ClientInternals = pg.Client & {
   processID: number | null;
+  _ended: boolean;
   _queryable: boolean;
   _errorAllQueries(error: Error): void;
+  connection: pg.Connection & { _connecting?: boolean; _ending?: boolean };
 };
 
 const clientPrototype: pg.Client & {
@@ -146,10 +164,21 @@ export function installConnectionPermits(adminUrl: string) {
       };
       stream.once("close", () => {
         budget.clients.delete(this);
-        if (clientState.backendExit && permit) {
-          void clientState.backendExit.then(permit);
-        } else {
-          permit?.();
+        if (permit) {
+          const client = this as ClientInternals;
+          const exit =
+            clientState.backendExit ??
+            (client.processID && !client.connection._ending
+              ? terminateBackends(
+                  [client.processID],
+                  AbortSignal.timeout(backendExitTimeoutMs),
+                )
+              : undefined);
+          if (exit) {
+            void exit.then(permit, (cause) => budget.permits.poison(cause));
+          } else {
+            permit();
+          }
         }
         abort.abort(closed);
         if (permit) queueMicrotask(() => finish(closed));
@@ -217,6 +246,13 @@ export function installConnectionPermits(adminUrl: string) {
       }
       return cancelled;
     }
+    const client = this as ClientInternals;
+    if (!client.connection._connecting && !client._ended) {
+      client._queryable = false;
+      client._errorAllQueries(
+        new Error("Connection closed before it was ready"),
+      );
+    }
     return callback
       ? originalEnd.call(this, callback)
       : (originalEnd as () => Promise<void>).call(this);
@@ -247,15 +283,14 @@ export function retainPermitUntilBackendExit(
   return pid;
 }
 
-export async function terminateBackends(pids: number[], signal: AbortSignal) {
-  if (!pids.length) return;
+async function terminateBackendsOnce(pids: number[], signal: AbortSignal) {
   const { endpoint, controlPermits, connectControl } = workerBudget();
   const release = await controlPermits.acquire(signal);
   if (signal.aborted) {
     release();
     signal.throwIfAborted();
   }
-  const client = new pg.Client(endpoint.href);
+  const client = new pg.Client(endpoint.href) as ClientInternals;
   const stream = client.connection.stream;
   const destroy = () => stream.destroy();
   stream.once("close", release);
@@ -280,8 +315,25 @@ export async function terminateBackends(pids: number[], signal: AbortSignal) {
   } finally {
     try {
       await client.end();
+    } catch {
     } finally {
       signal.removeEventListener("abort", destroy);
+      if (!client.connection._connecting) release();
     }
   }
+}
+
+export async function terminateBackends(pids: number[], signal: AbortSignal) {
+  if (!pids.length) return;
+  let lastError: unknown;
+  while (!signal.aborted) {
+    try {
+      await terminateBackendsOnce(pids, signal);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    await realDelay(backendExitPollMs, undefined, { signal }).catch(() => {});
+  }
+  throw lastError ?? signal.reason;
 }
