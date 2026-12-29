@@ -17,14 +17,59 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
+import { parse } from "yaml";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const outageWorkflow = parse(
+  readFileSync(join(root, ".github/workflows/outage.yml"), "utf8"),
+) as { jobs: { outage: { steps: { name?: string; run?: string }[] } } };
+const outagePullCommand = (() => {
+  const command = outageWorkflow.jobs.outage.steps.find(
+    (step) => step.name === "Pull the image under test",
+  )?.run;
+  if (command === undefined) throw new Error("Outage image pull is missing");
+  return command;
+})();
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "e2e-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "scripts"));
   return dir;
+}
+
+function runOutagePull(docker: string) {
+  const dir = fixture();
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const calls = join(dir, "calls");
+  writeFileSync(join(bin, "docker"), `#!/usr/bin/env bash\n${docker}\n`, {
+    mode: 0o755,
+  });
+  writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\n:\n", {
+    mode: 0o755,
+  });
+  const result = spawnSync(
+    "bash",
+    ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", outagePullCommand],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        IMAGE: "ghcr.io/resolay/resolay:main",
+        CALLS: calls,
+        PATH: `${bin}:${process.env.PATH}`,
+      },
+    },
+  );
+  return {
+    status: result.status,
+    stdout: result.stdout.trim(),
+    calls: existsSync(calls)
+      ? readFileSync(calls, "utf8").trim().split("\n")
+      : [],
+  };
 }
 
 test("the browser image matches the Playwright test runner", () => {
@@ -34,6 +79,38 @@ test("the browser image matches the Playwright test runner", () => {
   expect(readFileSync(join(root, "docker/e2e.Dockerfile"), "utf8")).toContain(
     `FROM mcr.microsoft.com/playwright:v${web.devDependencies["@playwright/test"]}-noble\n`,
   );
+});
+
+test("the outage image pull retries network errors and rejects wrong answers", () => {
+  expect(
+    runOutagePull(
+      `echo "$*" >> "$CALLS"
+if [ ! -e "$CALLS.failed" ]; then
+  touch "$CALLS.failed"
+  echo 'ERROR: unexpected status 503' >&2
+  exit 1
+fi
+echo 'Pulled image'`,
+    ),
+  ).toEqual({
+    status: 0,
+    stdout: "Pulled image",
+    calls: [
+      "pull ghcr.io/resolay/resolay:main",
+      "pull ghcr.io/resolay/resolay:main",
+    ],
+  });
+
+  const permanent = `echo "$*" >> "$CALLS"\necho 'ERROR: unexpected status 503' >&2\nexit 1`;
+  const result = runOutagePull(permanent);
+  expect(result.status).toBe(1);
+  expect(result.calls).toHaveLength(4);
+
+  const missing = runOutagePull(
+    `echo "$*" >> "$CALLS"\necho 'manifest unknown' >&2\nexit 1`,
+  );
+  expect(missing.status).toBe(1);
+  expect(missing.calls).toHaveLength(1);
 });
 
 type Docker = {

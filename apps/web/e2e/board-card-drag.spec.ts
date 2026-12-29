@@ -623,6 +623,27 @@ test.describe("with server refusal", () => {
       { times: 1 },
     );
 
+    const isTaskListRead = (request: { method(): string; url(): string }) => {
+      const url = new URL(request.url());
+      return (
+        request.method() === "GET" &&
+        url.pathname === "/api/v1/tasks" &&
+        url.searchParams.get("project") === project.key
+      );
+    };
+    let taskReadsInFlight = 0;
+    page.on("request", (request) => {
+      if (isTaskListRead(request)) taskReadsInFlight += 1;
+    });
+    const onTaskReadDone = (request: { method(): string; url(): string }) => {
+      if (isTaskListRead(request)) taskReadsInFlight -= 1;
+    };
+    page.on("requestfinished", onTaskReadDone);
+    page.on("requestfailed", onTaskReadDone);
+    const nextTaskListRead = () =>
+      page.waitForResponse((response) => isTaskListRead(response.request()));
+
+    await stopFollowingChanges(page);
     await dragCard(
       page,
       browserName,
@@ -631,6 +652,7 @@ test.describe("with server refusal", () => {
     );
     await sawRefusal;
     await expect(cardIn(page, inProgressCol, task)).toBeVisible();
+    const afterRefusalRead = nextTaskListRead();
     releaseRefusal?.();
 
     await expect(page.getByRole("alert")).toContainText(
@@ -638,12 +660,14 @@ test.describe("with server refusal", () => {
     );
     await expect(cardIn(page, todoCol, task)).toBeVisible();
     await expect(cardIn(page, inProgressCol, task)).toHaveCount(0);
+    await (await afterRefusalRead).finished();
+    await expect.poll(() => taskReadsInFlight).toBe(0);
 
-    await stopFollowingChanges(page);
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },
       body: { priority: 2 },
     });
+    const afterSaveRead = nextTaskListRead();
     await dragCard(
       page,
       browserName,
@@ -656,6 +680,8 @@ test.describe("with server refusal", () => {
       }),
     ).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
+    await (await afterSaveRead).finished();
+    await expect.poll(() => taskReadsInFlight).toBe(0);
 
     await api.request(updateTaskRoute, {
       params: { ref: task.identifier },

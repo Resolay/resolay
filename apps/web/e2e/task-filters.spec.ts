@@ -234,6 +234,10 @@ test("Back restores the whole list immediately during a pointer hold", async ({
   await page.getByRole("menuitem", { name: "Priority" }).hover();
   await page.getByRole("menuitemcheckbox", { name: "High" }).click();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Filter", exact: true }),
+  ).toBeFocused();
   await expect(rowsOf(page)).toHaveCount(1);
   await page.keyboard.press("j");
   await expect(page.locator("main a[data-row]")).toBeFocused();

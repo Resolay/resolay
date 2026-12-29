@@ -342,7 +342,7 @@ function LatestUpdate({ outcome }: { outcome: Outcome }) {
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={`Latest update for ${outcome.name}, ${health}, ${fullDate.format(date)}`}
+          aria-label={`${health} · ${shortDate.format(date)}, latest update for ${outcome.name}, ${fullDate.format(date)}`}
           className="text-left underline"
         >
           {health} ·{" "}

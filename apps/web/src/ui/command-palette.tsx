@@ -205,6 +205,20 @@ export function CommandPalette({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
   }).flatMap(({ data }) => data ?? []);
 
+  const projectMatchesName =
+    matchingCommands(
+      [
+        {
+          label: "",
+          commands: (outcomes ?? []).map((command) => ({
+            ...command,
+            label: command.label.replace(/^Go to project: /, ""),
+          })),
+          searchOnly: true,
+        },
+      ],
+      query,
+    ).length > 0;
   const listed = [
     ...commands,
     { label: "Templates", commands: online ? templates : [] },
@@ -222,6 +236,7 @@ export function CommandPalette({
           teamIds === undefined || teamIds.some((id) => currentTeams.has(id)),
       ),
       searchOnly: true,
+      afterTasks: !projectMatchesName,
     },
   ];
   const directory = { label: "People and agents", afterTasks: true };

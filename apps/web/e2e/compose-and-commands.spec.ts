@@ -2161,6 +2161,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
     "Subscribe",
     "Write a comment",
     "Copy git branch name",
+    "Move to team…",
   ]);
   await pressInTheMenu(page, "status", "Change status…");
   await expect(menu).toHaveCount(0);
