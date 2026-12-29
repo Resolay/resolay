@@ -1025,7 +1025,7 @@ export const Timeline = z
     data: z.array(TimelineItem),
     lastSeq: z.number().int().min(0).optional().openapi({
       description:
-        "The newest event sequence number read before the entries. Every event up to this number is reflected in `data`.",
+        "The newest event sequence number of this task read before the entries. Every event of the task up to this number is reflected in `data`.",
     }),
   })
   .openapi("Timeline");

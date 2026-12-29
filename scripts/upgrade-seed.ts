@@ -172,6 +172,7 @@ const lastUseMovesWhenTheCheckCallsWithTheToken: FieldPath = [
 ];
 const sessionEndMovesWhenTheCheckSignsIn: FieldPath = ["session", "endsAt"];
 const passwordSessionCountGrows: FieldPath = ["passwordSessions", "sessions"];
+const timelineLastSeqIsTaskScoped: FieldPath = ["lastSeq"];
 
 type SeededProject = {
   id: string;
@@ -278,7 +279,10 @@ function taskReads(caller: CallerName, ref: string): SnapshotRequest[] {
       params: { ref },
       query: { include: "relay,graph,comments" },
     }),
-    read(caller, getTaskTimelineRoute, { params: { ref } }),
+    {
+      ...read(caller, getTaskTimelineRoute, { params: { ref } }),
+      without: [timelineLastSeqIsTaskScoped],
+    },
     read(caller, getTaskGraphRoute, { params: { ref } }),
   ];
 }

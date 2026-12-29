@@ -6824,7 +6824,7 @@
           "lastSeq": {
             "type": "integer",
             "minimum": 0,
-            "description": "The newest event sequence number read before the entries. Every event up to this number is reflected in `data`."
+            "description": "The newest event sequence number of this task read before the entries. Every event of the task up to this number is reflected in `data`."
           }
         },
         "required": [
