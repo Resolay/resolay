@@ -275,6 +275,7 @@ const agentWorkRoute = createRoute({
     s,
   ): {
     agent?: string;
+    scope?: "mine" | "all";
     closed?: true;
     blocked?: true;
     view?: string;
@@ -282,6 +283,7 @@ const agentWorkRoute = createRoute({
   } => ({
     ...(s.view !== undefined && { view: ViewId.safeParse(s.view).data ?? "" }),
     ...(typeof s.agent === "string" && { agent: s.agent }),
+    ...((s.scope === "mine" || s.scope === "all") && { scope: s.scope }),
     ...(!s.agent &&
       s.view === undefined &&
       (s.closed === true || s.closed === "true") && { closed: true }),
