@@ -81,15 +81,25 @@ export async function fanOutNotifications(db: Database) {
   });
 }
 
-export async function newestEventSeq(
+export async function newestEventSeq(db: Queryable): Promise<number> {
+  const [newest] = await db.select({ seq: max(event.seq) }).from(event);
+  return newest?.seq ?? 0;
+}
+
+export async function newestTaskEventSeq(
   db: Queryable,
-  taskId?: TaskId,
+  taskId: TaskId,
 ): Promise<number> {
   const [newest] = await db
     .select({ seq: max(event.seq) })
     .from(event)
-    .where(taskId === undefined ? undefined : eq(event.taskId, taskId));
-  return newest?.seq ?? 0;
+    .where(eq(event.taskId, taskId));
+  if (newest?.seq !== null && newest?.seq !== undefined) return newest.seq;
+  const [notified] = await db
+    .select({ seq: max(notification.eventSeq) })
+    .from(notification)
+    .where(eq(notification.taskId, taskId));
+  return notified?.seq ?? 0;
 }
 
 export async function fanOutEventsAfter(
