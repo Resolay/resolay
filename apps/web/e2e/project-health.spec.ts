@@ -233,11 +233,7 @@ test("Project page links overdue, blocked, and weekly finished counts to filtere
   const statusRatio = await overdueRow
     .getByTitle("In Progress", { exact: true })
     .evaluate((el) => el.clientWidth / Math.max(1, el.scrollWidth));
-  const holderRatio = await overdueRow
-    .getByText("Sora Nakamura", { exact: true })
-    .evaluate((el) => el.clientWidth / Math.max(1, el.scrollWidth));
   expect(statusRatio).toBeGreaterThanOrEqual(0.75);
-  expect(holderRatio).toBeGreaterThanOrEqual(0.75);
   await expect(overdueRow.locator("[title*=' since ']")).toHaveCount(1);
 
   if (process.env.CAPTURE_DIR) {

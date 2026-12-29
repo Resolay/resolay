@@ -550,7 +550,7 @@ export function TaskPropertySummary({
       {statusInHeading || status === null ? null : (
         <span
           title={status.name}
-          className={`min-w-0 truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "max-w-48 shrink-[2999] @min-[44rem]/rows:min-w-16 @min-[44rem]/rows:shrink"}`}
+          className={`min-w-0 truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "max-w-48 shrink-[2999] @min-[44rem]/rows:shrink"}`}
         >
           {status.name}
         </span>
@@ -595,7 +595,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-34 md:shrink-[999] md:@min-[44rem]/rows:min-w-20" : "w-34"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-34 md:shrink-[999]" : "w-34"}`}
       >
         <ClippedName
           label={
@@ -736,7 +736,7 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
   if (!presentation.fields.fieldLabels || !row.task.labelIds.length)
     return <span id={id} hidden />;
   const size = inRow
-    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 @min-[44rem]/rows:shrink-0 @min-[58rem]/rows:max-w-64"
+    ? "min-w-0 max-w-28 shrink-[999999] overflow-hidden md:max-w-48 lg:max-w-64 xl:shrink-0"
     : "min-w-12";
   return (
     <span id={id} className={`h-4 text-xs ${size}`}>
@@ -752,21 +752,17 @@ function taskLabels(id: string, item: ItemProps, inRow = false) {
             key={id}
             dir="auto"
             title={name}
-            className={`h-4 min-w-0 max-w-28 truncate rounded border-l-4 pl-1 ${inRow && index ? "@max-[44rem]/rows:hidden" : ""}`}
+            className={`h-4 min-w-0 max-w-28 truncate rounded border-l-4 pl-1 ${inRow && index ? "max-lg:hidden" : ""}`}
             style={{ borderColor: color }}
           >
             {name}
           </span>
         ))}
         {inRow && labels.length > 1 && (
-          <span className="shrink-0 @min-[44rem]/rows:hidden">
-            +{labels.length - 1}
-          </span>
+          <span className="shrink-0 lg:hidden">+{labels.length - 1}</span>
         )}
         {labels.length > 2 && (
-          <span
-            className={inRow ? "shrink-0 @max-[44rem]/rows:hidden" : "shrink-0"}
-          >
+          <span className={inRow ? "shrink-0 max-lg:hidden" : "shrink-0"}>
             +{labels.length - 2}
           </span>
         )}
@@ -931,7 +927,7 @@ function TaskRow(item: ItemProps & { freeze: () => () => void }) {
             ? "Alt+ArrowUp Alt+ArrowDown Alt+Shift+ArrowUp Alt+Shift+ArrowDown"
             : undefined
         }
-        className={`after:left-[var(--row-controls,0px)] min-w-0 @min-[58rem]/rows:min-w-28 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
+        className={`after:left-[var(--row-controls,0px)] min-w-0 xl:@min-[44rem]/rows:min-w-28 ${handoff ? "col-span-full row-span-3 row-start-2 grid grid-rows-subgrid md:col-start-[title] md:row-span-2 md:row-start-1 md:grid-cols-subgrid" : `flex w-full items-center md:w-auto ${titleWidth} ${presentation.holder === "group" ? "max-md:w-auto max-md:flex-1 max-md:@max-[20rem]/rows:min-w-full" : ""} ${titleContext} ${context ? "md:@min-[55rem]/rows:basis-80" : ""} md:grow md:shrink-[999] md:basis-60 @min-[60rem]/rows:col-start-4`} ${stretchedLink}`}
       >
         <span
           className={
