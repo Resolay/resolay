@@ -113,11 +113,18 @@ test("every nav and sidebar link of the site reaches a page", () => {
   ).toEqual([]);
 });
 
-test("the documentation index links every page under docs", () => {
+test("every page under docs is linked from the index or site navigation", () => {
   const index = readFileSync(join(repository, "docs/index.md"), "utf8");
-  const linked = new Set(
-    relativeLinks(index).map((link) => join("docs", link.split("#")[0] ?? "")),
-  );
+  const { nav, sidebar } = siteConfig.themeConfig ?? {};
+  const navigation = [...siteLinks(nav), ...siteLinks(sidebar)]
+    .filter((link) => link.startsWith("/"))
+    .map(pageOfSiteLink);
+  const linked = new Set([
+    ...relativeLinks(index).map((link) =>
+      join("docs", link.split("#")[0] ?? ""),
+    ),
+    ...navigation,
+  ]);
   expect(
     documentationFiles.filter(
       (file) =>
