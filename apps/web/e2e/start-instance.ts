@@ -6,6 +6,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
+import { delayAnswers } from "./delay-answers.ts";
 import { serverEntry, serverUrl } from "./instance.ts";
 
 const pushStandIn = new URL("push-stand-in.ts", import.meta.url).href;
@@ -168,22 +169,30 @@ export async function startInstance(
   const port = options.port === "any" ? await claimPort(0) : options.port;
   const postgres = await startPostgres();
   const secretKey = randomBytes(32).toString("base64");
-  const server = startServer(postgres.url, secretKey, { ...options, port });
+  const seed = process.env.E2E_DELAY_SEED;
+  const target = seed ? await claimPort(0) : port;
+  const proxy = seed ? delayAnswers(target, seed) : undefined;
+  const server = startServer(postgres.url, secretKey, {
+    ...options,
+    port: target,
+  });
+  const stop = async () => {
+    proxy?.close();
+    await stopProcess(server.process);
+    await postgres.stop();
+  };
   const listenUrl = new URL(`http://127.0.0.1:${port}`);
   try {
+    if (proxy) await once(proxy.listen(port, "127.0.0.1"), "listening");
     await waitUntilReady(server.process, server.output, listenUrl);
     return {
       listenUrl,
       databaseUrl: postgres.url,
       secretKey,
-      stop: async () => {
-        await stopProcess(server.process);
-        await postgres.stop();
-      },
+      stop,
     };
   } catch (error) {
-    await stopProcess(server.process);
-    await postgres.stop();
+    await stop();
     throw error;
   }
 }
