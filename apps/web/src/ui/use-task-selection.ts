@@ -80,12 +80,17 @@ export function useTaskSelection(
     if (rows[0]) followFocus(rows[0].task);
   };
   const { reportRefusal } = useCommandHost();
-  const change = async (write: TaskWrite, body: TaskChange) => {
+  const change = async (
+    write: TaskWrite,
+    body: TaskChange,
+    tasks = rows.map(({ task }) => task),
+  ) => {
     reportRefusal(null);
-    const tasks = rows.map(({ task }) => task);
     const changed = await write.change(tasks, body);
-    if (changed.size === tasks.length || !ids) return null;
-    const refused = ids.difference(changed);
+    if (changed.size === tasks.length) return null;
+    const refused = new Set<string>(tasks.map(({ id }) => id)).difference(
+      changed,
+    );
     setIds((now) => {
       const kept = new Set(now).difference(changed);
       const same = refused.size === kept.size && refused.isSubsetOf(kept);

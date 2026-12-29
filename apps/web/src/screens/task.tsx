@@ -1175,6 +1175,8 @@ function TaskActions({
       ? "This task is archived"
       : undefined;
   const afterMenu = useRef<(() => void) | null>(null);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
@@ -1234,9 +1236,42 @@ function TaskActions({
       <Dialog open={open} onOpenChange={setOpen}>
         {open ? (
           <MoveTaskForm
-            task={task}
-            project={project}
+            title={`Move ${task.identifier}`}
+            description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member of that team is cleared. Its sub-tasks move with it when all of them are in ${project.name}, and the same happens to them.`}
             targets={targets}
+            warning={(targetId) =>
+              task.outcomeId && (
+                <MoveProjectWarning
+                  outcomeId={task.outcomeId}
+                  targetId={targetId}
+                />
+              )
+            }
+            onMove={async (target) => {
+              const session = captureSession(queryClient);
+              const { task: moved } = await api.request(updateTaskRoute, {
+                params: { ref: task.identifier },
+                body: { projectId: target.id },
+              });
+              if (!session?.isCurrent()) return;
+              invalidateOutcomeProgress(queryClient, session, task.outcomeId);
+              if (moved.outcomeId !== task.outcomeId)
+                invalidateOutcomeProgress(
+                  queryClient,
+                  session,
+                  moved.outcomeId,
+                );
+              await navigate({
+                to: "/tasks/$identifier",
+                params: { identifier: moved.identifier },
+                replace: true,
+              });
+              if (!session.isCurrent()) return;
+              queryClient.removeQueries({
+                queryKey: ["tasks", task.identifier],
+              });
+              await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+            }}
             onDone={() => setOpen(false)}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
@@ -1250,60 +1285,39 @@ function TaskActions({
   );
 }
 
-function MoveTaskForm({
-  task,
-  project,
+export function MoveTaskForm({
+  title,
+  description,
   targets,
+  warning,
+  disabled,
+  onMove,
   onDone,
   onCloseAutoFocus,
 }: {
-  task: TaskDetail;
-  project: Project;
+  title: string;
+  description: string;
   targets: Project[];
+  warning: (id: string, target: Project | undefined) => ReactNode;
+  disabled?: boolean;
+  onMove: (target: Project) => Promise<void>;
   onDone: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [targetId, setTargetId] = useState("");
-  const move = useMutation({
-    onMutate: () => captureSession(queryClient),
-    mutationFn: (form: FormData) => {
-      const target = targets.find(
-        (each) => each.id === textOf(form, "projectId"),
-      );
-      if (target === undefined) throw new Error("Choose a team.");
-      return api.request(updateTaskRoute, {
-        params: { ref: task.identifier },
-        body: { projectId: target.id },
-      });
-    },
-    onSuccess: async ({ task: moved }, _, session) => {
-      if (!session?.isCurrent()) return;
-      invalidateOutcomeProgress(queryClient, session, task.outcomeId);
-      if (moved.outcomeId !== task.outcomeId)
-        invalidateOutcomeProgress(queryClient, session, moved.outcomeId);
-      await navigate({
-        to: "/tasks/$identifier",
-        params: { identifier: moved.identifier },
-        replace: true,
-      });
-      if (!session.isCurrent()) return;
-      queryClient.removeQueries({ queryKey: ["tasks", task.identifier] });
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    },
-  });
+  const target = targets.find(({ id }) => id === targetId);
+  const move = useMutation({ mutationFn: onMove });
   return (
     <DialogContent
-      title={`Move ${task.identifier}`}
+      title={title}
+      description={description}
       onCloseAutoFocus={onCloseAutoFocus}
-      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member of that team is cleared. Its sub-tasks move with it when all of them are in ${project.name}, and the same happens to them.`}
     >
       <form
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          move.mutate(new FormData(event.currentTarget), { onSuccess: onDone });
+          if (target) move.mutate(target, { onSuccess: onDone });
         }}
       >
         <SelectField
@@ -1322,15 +1336,17 @@ function MoveTaskForm({
             </option>
           ))}
         </SelectField>
-        {task.outcomeId ? (
-          <MoveProjectWarning outcomeId={task.outcomeId} targetId={targetId} />
-        ) : null}
+        {warning(targetId, target)}
         <ErrorAlert error={move.error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onDone}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={move.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={disabled || move.isPending}
+          >
             Move
           </Button>
         </div>

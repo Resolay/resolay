@@ -1,4 +1,11 @@
-import type { ActorId, Label, LabelId, UpdateTask } from "@resolay/schema";
+import type {
+  ActorId,
+  Label,
+  LabelId,
+  ListedTask,
+  Project,
+  UpdateTask,
+} from "@resolay/schema";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -7,12 +14,13 @@ import {
   labelsQuery,
   membersQuery,
   meQuery,
+  outcomeQuery,
   projectById,
   projectsQuery,
 } from "../api.ts";
 import { shownName } from "../names.ts";
-import { HandoffForm } from "../screens/task.tsx";
-import { usePageCommands } from "../shell/command-host.tsx";
+import { HandoffForm, MoveTaskForm } from "../screens/task.tsx";
+import { useCommandHost, usePageCommands } from "../shell/command-host.tsx";
 import type { TaskKey } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
 import { becomesOwner, eligibleActors, mayOwn } from "../team-actors.ts";
@@ -40,7 +48,7 @@ import { rowLinkAt } from "./use-row-navigation.ts";
 import { useTaskKeys } from "./use-task-keys.ts";
 import { rowAt, type TaskSelection } from "./use-task-selection.ts";
 
-type Choice = Exclude<TaskKey, "take" | "comment">;
+type Choice = Exclude<TaskKey, "take" | "comment"> | "move";
 
 type Opened = {
   key: Choice;
@@ -49,6 +57,7 @@ type Opened = {
   from?: Element | null;
   closed?: boolean;
   draft?: UpdateTask | undefined;
+  move?: { tasks: ListedTask[]; targets: Project[] } | undefined;
 };
 
 type Props = {
@@ -94,12 +103,56 @@ function DueChoices({
   );
 }
 
+function MoveWarnings({
+  tasks,
+  target,
+  person,
+}: {
+  tasks: ListedTask[];
+  target: Project;
+  person: ActorId;
+}) {
+  const moving = tasks.filter(({ projectId }) => projectId !== target.id);
+  const members = useQuery(membersQuery(target.key));
+  const outcomes = useQueries({
+    queries: [
+      ...new Set(moving.flatMap(({ outcomeId }) => outcomeId ?? [])),
+    ].map((id) => outcomeQuery(person, id)),
+  });
+  const leaves = outcomes.some(
+    ({ data, isError }) =>
+      !isError && data && !data.teams.some(({ id }) => id === target.id),
+  );
+  const clears =
+    !members.isError &&
+    members.data &&
+    moving.some((task) =>
+      [task.assigneeId, task.delegateId].some(
+        (id) => id && !members.data?.some(({ actor }) => actor.id === id),
+      ),
+    );
+  return (
+    <p role="status" className="text-ink-muted empty:hidden">
+      {moving.some(({ labelIds }) => labelIds.length) &&
+        "Labels from the old teams come off. "}
+      {leaves && "Some tasks leave their project. "}
+      {clears && "Assignees and delegates outside the new team are cleared. "}
+      {moving.some(({ childCounts }) =>
+        Object.values(childCounts).some(Boolean),
+      ) &&
+        "Active sub-tasks move with their parent when all are in the parent’s team."}
+    </p>
+  );
+}
+
 export function TaskKeyMenu({ groups, write, selection }: Props) {
+  const { announce } = useCommandHost();
   const bar = useRef<HTMLDivElement>(null);
+  const submitted = useRef<Opened["move"]>(undefined);
   const [opened, setOpened] = useState<Opened | null>(null);
   const retry = useRef(new WeakMap<ReadonlySet<string>, UpdateTask>());
   const key = opened?.closed ? undefined : opened?.key;
-  const open = key !== undefined;
+  const open = key !== undefined && key !== "move";
   const close = () =>
     setOpened((now) =>
       now && now === opened ? { ...now, closed: true, draft: undefined } : now,
@@ -144,12 +197,18 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     ),
   );
   const oneTeam = teams.length === 1;
+  const targets = projects.filter((team) =>
+    selection.rows.some(({ task }) => task.projectId !== team.id),
+  );
   const openForSelected = (key: Choice, from = document.activeElement) => {
     const ids = key === "delegate" ? selection.ids : null;
     const draft = ids ? retry.current.get(ids) : undefined;
     if (ids) retry.current.delete(ids);
     const row = ids?.size === 1 ? selection.rows[0] : undefined;
-    setOpened({ key, anchor: bar.current, from, draft, row });
+    const tasks = selection.rows.map(({ task }) => task);
+    const move = key === "move" ? { tasks, targets } : undefined;
+    const anchor = bar.current;
+    setOpened({ key, anchor, from, draft, row, move });
   };
   const actions = (
     [
@@ -159,11 +218,12 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
       ["labels", "Labels", oneTeam],
       ["due", "Due date", true],
       ["delegate", "Delegate to…", true],
+      ["move", "Move to team…", targets.length > 0],
     ] as const
   ).map(([id, label, fit]) => ({
     id,
     label,
-    command: id === "delegate" ? label : `Change ${label.toLowerCase()}…`,
+    command: label.endsWith("…") ? label : `Change ${label.toLowerCase()}…`,
     on: write.available && fit,
     run: (from?: Element | null) => openForSelected(id, from),
   }));
@@ -290,13 +350,20 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     });
     setWaiting((before) => before.filter((each) => each !== choice));
   };
+  const move = opened?.move;
   const place = open ? opened?.anchor?.getBoundingClientRect() : undefined;
   const returnFocus = (event: Event) => {
     if (event.defaultPrevented) return;
     event.preventDefault();
-    if (opened?.from instanceof HTMLElement && opened.from.isConnected)
+    const moved = Boolean(move && submitted.current === move);
+    if (
+      !moved &&
+      opened?.from instanceof HTMLElement &&
+      opened.from.isConnected
+    )
       opened.from.focus({ preventScroll: true });
-    if (task) write.followFocus(task);
+    const focused = move?.tasks[0] ?? task;
+    if (focused) write.followFocus(focused, moved);
   };
   return (
     <Menu
@@ -441,6 +508,44 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             onCloseAutoFocus={returnFocus}
           />
         ) : null}
+      </Dialog>
+      <Dialog open={key === "move"} onOpenChange={close}>
+        {key === "move" && move && (
+          <MoveTaskForm
+            title={`Move ${move.tasks.length > 1 ? `${move.tasks.length} tasks` : move.tasks[0]?.identifier}`}
+            description="Tasks that move get new numbers. Their old identifiers still open them."
+            targets={move.targets}
+            warning={(_, target) =>
+              target && (
+                <MoveWarnings
+                  tasks={move.tasks}
+                  target={target}
+                  person={me.id}
+                />
+              )
+            }
+            disabled={!write.available}
+            onMove={async (target) => {
+              submitted.current = move;
+              const refused = await selection.change(
+                write,
+                { projectId: target.id },
+                move.tasks,
+              );
+              const count = move.tasks.filter(
+                ({ id, projectId }) =>
+                  projectId !== target.id && !refused?.has(id),
+              ).length;
+              if (count)
+                announce(
+                  `Moved ${count} ${count === 1 ? "task" : "tasks"} to ${target.name}.`,
+                  true,
+                );
+            }}
+            onDone={close}
+            onCloseAutoFocus={returnFocus}
+          />
+        )}
       </Dialog>
       <Popover.Root modal open={key === "due"} onOpenChange={close}>
         <Popover.Anchor virtualRef={{ current: opened?.anchor ?? null }} />

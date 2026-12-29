@@ -30,6 +30,21 @@ export async function withASlot<Result>(send: () => Promise<Result>) {
   return sent;
 }
 
+export async function moveInOrder(
+  tasks: ListedTask[],
+  write: (task: ListedTask, recheck: boolean) => Promise<unknown>,
+) {
+  const selected = new Map(tasks.map((task) => [task.id, task]));
+  const depthOf = ({ parentId }: ListedTask): number => {
+    if (!parentId) return 0;
+    const parent = selected.get(parentId);
+    return 1 + (parent ? depthOf(parent) : 0);
+  };
+  const levels = Map.groupBy(tasks, depthOf);
+  for (const [depth, level] of [...levels].sort(([a], [b]) => a - b))
+    await Promise.all(level.map((task) => write(task, depth > 0)));
+}
+
 export function notChanged(
   tasks: readonly { id: string; identifier: string }[],
   changed: ReadonlySet<string>,
