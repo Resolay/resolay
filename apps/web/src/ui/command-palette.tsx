@@ -440,9 +440,11 @@ export function CommandPalette({
                   }}
                   className="relative flex min-h-9 any-pointer-coarse:min-h-11 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
-                  <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
-                    {option.icon}
-                  </span>
+                  {option.icon !== undefined && (
+                    <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
+                      {option.icon}
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
                       {option.label}

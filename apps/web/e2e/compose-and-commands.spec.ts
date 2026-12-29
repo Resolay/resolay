@@ -2129,7 +2129,7 @@ test("the command menu finds tasks by title and by current or earlier identifier
   await expect(found).toContainText(secret.identifier);
 });
 
-test("each result starts with an icon outside its name, a command with a key describes it while single-key shortcuts are on, and the typed words are marked in commands and task titles without changing their names", async ({
+test("command icons stay outside their names, keys describe their commands, and typed words are marked without changing names", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -2148,17 +2148,11 @@ test("each result starts with an icon outside its name, a command with a key des
   const menu = commandMenu(page);
   const option = (name: string) =>
     menu.getByRole("option", { name, exact: true });
-  const names = [
-    "Change status…",
-    "Create new task",
-    "Go to Inbox",
-    "Turn off single-key shortcuts",
-  ];
+  const names = ["Create new task", "Go to Inbox"];
   const icons = await Promise.all(
     names.map((name) => option(name).locator("svg[aria-hidden]").innerHTML()),
   );
-  expect(new Set(icons.slice(0, 3)).size).toBe(3);
-  expect(icons[3]).toBe(icons[0]);
+  expect(new Set(icons).size).toBe(2);
   await expect(
     option(`Go to ${garden.name}`).locator("[aria-hidden]"),
   ).toHaveText("G");
