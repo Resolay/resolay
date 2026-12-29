@@ -376,6 +376,7 @@ export function TaskComposeDialog({
   }, [eligibleOutcomes, project?.id]);
 
   useEffect(() => {
+    cancelled.current = false;
     return () => {
       cancelled.current = true;
     };
