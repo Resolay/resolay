@@ -3078,13 +3078,29 @@ test("personal choices stay out of filter drafts, links, resets and saves", asyn
   await expect.poll(mine).toEqual({});
   await expect(bar(page)).toBeVisible();
   await board.click();
-  await displayAction(page, "Save for everyone");
-  await expect
-    .poll(async () => (await storedView(ada, id)).display.layout)
-    .toBe("board");
-  expect((await storedView(ada, id)).filter[0]?.values).toEqual(["1"]);
-  await expect(bar(page)).toBeVisible();
-  await button(page, "Save").click();
+  const published = Promise.withResolvers<void>();
+  const following = Promise.withResolvers<void>();
+  await page.route(oneView, async (route) => {
+    const request = route.request();
+    if (request.method() !== "PATCH" || !request.postDataJSON()?.display)
+      return route.fallback();
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    published.resolve();
+    await following.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await displayAction(page, "Save for everyone");
+    await published.promise;
+    const shared = await storedView(ada, id);
+    expect(shared.display.layout).toBe("board");
+    expect(shared.filter[0]?.values).toEqual(["1"]);
+    await button(page, "Save").click();
+    await expect(button(page, "Saving…")).toBeVisible();
+  } finally {
+    following.resolve();
+  }
+  await expect(page).toHaveURL(path);
   await expect(bar(page)).toHaveCount(0);
   expect((await storedView(ada, id)).filter[0]?.values).toEqual(["1", "4"]);
 });

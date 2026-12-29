@@ -2593,8 +2593,13 @@ export function CommentForm({
         setDraftSaved(true);
       }
       const task = { queryKey: ["tasks", identifier] };
-      await queryClient.invalidateQueries(task, { cancelRefetch: false });
-      if (typed.current === "") reply?.onClose();
+      const refreshed = queryClient.invalidateQueries(task, {
+        cancelRefetch: false,
+      });
+      if (reply) {
+        await refreshed;
+        if (typed.current === "") reply.onClose();
+      }
     },
   });
   usePageCommands(identifier, () =>
