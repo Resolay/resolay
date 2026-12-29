@@ -201,6 +201,8 @@ export function listActivityTasks(
           result.rows.push({
             ...common,
             ...elapsedTimes(spansOf(row, timeline, start), actors, end),
+            totalOpenMs: elapsedTimes(spansOf(row, timeline), actors, end)
+              .openMs,
           });
           continue;
         }

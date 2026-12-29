@@ -177,7 +177,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 
 ## Pagination
 
-A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, `holderSince`, or `finishedAt`, a task whose time changes between two pages can be missing or come twice.
+A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`. Pages are no snapshot: in a list sorted by `updatedAt`, `statusSince`, `holderSince`, `statusHolderSince`, or `finishedAt`, a task whose sort key changes between two pages can be missing or come twice.
 
 Two lists page by sequence number instead:
 
@@ -189,6 +189,8 @@ Workspace admins can list the events written through an app connection at `GET /
 The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
 
 ## Task list relationships
+
+`GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 
 `GET /agent-task-counts` requires `read` and returns `{ open, blocked }` for the caller's visible, unarchived tasks held by agents, including deactivated agents. `blocked` counts open tasks that are waiting on a dependency, even when the caller cannot read the blocker.
 
@@ -224,7 +226,7 @@ An open task gets a row if its `updatedAt` is at or after `since`, its status ty
 
 Above 5,000 rows the request returns `400`. Use a narrower saved view, or omit `includeQuiet` to get a count of quiet tasks. For the default report, you can also choose a later start.
 
-A closed task appears once if its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open (`openMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers and treat automatic status changes during team moves as manual choices. The final span uses the current waiting state. Unknown times are null.
+A closed task appears once if its current completion or cancellation falls in `[since, asOf)`. Reopening removes a finish. A second finish replaces it. The `closer` is null if the history cannot identify one writer. Approximate milliseconds cover time open in the period (`openMs`), total time open (`totalOpenMs`), held by agents while open (`agentMs`), and waiting for a person (`waitMs`). Earlier spans ignore blockers and treat automatic status changes during team moves as manual choices. The final span uses the current waiting state. Unknown times are null.
 
 ## Since when, and for whom a task waits
 

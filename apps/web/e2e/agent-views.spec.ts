@@ -157,7 +157,8 @@ test("a saved view filters before paging and follows changes to the view", async
   await page.route(
     (url) =>
       url.pathname === viewPath ||
-      (url.pathname === "/api/v1/tasks" &&
+      ((url.pathname === "/api/v1/tasks" ||
+        url.pathname === "/api/v1/agent-tasks") &&
         url.searchParams.get("view") === all.id),
     async (route) => {
       if (holdReads) {
@@ -218,11 +219,14 @@ test("Agents requires a matching view on every task page", async ({ page }) => {
   await stopFollowingChanges(page);
   await openSignedIn(page, reader.api);
   await page.route(
-    (url) => url.pathname === "/api/v1/tasks" && url.searchParams.has("view"),
+    (url) =>
+      (url.pathname === "/api/v1/tasks" ||
+        url.pathname === "/api/v1/agent-tasks") &&
+      url.searchParams.has("view"),
     async (route) => {
       const response = await route.fetch();
-      const { data, nextCursor } = await response.json();
-      await route.fulfill({ response, json: { data, nextCursor } });
+      const { view: _view, ...rest } = await response.json();
+      await route.fulfill({ response, json: rest });
     },
   );
   for (const value of [id, "unknown", "42", ""]) {
@@ -318,7 +322,7 @@ test("the timeline refreshes a stale holding once and can retry missing spans", 
   page,
 }) => {
   const { api, reader, first, create, view } = await setup();
-  const { task } = await create("Inspect the frame");
+  const { task } = await create("Inspect the frame", first, true);
   const { id } = await view("Frames");
   await stopFollowingChanges(page);
   await openSignedIn(page, reader.api);

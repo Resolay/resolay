@@ -395,3 +395,140 @@ test("a blank task uses a participating team and a resumed draft keeps its choic
     composer.getByRole("button", { name: "Create task", exact: true }),
   ).toBeDisabled();
 });
+
+async function heldMissingProject(page: Page, id: string, queue = true) {
+  const saveArrived = Promise.withResolvers<void>();
+  const releaseSave = Promise.withResolvers<void>();
+  const readArrived = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  const settled = Promise.withResolvers<void>();
+  let saveReleased = false;
+  await page.route(`**/api/v1/outcomes/${id}`, async (route) => {
+    const request = route.request();
+    if (request.method() === "PATCH" && request.postDataJSON().name) {
+      saveArrived.resolve();
+      await releaseSave.promise;
+    } else if (request.method() === "PATCH") {
+      settled.resolve();
+      return route.fulfill({ status: 403 });
+    } else {
+      if (!saveReleased) return route.fallback();
+      readArrived.resolve();
+      await releaseRead.promise;
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: "application/problem+json",
+      json: {
+        type: "urn:resolay:problem:not-found",
+        title: "Not found",
+        status: 404,
+      },
+    });
+  });
+  const name = page.getByRole("textbox", { name: "Project name" });
+  await name.fill("Changed project");
+  if (queue) {
+    await page.getByRole("button", { name: "State: Backlog" }).click();
+    await saveArrived.promise;
+    await page.getByRole("menuitem", { name: "Planned", exact: true }).click();
+  } else {
+    await name.press("Enter");
+    await saveArrived.promise;
+  }
+  return {
+    releaseSave: () => {
+      saveReleased = true;
+      releaseSave.resolve();
+    },
+    readArrived: readArrived.promise,
+    releaseRead: releaseRead.resolve,
+    settled: settled.promise,
+  };
+}
+
+test("a late missing project answer leaves the next project and its focus alone", async ({
+  page,
+}) => {
+  const { api, team, project, path } = await projectPage();
+  const next = await api.request(createOutcomeRoute, {
+    body: { leadTeamId: team.id, name: `Next project ${team.key}` },
+  });
+  await openSignedIn(page, api, path);
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  const held = await heldMissingProject(page, project.id);
+  await page.getByRole("link", { name: "All projects" }).click();
+  await page.getByRole("link", { name: next.name, exact: true }).click();
+  const name = page.getByRole("textbox", { name: "Project name" });
+  await name.focus();
+  held.releaseSave();
+  await held.readArrived;
+  held.releaseRead();
+  await held.settled;
+  await expect(page).toHaveURL(`/project/${next.id}`);
+  await expect(name).toBeFocused();
+});
+
+test("a late missing project answer does not cancel a task being opened", async ({
+  page,
+}) => {
+  const { project, path, api, createTask } = await projectPage();
+  const task = await createTask("Open the task");
+  await openSignedIn(page, api, path);
+  await expect(page.getByRole("link", { name: task.title })).toBeVisible();
+  const held = await heldMissingProject(page, project.id, false);
+  const taskArrived = Promise.withResolvers<void>();
+  const releaseTask = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/tasks/${task.identifier}?*`, async (route) => {
+    taskArrived.resolve();
+    await releaseTask.promise;
+    await route.continue();
+  });
+  await page.getByRole("link", { name: task.title }).click();
+  await taskArrived.promise;
+  held.releaseSave();
+  await held.readArrived;
+  held.releaseRead();
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  releaseTask.resolve();
+  await expect(page).toHaveURL(`/tasks/${task.identifier}`);
+  await expect(page.getByRole("textbox", { name: "Task title" })).toHaveValue(
+    task.title,
+  );
+});
+
+test("a missing project leaves after its display changes", async ({ page }) => {
+  const { project, path, api } = await projectPage();
+  await openSignedIn(page, api, path);
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  const held = await heldMissingProject(page, project.id);
+  held.releaseSave();
+  await held.readArrived;
+  await page.getByRole("button", { name: "Display options" }).click();
+  await page.getByRole("menuitemradio", { name: "Board", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Board" })).toBeVisible();
+  held.releaseRead();
+  await expect(page).toHaveURL("/projects");
+});
+
+test("a missing project leaves after it is opened again", async ({ page }) => {
+  const { project, path, api } = await projectPage();
+  await openSignedIn(page, api, path);
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  const held = await heldMissingProject(page, project.id);
+  await page.getByRole("link", { name: "All projects" }).click();
+  const reopened = answered(
+    page,
+    "GET",
+    new RegExp(`/api/v1/outcomes/${project.id}$`),
+  );
+  await page.getByRole("link", { name: project.name, exact: true }).click();
+  await reopened;
+  await expect(page).toHaveURL(path);
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  held.releaseSave();
+  await held.readArrived;
+  held.releaseRead();
+  await expect(page).toHaveURL("/projects");
+});

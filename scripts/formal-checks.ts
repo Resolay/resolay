@@ -277,6 +277,14 @@ export const inventory = {
     ],
     invariants: ["unseenTextStays"],
   },
+  "agent-page-reads": {
+    actions: ["askForPage", "beginRead", "changeTask", "answerPage"],
+    invariants: ["noRequestJoinsAnOlderRead"],
+  },
+  "agent-task-cursor": {
+    actions: ["firstPage", "changeBoundaryStatus", "nextPage"],
+    invariants: ["continuationKeepsItsBoundary"],
+  },
   "saved-answers": {
     actions: [
       "startRequest",
@@ -937,6 +945,16 @@ export const checks = {
   "formal/comment-edits.tla.ts": {
     inventory: inventory["comment-edits"],
     minimumStates: 700,
+    singleWorker: true,
+  },
+  "formal/agent-page-reads.tla.ts": {
+    inventory: inventory["agent-page-reads"],
+    minimumStates: 15,
+    singleWorker: true,
+  },
+  "formal/agent-task-cursor.tla.ts": {
+    inventory: inventory["agent-task-cursor"],
+    minimumStates: 4,
     singleWorker: true,
   },
   "formal/saved-answers.tla.ts": {
@@ -1778,6 +1796,18 @@ export const checks = {
     "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
     valueIs("unseenTextLost", true),
     valueIs("comment", 0, "at"),
+  ),
+  "formal/mutants/agent-page-reads-joins-started.tla.ts": mutant(
+    "agent-page-reads",
+    "noRequestJoinsAnOlderRead",
+    "askForPage beginRead changeTask askForPage answerPage(0)",
+    valueIs("stale", true),
+  ),
+  "formal/mutants/agent-task-cursor-live-boundary.tla.ts": mutant(
+    "agent-task-cursor",
+    "continuationKeepsItsBoundary",
+    "firstPage changeBoundaryStatus nextPage",
+    valueIs("seen", [1, 0, 1, 2, 3]),
   ),
   "formal/mutants/saved-answers-no-session-check.tla.ts": mutant(
     "saved-answers",

@@ -166,8 +166,9 @@ for (const width of [1280, 390])
     const release = Promise.withResolvers<void>();
     await page.route(
       (url) =>
-        url.pathname === "/api/v1/tasks" &&
-        url.searchParams.get("holder") === agent.id,
+        url.pathname === "/api/v1/agent-tasks" ||
+        (url.pathname === "/api/v1/tasks" &&
+          url.searchParams.get("holder") === agent.id),
       async (route) => {
         agentRead.resolve();
         await release.promise;

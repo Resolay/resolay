@@ -115,7 +115,13 @@ export function LastUpdate({ row, id, className = "" }: Place & { row: Row }) {
   const { name } = useContext(RowActorLookup)(holderId, "a former member");
   const at = holderActedAt ?? heldSince(row);
   const words = useSyncExternalStore(everyTenSeconds, () =>
-    at ? lastUpdate(at, holderActedAt ? null : name) : "",
+    at
+      ? lastUpdate(
+          at,
+          holderActedAt ? null : name,
+          row.status?.type === "started",
+        )
+      : "",
   );
   return (
     <span

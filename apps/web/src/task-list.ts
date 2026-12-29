@@ -29,6 +29,7 @@ function priorityRank(task: ListedTask): number {
 }
 
 type SortKey = (task: ListedTask) => number | string;
+type LocalSort = Exclude<TaskSort, "statusHolderSince">;
 
 const updatedAt: SortKey = (task) => task.updatedAt;
 const createdAt: SortKey = (task) => task.createdAt;
@@ -42,7 +43,7 @@ const finishedAt =
 const priorityDueOn: SortKey = (task) =>
   `${priorityRank(task)}${task.dueOn === null ? "1" : `0${task.dueOn}`}`;
 
-const sortOrders: Record<TaskSort, { keyOf: SortKey; direction: 1 | -1 }> = {
+const sortOrders: Record<LocalSort, { keyOf: SortKey; direction: 1 | -1 }> = {
   updatedAt: { keyOf: updatedAt, direction: 1 },
   "-updatedAt": { keyOf: updatedAt, direction: -1 },
   createdAt: { keyOf: createdAt, direction: 1 },
@@ -64,7 +65,7 @@ function compare(a: number | string, b: number | string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function inSortOrder(sort: TaskSort) {
+function inSortOrder(sort: LocalSort) {
   const { keyOf, direction } = sortOrders[sort];
   return (a: ListedTask, b: ListedTask): number =>
     direction * (compare(keyOf(a), keyOf(b)) || compare(a.id, b.id));
@@ -72,7 +73,7 @@ function inSortOrder(sort: TaskSort) {
 
 export function mergeInSortOrder<Listed extends ListedTask>(
   lists: readonly (readonly Listed[])[],
-  sort: TaskSort,
+  sort: LocalSort,
 ): Listed[] {
   return uniqueById(lists.flat()).sort(inSortOrder(sort));
 }

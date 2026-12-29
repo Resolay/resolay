@@ -10,6 +10,7 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  listAgentTasksRoute,
   listTaskSpansRoute,
   listTasksRoute,
   restoreTaskRoute,
@@ -38,6 +39,7 @@ import {
   agentTaskCounts,
   createTask,
   findTask,
+  listAgentTasks,
   listTasks,
   locateCurrentTask,
   locateTask,
@@ -144,6 +146,15 @@ export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, now }: AppDependencies,
 ): void {
+  app.openapi(listAgentTasksRoute, async (c) => {
+    const auth = await authorizeVisit(c, db);
+    if ("denied" in auth) return auth.denied;
+    const query = c.req.valid("query");
+    const page = await listAgentTasks(db, auth.caller, query, now());
+    if ("problem" in page) return problem(c, page.problem);
+    return c.json(page, 200);
+  });
+
   app.openapi(withTeamQuery(listTasksRoute), async (c) => {
     const auth = await authorizeVisit(c, db);
     if ("denied" in auth) return auth.denied;

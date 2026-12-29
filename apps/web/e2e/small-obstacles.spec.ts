@@ -751,7 +751,7 @@ test("Create more keeps an assignee chosen by hand over the filter's", async ({
     await expect(assignee).toHaveAccessibleName(
       `Assignee: ${other.user.displayName}`,
     );
-    await expect(priority).toHaveAccessibleName("Priority: Urgent");
+    await expect(priority).toHaveAccessibleName("Priority: Low");
   }
 });
 

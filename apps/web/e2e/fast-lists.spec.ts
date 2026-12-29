@@ -39,14 +39,34 @@ async function twoFrames(page: Page) {
 
 async function trackLayoutShift(page: Page) {
   await page.addInitScript(() => {
-    const state = window as unknown as { __layoutShift: number };
+    const state = window as unknown as {
+      __layoutShift: number;
+      __layoutSources: unknown[];
+    };
     state.__layoutShift = 0;
+    state.__layoutSources = [];
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries() as unknown as {
         value: number;
         hadRecentInput: boolean;
+        sources: {
+          node: Node | null;
+          previousRect: DOMRect;
+          currentRect: DOMRect;
+        }[];
       }[]) {
-        if (!entry.hadRecentInput) state.__layoutShift += entry.value;
+        if (!entry.hadRecentInput) {
+          state.__layoutShift += entry.value;
+          state.__layoutSources.push([
+            entry.value,
+            entry.sources.map(({ node, previousRect, currentRect }) => [
+              node?.nodeName,
+              node?.textContent?.slice(0, 50),
+              previousRect.y,
+              currentRect.y,
+            ]),
+          ]);
+        }
       }
     }).observe({ type: "layout-shift", buffered: true });
   });
@@ -65,14 +85,14 @@ type CommitTrace = {
   __flushed?: { before: number; after: number };
 };
 
-async function trackRowCommits(page: Page) {
-  await page.addInitScript(() => {
+async function trackRowCommits(page: Page, selector = "main a[data-row]") {
+  await page.addInitScript((rowSelector) => {
     const w = window as unknown as CommitTrace;
     w.__rowCommits = [];
     w.__firstSet = null;
     let last = 0;
     new MutationObserver(() => {
-      const links = document.querySelectorAll("main a[data-row]");
+      const links = document.querySelectorAll(rowSelector);
       const count = links.length;
       if (count === last) return;
       last = count;
@@ -116,7 +136,7 @@ async function trackRowCommits(page: Page) {
         }
       }
     }).observe(document, { childList: true, subtree: true });
-  });
+  }, selector);
 }
 
 test("500 tasks mount 25 rows first, flush on a key, keep all rows once shown, and give titles and statuses bounded room", async ({
@@ -533,46 +553,146 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
 
   const shiftLimit = 0.005;
 
-  {
+  const view = await reader.api.request(createViewRoute, {
+    body: {
+      teamId: project.id,
+      name: "Work held by agents across the harbor",
+      filter: [],
+    },
+  });
+  for (const last of ["tasks", "statuses", "mentions"] as const) {
     const context = await browser.newContext({
       storageState,
-      viewport: { width: 1280, height: 800 },
+      viewport: { width: last === "mentions" ? 390 : 1280, height: 800 },
       serviceWorkers: "block",
     });
     await fromItsOwnAddress(context);
     const page = await context.newPage();
     await stopFollowingChanges(page);
     await trackLayoutShift(page);
-    const releaseAlpha = Promise.withResolvers<void>();
-    const betaAnswered = Promise.withResolvers<void>();
-    await page.route("**/api/v1/tasks?*", async (route) => {
-      const holder = new URL(route.request().url()).searchParams.get("holder");
-      if (holder === alpha.id) {
-        await releaseAlpha.promise;
-        await route.fallback();
-        return;
-      }
-      if (holder === beta.id) {
-        const response = await route.fetch();
-        await route.fulfill({ response });
-        betaAnswered.resolve();
-        return;
-      }
-      await route.fallback();
+    await trackRowCommits(
+      page,
+      `main a[data-row][href^="/tasks/${project.key}-"]`,
+    );
+    const main = page.getByRole("main");
+    const loading = main.getByRole("status").filter({ hasText: "Loading…" });
+    const matches = {
+      tasks: (url: URL) => url.pathname === "/api/v1/agent-tasks",
+      statuses: (url: URL) =>
+        url.pathname === `/api/v1/projects/${project.key}/statuses`,
+      mentions: (url: URL) =>
+        url.pathname === "/api/v1/notifications" &&
+        url.searchParams.get("holderMentionOnly") === "true",
+      view: (url: URL) => url.pathname === `/api/v1/views/${view.id}`,
+    };
+    const gate = () => ({
+      held: Promise.withResolvers<void>(),
+      release: Promise.withResolvers<void>(),
+      sent: Promise.withResolvers<void>(),
     });
-    const opening = page.goto("/agents");
-    await betaAnswered.promise;
-    await twoFrames(page);
-    releaseAlpha.resolve();
-    await opening;
-    await expect(
-      page.getByRole("heading", { name: new RegExp(alpha.displayName) }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: new RegExp(beta.displayName) }),
-    ).toBeVisible();
-    expect(await readLayoutShift(page)).toBeLessThan(shiftLimit);
-    await context.close();
+    const gates = {
+      tasks: gate(),
+      statuses: gate(),
+      mentions: gate(),
+      view: gate(),
+    };
+    const send = async (name: keyof typeof matches) => {
+      const gate = gates[name];
+      await gate.held.promise;
+      gate.release.resolve();
+      await gate.sent.promise;
+    };
+    try {
+      if (last === "tasks") {
+        await page.goto("/my-tasks/assigned");
+        await expect(
+          page.getByRole("region", {
+            name: "Mentions from agents",
+            exact: true,
+          }),
+        ).toBeVisible();
+      }
+      const names =
+        last === "tasks"
+          ? ([last] as const)
+          : last === "statuses"
+            ? (["tasks", "statuses", "mentions"] as const)
+            : (["view", "tasks", "statuses", "mentions"] as const);
+      for (const name of names) {
+        await page.route(
+          matches[name],
+          async (route) => {
+            const response = await route.fetch();
+            const gate = gates[name];
+            gate.held.resolve();
+            await gate.release.promise;
+            await route.fulfill({ response });
+            gate.sent.resolve();
+          },
+          { times: 1 },
+        );
+      }
+      const startShift = last === "tasks" ? await readLayoutShift(page) : 0;
+      if (last === "tasks")
+        await page
+          .getByRole("navigation", { name: "Main" })
+          .getByRole("link", { name: "Agents" })
+          .click();
+      else
+        await page.goto(
+          last === "mentions" ? `/agents?view=${view.id}` : "/agents",
+        );
+
+      if (last === "statuses") {
+        await send("mentions");
+        await send("tasks");
+      } else if (last === "mentions") {
+        await gates.view.held.promise;
+        await expect(
+          main.getByRole("heading", { name: /Open agent tasks/ }),
+        ).toHaveCount(0);
+        await expect(loading).toHaveCount(0);
+        await send("view");
+        await expect(
+          main.getByRole("heading", { name: /Open agent tasks/ }),
+        ).toBeVisible();
+        await send("tasks");
+        await send("statuses");
+      }
+      await gates[last].held.promise;
+      await expect(loading).toBeVisible();
+      const top = (await loading.boundingBox())?.y;
+      await twoFrames(page);
+      expect((await loading.boundingBox())?.y).toBe(top);
+      await expect(main.locator("a[data-row]")).toHaveCount(0);
+      await send(last);
+      await expect(
+        main.getByRole("heading", { name: new RegExp(alpha.displayName) }),
+      ).toBeVisible();
+      await expect(
+        main.getByRole("heading", { name: new RegExp(beta.displayName) }),
+      ).toBeVisible();
+      await expect(
+        main.getByText("Which pier should open first?"),
+      ).toBeVisible();
+      await expect(loading).toHaveCount(0);
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as unknown as CommitTrace).__rowCommits),
+        )
+        .toEqual([5]);
+      const spread = (await readLayoutShift(page)) - startShift;
+      const sources = await page.evaluate(
+        () =>
+          (window as unknown as { __layoutSources: unknown[] }).__layoutSources,
+      );
+      expect(spread, `${last} last: ${JSON.stringify(sources)}`).toBeLessThan(
+        shiftLimit,
+      );
+    } finally {
+      for (const { release } of Object.values(gates)) release.resolve();
+      await context.close();
+    }
   }
 
   {
