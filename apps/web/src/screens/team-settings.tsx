@@ -17,6 +17,7 @@ import {
   setProjectMemberRoute,
   type TaskTemplate,
   TemplateFields,
+  teamDescriptionLimit,
   type UpdateProject,
   updateLabelRoute,
   updateProjectRoute,
@@ -36,6 +37,7 @@ import { flushSync } from "react-dom";
 import {
   actorsQuery,
   api,
+  joinableTeamsQuery,
   labelGroupsQuery,
   labelsQuery,
   managesProject,
@@ -234,7 +236,11 @@ function NameAndKey({ project }: { project: Project }) {
     mutationFn: (form: FormData) =>
       api.request(updateProjectRoute, {
         params: { key: project.key },
-        body: { name: textOf(form, "name"), key: textOf(form, "key") },
+        body: {
+          name: textOf(form, "name"),
+          key: textOf(form, "key"),
+          description: textOf(form, "description"),
+        },
       }),
     onSuccess: async (updated) => {
       if (updated.key !== project.key) {
@@ -245,7 +251,10 @@ function NameAndKey({ project }: { project: Project }) {
         });
         queryClient.removeQueries({ queryKey: ["tasks"] });
       }
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries(joinableTeamsQuery),
+      ]);
     },
   });
   const errors = fieldErrors(update.error);
@@ -289,6 +298,15 @@ function NameAndKey({ project }: { project: Project }) {
               : errors.get("/key")
           }
         />
+        <div className="min-w-0 md:col-span-2">
+          <TextField
+            label="Description (optional)"
+            name="description"
+            maxLength={teamDescriptionLimit}
+            defaultValue={project.description ?? ""}
+            error={errors.get("/description")}
+          />
+        </div>
         <div className="md:col-span-2">
           <Button type="submit" variant="primary" disabled={update.isPending}>
             Save

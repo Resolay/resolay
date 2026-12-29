@@ -32,7 +32,10 @@ import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 import { LeaveTeam } from "./leave-team.tsx";
 
-type ListedTeam = Pick<JoinableTeam, "key" | "name" | "visibility">;
+type ListedTeam = Pick<
+  JoinableTeam,
+  "key" | "name" | "description" | "visibility"
+>;
 
 export function JoinTeam({ team }: { team: ListedTeam }) {
   const [confirming, setConfirming] = useState(false);
@@ -108,9 +111,8 @@ export function JoinTeam({ team }: { team: ListedTeam }) {
 }
 
 function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
-  return (
+  const name = (
     <>
-      <TeamTile name={team.name} />
       {opens ? (
         <Link
           to="/teams/$key"
@@ -126,6 +128,21 @@ function TeamName({ team, opens }: { team: ListedTeam; opens: boolean }) {
       )}
       <span className="font-mono text-xs text-ink-muted">{team.key}</span>
       {team.visibility === "private" && <PrivateTeamIcon label="Private" />}
+    </>
+  );
+  return (
+    <>
+      <TeamTile name={team.name} />
+      {team.description ? (
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">{name}</div>
+          <p className="wrap-anywhere text-xs text-ink-muted">
+            {team.description}
+          </p>
+        </div>
+      ) : (
+        name
+      )}
     </>
   );
 }

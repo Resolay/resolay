@@ -822,7 +822,7 @@ export function createMcpServer(
   register(
     "list_teams",
     {
-      description: "List the teams you can see.",
+      description: "List the teams you can see, with their descriptions.",
       inputSchema: listTeamsRoute.request.query,
     },
     (query) => answer(() => list(listTeamsRoute, { query })),
@@ -831,7 +831,7 @@ export function createMcpServer(
   register(
     "get_team",
     {
-      description: "Get a team by its key.",
+      description: "Get a team by its key, with its description.",
       inputSchema: z.object({ query: getTeamRoute.request.params.shape.key }),
     },
     ({ query }) =>

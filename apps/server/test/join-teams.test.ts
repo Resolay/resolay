@@ -1,7 +1,8 @@
 import { EventsPage, Project, problemType } from "@resolay/schema";
 import { expect, test } from "vitest";
+import { dispatchOnce } from "../src/events/dispatcher.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
-import { type Credentials, send } from "./client.ts";
+import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   createProject,
   personalToken,
@@ -14,6 +15,7 @@ import {
   settledBeforeTeardown,
   untilWaitingOnALock,
 } from "./held-locks.ts";
+import { startReceiver } from "./receiver.ts";
 import { person } from "./task-fixtures.ts";
 
 const mcp = { "Resolay-Client": "mcp" };
@@ -62,7 +64,7 @@ async function roleIn({ app }: Workspace, as: Credentials, key: string) {
   return sent.status === 200 ? Project.parse(sent.body).myRole : sent.status;
 }
 
-test("the list of teams to join names each team the caller has not joined and may join, with its ID, key, name and visibility only", async () => {
+test("the list of teams to join names each team the caller has not joined and may join", async () => {
   const { workspace, mia, ada, closed, open } = await setup();
   const first = await send(workspace.app, "GET", "/api/v1/teams/ACM", {
     as: workspace.admin,
@@ -72,15 +74,23 @@ test("the list of teams to join names each team the caller has not joined and ma
       id: Project.parse(first.body).id,
       key: "ACM",
       name: "Acme",
+      description: null,
       visibility: "private",
     },
     {
       id: closed.id,
       key: "CLOSED",
       name: "CLOSED project",
+      description: null,
       visibility: "private",
     },
-    { id: open.id, key: "OPEN", name: "OPEN project", visibility: "public" },
+    {
+      id: open.id,
+      key: "OPEN",
+      name: "OPEN project",
+      description: null,
+      visibility: "public",
+    },
   ];
   expect(await joinable(workspace, ada.credentials)).toEqual({
     data: entries,
@@ -107,6 +117,108 @@ test("the list of teams to join names each team the caller has not joined and ma
       query: `?limit=2&cursor=${page.nextCursor}`,
     }),
   ).toEqual({ data: [entries[2]], nextCursor: null });
+});
+
+test("private descriptions follow team read access, and only team managers change them", async () => {
+  const { workspace, lead, mia, ada, closed, open } = await setup();
+  const { app, admin: owner } = workspace;
+  const privateText = "Coordinate private work";
+  const publicText = "Coordinate public work";
+  const receiver = await startReceiver();
+  expect(
+    (
+      await send(app, "POST", "/api/v1/webhooks", {
+        as: owner,
+        body: { resource: "team", teamId: closed.id, url: receiver.url },
+      })
+    ).status,
+  ).toBe(201);
+  const change = (key: string, as: Credentials, description: string) =>
+    send(app, "PATCH", `/api/v1/teams/${key}`, { as, body: { description } });
+  expect((await change(open.key, lead.credentials, publicText)).status).toBe(
+    200,
+  );
+  expect((await change(open.key, mia.credentials, "Other")).status).toBe(404);
+  expect((await change(closed.key, ada.credentials, "Other")).status).toBe(404);
+  expect((await change(closed.key, owner, "Previous purpose")).status).toBe(
+    200,
+  );
+  expect((await change(closed.key, lead.credentials, privateText)).status).toBe(
+    200,
+  );
+
+  const read = (path: string, as: Credentials) =>
+    send(app, "GET", `/api/v1/${path}`, { as });
+  const updates = "events?types=project.updated&limit=500";
+  for (const as of [mia.credentials, ada.credentials]) {
+    const listed = await read("teams", as);
+    expect(listed.status).toBe(200);
+    expect(listed.body).toMatchObject({
+      data: expect.arrayContaining([
+        expect.objectContaining({ key: open.key, description: publicText }),
+      ]),
+    });
+    expect(listed.text).not.toContain(closed.id);
+    const joinable = await read("joinable-teams", as);
+    expect(joinable.status).toBe(200);
+    expect(joinable.body).toMatchObject({
+      data: expect.arrayContaining([
+        expect.objectContaining({ key: open.key, description: publicText }),
+      ]),
+    });
+    expect(joinable.text).not.toContain(privateText);
+    expect((await read(`teams/${closed.key}`, as)).status).toBe(404);
+    const found = await read(`tasks?q=${encodeURIComponent(privateText)}`, as);
+    expect([found.status, found.body]).toMatchObject([200, { data: [] }]);
+    const feed = await read(updates, as);
+    expect(feed.status).toBe(200);
+    expect(feed.text).toContain(publicText);
+    expect(feed.text).not.toContain(closed.id);
+    expect(feed.text).not.toContain(privateText);
+  }
+  expect((await read("joinable-teams", ada.credentials)).body).toMatchObject({
+    data: expect.arrayContaining([
+      expect.objectContaining({ key: closed.key, description: null }),
+    ]),
+  });
+  expect((await read("joinable-teams", owner)).body).toMatchObject({
+    data: expect.arrayContaining([
+      expect.objectContaining({ key: closed.key, description: privateText }),
+    ]),
+  });
+  const changed = expect.objectContaining({
+    type: "project.updated",
+    data: {
+      object: expect.objectContaining({
+        id: closed.id,
+        description: privateText,
+      }),
+      previous: { description: "Previous purpose" },
+    },
+  });
+  expect((await read(updates, lead.credentials)).body).toMatchObject({
+    data: expect.arrayContaining([changed]),
+  });
+  await dispatchOnce(dispatcherFor(workspace));
+  expect(receiver.received.map(({ body }) => JSON.parse(body))).toContainEqual(
+    changed,
+  );
+  expect((await read("me", lead.credentials)).body).toMatchObject({
+    teams: expect.arrayContaining([
+      expect.objectContaining({ key: closed.key, description: privateText }),
+    ]),
+  });
+  expect((await join(workspace, ada.credentials, closed.key)).status).toBe(204);
+  expect(
+    (await read(`teams/${closed.key}`, ada.credentials)).body,
+  ).toMatchObject({
+    description: privateText,
+  });
+  expect(
+    (await change(closed.key, ada.credentials, "New purpose")).status,
+  ).toBe(200);
+  await setMember(workspace, closed.key, mia.id, "member", lead.credentials);
+  expect((await change(closed.key, mia.credentials, "Other")).status).toBe(403);
 });
 
 test("a browser session joins a team as a member, and a token gets 403 session-required", async () => {

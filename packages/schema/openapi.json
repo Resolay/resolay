@@ -1222,6 +1222,12 @@
           "name": {
             "type": "string"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role": {
             "$ref": "#/components/schemas/ProjectRole"
           }
@@ -3246,6 +3252,12 @@
           "name": {
             "type": "string"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "agentGuidance": {
             "type": [
               "string",
@@ -3356,6 +3368,15 @@
             "minLength": 1,
             "maxLength": 100
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "pattern": "^[^\\r\\n\\u0085\\u2028\\u2029]*$",
+            "description": "One paragraph of plain text. Blank or null clears it."
+          },
           "agentGuidance": {
             "type": [
               "string",
@@ -3398,6 +3419,15 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255,
+            "pattern": "^[^\\r\\n\\u0085\\u2028\\u2029]*$",
+            "description": "One paragraph of plain text. Blank or null clears it."
           },
           "agentGuidance": {
             "type": [
@@ -3532,6 +3562,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "visibility": {
             "$ref": "#/components/schemas/TeamVisibility"
@@ -10143,6 +10179,12 @@
           "name": {
             "type": "string"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "agentGuidance": {
             "type": [
               "string",
@@ -10276,6 +10318,12 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "agentGuidance": {
                     "type": [

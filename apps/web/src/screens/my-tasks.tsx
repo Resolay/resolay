@@ -168,6 +168,13 @@ export function MyTasksLayout() {
         <div className="mt-3 grid min-h-8 grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2">
           <OnlyWhatIHold on={search.holder === "me"} />
           {online && <AgentTaskCounts />}
+          <p
+            id="only-what-i-hold-description"
+            className="col-span-2 hidden px-2 text-xs text-ink-muted peer-focus:block peer-aria-checked:block"
+          >
+            Shows tasks assigned to you with no current delegate, plus tasks
+            delegated to you.
+          </p>
         </div>
       )}
       <CatchBoundary getResetKey={() => viewType} errorComponent={MyTasksError}>
@@ -194,8 +201,9 @@ function OnlyWhatIHold({ on }: { on: boolean }) {
       type="button"
       role="switch"
       aria-checked={on}
+      aria-describedby="only-what-i-hold-description"
       onClick={() => navigate({ to: "/my-tasks/assigned", search })}
-      className="inline-flex h-7 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
+      className="peer inline-flex h-7 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
     >
       Only what I hold
       <SwitchTrack on={on} />

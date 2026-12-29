@@ -1028,6 +1028,7 @@ export const project = pgTable(
     id: uuidv7().primaryKey().$type<ProjectId>(),
     key: text().notNull().unique(uniqueConstraint.projectKey),
     name: text().notNull(),
+    description: text(),
     nextNumber: integer().notNull().default(1),
     mergedDefaultOnly: boolean().notNull().default(false),
     agentGuidance: text(),

@@ -172,6 +172,7 @@ function purgePart(db: Database, id: ProjectId, generation: number) {
       .update(project)
       .set({
         name: "",
+        description: null,
         agentGuidance: null,
         visibility: "private",
         nextNumber: 1,

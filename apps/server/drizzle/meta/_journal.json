@@ -512,6 +512,13 @@
       "when": 1798512377699,
       "tag": "0072_task_manual_order",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798518228793,
+      "tag": "0073_team_description",
+      "breakpoints": true
     }
   ]
 }
