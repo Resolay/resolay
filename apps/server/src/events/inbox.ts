@@ -1,5 +1,5 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
-import { and, asc, gt, inArray, lte, max, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, max, sql } from "drizzle-orm";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import {
   archivedNow,
@@ -84,6 +84,22 @@ export async function fanOutNotifications(db: Database) {
 export async function newestEventSeq(db: Queryable): Promise<number> {
   const [newest] = await db.select({ seq: max(event.seq) }).from(event);
   return newest?.seq ?? 0;
+}
+
+export async function newestTaskEventSeq(
+  db: Queryable,
+  taskId: TaskId,
+): Promise<number> {
+  const [newest] = await db
+    .select({ seq: max(event.seq) })
+    .from(event)
+    .where(eq(event.taskId, taskId));
+  if (newest?.seq !== null && newest?.seq !== undefined) return newest.seq;
+  const [notified] = await db
+    .select({ seq: max(notification.eventSeq) })
+    .from(notification)
+    .where(eq(notification.taskId, taskId));
+  return notified?.seq ?? 0;
 }
 
 export async function fanOutEventsAfter(

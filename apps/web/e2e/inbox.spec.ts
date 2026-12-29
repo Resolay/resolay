@@ -3,11 +3,14 @@ import {
   type CommentId,
   createAgentRoute,
   createCommentRoute,
+  createOutcomeRoute,
+  createOutcomeUpdateRoute,
   createProjectRoute,
   createTaskRoute,
   deleteCommentRoute,
   getTaskRoute,
   listNotificationsRoute,
+  listOutcomeNoticesRoute,
   listStatusesRoute,
   Notification,
   type NotificationType,
@@ -79,6 +82,16 @@ async function untilInbox(
       { timeout: 15_000 },
     )
     .toEqual(expected);
+}
+
+async function untilNotices(reader: Reader, count: number) {
+  await expect
+    .poll(
+      async () =>
+        (await reader.api.request(listOutcomeNoticesRoute)).data.length,
+      { timeout: 15_000 },
+    )
+    .toBe(count);
 }
 
 function markedReadOrUnread(page: Page) {
@@ -1542,6 +1555,106 @@ test("Shift+Backspace archives the read notifications and keeps the unread ones"
   await expect(row("Plan the offsite")).toContainText("Unread");
 });
 
+test("Shift+Backspace archives read task and project update notifications together, moves focus to the unread notice, and Undo brings both back as read", async ({
+  page,
+}) => {
+  const { api, project, reader, assign } = await setUp();
+  const suffix = uniqueSuffix();
+  await assign("Review the launch checklist");
+  const readOutcome = await api.request(createOutcomeRoute, {
+    body: { name: `Alpha ${suffix}`, leadTeamId: project.id, teamIds: [] },
+  });
+  await api.request(createOutcomeUpdateRoute, {
+    params: { id: readOutcome.id },
+    body: { health: "onTrack", body: `@${reader.user.handle} launch ready.` },
+  });
+  const unreadOutcome = await api.request(createOutcomeRoute, {
+    body: { name: `Beta ${suffix}`, leadTeamId: project.id, teamIds: [] },
+  });
+  await api.request(createOutcomeUpdateRoute, {
+    params: { id: unreadOutcome.id },
+    body: { health: "atRisk", body: `@${reader.user.handle} check metrics.` },
+  });
+  await untilInbox(reader, [
+    { title: "Review the launch checklist", type: "taskAssignedToYou" },
+  ]);
+  await untilNotices(reader, 2);
+
+  const row = await openInbox(page, reader);
+  const taskRow = row("Review the launch checklist");
+  const readNotice = row(readOutcome.name);
+  const unreadNotice = row(unreadOutcome.name);
+
+  await taskRow.focus();
+  await page.keyboard.press("u");
+  await expect(taskRow).not.toContainText("Unread");
+
+  await readNotice.focus();
+  await page.keyboard.press("u");
+  await expect(readNotice).not.toContainText("Unread");
+
+  await page.keyboard.press("Shift+Backspace");
+  await expect(taskRow).toHaveCount(0);
+  await expect(readNotice).toHaveCount(0);
+  await expect(unreadNotice).toBeVisible();
+  await expect(unreadNotice).toContainText("Unread");
+  await expect(unreadNotice).toBeFocused();
+
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const status = page.getByRole("status").filter({ has: undo });
+  await expect(status).toHaveCount(1);
+  await expect(status).toContainText("Archived read notifications");
+
+  await undo.click();
+  await expect(taskRow).toBeVisible();
+  await expect(taskRow).not.toContainText("Unread");
+  await expect(readNotice).toBeVisible();
+  await expect(readNotice).not.toContainText("Unread");
+  await expect(unreadNotice).toContainText("Unread");
+
+  await page.reload();
+  await expect(taskRow).toBeVisible();
+  await expect(taskRow).not.toContainText("Unread");
+  await expect(readNotice).toBeVisible();
+  await expect(readNotice).not.toContainText("Unread");
+  await expect(unreadNotice).toContainText("Unread");
+});
+
+test("Archive read in the Inbox actions menu works when the tab holds only a read project update", async ({
+  page,
+}) => {
+  const { api, project, reader } = await setUp();
+  const suffix = uniqueSuffix();
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: `Gamma ${suffix}`, leadTeamId: project.id, teamIds: [] },
+  });
+  await api.request(createOutcomeUpdateRoute, {
+    params: { id: outcome.id },
+    body: { health: "onTrack", body: `@${reader.user.handle} all clear.` },
+  });
+  await untilNotices(reader, 1);
+
+  const row = await openInbox(page, reader);
+  const notice = row(outcome.name);
+  await notice.focus();
+  await page.keyboard.press("u");
+  await expect(notice).not.toContainText("Unread");
+
+  await page.getByRole("button", { name: "Inbox actions" }).click();
+  const archive = page.getByRole("menuitem", { name: "Archive read" });
+  await expect(archive).toBeEnabled();
+  await archive.click();
+  await expect(notice).toHaveCount(0);
+
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+    "Archived read notifications",
+  );
+  await undo.click();
+  await expect(notice).toBeVisible();
+  await expect(notice).not.toContainText("Unread");
+});
+
 for (const width of [1280, 390]) {
   test.describe(`Inbox actions at ${width} pixels`, () => {
     test.use({ hasTouch: width === 390, viewport: { width, height: 844 } });
@@ -2038,6 +2151,64 @@ test.describe("while the test can hold the archive request", () => {
       await expect(row(older.title)).toBeVisible();
     });
   }
+
+  test("Archive read brings back a failed project update, shows the error, and lets Undo restore the archived task", async ({
+    page,
+  }) => {
+    const { api, project, reader, assign } = await setUp();
+    const suffix = uniqueSuffix();
+    await assign("Prepare the rollout");
+    const outcome = await api.request(createOutcomeRoute, {
+      body: { name: `Delta ${suffix}`, leadTeamId: project.id, teamIds: [] },
+    });
+    await api.request(createOutcomeUpdateRoute, {
+      params: { id: outcome.id },
+      body: { health: "onTrack", body: `@${reader.user.handle} ready.` },
+    });
+    await untilInbox(reader, [
+      { title: "Prepare the rollout", type: "taskAssignedToYou" },
+    ]);
+    await untilNotices(reader, 1);
+    const [notification] = await inboxOf(reader);
+    if (!notification) throw new Error("Expected a notification");
+    await reader.api.request(updateNotificationRoute, {
+      params: { id: notification.id },
+      body: { read: true },
+    });
+    await stopFollowingChanges(page);
+
+    const row = await openInbox(page, reader);
+    const taskRow = row("Prepare the rollout");
+    const noticeRow = row(outcome.name);
+    await noticeRow.focus();
+    await page.keyboard.press("u");
+    await expect(noticeRow).not.toContainText("Unread");
+
+    await page.route(
+      "**/api/v1/outcome-notices/*",
+      (route) => {
+        if (route.request().method() === "PATCH")
+          return route.fulfill({ status: 500 });
+        return route.fallback();
+      },
+      { times: 1 },
+    );
+
+    await page.keyboard.press("Shift+Backspace");
+    await expect(taskRow).toHaveCount(0);
+    await expect(noticeRow).toBeVisible();
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+      "Archived read notifications",
+    );
+    await undo.click();
+    await expect(taskRow).toBeVisible();
+    await expect(taskRow).not.toContainText("Unread");
+    await expect(noticeRow).toBeVisible();
+    await expect(noticeRow).not.toContainText("Unread");
+  });
 });
 
 test("Back to Inbox after J and K restores the last row and the list scroll", async ({
@@ -3025,7 +3196,7 @@ test("Inbox shows hand-back and delegation notes on one line, and names finished
 });
 
 async function openTaskForComments(page: Page) {
-  const { api, reader, assign } = await setUp();
+  const { api, project, reader, assign } = await setUp();
   const task = await assign("Check the open task");
   await untilInbox(reader, [{ title: task.title, type: "taskAssignedToYou" }]);
   const path = `/api/v1/tasks/${task.identifier}`;
@@ -3087,6 +3258,10 @@ async function openTaskForComments(page: Page) {
     expect(await readAt()).toBeNull();
     expect(sequences).toEqual([expect.any(Number)]);
   };
+  const addUnrelatedTask = () =>
+    api.request(createTaskRoute, {
+      body: { projectId: project.id, title: "Unrelated activity" },
+    });
   return {
     path,
     readPath,
@@ -3094,6 +3269,7 @@ async function openTaskForComments(page: Page) {
     inboxLink,
     sequences,
     addComment,
+    addUnrelatedTask,
     seeComment,
     readAt,
     failCommentRead,
@@ -3175,6 +3351,7 @@ test.describe("when a read for the open task is held or fails", () => {
         "GET",
         new RegExp(`^${task.path}/timeline$`),
       );
+      await task.addUnrelatedTask();
       await focusTask(page);
       expect((await refreshed).ok()).toBe(true);
     });
@@ -3204,7 +3381,7 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   page,
   context,
 }) => {
-  const { api, reader, assign } = await setUp();
+  const { api, project, reader, assign } = await setUp();
   const opened = await assign("Verify nightly backup");
   const peeked = await assign("Inspect queue lag");
   const snoozed = await assign("Audit key rotation");
@@ -3298,6 +3475,9 @@ test("opening a task marks its unread notifications read, while hover, Peek, a b
   const timelinePath = new RegExp(
     `^/api/v1/tasks/${opened.identifier}/timeline$`,
   );
+  await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Unrelated activity" },
+  });
   const returned = answered(page, "GET", timelinePath);
   await page.evaluate(() => {
     document.hasFocus = () => true;
