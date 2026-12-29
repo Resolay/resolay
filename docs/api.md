@@ -391,6 +391,14 @@ Each page names the view and the version whose filter it used, as `"view": { "id
 
 A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` or `updated` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
 
+### Preview a workspace filter for the web app
+
+`POST /workspace-views/preview` requires `read` and returns a `GET /tasks` page without saving anything. Send `{"filter":[],"timeZone":"UTC"}` for unarchived tasks across all teams you can read. Add `statusType` for one board column, `sort` (default `-updatedAt`, no `manual`), `limit` or `cursor`.
+
+The filter adds `team` IDs and `statusType` to the conditions above. Both operators work with every field. An empty `is` matches nothing and an empty `isNot` excludes nothing. Status and label IDs match exactly, even when names repeat across teams.
+
+Keep the same caller, filter, time zone, sort and column between pages. Restart without a cursor on `400 validation` at `/cursor`.
+
 ## Favorites
 
 Favorites are a person's own short list of teams, saved views, projects and tasks, in an order that the person chooses. Nobody else sees the list. Reads require `read` and writes require `tasks:write`. An agent has no favorites and gets `403 humans-only`.

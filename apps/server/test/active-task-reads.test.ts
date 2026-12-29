@@ -33,6 +33,7 @@ import {
 } from "./task-fixtures.ts";
 
 const decisions = {
+  previewWorkspaceView: "list",
   listTasks: "list",
   listAgentTasks: "list",
   listTaskSpans: "list",
@@ -202,7 +203,13 @@ test("task reads match missing tasks during deletion and return the original byt
   };
   const missing = randomUUID();
   const read = async (as: Credentials, path: string) => {
-    const { status, text } = await send(app, "GET", path, { as });
+    const { status, text } =
+      path === "/api/v1/workspace-views/preview"
+        ? await send(app, "POST", path, {
+            as,
+            body: { filter: [], timeZone: "UTC" },
+          })
+        : await send(app, "GET", path, { as });
     return { status, text };
   };
   const checks = [];
