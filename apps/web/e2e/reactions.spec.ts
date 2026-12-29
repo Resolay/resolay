@@ -100,6 +100,27 @@ const card = (page: Page, id: string) => page.locator(`#comment-${id}`);
 const addButton = (scope: Locator) =>
   scope.getByRole("button", { name: "Add reaction", exact: true });
 
+async function holdFirstReaction(page: Page, path: RegExp) {
+  let release!: () => void;
+  let markArrived!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const arrived = new Promise<void>((resolve) => {
+    markArrived = resolve;
+  });
+  await page.route(
+    path,
+    async (route) => {
+      markArrived();
+      await blocked;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return { arrived, release };
+}
+
 test("comments of every kind support reactions, keyboard, two people, focus stability, and zero extra reads", async ({
   page,
 }) => {
@@ -248,6 +269,103 @@ test("comments of every kind support reactions, keyboard, two people, focus stab
 
   const axe = await new AxeBuilder({ page }).withTags(wcag).analyze();
   expect(axe.violations).toEqual([]);
+});
+
+test("a second click removes a reaction while the first write is held", async ({
+  page,
+}) => {
+  const { alice, task, comment } = await setup();
+  await stopFollowingChanges(page);
+  await openSignedIn(page, alice.api, `/tasks/${task.identifier}`);
+  const main = card(page, comment.id);
+  const path = new RegExp(`/api/v1/comments/${comment.id}/reactions$`);
+  const first = await holdFirstReaction(page, path);
+  try {
+    await addButton(main).click();
+    await page
+      .getByRole("dialog", { name: "Add reaction" })
+      .getByRole("button", { name: "👍" })
+      .click();
+    await first.arrived;
+    const pill = main.getByRole("button", {
+      name: `👍 1, ${alice.user.displayName}`,
+    });
+    await expect(pill).toHaveAttribute("aria-pressed", "true");
+    const removed = page
+      .waitForResponse((response) => {
+        const request = response.request();
+        return (
+          request.method() === "PUT" &&
+          path.test(new URL(response.url()).pathname) &&
+          (request.postDataJSON() as { active: boolean }).active === false
+        );
+      })
+      .catch(() => null);
+    await pill.click();
+    await expect(main.locator("button[aria-pressed]")).toHaveCount(0);
+    first.release();
+    const response = await removed;
+    expect(response?.status()).toBe(200);
+    expect((await response?.json())?.reactions).toEqual([]);
+    await expect(main.locator("button[aria-pressed]")).toHaveCount(0);
+  } finally {
+    first.release();
+  }
+});
+
+test("two reaction clicks stay visible while the first write is held", async ({
+  page,
+}) => {
+  const { alice, task, comment } = await setup();
+  await stopFollowingChanges(page);
+  await openSignedIn(page, alice.api, `/tasks/${task.identifier}`);
+  const main = card(page, comment.id);
+  const path = new RegExp(`/api/v1/comments/${comment.id}/reactions$`);
+  const first = await holdFirstReaction(page, path);
+  try {
+    await addButton(main).click();
+    await page
+      .getByRole("dialog", { name: "Add reaction" })
+      .getByRole("button", { name: "👍" })
+      .click();
+    await first.arrived;
+    const thumbs = main.getByRole("button", {
+      name: `👍 1, ${alice.user.displayName}`,
+    });
+    await expect(thumbs).toHaveAttribute("aria-pressed", "true");
+    const secondSaved = page
+      .waitForResponse((response) => {
+        const request = response.request();
+        return (
+          request.method() === "PUT" &&
+          path.test(new URL(response.url()).pathname) &&
+          (request.postDataJSON() as { emoji: string }).emoji === "🎉"
+        );
+      })
+      .catch(() => null);
+    await addButton(main).click();
+    await page
+      .getByRole("dialog", { name: "Add reaction" })
+      .getByRole("button", { name: "🎉" })
+      .click();
+    const party = main.getByRole("button", {
+      name: `🎉 1, ${alice.user.displayName}`,
+    });
+    await expect(thumbs).toHaveAttribute("aria-pressed", "true");
+    await expect(party).toHaveAttribute("aria-pressed", "true");
+    first.release();
+    const response = await secondSaved;
+    expect(response?.status()).toBe(200);
+    expect(
+      ((await response?.json())?.reactions ?? [])
+        .map((reaction: { emoji: string }) => reaction.emoji)
+        .sort(),
+    ).toEqual(["👍", "🎉"].sort());
+    await expect(thumbs).toHaveAttribute("aria-pressed", "true");
+    await expect(party).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    first.release();
+  }
 });
 
 test.describe("without service worker", () => {
