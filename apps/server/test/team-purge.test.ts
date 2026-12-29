@@ -60,6 +60,9 @@ const references = {
   "outcome.id,lead_team_id -> outcome_team.outcome_id,team_id":
     "stop for shared lead, remove sole project",
   "outcome.lead_id -> actor.id": "keep target",
+  "outcome_notice.outcome_update_id -> outcome_update.id cascade":
+    "remove notices of removed updates",
+  "outcome_notice.user_id -> app_user.actor_id": "keep target",
   "outcome_team.outcome_id -> outcome.id": "remove participation",
   "outcome_team.team_id -> project.id": "remove participation",
   "outcome_update.outcome_id -> outcome.id cascade":
@@ -98,6 +101,9 @@ const references = {
   "task_pull_request.created_by -> actor.id": "keep target",
   "task_pull_request.pull_request_id -> pull_request.id": "keep target",
   "task_pull_request.task_id -> task.id": "remove",
+  "task_relation.created_by_id -> actor.id": "keep target",
+  "task_relation.task_a -> task.id cascade": "remove link",
+  "task_relation.task_b -> task.id cascade": "remove link",
   "task_subscriber.task_id -> task.id cascade": "remove",
   "task_subscriber.user_id -> app_user.actor_id": "keep target",
   "task_template.team_id -> project.id": "remove",
@@ -134,6 +140,37 @@ test("every foreign key reachable from a team has a removal decision", async () 
   expect(rows.map(({ link }) => link).sort()).toEqual(
     Object.keys(references).sort(),
   );
+});
+
+test("purging a team removes related task links across teams and keeps the staying task", async () => {
+  const { workspace, admin, pool, db, team, live, expire, count } =
+    await setup();
+  const goingA = await newTask(workspace, admin, {
+    teamId: team.id,
+    title: "Going A",
+  });
+  const goingB = await newTask(workspace, admin, {
+    teamId: team.id,
+    title: "Going B",
+  });
+  const staying = await newTask(workspace, admin, {
+    teamId: live.id,
+    title: "Staying",
+  });
+  written(
+    await patchTask(workspace, admin, goingA.id, {
+      related: [goingB.id, staying.id],
+    }),
+  );
+  await expire();
+  await purgeDueTeams(db);
+  expect(await count()).toBe(0);
+  expect((await pool.query("select 1 from task_relation")).rows).toEqual([]);
+  const kept = await send(workspace.app, "GET", `/api/v1/tasks/${staying.id}`, {
+    as: admin,
+  });
+  expect(kept.status, kept.text).toBe(200);
+  expect(kept.body).toMatchObject({ id: staying.id, related: [] });
 });
 
 async function setup() {

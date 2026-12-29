@@ -8,3 +8,17 @@ export function fromYearOne<T extends z.ZodType<string>>(schema: T) {
 }
 
 export const Instant = fromYearOne(z.iso.datetime({ offset: true }));
+
+function namesTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone });
+    return /^[a-z]/i.test(timeZone);
+  } catch {
+    return false;
+  }
+}
+
+export const TimeZone = z
+  .string()
+  .refine(namesTimeZone, "Unknown time zone.")
+  .openapi({ description: "An IANA name, such as `Europe/Berlin`." });

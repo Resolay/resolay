@@ -220,7 +220,7 @@ const fieldNotes = new Map(
     "Send the original task ID or identifier alone to cancel a copy, or null to undo.":
       "duplicateOf",
     "Task IDs, or identifiers such as ENG-42.":
-      "blocks blockedBy removeBlocks removeBlockedBy",
+      "blocks blockedBy removeBlocks removeBlockedBy related removeRelated",
   }).flatMap(([note, keys]) =>
     keys.split(" ").map((key) => [key, note] as const),
   ),
@@ -440,6 +440,7 @@ export function createMcpServer(
         });
         return {
           ...withTeamId(task),
+          ...(task.related ? { related: task.related.map(withTeamId) } : {}),
           ...(task.graph ? { graph: withGraphTeamIds(task.graph) } : {}),
         };
       }),
@@ -897,9 +898,17 @@ export function createMcpServer(
     {
       description:
         "Projects (named outcomes in API version 1): an outcome that several teams share. Get a project by its ID, with its latest update summary in `latestUpdate`.",
-      inputSchema: getOutcomeRoute.request.params.strict(),
+      inputSchema: getOutcomeRoute.request.params
+        .extend(getOutcomeRoute.request.query.shape)
+        .strict(),
     },
-    (params) => answer(() => client.request(getOutcomeRoute, { params })),
+    ({ id, timeZone }) =>
+      answer(() =>
+        client.request(getOutcomeRoute, {
+          params: { id },
+          query: timeZone ? { timeZone } : {},
+        }),
+      ),
   );
 
   register(

@@ -51,6 +51,7 @@ const allowedLabels: Record<string, readonly string[]> = {
     "The task may leave its project if the destination team does not participate.",
     "The task leaves the project .",
   ],
+  "/ui/task-filters.tsx": ["Project", "No project"],
   "/ui/task-key-menu.tsx": ["Some tasks leave their project."],
   "/ui/task-compose-dialog.tsx": [
     "Project",

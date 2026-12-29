@@ -157,6 +157,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be active and able to use the team |
 | `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
 | `outcome-archived`           | 422    | The project is archived                                                      |
+| `task-archived`              | 422    | The task is archived                                                         |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
@@ -207,6 +208,8 @@ The response is `{"changed":true}` or `{"changed":false}` if the task was alread
 To cancel a copy, send `{"duplicateOf":"ENG-41"}` alone to `PATCH /tasks/ENG-52` with the copy's `If-Match`. Choose an unarchived original that isn't canceled. Send `{"duplicateOf":null}` to restore the prior status, or the team's first unstarted status if the old one is gone. Changing only the link on an already canceled copy leaves its status, version and timestamps unchanged. Reopening the copy removes the link.
 
 Read `GET /tasks/{ref}` for the original (`duplicateOf`) and direct copies (`duplicates`) you can see. List rows include only `duplicateOf`. Both use current identifiers.
+
+Send `related` or `removeRelated` (up to 100 task references each) to `PATCH /tasks/{ref}` to link or unlink symmetric related tasks. Adding to or from an archived task returns `422 task-archived`, and relating a task to itself returns `400`. `GET /tasks/{ref}` returns readable related tasks in `related`; links write no history, event, or notification and do not block either task.
 
 `GET /agent-tasks` returns the first 50 visible, open, unarchived tasks per agent in `statusHolderSince` order. Started tasks come first, then unstarted tasks, then other open statuses. Within each group, the longest held tasks come first. Each `data` entry has `agentId`, `data` and `nextCursor`. Each response contains up to 2,000 tasks in complete entries ordered by agent ID. Pass `nextAgent` as `after` until it is null. An agent missing from all pages has no matching tasks visible to the caller. To continue one agent's list, pass its `nextCursor` as `cursor` to `GET /tasks?holder={agentId}&open=true&sort=statusHolderSince&limit=50&rowContext=true&holderActivity=true`. Keep the original `blocked` and `view` filters on both kinds of continuation. A saved view uses the same filters and errors as `GET /tasks`, and the response includes its ID and version.
 
@@ -299,7 +302,7 @@ To guard an edit, send the last `ETag` as `If-Match`. A stale version returns `4
 
 ### Project updates
 
-Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates send no notifications or events.
+Post an update to share a project's health without changing its description. Everyone who can read the project can read its updates, including after you archive it. Updates write no workspace events; notices go to `/api/v1/outcome-notices`.
 
 | Request under `/api/v1`                    | Result                                                                                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -363,16 +366,19 @@ Through a session or a personal token with the `admin` scope, you can also read 
 | `holder`      | Delegate ID if present, otherwise assignee ID, `me` for the reader, `none`           |
 | `priority`    | `"0"` to `"4"`                                                                       |
 | `label`       | IDs of labels of the team or the workspace, `none`                                   |
+| `project`     | IDs of projects the team participates in, or `none` for tasks with no project        |
 | `due`         | `overdue`, `soon` for today to 7 days ahead, both without finished tasks, and `none` |
 | `updated`     | One of `last7`, `older30`, `older60`, or `older90`                                   |
 | `pullRequest` | `open` without drafts, `draft`, `merged`, `closed`, and `none` without a linked one  |
 | `text`        | One search string with `is`, matched as in `GET /tasks?q=...`                        |
 
+If the team no longer participates in a named project, `missing` includes `project`, and the condition matches no tasks with either operator.
+
 A task whose linked pull requests show no `details` has no value of `pullRequest`, so `isNot` keeps it.
 
 A later version can add fields, operators, values and other keys of a condition. If you do not know every part of a condition, show no tasks instead of leaving the condition or that part out. `timeZone` is the IANA name of the zone whose days `due` and `updated` use, and it cannot be changed later. For `updated`, `last7` includes today and the seven previous dates. The other values match dates strictly before the date that many days ago.
 
-An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
+An ID in a write that names no status, label, person or agent of the team or workspace returns `400 validation`. A new project ID must name a project the team participates in. When a status or label is deleted, the views that name it keep the ID, which matches no task, and `missing` lists the affected fields. You can send such an ID again in the same field of that view. When a team's label becomes a workspace label, the team's views name the new label and their `version` goes up.
 
 An `Idempotency-Key` on creation works for 24 hours. The server replays the saved response only while you can read the view. Otherwise, it returns `404 not-found`. To guard an edit or a deletion, send the last `ETag` as `If-Match`. A stale version returns `412 precondition-failed` with the current `version`, and nothing changes. A write that changes nothing keeps the version. Views write no events.
 
@@ -412,6 +418,8 @@ Resolving a thread marks the mentions of the caller in that thread as read, and 
 In `GET /api/v1/notifications` and the MCP tool `get_notifications`, `mentionPreview` gives the author (`actor`), `commentId`, and one-line `text` of the newest unread mention in a comment you can read. A change to Urgent puts its task group in the `priority` Inbox tab.
 
 In `GET /api/v1/notifications`, `holderMention` is `{ "commentId", "at", "text" }` for the caller's oldest unread mention in a comment by the agent that holds the task now, and `null` without one. `holderMentionOnly=true` lists only the tasks that have one. With `unreadOnly=true`, the list has only the tasks whose notifications are unread and not snoozed.
+
+Posting a project update creates a `mention` notice for each active person mentioned who can read the project, and a `posted` notice for the project lead unless already mentioned; editing the body adds notices for new mentions and promotes a lead's `posted` notice to an unread, unarchived `mention` with a new `id`. The author and agents never receive notices. For people, `GET /api/v1/outcome-notices` (`read`) returns the newest 100 unarchived notices for live updates on projects the caller can still read; `PATCH /api/v1/outcome-notices/{id}` (`tasks:write`) sets `read` or `archived` (`true` or `false` to undo); and `POST /api/v1/outcome-notices/read-all` (`tasks:write`) takes `{ "through": id }` to mark visible unread unarchived notices through that visible notice as read.
 
 ## Safe retries
 

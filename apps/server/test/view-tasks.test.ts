@@ -68,6 +68,7 @@ async function world() {
       ),
     edit: async (id: string, body: object) =>
       act({ ...workspace, app }, as, "PATCH", `/api/v1/views/${id}`, body),
+    get: (id: string) => send(app, "GET", `/api/v1/views/${id}`, { as }),
     task: (body: object) =>
       newTask(workspace, workspace.admin, { projectId: eng.id, ...body }),
     list: (query: Record<string, string>) =>
@@ -333,3 +334,52 @@ test("a condition that the server does not know refuses the whole list", async (
     refused(await list({ view: id }), "view-filter-unsupported");
   }
 }, 30_000);
+
+test("project conditions match participating projects and stop matching when a project leaves the team", async () => {
+  const { workspace, eng, view, edit, get, task, list, post } = await world();
+  const other = await createProject(workspace, workspace.admin, "OPS");
+  const first = await post(
+    "outcomes",
+    {
+      name: "Harbor",
+      leadTeamId: other.id,
+      teamIds: [eng.id],
+    },
+    workspace.admin,
+  );
+  const second = await post(
+    "outcomes",
+    {
+      name: "Estuary",
+      leadTeamId: eng.id,
+    },
+    workspace.admin,
+  );
+  await task({ title: "Pump", outcomeId: second.id });
+  await task({ title: "Buoy" });
+  const condition = {
+    field: "project",
+    operator: "is",
+    values: [first.id, second.id],
+  };
+  const saved = await view({ filter: [condition] });
+  const read = async () => shown(await list({ view: saved.id })).titles;
+  expect(await read()).toEqual(["Pump"]);
+  const exclude = { ...condition, operator: "isNot" };
+  await edit(saved.id, { filter: [exclude] });
+  expect(await read()).toEqual(["Buoy"]);
+  await act(
+    workspace,
+    workspace.admin,
+    "PATCH",
+    `/api/v1/outcomes/${first.id}`,
+    { teamIds: [other.id] },
+  );
+  expect(await read()).toEqual([]);
+  await edit(saved.id, { filter: [exclude] });
+  expect(SavedView.parse((await get(saved.id)).body).missing).toEqual([
+    "project",
+  ]);
+  await edit(saved.id, { filter: [{ ...condition, values: ["none"] }] });
+  expect(await read()).toEqual(["Buoy"]);
+});

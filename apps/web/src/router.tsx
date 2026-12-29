@@ -43,6 +43,7 @@ import {
   assignedView,
   type MyTasksView,
 } from "./my-tasks.ts";
+import { outcomeSearch, projectTaskSearch } from "./outcome-search.ts";
 import { ActivityScreen } from "./screens/activity.tsx";
 import { AgentWorkScreen } from "./screens/agent-work.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
@@ -56,7 +57,7 @@ import {
 } from "./screens/my-tasks.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { OutcomeScreen } from "./screens/outcome.tsx";
-import { OutcomesScreen, outcomeSearch } from "./screens/outcomes.tsx";
+import { OutcomesScreen } from "./screens/outcomes.tsx";
 import { Pending, RouteError, TaskRouteError } from "./screens/route-error.tsx";
 import type { LinkResultSearch } from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
@@ -334,8 +335,14 @@ const outcomesRoute = createRoute({
 const outcomeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/project/$id",
+  validateSearch: projectTaskSearch,
   component: function OutcomeRoute() {
-    return <OutcomeScreen id={outcomeRoute.useParams().id} />;
+    return (
+      <OutcomeScreen
+        id={outcomeRoute.useParams().id}
+        search={outcomeRoute.useSearch()}
+      />
+    );
   },
 });
 

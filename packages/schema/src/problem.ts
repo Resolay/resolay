@@ -109,6 +109,7 @@ export const problemCatalog = {
     title: "The team does not take part in the project",
   },
   "outcome-archived": { status: 422, title: "The project is archived" },
+  "task-archived": { status: 422, title: "The task is archived" },
   "lead-team-required": {
     status: 422,
     title: "The lead team must take part in the project",
