@@ -1,0 +1,42 @@
+:root {
+  --vp-c-brand-1: #184c8d;
+  --vp-c-brand-2: #082d5a;
+  --vp-c-brand-3: var(--vp-c-brand-2);
+  --vp-c-brand-soft: #e6effc;
+  --vp-button-brand-text: #ffffff;
+  --vp-code-color: var(--vp-c-indigo-1);
+}
+
+.dark {
+  --vp-c-brand-1: #b0d5fe;
+  --vp-c-brand-2: #cae4ff;
+  --vp-c-brand-soft: #1c2a3c;
+  --vp-button-brand-text: #082d5a;
+}
+
+.docs-start-actions p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.vp-doc .docs-start-actions a:first-child {
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
+  text-decoration: none;
+  transition: none;
+}
+
+.vp-doc .docs-start-actions a:first-child:hover {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-2);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.vp-doc .docs-start-actions a:first-child:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
