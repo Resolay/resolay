@@ -13,6 +13,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  authentik-checklist:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release ')
+    uses: ./.github/workflows/authentik-checklist.yml
+
   check-parts:
     name: check (${{ matrix.part }})
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

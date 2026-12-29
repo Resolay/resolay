@@ -66,6 +66,11 @@ function repositoryAtVersion(initial: string) {
   git("remote", "add", "origin", origin);
   const highestTag = "highest-release-tag.sh";
   cpSync(join(scripts, highestTag), join(clone, "scripts", highestTag));
+  writeFileSync(
+    join(clone, "scripts/verify-release-ci.sh"),
+    '#!/usr/bin/env bash\n[[ $GITHUB_SHA == "$(git rev-parse HEAD)" && $CHECKLIST_PASSED == yes ]]\n',
+    { mode: 0o755 },
+  );
   const commit = (version: string) => {
     writeFileSync(join(clone, "package.json"), JSON.stringify({ version }));
     git("add", ".");
@@ -78,9 +83,12 @@ function repositoryAtVersion(initial: string) {
     commit,
     git,
     origin,
-    tagRelease(tested: string) {
+    tagRelease(tested: string, checklistPassed = "yes") {
       git("checkout", "--quiet", tested);
-      const result = run(join(scripts, "tag-release.sh"), []);
+      const result = run(join(scripts, "tag-release.sh"), [], {
+        CHECKLIST_PASSED: checklistPassed,
+        GITHUB_SHA: "workflow-head",
+      });
       git("checkout", "--quiet", "main");
       return result;
     },
@@ -108,7 +116,13 @@ test("the commit that changes the version is tagged and released once, whatever 
 
 test("a commit that does not change the version gets no tag", () => {
   const repo = repositoryAtVersion("0.6.0");
-  expect(repo.tagRelease(repo.commit("0.6.0")).status).toBe(0);
+  expect(repo.tagRelease(repo.commit("0.6.0"), "no").status).toBe(0);
+  expect(repo.tags() + repo.releases()).toBe("");
+});
+
+test("a version commit with no successful checklist gets no tag or release", () => {
+  const repo = repositoryAtVersion("0.5.0");
+  expect(repo.tagRelease(repo.commit("0.6.0"), "no").status).toBe(1);
   expect(repo.tags() + repo.releases()).toBe("");
 });
 
