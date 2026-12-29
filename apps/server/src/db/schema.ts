@@ -23,6 +23,8 @@ import {
   OAuthAccess,
   OutcomeHealth,
   type OutcomeId,
+  type OutcomeNoticeId,
+  OutcomeNoticeKind,
   OutcomeState,
   type OutcomeUpdateId,
   type ProjectId,
@@ -1295,6 +1297,36 @@ export const outcomeUpdate = pgTable(
   ],
 );
 
+export const outcomeNotice = pgTable(
+  "outcome_notice",
+  {
+    id: uuidv7().primaryKey().$type<OutcomeNoticeId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    outcomeUpdateId: uuid()
+      .notNull()
+      .references(() => outcomeUpdate.id, { onDelete: "cascade" })
+      .$type<OutcomeUpdateId>(),
+    kind: text().notNull().$type<OutcomeNoticeKind>(),
+    createdAt: instant().notNull().default(sql`clock_timestamp()`),
+    readAt: instant(),
+    archivedAt: instant(),
+  },
+  (t) => [
+    unique("outcome_notice_user_update").on(t.userId, t.outcomeUpdateId),
+    check(
+      "outcome_notice_kind",
+      sql`${t.kind} IN (${literalList(OutcomeNoticeKind.options)})`,
+    ),
+    index("outcome_notice_user_active")
+      .on(t.userId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.archivedAt} IS NULL`),
+    index("outcome_notice_update").on(t.outcomeUpdateId),
+  ],
+);
+
 export const task = pgTable(
   "task",
   {
@@ -1416,6 +1448,30 @@ export const taskDuplicate = pgTable(
       sql`${table.sourceId} <> ${table.targetId}`,
     ),
     index("task_duplicate_target").on(table.targetId),
+  ],
+);
+
+export const taskRelation = pgTable(
+  "task_relation",
+  {
+    taskA: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    taskB: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    createdById: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskA, table.taskB] }),
+    check("task_relation_ordered", sql`${table.taskA} < ${table.taskB}`),
+    index("task_relation_task_b").on(table.taskB),
   ],
 );
 

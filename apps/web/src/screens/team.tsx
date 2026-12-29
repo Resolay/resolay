@@ -42,6 +42,8 @@ import {
   taskSort,
   untouched,
 } from "../display-options.ts";
+import { teamListSaveLimit } from "../offline.ts";
+import { sameDisplay } from "../saved-view.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader, NewTask } from "../shell/list-header.tsx";
 import {
@@ -76,6 +78,7 @@ import {
   focusFilterButton,
   TaskFilterChips,
   TaskFilterMenu,
+  useFilterProjects,
 } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import {
@@ -159,7 +162,7 @@ export function ProjectScreen({
 function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const { project, viewType } = view;
   const navigate = useNavigate();
-  const layout = search.view;
+  const { view: layout, newView } = search;
   const filters = filtersFromSearch(search);
   const saved = useDisplayOptions(
     { viewType, project: project.key },
@@ -168,7 +171,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   const setFilters = (next: TaskFilters) =>
     void navigate({
       to: ".",
-      search: searchWithFilters(next, layout),
+      search: { ...searchWithFilters(next, layout), newView },
       resetScroll: false,
     });
   const clearFilters = () => {
@@ -181,7 +184,7 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
       if (changes.layout && layout !== undefined) {
         void navigate({
           to: ".",
-          search: searchWithFilters(filters),
+          search: { ...searchWithFilters(filters), newView },
           replace: true,
         });
       }
@@ -196,7 +199,11 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
   });
   const whole =
     !live && !filters.q && tasks.isSuccess && !tasks.isPlaceholderData;
-  useOfflineTeam({ viewType, project: project.key }, sort, whole);
+  useOfflineTeam(
+    { viewType, project: project.key },
+    sort,
+    whole ? tasks.data.length > teamListSaveLimit : undefined,
+  );
   return (
     <TeamTasks
       {...view}
@@ -227,8 +234,15 @@ function ProjectTasks({ search, ...view }: TeamView & { search: TeamSearch }) {
           statuses={statuses}
           count={count}
           onChange={setFilters}
+          {...(newView && {
+            start: "Use Filter or Display, then choose Save view.",
+          })}
         >
-          <SaveView {...view} filters={filters} display={saved.persisted} />
+          {(newView ||
+            hasFilters(filters) ||
+            !sameDisplay(saved.chosen, saved.shared)) && (
+            <SaveView {...view} filters={filters} display={saved.chosen} />
+          )}
         </TaskFilterChips>
       )}
     />
@@ -269,6 +283,10 @@ export function TeamTasks({
   const status =
     viewType === "activeTasks" &&
     statuses.find(({ type }) => type === "unstarted");
+  const hasProjects = filters.project.length || shownFilters.project.length;
+  const projects = useFilterProjects(hasProjects ? project.key : undefined);
+  const projectIds = projects && new Set(projects.map(({ id }) => id));
+  const scope = [statuses, today, results.timeZone, projectIds] as const;
   const resolved = forReader(filters, me.id);
   const start = startOf(resolved);
   const filterHasStatus = statuses.some(({ id }) => id === start.statusId);
@@ -286,17 +304,14 @@ export function TeamTasks({
       const holderId = draft.delegateId ?? draft.assigneeId;
       const task = { ...draft, statusId, holderId };
       if (!shown.statuses.some((s) => s.id === statusId)) return true;
-      return !filterTasks([task], resolved, statuses, today, results.timeZone)
-        .length;
+      return !filterTasks([task], resolved, ...scope).length;
     },
   };
   useComposeProject(project.id, newTask);
   const filtered = filterTasks(
     shown.tasks,
     forReader(shownFilters, me.id),
-    statuses,
-    today,
-    results.timeZone,
+    ...scope,
   );
   const count = offlineSearch || !tasks.data ? undefined : filtered.length;
   return (

@@ -62,7 +62,7 @@ describe("visibleOutcomes", () => {
 });
 
 describe("projectTaskSearch", () => {
-  test("keeps multi-team filters, quick filters, and tasksTeam while dropping status and label", () => {
+  test("keeps multi-team filters, quick filters, and tasksTeam while dropping team-only filters", () => {
     expect(
       projectTaskSearch({
         priority: "1",
@@ -76,6 +76,7 @@ describe("projectTaskSearch", () => {
         tasksTeam: "ENG",
         status: "00000000-0000-0000-0000-000000000001",
         label: "none",
+        project: "none",
       }),
     ).toEqual({
       priority: 1,

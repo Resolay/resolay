@@ -84,8 +84,10 @@ import {
   archiveReadNotificationsRoute,
   getNotificationSettingsRoute,
   listNotificationsRoute,
+  listOutcomeNoticesRoute,
   listTaskSubscribersRoute,
   readAllNotificationsRoute,
+  readAllOutcomeNoticesRoute,
   readTaskNotificationsRoute,
   restoreNotificationRoute,
   subscribeToTaskRoute,
@@ -93,6 +95,7 @@ import {
   unsubscribeFromTaskRoute,
   updateNotificationRoute,
   updateNotificationSettingsRoute,
+  updateOutcomeNoticeRoute,
 } from "./notifications.ts";
 import {
   approveOAuthClientDocumentRoute,
@@ -426,6 +429,9 @@ export const contractRoutes = [
   createOutcomeUpdateRoute,
   editOutcomeUpdateRoute,
   deleteOutcomeUpdateRoute,
+  listOutcomeNoticesRoute,
+  updateOutcomeNoticeRoute,
+  readAllOutcomeNoticesRoute,
   createOutcomeRoute,
   getOutcomeRoute,
   updateOutcomeRoute,

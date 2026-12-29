@@ -474,6 +474,48 @@
                 "field": {
                   "type": "string",
                   "enum": [
+                    "project"
+                  ]
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "is",
+                    "isNot"
+                  ]
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/OutcomeId"
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              },
+              "required": [
+                "field",
+                "operator",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "enum": [
                     "due"
                   ]
                 },
@@ -624,6 +666,10 @@
         "format": "uuid"
       },
       "LabelId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "OutcomeId": {
         "type": "string",
         "format": "uuid"
       },
@@ -4081,10 +4127,6 @@
           "updatedAt"
         ]
       },
-      "OutcomeId": {
-        "type": "string",
-        "format": "uuid"
-      },
       "OutcomeState": {
         "type": "string",
         "enum": [
@@ -4224,6 +4266,106 @@
           "version",
           "editedAt"
         ]
+      },
+      "OutcomeNotice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OutcomeNoticeId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mention",
+              "posted"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "readAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "outcome": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "update": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/OutcomeUpdateId"
+              },
+              "health": {
+                "$ref": "#/components/schemas/OutcomeHealth"
+              },
+              "author": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorRef"
+                  },
+                  {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "id",
+              "health",
+              "author",
+              "excerpt",
+              "text"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "createdAt",
+          "readAt",
+          "archivedAt",
+          "outcome",
+          "update"
+        ]
+      },
+      "OutcomeNoticeId": {
+        "type": "string",
+        "format": "uuid"
       },
       "CreateOutcome": {
         "type": "object",
@@ -5620,6 +5762,13 @@
                   "$ref": "#/components/schemas/TaskIdentifier"
                 }
               },
+              "related": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                },
+                "description": "Tasks related to this task that the caller can read."
+              },
               "relay": {
                 "type": "array",
                 "items": {
@@ -5681,6 +5830,120 @@
               }
             }
           }
+        ]
+      },
+      "TaskSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "title": {
+            "type": "string"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "dueOn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DueOn"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "assigneeId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "delegateId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "holderId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "isBlocked": {
+            "type": "boolean"
+          },
+          "parentId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "projectId",
+          "title",
+          "statusType",
+          "assigneeId",
+          "delegateId",
+          "holderId",
+          "isBlocked",
+          "parentId"
         ]
       },
       "ChangeTimelineItem": {
@@ -5814,120 +6077,6 @@
           {
             "$ref": "#/components/schemas/HiddenTask"
           }
-        ]
-      },
-      "TaskSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          "identifier": {
-            "$ref": "#/components/schemas/TaskIdentifier"
-          },
-          "projectId": {
-            "$ref": "#/components/schemas/ProjectId"
-          },
-          "outcomeId": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OutcomeId"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "title": {
-            "type": "string"
-          },
-          "statusType": {
-            "$ref": "#/components/schemas/StatusType"
-          },
-          "dueOn": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DueOn"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "assigneeId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "delegateId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "holderId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "isBlocked": {
-            "type": "boolean"
-          },
-          "parentId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TaskId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
-          }
-        },
-        "required": [
-          "id",
-          "identifier",
-          "projectId",
-          "title",
-          "statusType",
-          "assigneeId",
-          "delegateId",
-          "holderId",
-          "isBlocked",
-          "parentId"
         ]
       },
       "HiddenTask": {
@@ -6423,6 +6572,36 @@
             },
             "maxItems": 50,
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 100,
+            "description": "Tasks to relate to this task, by UUID or identifier, in any project the caller can read. Symmetric and idempotent."
+          },
+          "removeRelated": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 100,
+            "description": "Related tasks to unlink, by UUID or identifier. Removals apply before additions."
           },
           "pullRequests": {
             "type": "array",
@@ -8745,7 +8924,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The fields of the filter that name a status, label, person or agent that is gone. Such a value matches no task."
+            "description": "The fields of the filter that name a status, label, person, agent or project that is gone. A project outside the team is also missing."
           },
           "version": {
             "type": "integer",
@@ -26436,6 +26615,272 @@
         }
       }
     },
+    "/api/v1/outcome-notices": {
+      "get": {
+        "operationId": "listOutcomeNotices",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Project update notices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OutcomeNotice"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/outcome-notices/{id}": {
+      "patch": {
+        "operationId": "updateOutcomeNotice",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeNoticeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "type": "boolean"
+                  },
+                  "archived": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated notice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutcomeNotice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such notification is the caller's and not archived, on a task the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/outcome-notices/read-all": {
+      "post": {
+        "operationId": "readAllOutcomeNotices",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "through": {
+                    "$ref": "#/components/schemas/OutcomeNoticeId"
+                  }
+                },
+                "required": [
+                  "through"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Every notification up to `upToId` that the inbox shows is read. With `inboxTab`, only the notifications of the groups in that tab."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No notification with the ID `upToId` is the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/outcomes/{id}": {
       "get": {
         "operationId": "getOutcome",
@@ -28638,7 +29083,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `invalid-duplicate`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project, nor an active person while it is public. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `too-many-pull-requests`: the task would link more than 20 pull requests. `invalid-duplicate`: choose a different, unarchived original that is not canceled. Restore an archived copy and remove any other visible mark first. `task-archived`: neither task may be archived when adding a related link. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {

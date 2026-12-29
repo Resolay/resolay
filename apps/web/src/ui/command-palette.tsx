@@ -4,6 +4,7 @@ import {
   type ListedTask,
   listTasksRoute,
   type ProjectKey,
+  type TaskId,
   TaskIdentifier,
 } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
@@ -186,6 +187,7 @@ export function CommandPalette({
   people = [],
   templates = [],
   teamKey,
+  exclude,
   onOpenTask,
   onCloseAutoFocus,
 }: {
@@ -196,6 +198,7 @@ export function CommandPalette({
   people?: Command[];
   templates?: Command[];
   teamKey?: ProjectKey | undefined;
+  exclude?: readonly TaskId[] | undefined;
   onOpenTask: (identifier: TaskIdentifier, commentId?: CommentId) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
@@ -224,7 +227,12 @@ export function CommandPalette({
   const currentTeams = new Set(projects.map(({ id }) => id));
   const available = ({ teamIds }: Pick<Command, "teamIds">) =>
     teamIds === undefined || teamIds.some((id) => currentTeams.has(id));
-  const tasks = search.exact ? [search.exact, ...search.tasks] : search.tasks;
+  const exact =
+    search.exact && !exclude?.includes(search.exact.id) ? search.exact : null;
+  const visibleTasks = exclude
+    ? search.tasks.filter(({ id }) => !exclude.includes(id))
+    : search.tasks;
+  const tasks = exact ? [exact, ...visibleTasks] : visibleTasks;
   const statuses = useQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
   }).flatMap(({ data }) => data ?? []);
@@ -294,22 +302,20 @@ export function CommandPalette({
     excerpt: task.matchedComment?.excerpt ?? taskExcerpt(task, query),
     run: () => onOpenTask(task.identifier, task.matchedComment?.id),
   });
-  const taskOptions = search.tasks.map(taskOption);
+  const taskOptions = visibleTasks.map(taskOption);
   if (search.hasMore) {
     taskOptions.push({
       key: "tasks-more",
       icon: null,
       label: "Show more tasks",
       run: () => {
-        setChosen(search.tasks.length);
+        setChosen(visibleTasks.length);
         void search.loadMore();
       },
     });
   }
   const shown: OptionGroup[] = [
-    ...(search.exact
-      ? [{ label: "Exact match", options: [taskOption(search.exact)] }]
-      : []),
+    ...(exact ? [{ label: "Exact match", options: [taskOption(exact)] }] : []),
     ...matches.filter((group) => !group.afterTasks),
     ...(taskOptions.length ? [{ label: "Tasks", options: taskOptions }] : []),
     ...matches.filter((group) => group.afterTasks),

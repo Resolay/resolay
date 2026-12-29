@@ -1,5 +1,5 @@
 {
-  "id": "44838d46-3a7e-4b17-9818-a3d18dd4de5c",
+  "id": "79657afa-3ed8-4c30-be60-15a7f14a4df9",
   "prevId": "19a36a7d-cf19-486a-877f-8c4410aa6b19",
   "version": "7",
   "dialect": "postgresql",
@@ -7001,6 +7001,113 @@
       },
       "isRLSEnabled": false
     },
+    "public.task_relation": {
+      "name": "task_relation",
+      "schema": "",
+      "columns": {
+        "task_a": {
+          "name": "task_a",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task_b": {
+          "name": "task_b",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by_id": {
+          "name": "created_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "task_relation_task_b": {
+          "name": "task_relation_task_b",
+          "columns": [
+            {
+              "expression": "task_b",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "task_relation_task_a_task_id_fk": {
+          "name": "task_relation_task_a_task_id_fk",
+          "tableFrom": "task_relation",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_a"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_relation_task_b_task_id_fk": {
+          "name": "task_relation_task_b_task_id_fk",
+          "tableFrom": "task_relation",
+          "tableTo": "task",
+          "columnsFrom": [
+            "task_b"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_relation_created_by_id_actor_id_fk": {
+          "name": "task_relation_created_by_id_actor_id_fk",
+          "tableFrom": "task_relation",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "created_by_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "task_relation_task_a_task_b_pk": {
+          "name": "task_relation_task_a_task_b_pk",
+          "columns": [
+            "task_a",
+            "task_b"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "task_relation_ordered": {
+          "name": "task_relation_ordered",
+          "value": "\"task_relation\".\"task_a\" < \"task_relation\".\"task_b\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.task_subscriber": {
       "name": "task_subscriber",
       "schema": "",
@@ -7751,7 +7858,7 @@
         },
         "view_preferences_view_type": {
           "name": "view_preferences_view_type",
-          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity', 'outcomeTasks')"
+          "value": "\"view_preferences\".\"view_type\" IN ('allTasks', 'activeTasks', 'backlog', 'myTasks', 'myTasksCreatedByMe', 'myTasksSubscribedTo', 'myTasksActivity')"
         },
         "view_preferences_owner": {
           "name": "view_preferences_owner",

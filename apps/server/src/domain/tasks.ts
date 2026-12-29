@@ -48,7 +48,13 @@ import { type Standing, standingAfter } from "./task-since.ts";
 
 export type TaskPatch = Omit<
   UpdateTask,
-  "parentId" | "projectId" | "duplicateOf" | DependencyField | PullRequestField
+  | "parentId"
+  | "projectId"
+  | "duplicateOf"
+  | "related"
+  | "removeRelated"
+  | DependencyField
+  | PullRequestField
 > & {
   parentId?: TaskId | null;
 };

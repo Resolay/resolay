@@ -168,6 +168,7 @@ test("Task actions offers no move to a member with no other project to move the 
     "Add blocked task…",
     "Copy git branch name",
     "Archive task",
+    "Add related task…",
     "Mark as duplicate of…",
   ]);
 });

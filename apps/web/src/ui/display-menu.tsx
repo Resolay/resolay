@@ -222,7 +222,7 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
       <DisplayTrigger />
       <MenuContent
         align="end"
-        className="w-60 sm:grid sm:w-120 sm:grid-cols-2 sm:gap-x-1 [&_[role^=menuitem]]:h-7"
+        className="w-60 sm:grid sm:w-120 sm:grid-cols-2 sm:gap-x-1 sm:[&_[role^=menuitem]]:h-7"
       >
         <div>
           {choices.layout === null ? null : (

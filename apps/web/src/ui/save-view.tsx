@@ -102,8 +102,10 @@ export function SaveView(
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const gone = useFilterWords(project.key, statuses).goneIn(filters);
+  const { key: team } = project;
+  const { data: statuses } = useSuspenseQuery(statusesQuery(team));
+  const { goneIn } = useFilterWords(team, statuses, !!filters.project.length);
+  const gone = goneIn(filters);
   const tooMany = filterKeys.some((key) => filters[key].length > 100);
   const [isOpen, setOpen] = useState(false);
   const [key, setKey] = useState(idempotencyKey);

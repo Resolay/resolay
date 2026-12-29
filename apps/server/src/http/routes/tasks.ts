@@ -27,7 +27,7 @@ import {
 } from "@resolay/schema";
 import { type Database, one, readSnapshot } from "../../db/client.ts";
 import { editPair, linkTasks, unlinkTasks } from "../../db/dependencies.ts";
-import { graphAround } from "../../db/graph.ts";
+import { graphAround, relatedTasksOf } from "../../db/graph.ts";
 import {
   outcomeVisibility,
   showChangeOutcome,
@@ -96,15 +96,16 @@ function showWriteResult(
   caller: Caller,
   stored: TaskWriteResult,
   replayed: boolean,
-  original?: TaskRef | null,
+  refs: readonly TaskRef[] = [],
 ): Promise<TaskWriteResult | null> {
   return db.transaction(async (tx) => {
     const reader = replayed ? await callerInSnapshot(tx, caller) : caller;
-    if (
-      !reader ||
-      (replayed && original && !(await locateTask(tx, reader, original)))
-    )
-      return null;
+    if (!reader) return null;
+    if (replayed) {
+      for (const ref of new Set(refs)) {
+        if (!(await locateTask(tx, reader, ref))) return null;
+      }
+    }
     const { id, projectId } = stored.task;
     const current = await findTask(
       tx,
@@ -241,6 +242,9 @@ export function registerTaskRoutes(
       : {};
     const detail: TaskDetail = {
       ...withTeamId(found),
+      related: (await relatedTasksOf(db, auth.caller, found.id)).map(
+        withTeamId,
+      ),
       ...(handoff.currentHandoff
         ? { currentHandoff: handoff.currentHandoff }
         : {}),
@@ -333,7 +337,11 @@ export function registerTaskRoutes(
       auth.caller,
       TaskWriteResult.parse(run.response.body),
       run.replayed,
-      patch.duplicateOf,
+      [
+        ...(patch.duplicateOf ? [patch.duplicateOf] : []),
+        ...(patch.related ?? []),
+        ...(patch.removeRelated ?? []),
+      ],
     );
     if (!body) return problem(c, "not-found");
     return c.json(body, 200, answerHeaders(body.task.version, run.replayed));
