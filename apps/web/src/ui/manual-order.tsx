@@ -8,6 +8,7 @@ import { ProblemError } from "@resolay/sdk";
 import { type QueryFilters, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { api } from "../api.ts";
+import { connectivity } from "../connectivity.ts";
 import { problemMessage } from "../problem-message.ts";
 import { UndoNotice } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
@@ -19,7 +20,7 @@ import {
 import { inTurn } from "../task-writes.ts";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { useOnline } from "./use-online.ts";
-import { rowSteps, rowsAround } from "./use-row-navigation.ts";
+import { edgeScroll, rowLinkAt, rowSteps } from "./use-row-navigation.ts";
 
 function place(rows: ListedTask[], move: ReorderTask) {
   const task = rows.find((row) => row.id === move.taskId);
@@ -112,9 +113,10 @@ type HandleProps = {
   task: ListedTask;
   rows: ListedTask[];
   move: ReturnType<typeof useManualOrder>["move"];
+  freeze: () => () => void;
 };
 
-export function OrderHandle({ task, rows, move }: HandleProps) {
+export function OrderHandle({ task, rows, move, freeze }: HandleProps) {
   const [open, setOpen] = useState(false);
   const online = useOnline();
   const button = useRef<HTMLButtonElement>(null);
@@ -153,7 +155,10 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
         aria-label={`Move ${task.identifier}`}
         className="absolute left-6 z-10 grid h-11 w-8 touch-none select-none place-items-center rounded text-ink-muted hover:bg-tint focus-visible:outline-focus md:h-9 cursor-grab aria-disabled:cursor-default aria-disabled:opacity-50"
         onKeyDown={(event) => {
-          if (event.key === "Escape") cancel();
+          if (pointer.current) {
+            if (event.key === "Escape") cancel();
+            return;
+          }
           const step = rowSteps[event.key];
           if (!event.altKey || !event.key.startsWith("Arrow") || !step) return;
           event.preventDefault();
@@ -177,38 +182,53 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
           event.preventDefault();
           handle.focus({ preventScroll: true });
           handle.setPointerCapture(event.pointerId);
-          const { clientY: start, clientX, pointerType } = event;
+          const release = freeze();
+          const { clientY: startY, clientX: startX, pointerType } = event;
           const ready = performance.now() + (pointerType === "touch" ? 250 : 0);
-          let x = clientX,
-            y = start,
+          let x = startX,
+            y = startY,
             frame = 0;
           let gap: HTMLLIElement | null = null;
+          const hitRow = () => document.elementFromPoint(x, y)?.closest("li");
           const finish = (drop: boolean) => {
             pointer.current = null;
             cancelAnimationFrame(frame);
+            const dragging =
+              row.hasAttribute("data-dragging") ||
+              Math.hypot(x - startX, y - startY) >= 5;
             delete row.dataset.dragging;
-            const before = gap?.dataset.orderGap === "before";
             delete gap?.dataset.orderGap;
-            if (!drop) return;
-            if (!gap) setOpen(true);
-            else
-              placeAt(
-                rowsAround(group).findIndex((link) => gap?.contains(link)),
-                before,
-              );
+            release();
+            if (!drop || connectivity.current() === "offline") return;
+            const hit = hitRow();
+            if (hit?.parentElement !== group) return;
+            if (!dragging) return setOpen(!open);
+            const id = rowLinkAt<HTMLElement>(hit)?.dataset.row;
+            const { top, height } = hit.getBoundingClientRect();
+            placeAt(
+              rows.findIndex((task) => task.id === id),
+              y < top + height / 2,
+            );
           };
           const track = () => {
+            const hit = hitRow();
+            if (
+              hit?.parentElement !== group ||
+              connectivity.current() === "offline"
+            )
+              return finish(false);
             if (
               performance.now() >= ready &&
-              (gap || Math.abs(y - start) >= 5)
+              (pointerType === "touch" ||
+                Math.hypot(x - startX, y - startY) >= 5 ||
+                gap)
             ) {
-              delete gap?.dataset.orderGap;
-              gap = document.elementFromPoint(x, y)?.closest("li") ?? null;
-              if (gap?.parentElement !== group) return finish(false);
               row.dataset.dragging = "";
+              delete gap?.dataset.orderGap;
+              gap = hit;
               const { top, height } = gap.getBoundingClientRect();
               gap.dataset.orderGap = y < top + height / 2 ? "before" : "after";
-              window.scrollBy(0, y < 48 ? -12 : y > innerHeight - 48 ? 12 : 0);
+              window.scrollBy(0, edgeScroll(y, innerHeight - y, 48));
             }
             frame = requestAnimationFrame(track);
           };
@@ -216,6 +236,12 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
             update: (nextX, nextY) => {
               x = nextX;
               y = nextY;
+              if (
+                hitRow()?.parentElement !== group ||
+                (performance.now() < ready &&
+                  Math.hypot(x - startX, y - startY) >= 5)
+              )
+                finish(false);
             },
             finish,
           };
@@ -224,11 +250,14 @@ export function OrderHandle({ task, rows, move }: HandleProps) {
         onPointerMove={(event) =>
           pointer.current?.update(event.clientX, event.clientY)
         }
-        onPointerUp={() => pointer.current?.finish(true)}
+        onPointerUp={(event) => {
+          pointer.current?.update(event.clientX, event.clientY);
+          pointer.current?.finish(true);
+        }}
         onPointerCancel={cancel}
         onLostPointerCapture={cancel}
       >
-        <span aria-hidden>⠿</span>
+        <span aria-hidden>↕</span>
       </MenuTrigger>
       <MenuContent align="start">
         {actions.map(([label, at, before]) => (

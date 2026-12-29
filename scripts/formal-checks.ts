@@ -269,6 +269,10 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
+  "manual-order-pointer": {
+    actions: ["begin", "read", "markGap", "drop"],
+    invariants: ["picturedGapStays"],
+  },
   "manual-order": {
     actions: ["choose", "send", "answer"],
     invariants: ["acceptedMovesKeepTheirOrder"],
@@ -979,6 +983,11 @@ export const checks = {
   "formal/oauth-grant.tla.ts": {
     inventory: inventory["oauth-grant"],
     minimumStates: 450,
+    singleWorker: true,
+  },
+  "formal/manual-order-pointer.tla.ts": {
+    inventory: inventory["manual-order-pointer"],
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/manual-order.tla.ts": {
@@ -1830,6 +1839,11 @@ export const checks = {
     "undoneGiveBackIsRead",
     "undoGiveBack commitNotificationFanOut",
     valueIs("rows", false, 1, "read"),
+  ),
+  "formal/mutants/manual-order-pointer-live-gap.tla.ts": mutant(
+    "manual-order-pointer",
+    "picturedGapStays",
+    "begin markGap drop",
   ),
   "formal/mutants/manual-order-send-early.tla.ts": mutant(
     "manual-order",

@@ -94,6 +94,7 @@ import { PeekButton, TaskPeek, useTaskPeek } from "./task-peek.tsx";
 import { useOnline } from "./use-online.ts";
 import { useHasSavedFocus, useReturnFocus } from "./use-return-focus.ts";
 import {
+  edgeScroll,
   rowLinkAt,
   useRowNavigation,
   useRowOrder,
@@ -1230,7 +1231,7 @@ export function TaskList({
   selected?: Parameters<typeof useTaskSelection>[2];
   move?: ReturnType<typeof useManualOrder>["move"] | undefined;
 }) {
-  const [events, groups, release, active, departed] = useRowOrder(
+  const [events, groups, release, active, departed, freeze] = useRowOrder(
     latest,
     presentation.fields,
     true,
@@ -1258,7 +1259,7 @@ export function TaskList({
     left -= group.rows.length;
     const movable =
       move && shown.length > 1 && selection.rows.length === 0
-        ? shown.map(({ task }) => task)
+        ? group.rows.map(({ task }) => task)
         : null;
     return (
       <ul
@@ -1287,6 +1288,7 @@ export function TaskList({
                   <OrderHandle
                     task={row.task}
                     rows={movable}
+                    freeze={freeze}
                     move={(...args) => {
                       release();
                       return move(...args);
@@ -1444,11 +1446,10 @@ export function TaskBoard({
           aria-label="Board"
           data-scroll-restoration-id="task-board"
           data-overflow={`${overflow.start ? "start" : ""} ${overflow.end ? "end" : ""}`.trim()}
-          onDragOver={(e) => {
+          onDragOver={({ clientX }) => {
             if (!dragging || !boardRef.current) return;
             const { left, right } = boardRef.current.getBoundingClientRect();
-            edgeSpeed.current =
-              e.clientX - left < 72 ? -12 : right - e.clientX < 72 ? 12 : 0;
+            edgeSpeed.current = edgeScroll(clientX - left, right - clientX);
           }}
           onDragLeave={(e) => {
             if (left(e)) edgeSpeed.current = 0;
