@@ -88,7 +88,7 @@ export const notificationCategoryOf: Record<
 
 export const InboxTab = z.enum(["priority", "other"]).openapi("InboxTab", {
   description:
-    "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, or failed pull request checks, read or not. Every other group is `other`.",
+    "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, a change to Urgent, or failed pull request checks, read or not. Every other group is `other`.",
 });
 export type InboxTab = z.infer<typeof InboxTab>;
 
@@ -98,11 +98,11 @@ export const inboxTabOf: Record<NotificationType, InboxTab> = {
   taskReturnedToYou: "priority",
   taskMention: "priority",
   taskCommentMention: "priority",
+  taskPriorityUrgent: "priority",
   pullRequestChecksFailed: "priority",
   taskUnassignedFromYou: "other",
   taskNewComment: "other",
   taskStatusChanged: "other",
-  taskPriorityUrgent: "other",
   taskUnblocked: "other",
   pullRequestMerged: "other",
   pullRequestClosed: "other",
@@ -130,6 +130,17 @@ export const Notification = z
       description:
         "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one.",
     }),
+    mentionPreview: z
+      .object({
+        actor: ActorRef.nullable(),
+        commentId: CommentId,
+        text: Excerpt,
+      })
+      .optional()
+      .openapi({
+        description:
+          "The group's newest unread mention in a comment the caller can read, with its author and one-line text. Omitted when there is none.",
+      }),
     holderMention: z
       .object({
         commentId: CommentId,

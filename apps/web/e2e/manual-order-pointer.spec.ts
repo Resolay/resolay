@@ -280,8 +280,8 @@ for (const width of [1280, 390]) {
 }
 
 test.describe("touch on a narrow list", () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 840 } });
-  test("a tap opens the menu and holding the handle allows a drag", async ({
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("a tap opens the menu, and a touch drag starts with movement and can be canceled", async ({
     page,
     browserName,
   }) => {
@@ -296,17 +296,27 @@ test.describe("touch on a narrow list", () => {
     const end = await point(row(page, a), 0.25);
     if (browserName === "chromium") {
       const session = await page.context().newCDPSession(page);
+      const drag = async () => {
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [start],
+        });
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [end],
+        });
+        await expect(row(page, a)).toHaveAttribute("data-order-gap", "before");
+      };
+      await drag();
       await session.send("Input.dispatchTouchEvent", {
-        type: "touchStart",
-        touchPoints: [start],
+        type: "touchCancel",
+        touchPoints: [],
       });
-      await expect(page.locator(hold)).toBeVisible();
-      await expect(page.getByRole("menu")).toHaveCount(0);
-      await session.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [end],
-      });
-      await expect(row(page, a)).toHaveAttribute("data-order-gap", "before");
+      await expect(page.locator(hold)).toHaveCount(0);
+      await expect(page.locator(gap)).toHaveCount(0);
+      await expect(orderOf(group)).toHaveText([a.title, b.title, c.title]);
+      expect(bodies).toEqual([]);
+      await drag();
       await session.send("Input.dispatchTouchEvent", {
         type: "touchEnd",
         touchPoints: [],
@@ -327,8 +337,7 @@ test.describe("touch on a narrow list", () => {
         clientX: start.x,
         clientY: start.y,
       });
-      await expect(page.locator(hold)).toBeVisible();
-      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(page.locator(hold)).toHaveCount(0);
       await from.dispatchEvent("pointermove", {
         ...touch,
         clientX: end.x,
@@ -344,5 +353,83 @@ test.describe("touch on a narrow list", () => {
     await moved(page, c, "before", a);
     await expect(orderOf(group)).toHaveText([c.title, a.title, b.title]);
     expect(bodies).toEqual([{ taskId: c.id, before: a.id }]);
+  });
+
+  test("touch selects a row and all tasks from a docked bar, with room to reach the last row", async ({
+    page,
+    browserName,
+  }, info) => {
+    test.skip(
+      browserName !== "chromium",
+      "Native touch input uses Chromium CDP.",
+    );
+    const { a, bodies } = await setup(page, 24);
+    const checkbox = page.getByRole("checkbox", {
+      name: `Select ${a.identifier}`,
+      exact: true,
+    });
+    const [select, grip, link] = await boxesOf(
+      checkbox,
+      handle(page, a),
+      row(page, a).locator("a[data-row]"),
+    );
+    expect(select.width).toBeGreaterThanOrEqual(44);
+    expect(select.height).toBeGreaterThanOrEqual(44);
+    expect(select.x + select.width).toBeLessThanOrEqual(grip.x);
+    expect(grip.x + grip.width).toBeLessThanOrEqual(link.x);
+    await page.screenshot({ path: info.outputPath("row-controls-390.png") });
+
+    const session = await page.context().newCDPSession(page);
+    const beside = await point(row(page, a).locator("a[data-row]"));
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [beside],
+    });
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ ...beside, y: beside.y - 110 }],
+    });
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await session.detach();
+    expect(bodies).toEqual([]);
+
+    await checkbox.tap({ position: { x: 2, y: 22 } });
+    await expect(checkbox).toBeChecked();
+    const selectAll = page.getByRole("button", {
+      name: "Select all",
+      exact: true,
+    });
+    const bar = selectAll.locator("..");
+    const [dock] = await boxesOf(bar);
+    expect(dock.y + dock.height).toBe(844);
+    expect(dock.height).toBeLessThan(844 / 4);
+    for (const button of await bar.getByRole("button").all()) {
+      const [box] = await boxesOf(button);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await selectAll.tap();
+    const count = await page.locator("main a[data-row]").count();
+    await expect(bar.locator("[aria-live=polite]")).toHaveText(
+      `${count} selected`,
+    );
+    await expect(page.locator("main li[data-selected]")).toHaveCount(count);
+    await page.screenshot({ path: info.outputPath("selection-390.png") });
+    const more = bar.getByRole("button", { name: "More actions" });
+    await more.tap();
+    await page.getByRole("menuitem", { name: "Priority", exact: true }).tap();
+    await expect(page.getByRole("menuitem", { name: "Urgent" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    await page.evaluate(() =>
+      scrollTo(0, document.documentElement.scrollHeight),
+    );
+    const lastRow = page.locator("main li:has(a[data-row])").last();
+    await expect(lastRow).toBeInViewport({ ratio: 1 });
+    const [last, atBottom] = await boxesOf(lastRow, bar);
+    expect(last.y + last.height).toBeLessThanOrEqual(atBottom.y);
   });
 });

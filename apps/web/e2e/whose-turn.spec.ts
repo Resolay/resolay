@@ -353,17 +353,18 @@ test("a read hand-back in Inbox shows the current holder in place of its old que
   const { reader, handBack } = await pressroom();
   const question = "Shall I trim the margins?";
   const task = await handBack("Proof the index", question);
-  await expect
-    .poll(async () =>
-      (
-        await reader.api.request(listNotificationsRoute, { query: {} })
-      ).data.some((item) => item.task.id === task.id),
-    )
-    .toBe(true);
+  const inboxNotification = async () =>
+    (await reader.api.request(listNotificationsRoute, { query: {} })).data.find(
+      (item) => item.task.id === task.id,
+    );
+  await expect.poll(inboxNotification).toBeDefined();
   await openSignedIn(page, reader.api, "/inbox");
   const notification = row(page, task);
   await expect(notification).toContainText(question);
-  await notification.click();
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect
+    .poll(async () => (await inboxNotification())?.readAt)
+    .toEqual(expect.any(String));
   const giveBack = page.getByRole("button", { name: "Give back to Alder…" });
   await giveBack.click();
   await page

@@ -558,7 +558,10 @@ test("closing Find in comments returns to the end of a long discussion", async (
   await page.setViewportSize({ width: 390, height: 844 });
   const { task } = await prepare(page, 60);
   await page.goto(`/tasks/${task.identifier}`);
-  await expect(activity(page).getByRole("article")).toHaveCount(60);
+  await expect(
+    activity(page).getByRole("button", { name: "Show 28 earlier entries" }),
+  ).toBeVisible();
+  await expect(activity(page).getByRole("article")).toHaveCount(32);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(activity(page).getByRole("article").last()).toBeInViewport();
   const actions = page.getByRole("button", { name: "Task actions" });
@@ -585,6 +588,38 @@ test("closing Find in comments returns to the end of a long discussion", async (
     await expect
       .poll(() => page.evaluate(() => window.scrollY))
       .toBe(originalTop);
+  }
+  for (const close of ["Escape", "button"]) {
+    await page.reload();
+    await expect(
+      activity(page).getByRole("button", { name: "Show 28 earlier entries" }),
+    ).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const last = activity(page).getByRole("article").last();
+    await expect(last).toBeInViewport();
+    const foldedTop = await page.evaluate(() => window.scrollY);
+    await actions.click();
+    await page.getByRole("menuitem", { name: find }).click();
+    const search = searchComments(page);
+    await expect(search).toBeFocused();
+    await search.fill("Proof note 10.");
+    await activity(page)
+      .getByRole("button", { name: /Proof note 10\./ })
+      .click();
+    await expect(
+      activity(page).getByRole("button", { name: /Show \d+ earlier/ }),
+    ).toHaveCount(0);
+    await expect(
+      activity(page).getByRole("article").filter({ hasText: "Proof note 10." }),
+    ).toBeFocused();
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await activity(page).getByRole("button", { name: find }).click();
+    await expect(search).toHaveCount(0);
+    await expect(actions).toBeFocused();
+    await expect(last).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(foldedTop);
   }
 });
 

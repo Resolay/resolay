@@ -267,7 +267,9 @@ test("each keystroke scans 300 bodies once", async ({ page }) => {
   await openSignedIn(page, reader.api);
   await stopFollowingChanges(page);
   await page.goto(`/tasks/${params.ref}`);
-  await expect(activity(page).getByRole("article")).toHaveCount(300);
+  await expect(
+    activity(page).getByRole("button", { name: "Show 268 earlier entries" }),
+  ).toBeVisible();
   await opener(page).click();
   await page.evaluate(() => {
     let scans = 0;

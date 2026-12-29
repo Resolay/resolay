@@ -6872,6 +6872,38 @@
             "format": "uuid",
             "description": "The comment of the group's oldest unread mention. `null` when no comment that still exists holds one."
           },
+          "mentionPreview": {
+            "type": "object",
+            "properties": {
+              "actor": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorRef"
+                  },
+                  {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "commentId": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Plain text from Markdown, with whitespace collapsed and an ellipsis if shortened."
+              }
+            },
+            "required": [
+              "actor",
+              "commentId",
+              "text"
+            ],
+            "description": "The group's newest unread mention in a comment the caller can read, with its author and one-line text. Omitted when there is none."
+          },
           "holderMention": {
             "type": [
               "object",
@@ -7097,7 +7129,7 @@
           "priority",
           "other"
         ],
-        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, or failed pull request checks, read or not. Every other group is `other`."
+        "description": "`priority` while the group holds an assignment, a delegation, a hand-back, a mention, a change to Urgent, or failed pull request checks, read or not. Every other group is `other`."
       },
       "UpdateNotification": {
         "type": "object",
@@ -27256,10 +27288,10 @@
                 "true",
                 "false"
               ],
-              "description": "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter."
+              "description": "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, or one Han character, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter."
             },
             "required": false,
-            "description": "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
+            "description": "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, or one Han character, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
             "name": "comments",
             "in": "query"
           },

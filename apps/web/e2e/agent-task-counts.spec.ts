@@ -214,7 +214,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   await page.keyboard.press("Tab");
   await expect(counts).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page).toHaveURL(/\/agents\?scope=all$/);
   await expect(
     page.getByRole("heading", {
       name: `${agent.displayName}, 2 visible open tasks`,
@@ -226,7 +226,9 @@ test("Assigned reads agent counts independently, only while visible and online",
 
   await page.goBack();
   await blockedLink.tap();
-  await expect(page).toHaveURL(/\/agents\?blocked=true$/);
+  await expect(page).toHaveURL(
+    /\/agents\?(?:blocked=true&scope=all|scope=all&blocked=true)$/,
+  );
   const filtered = page.getByText("Only blocked tasks");
   await expect(filtered).toBeVisible();
   await expect(page.getByText("Plot the survey route")).toBeVisible();
@@ -236,7 +238,7 @@ test("Assigned reads agent counts independently, only while visible and online",
   await expect(page.getByText("Plot the survey route")).toBeVisible();
   await expect(page.getByText("Label the sample bags")).toHaveCount(0);
   await page.getByRole("link", { name: "Show all" }).click();
-  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page).toHaveURL(/\/agents\?scope=all$/);
   await expect(filtered).toHaveCount(0);
   await expect(page.getByText("Label the sample bags")).toBeVisible();
 });

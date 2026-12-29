@@ -769,7 +769,7 @@ export const TaskListQuery = PageQuery.extend({
     type: "string",
     enum: ["true", "false"],
     description:
-      "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
+      "With `true` and `q`, also search live discussion comments and hand-off notes from two characters, or one Han character, except queries that only exclude words. Title matches come first, then description matches, then comment matches. Tasks matched only in a comment include `matchedComment`. An older server ignores this parameter.",
   }),
   sort: TaskSort.default("-updatedAt"),
 });
@@ -787,7 +787,7 @@ export const TaskListInput = TaskListQuery.extend({
     .boolean()
     .optional()
     .describe(
-      "With q, also search live discussion comments and hand-off notes from two characters, except queries that only exclude words. Title matches come first, then description matches, then comment matches, and comment matches include matchedComment.",
+      "With q, also search live discussion comments and hand-off notes from two characters, or one Han character, except queries that only exclude words. Title matches come first, then description matches, then comment matches, and comment matches include matchedComment.",
     ),
   handoffLine: z
     .boolean()

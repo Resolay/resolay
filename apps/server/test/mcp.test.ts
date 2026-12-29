@@ -1320,7 +1320,17 @@ describe("the notification tools", () => {
   });
 
   test("a person's get_notifications answers what GET /notifications answers, and unreadOnly keeps unread notifications only", async () => {
-    const { workspace, asMia, miaMcp } = await notifiedPerson();
+    const { workspace, asMia, asCoder, miaMcp } = await notifiedPerson();
+    const [assigned] = await notifications(miaMcp);
+    const mentioned = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/tasks/${assigned?.task.id}/comments`,
+      { as: asCoder, body: { body: "@mia which release?" } },
+    );
+    expect(mentioned.status).toBe(201);
+    const { id: commentId } = Comment.parse(mentioned.body);
+    await fanOut(database(workspace.pool));
     const sent = await send(
       workspace.app,
       "GET",
@@ -1333,6 +1343,7 @@ describe("the notification tools", () => {
     ).toEqual(sent.body);
 
     const [newest, older] = await notifications(miaMcp);
+    expect(newest?.mentionPreview).toMatchObject({ commentId });
     expect([newest?.task.title, older?.task.title]).toEqual([
       "Ship the parser",
       "Parse the fixtures",

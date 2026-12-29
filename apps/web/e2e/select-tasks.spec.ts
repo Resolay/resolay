@@ -481,14 +481,32 @@ test("offline the bar says so and nothing is sent", async ({
 for (const width of [1280, 390])
   test(`at ${width} pixels the bar stays in view and covers neither the focused row nor the last one`, async ({
     page,
-  }) => {
+  }, info) => {
     const { project, me, newTasks } = await team();
-    await newTasks(20);
+    const tasks = await newTasks(20);
     await page.setViewportSize({ width, height: 500 });
     await installApiSession(page, me.api);
     await openTeam(page, `/teams/${project.key}`, 20);
     await links(page).first().focus();
     await page.keyboard.press("x");
+    const select = bar(page).getByRole("button", {
+      name: "Select all",
+      exact: true,
+    });
+    await expect(select).toBeVisible();
+    await select.click();
+    await expect(
+      bar(page).getByRole("button", { name: "More actions" }),
+    ).toHaveCount(0);
+    await expect(page.locator("main li[data-selected]")).toHaveCount(
+      tasks.length,
+    );
+    await expect(bar(page).locator("[aria-live=polite]")).toHaveText(
+      `${tasks.length} selected`,
+    );
+    if (width === 1280)
+      await page.screenshot({ path: info.outputPath("selection-1280.png") });
+    await links(page).first().focus();
     const expectClear = async () => {
       await expect
         .poll(async () => {
@@ -906,7 +924,7 @@ test("at 390 pixels the bar does not cover the last row when the selection start
     .toBeGreaterThanOrEqual(0);
 });
 
-test("Shift+Arrow and Ctrl+A select across an archived row without selecting it", async ({
+test("Shift+Arrow, Ctrl+A and Select all select across an archived row without selecting it", async ({
   page,
 }) => {
   const { api, project, me, newTasks } = await team();
@@ -951,6 +969,16 @@ test("Shift+Arrow and Ctrl+A select across an archived row without selecting it"
   await page.keyboard.press("Control+a");
   await expectSelected(page, [first, last]);
   expect(await page.evaluate<string>("String(getSelection())")).toBe("");
+  await page.keyboard.press("Escape");
+  await linkOf(page, first).press("x");
+  await expectSelected(page, [first]);
+  const select = bar(page).getByRole("button", {
+    name: "Select all",
+    exact: true,
+  });
+  await expect(select).toBeVisible();
+  await select.click();
+  await expectSelected(page, [first, last]);
 });
 
 test("a task that a project lists twice is selected once", async ({ page }) => {
