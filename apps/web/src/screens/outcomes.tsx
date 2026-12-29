@@ -23,6 +23,7 @@ import { SelectField } from "../ui/fields.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { Markdown } from "../ui/markdown.tsx";
+import { useWriteTrigger } from "../ui/menu.tsx";
 import {
   preserveOverlayFocus,
   trackOverlayFocus,
@@ -94,6 +95,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   });
   const navigate = useNavigate();
   const { openOutcomeCreate } = useCommandHost();
+  const offline = useWriteTrigger();
   const change = (next: OutcomeSearch) =>
     void navigate({ to: "/projects", search: { ...search, ...next } });
   return (
@@ -101,6 +103,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
       <header className="flex items-center gap-2">
         <h1 className="text-base font-semibold">Projects</h1>
         <Button
+          {...offline}
           className="ml-auto"
           variant="primary"
           onClick={() =>
@@ -108,7 +111,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
               teams.find((team) => team.key === search.team)?.id,
             )
           }
-          disabled={teams.length === 0}
+          disabled={!offline["aria-disabled"] && teams.length === 0}
         >
           Create project
         </Button>
@@ -228,13 +231,14 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
             title="No projects yet"
             action={
               <Button
+                {...offline}
                 variant="primary"
                 onClick={() =>
                   openOutcomeCreate(
                     teams.find((team) => team.key === search.team)?.id,
                   )
                 }
-                disabled={teams.length === 0}
+                disabled={!offline["aria-disabled"] && teams.length === 0}
               >
                 Create project
               </Button>

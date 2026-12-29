@@ -93,7 +93,6 @@ export function OutcomeUpdates({
       }
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    enabled: online,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: "always",
@@ -127,7 +126,7 @@ export function OutcomeUpdates({
       <p role="status" className="sr-only">
         {notice}
       </p>
-      {!online ? (
+      {!online && list.isError && !pagingError ? (
         <p className="mt-2 text-ink-muted">
           Connect to the internet to see project updates.
         </p>
@@ -232,7 +231,7 @@ function UpdateRow({
         <When at={update.createdAt} />
         {update.editedAt && <small>Edited</small>}
         {(author || manager) && (
-          <Menu>
+          <Menu write>
             <MenuTrigger asChild>
               <Button
                 id={triggerId(update)}

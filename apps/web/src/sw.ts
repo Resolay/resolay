@@ -39,7 +39,11 @@ declare global {
 const precache = __PRECACHE__;
 const precachedPaths = new Set(precache.urls);
 const appShell = "/index.html";
-const openedLimits = { task: offlineTaskLimit, team: 5 };
+const openedLimits = {
+  task: offlineTaskLimit,
+  team: 5,
+  outcome: offlineTaskLimit,
+};
 const ownerKey = "/api/v1/me";
 const teamsPath = "/api/v1/projects";
 const teamsUrl = `${teamsPath}?limit=200`;
@@ -317,9 +321,18 @@ async function networkFirst(
     if (rule.kind === "team") {
       if (refused)
         event.waitUntil(afterPendingWrites(() => forgetTeam(`${rule.ref}-`)));
-    } else if (rule.kind === "task" && refused) {
+    } else if ((rule.kind === "task" || rule.kind === "outcome") && refused) {
       latestChecks.set(rule.ref, requestNumber);
-      event.waitUntil(afterPendingWrites(() => openSavedAnswers(rule.ref)));
+      event.waitUntil(
+        afterPendingWrites(async () => {
+          const cache = await openSavedAnswers(rule.ref);
+          if (rule.kind === "outcome")
+            await forgetWhere(
+              cache,
+              (_, url) => new URL(url).pathname === "/api/v1/outcomes",
+            );
+        }),
+      );
     } else if (response.ok && rule.kind !== "owner") {
       const answer = response.clone();
       event.waitUntil(
@@ -348,8 +361,8 @@ async function save(
     const teams = new URL(request.url).pathname === teamsPath;
     if (!teams && deletionsAtStart !== deletions) return;
     if (latestAnswers.get(request.url) !== response) return;
-    if (rule.kind === "task" && order <= (latestChecks.get(rule.ref) ?? 0))
-      return;
+    const opened = rule.kind === "task" || rule.kind === "outcome";
+    if (opened && order <= (latestChecks.get(rule.ref) ?? 0)) return;
     const lost = teams ? await lostTeams(cache, request, response) : [];
     for (const { key } of lost ?? []) await forgetTeam(`${key}-`);
     if (lost === null) {
@@ -363,7 +376,7 @@ async function save(
         () => forgetThePerson(cache),
       );
     }
-    if (rule.kind === "task") await recordOpened(cache, rule);
+    if (opened) await recordOpened(cache, rule);
     await cache.put(request, await withoutPullRequestDetails(response));
   });
 }
@@ -478,7 +491,10 @@ function forgetTeam(ref: string): Promise<Cache> {
 async function leaveTeam(ref: string): Promise<void> {
   const cache = await forgetTeam(ref);
   if (!ref.endsWith("-")) return;
-  const forgotten = forgetWhere(cache, (rule) => rule?.kind === "acrossTeams");
+  const forgotten = forgetWhere(
+    cache,
+    (rule) => rule?.kind === "acrossTeams" || rule?.kind === "outcome",
+  );
   await forgotten.catch(() => forgetThePerson());
   const teams: TeamPage | undefined = await readSaved(cache, teamsUrl);
   const data = teams?.data.filter(({ key }) => `${key}-` !== ref);
@@ -528,11 +544,13 @@ function forgetRefs(cache: Cache, refs: Set<string>): Promise<Cache> {
     (rule !== null && "ref" in rule && refs.has(rule.ref)) ||
     refs.has(`${/[/=]([A-Z][A-Z0-9]+)\b/.exec(url)?.[1]}-`);
   const forgotten = forgetWhere(cache, forgets).then(async () => {
-    const opened: string[] = (await readSaved(cache, openedTeams)) ?? [];
     const keep = (key: string) => !refs.has(key) && !refs.has(`${key}-`);
-    const others = opened.filter(keep);
-    if (others.length < opened.length)
-      await cache.put(openedTeams, Response.json(others));
+    for (const list of [openedTeams, "/offline/opened-outcomes"]) {
+      const opened: string[] = (await readSaved(cache, list)) ?? [];
+      const others = opened.filter(keep);
+      if (others.length < opened.length)
+        await cache.put(list, Response.json(others));
+    }
     return cache;
   });
   return forgotten.catch(() => forgetThePerson());

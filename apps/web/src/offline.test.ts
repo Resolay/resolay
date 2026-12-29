@@ -46,6 +46,8 @@ describe("offlineRuleFor", () => {
 
   test.each([
     "/api/v1/favorites",
+    "/api/v1/outcomes?limit=200&archived=false",
+    "/api/v1/outcomes?limit=200&team=ENG&archived=false",
     "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
     "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
@@ -71,6 +73,23 @@ describe("offlineRuleFor", () => {
     ["/api/v1/tasks/ENG%2D7/timeline", "ENG-7"],
   ])("GET %s is saved as part of task %s", (path, ref) => {
     expect(offlineRuleFor(get(path))).toEqual({ kind: "task", ref });
+  });
+
+  test.each([
+    [
+      "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b",
+      "0190f6a0-0000-7000-8000-00000000000b",
+    ],
+    [
+      "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b/updates?limit=20",
+      "0190f6a0-0000-7000-8000-00000000000b",
+    ],
+    [
+      "/api/v1/tasks?outcome=0190f6a0-0000-7000-8000-00000000000b&rowContext=true&limit=200&sort=priority&archived=false",
+      "0190f6a0-0000-7000-8000-00000000000b",
+    ],
+  ])("GET %s is saved as part of project %s", (path, ref) => {
+    expect(offlineRuleFor(get(path))).toEqual({ kind: "outcome", ref });
   });
 
   test.each(["POST", "PATCH", "PUT", "DELETE"])(
@@ -171,9 +190,7 @@ describe("offlineRuleFor", () => {
   });
 
   test.each([
-    "/api/v1/outcomes?limit=200",
-    "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b",
-    "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b/updates",
+    "/api/v1/tasks?outcome=0190f6a0-0000-7000-8000-00000000000b&archived=true",
     "/api/v1/agents?limit=200",
     "/api/v1/projects/ENG",
     "/api/v1/projects/ENG/chat-integrations?limit=200",

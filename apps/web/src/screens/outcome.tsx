@@ -86,6 +86,7 @@ import {
   MenuTrigger,
 } from "../ui/menu.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
+import { useOnline } from "../ui/use-online.ts";
 import { NotFound } from "./not-found.tsx";
 import { OutcomeUpdates } from "./outcome-updates.tsx";
 import { Progress, ProgressExplanation, stateLabels } from "./outcomes.tsx";
@@ -369,9 +370,10 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
         );
     },
   });
+  const online = useOnline();
   const locked = archive.isPending || outcome.archivedAt !== null;
   const lead = teams.data.find((team) => team.id === outcome.leadTeamId);
-  const disabled = edit.isPending || locked;
+  const disabled = edit.isPending || locked || !online;
   const teamsDisabled = disabled || outcome.teamsUnread;
   const addDisabled =
     locked || !teamChoices.length || (outcome.teamsUnread && !edit.isPending);
@@ -486,7 +488,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </h1>
           {favorite.star}
           {outcome.leadTeamId ? (
-            <Menu>
+            <Menu write>
               <MenuTrigger asChild>
                 <Button
                   aria-label="Project actions"
@@ -610,7 +612,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           onToggle={() => setExpanded((value) => !value)}
         >
           <Property label="State">
-            <Menu {...picker("state")}>
+            <Menu write {...picker("state")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -635,7 +637,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </Menu>
           </Property>
           <Property label="Lead">
-            <Menu {...picker("lead")}>
+            <Menu write {...picker("lead")}>
               <MenuTrigger
                 {...menuTrigger}
                 disabled={locked}
@@ -674,7 +676,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
           </Property>
           {outcome.leadTeamId === null ? null : (
             <Property label="Lead team">
-              <Menu {...picker("leadTeam")}>
+              <Menu write {...picker("leadTeam")}>
                 <MenuTrigger
                   {...menuTrigger}
                   ref={leadTeam}
@@ -760,7 +762,7 @@ function OutcomeDetail({ outcome }: { outcome: ShownOutcome }) {
             </div>
           </Property>
           <Property label="">
-            <Menu {...picker("addTeam")}>
+            <Menu write {...picker("addTeam")}>
               <MenuTrigger
                 {...menuTrigger}
                 ref={addTeam}

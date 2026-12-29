@@ -1,6 +1,8 @@
 import {
   createCommentRoute,
   createFavoriteRoute,
+  createOutcomeRoute,
+  createOutcomeUpdateRoute,
   createProjectRoute,
   createTaskRoute,
   createViewPreferencesRoute,
@@ -14,6 +16,7 @@ import {
   type Project,
   removeProjectMemberRoute,
   setProjectMemberRoute,
+  updateOutcomeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { offlineRuleFor } from "../src/offline.ts";
@@ -1761,5 +1764,221 @@ test.describe("when the worker's own requests fail", () => {
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     await expect(page.getByText("Bad gateway")).toHaveCount(0);
     expect(navigationsAnswered).toBe(1);
+  });
+});
+
+test.describe("projects offline", () => {
+  test("the project list, an opened project page, and its updates open offline after a reload, while write controls are disabled and New task says the draft is kept", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    skipWhereTheWorkerCannotGoOffline(browserName);
+    const suffix = uniqueSuffix(8);
+    const projectName = `Harbor Dredging ${suffix}`;
+    const taskTitle = `Inspect dredge pump ${suffix}`;
+    const updateBody = `Soundings completed for berth 4 ${suffix}.`;
+    const team = await hullTeam("private", []);
+    const { api, reader } = await readerOf([team]);
+    const outcome = await api.request(createOutcomeRoute, {
+      body: { name: projectName, leadTeamId: team.id, state: "started" },
+    });
+    await api.request(createTaskRoute, {
+      body: { projectId: team.id, title: taskTitle, outcomeId: outcome.id },
+    });
+    await reader.api.request(createOutcomeUpdateRoute, {
+      params: { id: outcome.id },
+      body: { health: "onTrack", body: updateBody },
+    });
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await page.goto("/projects");
+    await expect(page.getByRole("link", { name: projectName })).toBeVisible();
+    await page.getByRole("link", { name: projectName }).click();
+    await expect(page.getByLabel("Project name")).toHaveValue(projectName);
+    await expect(page.getByText(updateBody)).toBeVisible();
+    await expect(page.getByRole("link", { name: taskTitle })).toBeVisible();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/outcomes",
+      `/api/v1/outcomes/${outcome.id}`,
+      `/api/v1/outcomes/${outcome.id}/updates`,
+      "/api/v1/tasks",
+    ]);
+
+    await setWorkerOffline(context, true);
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(page.getByLabel("Project name")).toHaveValue(projectName);
+    await expect(page.getByLabel("Project name")).toBeDisabled();
+    await expect(page.getByText(updateBody)).toBeVisible();
+    await expect(page.getByRole("link", { name: taskTitle })).toBeVisible();
+    for (const name of [
+      /^State:/,
+      /^Lead:/,
+      /^Lead team:/,
+      /^Add team$/,
+      /^Project actions$/,
+      /^Write update$/,
+      /^Update actions$/,
+    ]) {
+      const control = page.getByRole("button", { name });
+      await expect(control).toHaveAttribute("aria-disabled", "true");
+      await expect(control).toHaveAccessibleDescription("You're offline");
+      await control.click({ force: true });
+    }
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await page.goto("/projects");
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(page.getByRole("link", { name: projectName })).toBeVisible();
+    const createProject = page.getByRole("button", { name: "Create project" });
+    await expect(createProject).toHaveAttribute("aria-disabled", "true");
+    await expect(createProject).toHaveAccessibleDescription("You're offline");
+    await createProject.click({ force: true });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await page.keyboard.press("c");
+    const compose = page.getByRole("dialog", { name: "New task" });
+    await compose.getByRole("textbox", { name: "Title" }).fill("Tunnel draft");
+    await compose.getByLabel("Due date").fill("2027-01-06");
+    await compose
+      .getByRole("button", { name: "Create task", exact: true })
+      .click();
+    await expect(compose.getByRole("alert")).toHaveText(
+      "You're offline. Your task may not have been created. Your draft is kept in New task, and sending it again does not create it twice.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(compose).toHaveCount(0);
+    await page.keyboard.press("c");
+    await expect(compose.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "Tunnel draft",
+    );
+    await expect(compose.getByLabel("Due date")).toHaveValue("2027-01-06");
+  });
+
+  test("after another account signs in on the same browser, the first person's project list and project page do not open offline", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    skipWhereTheWorkerCannotGoOffline(browserName);
+    const suffix = uniqueSuffix(8);
+    const projectName = `Private Launch ${suffix}`;
+    const updateBody = `Confidential launch readiness ${suffix}.`;
+    const firstTeam = await hullTeam("private", []);
+    const secondTeam = await hullTeam("private", []);
+    const { api, reader: first } = await readerOf([firstTeam]);
+    const { reader: second } = await readerOf([secondTeam]);
+    const outcome = await api.request(createOutcomeRoute, {
+      body: { name: projectName, leadTeamId: firstTeam.id },
+    });
+    await first.api.request(createOutcomeUpdateRoute, {
+      params: { id: outcome.id },
+      body: { health: "onTrack", body: updateBody },
+    });
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, first.credentials);
+    await page.goto("/projects");
+    await expect(page.getByRole("link", { name: projectName })).toBeVisible();
+    await page.getByRole("link", { name: projectName }).click();
+    await expect(page.getByText(updateBody)).toBeVisible();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/outcomes",
+      `/api/v1/outcomes/${outcome.id}`,
+      `/api/v1/outcomes/${outcome.id}/updates`,
+    ]);
+
+    await page.goto("/appearance.js");
+    await untilControlled(page);
+    await page.evaluate(
+      `fetch(${JSON.stringify(loginRoute.path)}, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: ${JSON.stringify(JSON.stringify(second.credentials))},
+      })`,
+    );
+    await expect
+      .poll(() => savedOutsideTheAppShell(page))
+      .not.toContain(`/api/v1/outcomes/${outcome.id}`);
+    const secondPage = await context.newPage();
+    await page.close();
+    const secondUnsaved = savingOf(secondPage);
+    await secondPage.goto("/projects");
+    await expect(
+      secondPage.getByRole("heading", { name: "Projects" }),
+    ).toBeVisible();
+    await untilTheWorkerHasSaved(secondPage, secondUnsaved, [
+      "/api/v1/me",
+      "/api/v1/outcomes",
+    ]);
+
+    await setWorkerOffline(context, true);
+    await secondPage.reload();
+    await expect(offlineBanner(secondPage)).toBeVisible();
+    await expect(secondPage.getByText(projectName)).toHaveCount(0);
+    await secondPage.goto(`/project/${outcome.id}`);
+    await expect(notAvailable(secondPage)).toBeVisible();
+    await expect(secondPage.getByText(projectName)).toHaveCount(0);
+    await expect(secondPage.getByText(updateBody)).toHaveCount(0);
+  });
+
+  test("a project that the person lost access to is removed from saved data after the server refuses it", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    skipWhereTheWorkerCannotGoOffline(browserName);
+    const suffix = uniqueSuffix(8);
+    const projectName = `Restricted Plan ${suffix}`;
+    const updateBody = `Restricted milestone note ${suffix}.`;
+    const leadTeam = await hullTeam("private", []);
+    const team = await hullTeam("private", []);
+    const { api, reader } = await readerOf([team]);
+    const outcome = await api.request(createOutcomeRoute, {
+      body: {
+        name: projectName,
+        leadTeamId: leadTeam.id,
+        teamIds: [leadTeam.id, team.id],
+      },
+    });
+    await reader.api.request(createOutcomeUpdateRoute, {
+      params: { id: outcome.id },
+      body: { health: "onTrack", body: updateBody },
+    });
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await page.goto("/projects");
+    await expect(page.getByRole("link", { name: projectName })).toBeVisible();
+    await page.getByRole("link", { name: projectName }).click();
+    await expect(page.getByText(updateBody)).toBeVisible();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/outcomes",
+      `/api/v1/outcomes/${outcome.id}`,
+      `/api/v1/outcomes/${outcome.id}/updates`,
+    ]);
+
+    await api.request(updateOutcomeRoute, {
+      params: { id: outcome.id },
+      headers: { "if-match": `"${outcome.version}"` },
+      body: { teamIds: [leadTeam.id] },
+    });
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => JSON.stringify(await savedApiAnswersInFull(page)))
+      .not.toContain(outcome.id);
+
+    await setWorkerOffline(context, true);
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(notAvailable(page)).toBeVisible();
+    await expect(page.getByText(projectName)).toHaveCount(0);
+    await expect(page.getByText(updateBody)).toHaveCount(0);
+    await page.goto("/projects");
+    await expect(page.getByText(projectName)).toHaveCount(0);
   });
 });
