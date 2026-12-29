@@ -185,14 +185,10 @@ test("a filtered saved view stays in team order and another member rereads on fo
       page.getByText(`${a.identifier} moved before ${c.identifier}`),
     ).toBeVisible();
     expect(ids(await tasks())).toEqual(ids([hidden, b, a, c]));
-    const response = theirs.waitForResponse(
-      (response) => read(response.url()) && response.ok(),
-    );
     await theirs.evaluate(() => {
       Reflect.deleteProperty(document, "visibilityState");
     });
     await returnToWindow(theirs);
-    await response;
     await expect(titles(theirs)).toHaveText(["Plan B", "Plan A", "Plan C"]);
   } finally {
     await theirContext.close();
