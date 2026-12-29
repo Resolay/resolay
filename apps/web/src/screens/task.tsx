@@ -1231,6 +1231,7 @@ function MoveTaskForm({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [targetId, setTargetId] = useState("");
   const move = useMutation({
     onMutate: () => captureSession(queryClient),
     mutationFn: (form: FormData) => {
@@ -1262,7 +1263,7 @@ function MoveTaskForm({
     <DialogContent
       title={`Move ${task.identifier}`}
       onCloseAutoFocus={onCloseAutoFocus}
-      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
+      description={`The task takes the next number of the team you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member of the destination team is cleared, even if the team is public. Its sub-tasks move with it when all of them are in ${project.name}. Their labels of ${project.name} and assignees or delegates who are not destination team members are also cleared. A sub-task leaves its project if the destination team does not participate in it.`}
     >
       <form
         className="grid gap-4"
@@ -1271,7 +1272,16 @@ function MoveTaskForm({
           move.mutate(new FormData(event.currentTarget), { onSuccess: onDone });
         }}
       >
-        <SelectField label="Team" name="projectId" required defaultValue="">
+        {task.outcomeId && targetId ? (
+          <MoveProjectWarning outcomeId={task.outcomeId} targetId={targetId} />
+        ) : null}
+        <SelectField
+          label="Team"
+          name="projectId"
+          required
+          value={targetId}
+          onChange={(event) => setTargetId(event.target.value)}
+        >
           <option value="" disabled>
             Choose a team
           </option>
@@ -1282,11 +1292,31 @@ function MoveTaskForm({
           ))}
         </SelectField>
         <ErrorAlert error={move.error} />
+        <Button type="button" onClick={onDone}>
+          Cancel
+        </Button>
         <Button type="submit" variant="primary" disabled={move.isPending}>
           Move
         </Button>
       </form>
     </DialogContent>
+  );
+}
+
+type WarningProps = { outcomeId: OutcomeId; targetId: string };
+
+function MoveProjectWarning({ outcomeId, targetId }: WarningProps) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const outcome = useQuery(outcomeQuery(me.id, outcomeId));
+  const project =
+    outcome.isSuccess && !outcome.isFetching ? outcome.data : null;
+  if (project?.teams.some((team) => team.id === targetId)) return null;
+  return (
+    <p>
+      {project
+        ? `The task leaves the project ${project.name}.`
+        : "The task may leave its project if the destination team does not participate."}
+    </p>
   );
 }
 

@@ -1,4 +1,8 @@
-import { createProjectRoute, createTaskRoute } from "@resolay/schema";
+import {
+  createOutcomeRoute,
+  createProjectRoute,
+  createTaskRoute,
+} from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { admin } from "./instance.ts";
@@ -115,4 +119,59 @@ test("a task moved to another project takes that project's next number, and its 
   await page.goto("/tasks/FROM-1");
   await expect(page).toHaveURL("/tasks/INTO-2");
   await expect(heading).toBeVisible();
+});
+
+test("moving a task warns when it leaves its project", async ({
+  emptyWorkspace: { page, url },
+}) => {
+  const api = await signedInApi(admin, undefined, url);
+  const source = await api.request(createProjectRoute, {
+    body: { key: "SOURCE", name: "Source" },
+  });
+  const target = await api.request(createProjectRoute, {
+    body: { key: "TARGET", name: "Target" },
+  });
+  const participant = await api.request(createProjectRoute, {
+    body: { key: "SHARED", name: "Shared" },
+  });
+  const outcome = await api.request(createOutcomeRoute, {
+    body: { name: "Launch", leadTeamId: source.id, teamIds: [participant.id] },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: source.id, title: "Prepare", outcomeId: outcome.id },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSignedIn(page, api, `/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Team").selectOption(target.id);
+  await expect(dialog).toContainText("leaves the project Launch");
+  await dialog.getByLabel("Team").selectOption(participant.id);
+  await expect(dialog).not.toContainText("leaves the project Launch");
+  await dialog.getByLabel("Team").selectOption(target.id);
+  await expect(dialog).toContainText("leaves the project Launch");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  let writes = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") writes++;
+  });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Task actions" }),
+  ).toBeFocused();
+  expect(writes).toBe(0);
+  const { task: unlinked } = await api.request(createTaskRoute, {
+    body: { projectId: source.id, title: "Unlinked" },
+  });
+  await page.goto(`/tasks/${unlinked.identifier}`);
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to team…" }).click();
+  await dialog.getByLabel("Team").selectOption(target.id);
+  await expect(dialog).not.toContainText("The task leaves the project");
 });
