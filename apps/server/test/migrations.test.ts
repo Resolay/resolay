@@ -112,7 +112,7 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
     "ALTER TABLE pull_request ADD COLUMN merged_into_default boolean",
   );
   await previous.pool.query(
-    "ALTER TABLE task ADD COLUMN outcome_id uuid, ADD COLUMN pull_request_stage text, ADD COLUMN status_since timestamptz NOT NULL DEFAULT now(), ADD COLUMN holder_since timestamptz, ADD COLUMN awaits_holder boolean NOT NULL DEFAULT false",
+    "ALTER TABLE task ADD COLUMN outcome_id uuid, ADD COLUMN pull_request_stage text, ADD COLUMN status_since timestamptz NOT NULL DEFAULT now(), ADD COLUMN holder_since timestamptz, ADD COLUMN awaits_holder boolean NOT NULL DEFAULT false, ADD COLUMN manual_key numeric(28, 0)",
   );
   await previous.pool.query(
     "ALTER TABLE comment ADD COLUMN resolved_by_id uuid, ADD COLUMN resolved_at timestamptz",
@@ -153,7 +153,7 @@ async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE task_pull_request, pull_request");
   await pool.query("DROP TABLE github_repository, github_app");
   await pool.query(
-    "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage, DROP COLUMN status_since, DROP COLUMN holder_since, DROP COLUMN awaits_holder",
+    "ALTER TABLE task DROP COLUMN outcome_id, DROP COLUMN pull_request_stage, DROP COLUMN status_since, DROP COLUMN holder_since, DROP COLUMN awaits_holder, DROP COLUMN manual_key",
   );
   await pool.query(
     "ALTER TABLE comment DROP COLUMN resolved_by_id, DROP COLUMN resolved_at",
@@ -1479,7 +1479,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
   const added: Record<string, string> = {
     app_user:
       "jsonb_build_object('email_trusted', true, 'owner', t.role = 'admin')",
-    task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'status_since', t.created_at, 'holder_since', (SELECT created_at FROM task_change WHERE task_id = t.id AND changes ? 'assigneeId'), 'awaits_holder', t.holder_id IS NOT NULL, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
+    task: "jsonb_build_object('outcome_id', null, 'pull_request_stage', null, 'status_since', t.created_at, 'holder_since', (SELECT created_at FROM task_change WHERE task_id = t.id AND changes ? 'assigneeId'), 'awaits_holder', t.holder_id IS NOT NULL, 'manual_key', null, 'search_text', CASE WHEN normalize(t.title || ' ' || t.description, NFKC) = t.title || ' ' || t.description THEN lower((t.title || ' ' || t.description) collate pg_c_utf8) ELSE lower((t.title || ' ' || t.description) collate pg_c_utf8) || chr(10) || lower(normalize(t.title || ' ' || t.description, NFKC) collate pg_c_utf8) END)",
     web_session:
       "jsonb_build_object('opened_with', null, 'ends_at', t.created_at + interval '30 days')",
     project: `'{"visibility":"private","merged_default_only":false,

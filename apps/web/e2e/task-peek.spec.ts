@@ -69,12 +69,24 @@ for (const layout of ["list", "board"] as const)
     await stopFollowingChanges(page);
     await openSignedIn(page, me.api, `/teams/${project.key}?view=${layout}`);
     const link = linkOf(page, task);
+    const preload = [
+      `/api/v1/tasks/${task.identifier}?include=graph%2CpullRequests`,
+      `/api/v1/tasks/${task.identifier}/timeline`,
+      `/api/v1/tasks/${task.identifier}/subscribers?limit=200`,
+    ].map((path) =>
+      page
+        .waitForResponse((response) => {
+          const { pathname, search } = new URL(response.url());
+          return pathname + search === path;
+        })
+        .then((response) => response.finished()),
+    );
     await link.focus();
     await page.keyboard.press("x");
     await expect(link).toHaveAccessibleDescription(/^Selected/);
     const url = page.url();
     const scroll = await page.evaluate("scrollY");
-    await page.waitForLoadState("networkidle");
+    await Promise.all(preload);
     const sent: string[] = [];
     page.on("request", (request) => sent.push(request.url()));
 

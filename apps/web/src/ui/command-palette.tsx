@@ -8,7 +8,14 @@ import {
 import { createClient, isProblem } from "@resolay/sdk";
 import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   apiFetch,
@@ -169,10 +176,13 @@ export function CommandPalette({
   useEffect(() => refresh(online), [online]);
   const onlyTasks = commands.length === 0;
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const listId = useId();
   const search = useTaskSearch(query.trim(), onlyTasks, teamKey);
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const currentTeams = new Set(projects.map(({ id }) => id));
+  const available = ({ teamIds }: Pick<Command, "teamIds">) =>
+    teamIds === undefined || teamIds.some((id) => currentTeams.has(id));
   const tasks = search.exact ? [search.exact, ...search.tasks] : search.tasks;
   const statuses = useQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
@@ -191,6 +201,7 @@ export function CommandPalette({
         },
       ],
       query,
+      available,
     ).length > 0;
   const listed = [
     ...commands,
@@ -205,7 +216,7 @@ export function CommandPalette({
   ];
   const directory = { label: "People and agents", afterTasks: true };
   if (query.trim()) listed.push({ ...directory, commands: people });
-  const matches = matchingCommands(listed, query).map(
+  const matches = matchingCommands(listed, query, available).map(
     ({ label, commands, afterTasks }) => ({
       label,
       afterTasks,
@@ -248,8 +259,19 @@ export function CommandPalette({
     ...matches.filter((group) => group.afterTasks),
   ];
   const options = shown.flatMap((group) => group.options);
-  const active = chosen === null ? options[0]?.key : chosen;
+  const active = chosen === undefined ? options[0]?.key : chosen;
   const activeIndex = options.findIndex(({ key }) => key === active);
+  const highlighted = useRef<Option | undefined>(undefined);
+  useLayoutEffect(() => {
+    const previous = highlighted.current;
+    if (
+      previous &&
+      !available(previous) &&
+      !options.some(({ key }) => key === previous.key)
+    )
+      setChosen(null);
+    highlighted.current = options[activeIndex];
+  });
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
 
@@ -306,7 +328,7 @@ export function CommandPalette({
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
-          setChosen(null);
+          setChosen(undefined);
         }}
         onKeyDown={(event) => {
           if (composing(event.nativeEvent)) return;
@@ -317,7 +339,13 @@ export function CommandPalette({
             event.preventDefault();
             options[activeIndex]?.run();
           } else if (!event.shiftKey && /^Page(Up|Down)$/.test(event.key)) {
-            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (
+              chosen === null ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.altKey
+            )
+              return;
             const list = document.getElementById(listId);
             const next = pageOption(list, activeIndex, event.key);
             if (next === undefined) return;
@@ -352,7 +380,9 @@ export function CommandPalette({
                     event.preventDefault();
                     if (event.button === 0) option.run();
                   }}
-                  onMouseMove={() => setChosen(option.key)}
+                  onMouseMove={() => {
+                    if (chosen !== null) setChosen(option.key);
+                  }}
                   className="relative flex min-h-9 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
                   <span className="grid size-4.5 shrink-0 place-items-center text-ink-muted">
