@@ -1305,8 +1305,8 @@ test("Create more fits a narrow board dialog, resets its fields, and only keeps 
     dialog.getByRole("status").filter({ hasText: "Created " }),
   ).toHaveText(`Created ${team.key}-1. Enter the next task title.`);
   await expect(description).toBeEmpty();
-  await expect(priority).not.toHaveAccessibleName("Priority: High");
-  await expect(status).toHaveAccessibleName(/^Status: Default/);
+  await expect(priority).toHaveAccessibleName("Priority: High");
+  await expect(status).toHaveAccessibleName("Status: Todo");
   await expect(dialog.getByLabel("Due date")).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(column).toBeFocused();

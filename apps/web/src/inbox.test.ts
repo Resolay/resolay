@@ -12,8 +12,10 @@ import {
   inboxCommandOf,
   inboxSentence,
   type KeyPress,
+  localDateTimeInput,
   newestShownId,
   snoozeChoices,
+  snoozeChoiceTime,
   unreadBadgeOf,
   unreadCountOf,
 } from "./inbox.ts";
@@ -152,6 +154,40 @@ describe("snoozeChoices", () => {
     expect(until(lastOfNovember, "Next week")).toEqual(
       new Date(2026, 11, 7, 9, 0),
     );
+  });
+
+  test("offers Later today when three hours from now is at or before 18:00, and omits it after 15:00", () => {
+    const morning = new Date(2026, 11, 9, 7, 0);
+    expect(snoozeChoices(morning).map((each) => each.label)).toEqual([
+      "1 hour",
+      "Later today",
+      "Tomorrow",
+      "Next week",
+    ]);
+    expect(until(morning, "Later today")).toEqual(new Date(2026, 11, 9, 10, 0));
+
+    const cutoff = new Date(2026, 11, 9, 15, 0);
+    expect(snoozeChoices(cutoff).map((each) => each.label)).toEqual([
+      "1 hour",
+      "Later today",
+      "Tomorrow",
+      "Next week",
+    ]);
+    expect(until(cutoff, "Later today")).toEqual(new Date(2026, 11, 9, 18, 0));
+
+    expect(
+      snoozeChoices(new Date(2026, 11, 9, 15, 1)).map((each) => each.label),
+    ).toEqual(["1 hour", "Tomorrow", "Next week"]);
+  });
+
+  test("formats snooze times and local datetime-local bounds", () => {
+    const morning = new Date(2026, 11, 9, 7, 5);
+    expect(localDateTimeInput(morning)).toBe("2026-12-09T07:05");
+    const sameDay = snoozeChoiceTime(new Date(2026, 11, 9, 10, 0), morning);
+    const nextDay = snoozeChoiceTime(new Date(2026, 11, 10, 9, 0), morning);
+    expect(sameDay).toMatch(/10:00/);
+    expect(nextDay).toMatch(/9:00/);
+    expect(nextDay.length).toBeGreaterThan(sameDay.length);
   });
 
   test("Tomorrow and Next week roll over the end of a year", () => {
@@ -368,7 +404,7 @@ describe("inboxSentence", () => {
     ).toBe("Resolay moved it to Done · acme/web#128 · now completed");
   });
 
-  test("adds the present state for completed and canceled hand-backs and hand-offs, and nothing when reopened or for other notifications", () => {
+  test("adds the present state for completed and canceled tasks regardless of notification type, and nothing when open", () => {
     const relay = { ...actor, displayName: "Relay" };
     expect(
       inboxSentence({
@@ -415,9 +451,23 @@ describe("inboxSentence", () => {
     expect(
       inboxSentence({
         actor: relay,
+        type: "taskNewComment",
+        task: { statusType: "completed" },
+      }),
+    ).toBe("Relay commented · now completed");
+    expect(
+      inboxSentence({
+        actor: relay,
+        type: "taskCommentMention",
+        task: { statusType: "canceled" },
+      }),
+    ).toBe("Relay mentioned you in a comment · now canceled");
+    expect(
+      inboxSentence({
+        actor: relay,
         type: "taskAssignedToYou",
         task: { statusType: "completed" },
       }),
-    ).toBe("Relay assigned you");
+    ).toBe("Relay assigned you · now completed");
   });
 });

@@ -39,8 +39,10 @@ import {
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
+  localDateTimeInput,
   newestShownId,
   snoozeChoices,
+  snoozeChoiceTime,
   taskHref,
   unreadCountOf,
 } from "../inbox.ts";
@@ -594,7 +596,10 @@ function InboxRow({
               <span className="font-medium text-ink">Mentioned you</span>
             ) : null}
             {commentText ? (
-              <span dir="auto" className="min-w-0 grow basis-32 truncate">
+              <span
+                dir="auto"
+                className="min-w-0 grow basis-32 max-md:basis-full max-md:line-clamp-2 md:truncate"
+              >
                 {moved && holderId && "Now with "}
                 {commentText}
               </span>
@@ -669,16 +674,36 @@ function SnoozeForm({
   onChoose: (until: string | null) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
-  const [now] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date());
+  const [error, setError] = useState<string | undefined>();
+  const min = localDateTimeInput(
+    new Date(Math.floor(now.getTime() / 60_000) * 60_000 + 60_000),
+  );
+  function chooseAt(until: Date) {
+    if (Number.isNaN(until.getTime()) || until.getTime() <= Date.now()) {
+      setNow(new Date());
+      setError("Choose a future date and time.");
+      return;
+    }
+    setError(undefined);
+    onChoose(until.toISOString());
+  }
   return (
     <DialogContent title="Snooze until" onCloseAutoFocus={onCloseAutoFocus}>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-flow-col sm:auto-cols-fr">
         {snoozeChoices(now).map((choice) => (
           <Button
             key={choice.label}
-            onClick={() => onChoose(choice.until.toISOString())}
+            className="h-auto min-h-9 flex-col gap-0 py-1.5 any-pointer-coarse:min-h-11"
+            onClick={() => chooseAt(choice.until)}
           >
-            {choice.label}
+            <span>{choice.label}</span>
+            <time
+              dateTime={choice.until.toISOString()}
+              className="text-xs font-normal text-ink-muted"
+            >
+              {snoozeChoiceTime(choice.until, now)}
+            </time>
           </Button>
         ))}
       </div>
@@ -687,21 +712,32 @@ function SnoozeForm({
         onSubmit={(event) => {
           event.preventDefault();
           const until = textOf(new FormData(event.currentTarget), "until");
-          onChoose(new Date(until).toISOString());
+          chooseAt(new Date(until));
         }}
       >
         <TextField
           label="Date and time"
           name="until"
           type="datetime-local"
+          min={min}
+          error={error}
+          onChange={() => setError(undefined)}
           required
         />
-        <Button type="submit" variant="primary" className="h-9">
+        <Button
+          type="submit"
+          variant="primary"
+          className="h-9 any-pointer-coarse:h-11"
+        >
           Snooze
         </Button>
       </form>
       {item.snoozedUntilAt === null ? null : (
-        <Button variant="ghost" onClick={() => onChoose(null)}>
+        <Button
+          variant="ghost"
+          className="any-pointer-coarse:h-11"
+          onClick={() => onChoose(null)}
+        >
           Unsnooze
         </Button>
       )}
@@ -858,7 +894,11 @@ export function useInboxUndo(
   };
 }
 
-export function useOpenedNotification(taskId: TaskId, identifier: string) {
+export function useOpenedNotification(
+  taskId: TaskId,
+  identifier: string,
+  narrow = false,
+) {
   const { opened, __TSR_key: entry } = useLocation().state;
   const { id, tab = "priority", showSnoozed } = opened ?? {};
   const { data = [] } = useQuery({ ...inboxQuery, enabled: !!opened });
@@ -910,13 +950,46 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
     event.preventDefault();
   });
   const shortcuts = singleKeyShortcutsOn();
+  const backLink = (
+    <Link
+      to="/inbox"
+      search={tab === "other" ? { tab: "other" } : {}}
+      aria-label="Back to Inbox"
+      className={buttonStyles("ghost")}
+    >
+      <span aria-hidden>‹</span> Inbox
+    </Link>
+  );
+  const pager = ["K", "J"].map((key, index) => (
+    <Button
+      key={key}
+      title={index === 0 ? "Previous notification" : "Next notification"}
+      aria-keyshortcuts={shortcuts ? key : undefined}
+      disabled={!neighbors[index]}
+      onClick={() => void go(neighbors[index])}
+    >
+      <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
+    </Button>
+  ));
+  const bar =
+    narrow && item && id ? (
+      <fieldset
+        aria-label="Inbox navigation"
+        className="flex items-center gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
+        disabled={inbox.pending}
+      >
+        {backLink}
+        <span className="ml-auto flex items-center gap-1">{pager}</span>
+      </fieldset>
+    ) : null;
   const actions = item && id && (
     <>
       <fieldset
         aria-label="Notification actions"
-        className="flex flex-wrap gap-1 any-pointer-coarse:[&_button]:h-11"
+        className="flex flex-wrap gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
         disabled={inbox.pending}
       >
+        {!narrow && backLink}
         <Button
           title={
             shortcuts ? "Archive notification (Backspace or Delete)" : undefined
@@ -936,17 +1009,7 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
         >
           Snooze…
         </Button>
-        {["K", "J"].map((key, index) => (
-          <Button
-            key={key}
-            title={index === 0 ? "Previous notification" : "Next notification"}
-            aria-keyshortcuts={shortcuts ? key : undefined}
-            disabled={!neighbors[index]}
-            onClick={() => void go(neighbors[index])}
-          >
-            <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
-          </Button>
-        ))}
+        {!narrow && pager}
       </fieldset>
       <ErrorAlert error={inbox.error} />
       <Dialog open={snoozing} onOpenChange={setSnoozing}>
@@ -965,5 +1028,5 @@ export function useOpenedNotification(taskId: TaskId, identifier: string) {
     if (id && session === currentSession())
       inbox.archive({ id, task: { identifier } }, true);
   };
-  return { actions, onGiveBack };
+  return { actions, bar, onGiveBack };
 }

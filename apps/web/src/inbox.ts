@@ -52,12 +52,10 @@ export function inboxSentence({
     }
     return `${actor?.displayName ?? serverName} ${inboxPhrases[type]}${now}`;
   }
-  const suffix =
-    type === "taskReturnedToYou" || type === "taskDelegatedToYou" ? now : "";
-  return (
+  const base =
     prPhrases[type]?.(pr) ??
-    `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}${suffix}`
-  );
+    `${actor?.displayName ?? serverName} ${inboxPhrases[type] ?? ""}`;
+  return `${base}${now}`;
 }
 
 export function taskHref({
@@ -120,11 +118,45 @@ export function snoozeChoices(now: Date): SnoozeChoice[] {
   const nineAfter = (days: number) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9);
   const daysToMonday = 7 - ((now.getDay() + 6) % 7);
+  const laterToday = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  const endOfWorkday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    18,
+  );
   return [
     { label: "1 hour", until: new Date(now.getTime() + 60 * 60 * 1000) },
+    ...(laterToday.getTime() <= endOfWorkday.getTime()
+      ? [{ label: "Later today", until: laterToday }]
+      : []),
     { label: "Tomorrow", until: nineAfter(1) },
     { label: "Next week", until: nineAfter(daysToMonday) },
   ];
+}
+
+export function sameLocalDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+const sameDayTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const otherDayTime = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+export function snoozeChoiceTime(until: Date, now: Date): string {
+  return (sameLocalDay(until, now) ? sameDayTime : otherDayTime).format(until);
+}
+
+export function localDateTimeInput(at: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
 
 export function newestShownId(
