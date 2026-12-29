@@ -360,6 +360,16 @@ export const inventory = {
     actions: ["send", "store", "loseAnswer", "loseAccess", "refuse"],
     invariants: ["aStoredTextIsNeverCalledUnsent"],
   },
+  "project-text": {
+    actions: [
+      "changeProperty",
+      "changeText",
+      "save",
+      "readAfterRefusal",
+      "keepAfterSeeing",
+    ],
+    invariants: ["writesReplaceOnlyShownText"],
+  },
   "task-updates": {
     actions: [
       "leaveStatusOut",
@@ -997,6 +1007,11 @@ export const checks = {
   "formal/text-delivery-result.tla.ts": {
     inventory: inventory["text-delivery-result"],
     minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/project-text.tla.ts": {
+    inventory: inventory["project-text"],
+    minimumStates: 20,
     singleWorker: true,
   },
   "formal/task-updates.tla.ts": {
@@ -1969,6 +1984,13 @@ export const checks = {
     "confirmText sendText(0,0) reachServer(0) loseAnswer(0) forgetKeys sendText(0,0) reachServer(1)",
     valueIs("saved", 0, 0, "text"),
     valueIs("saved", 0, 1, "text"),
+  ),
+  "formal/mutants/project-text-retry-over-unseen.tla.ts": mutant(
+    "project-text",
+    "writesReplaceOnlyShownText",
+    "changeText save readAfterRefusal save",
+    valueIs("shown", 0),
+    valueIs("replaced", 1),
   ),
   "formal/mutants/task-updates-new-key.tla.ts": mutant(
     "task-updates",

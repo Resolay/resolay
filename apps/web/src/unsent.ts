@@ -66,7 +66,33 @@ export const changedSince = ({ identifier }: { identifier: string }) =>
     `${identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
   );
 
-const store = createTabDraftStore<Unsent[]>("resolay-unsent-texts");
+export type ProjectDraft = {
+  projectSlot: string;
+  value: string;
+  original: string;
+  queued?: boolean;
+};
+const store = createTabDraftStore<(Unsent | ProjectDraft)[]>(
+  "resolay-unsent-texts",
+);
+const projectDraft = (text: Unsent | ProjectDraft) => "projectSlot" in text;
+
+export function projectDrafts(person: string) {
+  return (store.read(person) ?? []).filter(projectDraft);
+}
+
+export function keepProjectDraft(
+  person: string,
+  slot: string,
+  draft?: ProjectDraft,
+) {
+  if (person !== confirmedPerson()) return;
+  const texts = (store.read(person) ?? []).filter(
+    (text) => !projectDraft(text) || text.projectSlot !== slot,
+  );
+  if (draft) texts.push(draft);
+  store.write(person, texts.length ? texts : undefined);
+}
 export let textsStored = true;
 const watchers = new Set<() => void>();
 const answers = new Map<string, PromiseWithResolvers<Task | null>>();
@@ -90,7 +116,9 @@ const waiting = (text: Unsent): Unsent => ({
 export function unsentTexts(): readonly Unsent[] {
   const person = confirmedPerson();
   if (person && person !== kept.person) {
-    const stored = store.read(person) ?? [];
+    const stored = (store.read(person) ?? []).filter(
+      (text): text is Unsent => !projectDraft(text),
+    );
     const texts = stored.map((text) =>
       text.state === "stopped" ? text : waiting(text),
     );
@@ -103,7 +131,8 @@ function keep(texts: Unsent[]) {
   const person = confirmedPerson();
   if (!person) return;
   kept = { person, texts };
-  textsStored = store.write(person, texts.length > 0 ? texts : undefined);
+  const all = [...texts, ...projectDrafts(person)];
+  textsStored = store.write(person, all.length > 0 ? all : undefined);
   if (!textsStored) store.forget();
   for (const changed of watchers) changed();
 }

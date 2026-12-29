@@ -1283,7 +1283,7 @@ test("adding a team from an outdated page shows the conflict and keeps the team 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("clean fields follow the server and refused drafts require an explicit retry with Properties collapsed", async ({
+test("clean fields follow the server and conflicting drafts show the newer text with Properties collapsed", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -1295,6 +1295,7 @@ test("clean fields follow the server and refused drafts require an explicit retr
     },
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  await stopFollowingChanges(page);
   await openSignedIn(page, api, `/project/${outcome.id}`);
   const name = page.getByLabel("Project name");
   const description = page.getByRole("textbox", { name: "Description" });
@@ -1314,35 +1315,35 @@ test("clean fields follow the server and refused drafts require an explicit retr
     await expect(
       page.getByRole("button", { name: "Properties" }),
     ).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("alert")).toContainText(
-      "Your changes were not saved",
-    );
+    await expect(page.getByRole("alert")).toContainText("The newer version");
     await expectNoHorizontalScroll(page);
   };
-  const retry = async () => {
+  const keep = async () => {
     const result = answered(page, "PATCH", path);
-    await page.getByRole("button", { name: "Retry save" }).click();
+    await page.getByRole("button", { name: "Keep my version" }).click();
     expect((await result).status()).toBe(200);
     await expect(page.getByRole("alert")).toHaveCount(0);
   };
   await name.fill("My name");
   await api.request(updateOutcomeRoute, {
     params: { id: outcome.id },
-    body: { name: "Another name", description: "Another description" },
+    body: { name: "Another **name**", description: "Another description" },
   });
   const fresh = answered(page, "GET", path);
   await returnToWindow(page);
   expect((await fresh).status()).toBe(200);
   await expect(description).toHaveText("Another description");
   await expect(name).toHaveValue("My name");
-  await conflict(() => name.press("Tab"));
+  await name.press("Tab");
+  await expect(page.getByRole("alert")).toContainText("Another **name**");
+  expect(writes).toHaveLength(0);
   await expect(name).toHaveValue("My name");
   await expect(description).toHaveText("Another description");
   await description.focus();
   await description.press("Tab");
   await name.focus();
   await name.press("Tab");
-  await retry();
+  await keep();
   await description.fill("My description");
   await api.request(updateOutcomeRoute, {
     params: { id: outcome.id },
@@ -1355,9 +1356,8 @@ test("clean fields follow the server and refused drafts require an explicit retr
   await name.press("Tab");
   await description.focus();
   await description.blur();
-  await retry();
+  await keep();
   expect(writes).toEqual([
-    { name: "My name" },
     { name: "My name" },
     { description: "My description" },
     { description: "My description" },

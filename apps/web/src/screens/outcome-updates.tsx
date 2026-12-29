@@ -41,7 +41,7 @@ export const healthLabels: Record<OutcomeHealth, string> = {
 };
 
 type Action =
-  | { kind: "post"; key: string }
+  | { kind: "post"; key: string; health: OutcomeHealth | undefined }
   | { kind: "edit" | "delete"; update: OutcomeUpdate };
 
 const headingId = "project-updates-heading";
@@ -118,7 +118,14 @@ export function OutcomeUpdates({
           <Button
             {...writeTrigger}
             id={triggerId()}
-            onClick={() => open({ kind: "post", key: idempotencyKey() })}
+            disabled={online && list.isPending}
+            onClick={() =>
+              open({
+                kind: "post",
+                key: idempotencyKey(),
+                health: rows[0]?.health,
+              })
+            }
           >
             Write update
           </Button>
@@ -282,6 +289,8 @@ function UpdateDialog({
   const form = useRef<HTMLFormElement>(null);
   const after = useRef<string | null>(null);
   const initial = action.kind === "post" ? undefined : action.update;
+  const health =
+    (action.kind === "post" ? action.health : initial?.health) ?? "";
   const [current, setCurrent] = useState(initial);
   const latest = useRef<OutcomeUpdate | undefined>(undefined);
   const [blank, setBlank] = useState(false);
@@ -348,7 +357,7 @@ function UpdateDialog({
     if (deleting) return close();
     const fields = new FormData(form.current ?? undefined);
     const unchanged =
-      (fields.get("health") ?? "") === (initial?.health ?? "") &&
+      (fields.get("health") ?? "") === health &&
       fields.get("body") === (initial?.body ?? "");
     const prompt = initial ? "Discard changes?" : "Discard this update?";
     if (unchanged || window.confirm(prompt)) close();
@@ -400,7 +409,7 @@ function UpdateDialog({
                 name="health"
                 required
                 disabled={write.isPending}
-                defaultValue={initial?.health ?? ""}
+                defaultValue={health}
               >
                 <option value="" disabled>
                   Choose health
