@@ -11,10 +11,22 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+      - id: version
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          version=$(jq -r .version package.json)
+          previous=$(git show HEAD^1:package.json | jq -r .version)
+          if [[ $version =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $version != "$previous" ]]; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -30,6 +42,11 @@ jobs:
           name: docs-dist
           path: docs/.vitepress/dist
           retention-days: 1
+
+  authentik-checklist:
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.release == 'true' }}
+    uses: ./.github/workflows/authentik-checklist.yml
 
   deploy:
     needs: build
