@@ -6,6 +6,7 @@ import {
   type OutcomeUpdateId,
   PageQuery,
   type ReactionSummary,
+  type SetReaction,
 } from "@resolay/schema";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Refusable } from "../events/log.ts";
@@ -24,7 +25,7 @@ import {
   participatingTeams,
 } from "./outcomes.ts";
 import { projectFor } from "./projects.ts";
-import { reactionsForOutcomeUpdates } from "./reactions.ts";
+import { reactionsForOutcomeUpdates, toggleReaction } from "./reactions.ts";
 import { project, reaction, outcomeUpdate as update } from "./schema.ts";
 
 function shown(
@@ -177,4 +178,26 @@ export async function changeOutcomeUpdate(
       row.id,
     ) ?? [];
   return { result: shown(one(changed), reactions), events: [] };
+}
+
+export async function setOutcomeUpdateReaction(
+  tx: Transaction,
+  authenticated: Caller,
+  { id, updateId }: { id: OutcomeId; updateId: OutcomeUpdateId },
+  request: SetReaction,
+): Promise<Refusable<OutcomeUpdate, AccessRefusal>> {
+  const access = await writable(tx, authenticated, id);
+  if (access.refusal) return { refusal: access.refusal };
+  const [row] = await tx
+    .select()
+    .from(update)
+    .where(current(id, updateId))
+    .for("share");
+  if (!row) return { refusal: { problem: "not-found" } };
+  const actorId = access.caller.actor.id;
+  await toggleReaction(tx, { outcomeUpdateId: updateId }, actorId, request);
+  const reactions =
+    (await reactionsForOutcomeUpdates(tx, [updateId], actorId)).get(updateId) ??
+    [];
+  return { result: shown(row, reactions), events: [] };
 }

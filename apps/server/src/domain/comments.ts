@@ -71,7 +71,6 @@ export function postComment(
     deletedAt: null,
     type,
     changeId: null,
-    reactions: [],
     ...unresolved,
   };
   return {

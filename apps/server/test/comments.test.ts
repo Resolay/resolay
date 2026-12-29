@@ -146,10 +146,11 @@ describe("comments", () => {
       "comment.created",
     );
     expect(created.map((event) => event.data.mentions)).toEqual([[bob.id], []]);
+    const { reactions: _, ...eventFirst } = first;
     expect(created[0]).toMatchObject({
       subject: { type: "comment", id: first.id },
       taskId: task.id,
-      data: { object: first },
+      data: { object: eventFirst },
     });
   });
 

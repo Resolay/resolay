@@ -19,6 +19,7 @@ import {
   changeOutcomeUpdate,
   listOutcomeUpdates,
   postOutcomeUpdate,
+  setOutcomeUpdateReaction,
   type UpdateRefusal,
 } from "../../db/outcome-updates.ts";
 import {
@@ -29,7 +30,6 @@ import {
   setOutcomeArchived,
   updateOutcome,
 } from "../../db/outcomes.ts";
-import { setOutcomeUpdateReaction } from "../../db/reactions.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
 import {

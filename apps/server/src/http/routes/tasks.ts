@@ -83,7 +83,11 @@ function writeResult(write: TaskWrite): TaskWriteResult {
   const { task, standing, change, handoff } = write;
   return {
     task: withTimes(task, standing),
-    change: change && { kind: "change", change, handoff },
+    change: change && {
+      kind: "change",
+      change,
+      handoff: handoff && { ...handoff, reactions: [] },
+    },
   };
 }
 

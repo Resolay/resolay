@@ -15,12 +15,10 @@ import {
   commentsAfter,
   retractComment,
   reviseComment,
+  setCommentReaction,
   shownRow,
 } from "../../db/comments.ts";
-import {
-  reactionsForComments,
-  setCommentReaction,
-} from "../../db/reactions.ts";
+import { reactionsForComments } from "../../db/reactions.ts";
 import { locateCurrentTask } from "../../db/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeVisit, authorizeWrite } from "../caller.ts";
@@ -85,7 +83,10 @@ export function registerCommentRoutes(
         request,
       ),
       (tx) => addComment(tx, auth.caller, ref, request),
-      ({ comment }) => ({ status: 201, body: comment }),
+      ({ comment }) => ({
+        status: 201,
+        body: { ...comment, reactions: [] },
+      }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const body = Comment.parse(run.response.body);

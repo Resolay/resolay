@@ -249,9 +249,19 @@ describe("reactions", () => {
     );
   });
 
-  test("reactions are quiet: no event, no notification, no subscription, and timestamps stay unchanged", async () => {
+  test("reactions are quiet: no event, no notification, no subscription, timestamps stay unchanged, and comment events omit reactions", async () => {
     const { w, alice, bob, task, outcome } = await setupTeam();
+    const beforeCreate = await lastSeq(w);
     const comment = await commentOn(w, alice.credentials, task.id, "Quiet");
+    expect(comment.reactions).toEqual([]);
+    const createdEvents = (
+      await w.pool.query(
+        "select data from event where seq > $1 and type = 'comment.created'",
+        [beforeCreate],
+      )
+    ).rows;
+    expect(createdEvents).toHaveLength(1);
+    expect("reactions" in createdEvents[0].data.object).toBe(false);
     const update = OutcomeUpdate.parse(
       (
         await send(w.app, "POST", `/api/v1/outcomes/${outcome.id}/updates`, {
@@ -695,16 +705,14 @@ describe("reactions", () => {
       { emoji: "👍", count: 1, actorIds: [bot.id], reacted: true },
     ]);
 
-    const swappedComment = await mcp.callTool({
+    const removedComment = await mcp.callTool({
       name: "save_comment",
-      arguments: { id: comment.id, addReaction: "✅", removeReaction: "👍" },
+      arguments: { id: comment.id, removeReaction: "👍" },
     });
-    expect(swappedComment.isError).toBeFalsy();
-    const c2 = Comment.parse(swappedComment.structuredContent);
+    expect(removedComment.isError).toBeFalsy();
+    const c2 = Comment.parse(removedComment.structuredContent);
     expect(c2.editedAt).toBeNull();
-    expect(c2.reactions).toEqual([
-      { emoji: "✅", count: 1, actorIds: [bot.id], reacted: true },
-    ]);
+    expect(c2.reactions).toEqual([]);
 
     const addedUpdate = await mcp.callTool({
       name: "save_outcome_update",
@@ -737,11 +745,65 @@ describe("reactions", () => {
     expect(u2.editedAt).toBeNull();
     expect(u2.reactions).toEqual([]);
 
-    const conflict = await mcp.callTool({
-      name: "save_comment",
-      arguments: { id: comment.id, addReaction: "👍", removeReaction: "👍" },
-    });
-    expect(conflict.isError).toBe(true);
+    const badCommentCalls = [
+      { id: comment.id, body: "Mixed", addReaction: "👍" },
+      { taskId: task.id, body: "New", addReaction: "👍" },
+      { id: comment.id, addReaction: "👍", removeReaction: "👀" },
+      { id: comment.id, resolved: true, addReaction: "👍" },
+    ];
+    for (const args of badCommentCalls) {
+      const res = await mcp.callTool({ name: "save_comment", arguments: args });
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+    }
+    const commentsAfter = (
+      (
+        await send(w.app, "GET", `/api/v1/tasks/${task.id}/comments`, {
+          as: alice.credentials,
+        })
+      ).body as { data: unknown[] }
+    ).data.map((row) => Comment.parse(row));
+    expect(commentsAfter).toHaveLength(1);
+    expect(commentsAfter[0]?.body).toBe("MCP comment");
+    expect(commentsAfter[0]?.reactions).toEqual([]);
+
+    const badUpdateCalls = [
+      {
+        outcomeId: outcome.id,
+        updateId: update.id,
+        version: update.version,
+        body: "Mixed",
+        addReaction: "👍",
+      },
+      {
+        outcomeId: outcome.id,
+        health: "onTrack",
+        body: "New",
+        addReaction: "👍",
+      },
+      {
+        outcomeId: outcome.id,
+        updateId: update.id,
+        addReaction: "👍",
+        removeReaction: "👀",
+      },
+    ];
+    for (const args of badUpdateCalls) {
+      const res = await mcp.callTool({
+        name: "save_outcome_update",
+        arguments: args,
+      });
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+    }
+    const updatesAfter = (
+      (
+        await send(w.app, "GET", `/api/v1/outcomes/${outcome.id}/updates`, {
+          as: alice.credentials,
+        })
+      ).body as { data: unknown[] }
+    ).data.map((row) => OutcomeUpdate.parse(row));
+    expect(updatesAfter).toHaveLength(1);
+    expect(updatesAfter[0]?.body).toBe("MCP update");
+    expect(updatesAfter[0]?.reactions).toEqual([]);
   });
 
   test("migration 0077 restores lock_timeout and keeps previous-version writes working", async () => {
