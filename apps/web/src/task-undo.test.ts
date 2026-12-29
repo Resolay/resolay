@@ -373,3 +373,27 @@ test("undo of one archive says so when someone changed the task in the meantime"
     "One changed or is unavailable.",
   ]);
 });
+
+test("undo of adding and removing a related task sends the inverse patch with the saved version", async () => {
+  const task = taskOf(1);
+  stored.set(task.identifier, task);
+  const added = await steps({ related: ["ENG-2"] }, [
+    { before: task, saved: task },
+  ]);
+  expect(added.done).toBe("Related ENG-1 and ENG-2");
+  expect(added.onlineOnly).toBe(true);
+  await added.request();
+  expect(writes).toEqual([["ENG-1", { removeRelated: ["ENG-2"] }]]);
+  expect(added.problem).toBeNull();
+
+  writes = [];
+  const latest = stored.get("ENG-1") as ListedTask;
+  const removed = await steps({ removeRelated: ["ENG-2"] }, [
+    { before: latest, saved: latest },
+  ]);
+  expect(removed.done).toBe("Removed relation to ENG-2");
+  expect(removed.onlineOnly).toBe(true);
+  await removed.request();
+  expect(writes).toEqual([["ENG-1", { related: ["ENG-2"] }]]);
+  expect(removed.problem).toBeNull();
+});
