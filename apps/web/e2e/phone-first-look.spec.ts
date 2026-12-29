@@ -77,7 +77,7 @@ async function expectShortcutsInsideDialog(dialog: Locator) {
 test.describe("by touch", () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  test("at 390 px with touch, the command menu fits its placeholder, hides key hints until a key is used, and keeps long results readable", async ({
+  test("at 390 px with touch, the command menu fits its placeholder, keeps key hints hidden after typing, and keeps long results readable", async ({
     page,
   }) => {
     const { api } = await workspace();
@@ -132,9 +132,8 @@ test.describe("by touch", () => {
     ).toBe(true);
 
     await combobox.fill("");
-    await page.keyboard.press("ArrowDown");
-    await expect.poll(() => visibleShortcutHints(dialog)).toBeGreaterThan(0);
-    await expectShortcutsInsideDialog(dialog);
+    await combobox.pressSequentially("create");
+    expect(await visibleShortcutHints(dialog)).toBe(0);
   });
 
   test("at 390 px with touch, status, priority and assignee under the title are 44 px buttons in at most two rows that open their menus and return focus", async ({
@@ -277,4 +276,21 @@ test.describe("by touch", () => {
       await expect(dialog).toHaveCount(0);
     }
   });
+});
+
+test("without touch, the command menu shows shortcut hints inside the dialog", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const key = `D${suffix()}`;
+  const team = await api.request(createProjectRoute, {
+    body: { key, name: `Desktop ${key}` },
+  });
+  const reader = await newReader(api, team);
+  await openSignedIn(page, reader.api, `/teams/${team.key}`);
+  await page.getByRole("button", { name: "Command menu" }).click();
+  const dialog = page.getByRole("dialog", { name: "Command menu" });
+  await expect(dialog).toBeVisible();
+  expect(await visibleShortcutHints(dialog)).toBeGreaterThan(0);
+  await expectShortcutsInsideDialog(dialog);
 });

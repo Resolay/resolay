@@ -63,27 +63,6 @@ function onCompactSearch(notify: () => void) {
   return () => compactSearch.removeEventListener("change", notify);
 }
 
-let keyboardUsed = false;
-const keyboardListeners = new Set<() => void>();
-
-globalThis.addEventListener?.(
-  "keydown",
-  (event) => {
-    if (!event.isTrusted || keyboardUsed || event.key === "Unidentified")
-      return;
-    keyboardUsed = true;
-    for (const notify of keyboardListeners) notify();
-  },
-  { capture: true, passive: true },
-);
-
-function onKeyboardUsed(notify: () => void) {
-  keyboardListeners.add(notify);
-  return () => {
-    keyboardListeners.delete(notify);
-  };
-}
-
 type Option = Omit<Command, "id" | "label"> & {
   key: string;
   label: ReactNode;
@@ -225,7 +204,6 @@ export function CommandPalette({
     onCompactSearch,
     () => compactSearch.matches,
   );
-  const usedKeyboard = useSyncExternalStore(onKeyboardUsed, () => keyboardUsed);
   const [{ online: wasOnline, commands }, setSnapshot] = useState(() => ({
     online,
     commands: groups(online),
@@ -503,7 +481,7 @@ export function CommandPalette({
                   {option.shortcut && (
                     <kbd
                       aria-hidden
-                      className={`ml-auto shrink-0 whitespace-nowrap text-xs text-ink-muted${usedKeyboard ? "" : " pointer-coarse:hidden"}`}
+                      className="ml-auto shrink-0 whitespace-nowrap text-xs text-ink-muted pointer-coarse:hidden"
                     >
                       {option.shortcut}
                     </kbd>
