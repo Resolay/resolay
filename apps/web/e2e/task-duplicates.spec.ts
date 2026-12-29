@@ -122,12 +122,20 @@ test("at 390 pixels the keyboard confirms a duplicate and undoes it from the cop
   );
   await page.keyboard.press("Enter");
   await expect(picker(page)).toBeFocused();
-  await page.keyboard.insertText(original.title);
+  await page.keyboard.insertText("delivery");
   const hit = page.getByRole("option", {
     name: `${original.identifier} ${original.title}`,
   });
+  const otherHit = page.getByRole("option", {
+    name: `${copy.identifier} ${copy.title}`,
+  });
   await expect(hit).toBeVisible();
-  await page.keyboard.press("ArrowDown");
+  await expect(otherHit).toBeVisible();
+  if ((await hit.getAttribute("aria-selected")) === "true") {
+    await page.keyboard.press("ArrowDown");
+    await expect(otherHit).toHaveAttribute("aria-selected", "true");
+  }
+  await page.keyboard.press("ArrowUp");
   await expect(hit).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   const question = confirmation(page, copy, original);
