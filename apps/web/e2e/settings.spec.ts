@@ -477,6 +477,49 @@ isolatedTest(
   },
 );
 
+test("the narrow settings drawer opens on the current page", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { api } = await workspace();
+  const tag = suffix();
+  let team = await api.request(createProjectRoute, {
+    body: { key: `F${tag}0`, name: `Focus ${tag} 0` },
+  });
+  for (let index = 1; index < 24; index++) {
+    team = await api.request(createProjectRoute, {
+      body: {
+        key: `F${tag}${index.toString(32).toUpperCase()}`,
+        name: `Focus ${tag} ${index}`,
+      },
+    });
+  }
+  await page.setViewportSize({ width: 390, height: 600 });
+  await openSignedIn(page, api, `/teams/${team.key}/settings/general`);
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  const trigger = page.getByRole("button", { name: "Settings", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(nav).toBeVisible();
+
+  const createTeam = nav.getByRole("button", {
+    name: "Create team",
+    exact: true,
+  });
+  await expect(createTeam).not.toBeInViewport();
+  const current = nav.locator('a[aria-current="page"]');
+  const teamLink = nav.getByRole("link", { name: team.name, exact: true });
+  await expect(current).toHaveAccessibleName("General");
+  await expect(current).toBeFocused();
+  await expect(current).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Shift+Tab");
+  await expectFocusShown(page, teamLink);
+  await expect(teamLink).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Tab");
+  await expectFocusShown(page, current);
+  await expect(current).toBeInViewport({ ratio: 1 });
+});
+
 for (const width of [1280, 390]) {
   test(`team settings pages open by keyboard and keep their addresses at ${width} pixels`, async ({
     browser,

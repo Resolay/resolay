@@ -343,6 +343,17 @@ function NavigationDrawer({
       <DrawerContent
         title={title}
         onClick={closeOnLinkChosen}
+        onOpenAutoFocus={(event) => {
+          const content = event.currentTarget;
+          if (!(content instanceof HTMLElement)) return;
+          const nav = content.querySelector('nav[aria-label="Settings"]');
+          const target =
+            nav?.querySelector<HTMLElement>('[aria-current="page"]') ??
+            nav?.querySelector<HTMLAnchorElement>("a");
+          if (!target) return;
+          event.preventDefault();
+          target.focus({ preventScroll: true });
+        }}
         onCloseAutoFocus={(event) => {
           if (drawer.state === "closed" && drawer.focus === "page") {
             event.preventDefault();

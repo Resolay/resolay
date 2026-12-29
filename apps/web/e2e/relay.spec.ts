@@ -99,12 +99,12 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     ada.getByRole("heading", { name: "Write the launch notes" }),
   ).toBeVisible();
 
-  await ada.getByRole("button", { name: "Labels" }).click();
+  await ada.getByRole("button", { name: /^Labels(?::|$)/ }).click();
   await ada.getByRole("menuitemcheckbox", { name: "Web" }).click();
   await ada.keyboard.press("Escape");
-  await expect(ada.getByRole("button", { name: "Labels" })).toContainText(
-    "Web",
-  );
+  await expect(
+    ada.getByRole("button", { name: /^Labels(?::|$)/ }),
+  ).toContainText("Web");
 
   await ada.getByRole("button", { name: "Delegate to…" }).click();
   await resizeApp(ada, { width: 390, height: 844 });
@@ -198,9 +198,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(ada.getByRole("region", { name: "Activity" })).toContainText(
     "The copy reads well.",
   );
-  await ada.getByRole("button", { name: "Status" }).click();
+  await ada.getByRole("button", { name: /^Status:/ }).click();
   await ada.getByRole("menuitem", { name: "Done" }).click();
-  await expect(ada.getByRole("button", { name: "Status" })).toContainText(
+  await expect(ada.getByRole("button", { name: /^Status:/ })).toContainText(
     "Done",
   );
   await expect(ada.getByRole("region", { name: "Activity" })).toContainText(
