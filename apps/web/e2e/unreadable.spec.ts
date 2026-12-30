@@ -76,6 +76,7 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
       const url = new URL(request.url);
       if (url.pathname !== "/api/v1/tasks" || url.searchParams.get("assignee") !== "me") continue;
       const saved = await cache.match(request);
+      if (!saved) continue;
       const page = await saved.json();
       if (page.data.length !== 2) continue;
       page.data[0].pullRequestState = "later";

@@ -320,8 +320,9 @@ function savedOffline(page: Page): Promise<string> {
     for (const name of await caches.keys()) {
       const cache = await caches.open(name);
       for (const request of await cache.keys()) {
-        if (!new URL(request.url).pathname.startsWith("/assets/"))
-          saved.push(request.url, await (await cache.match(request)).text());
+        if (new URL(request.url).pathname.startsWith("/assets/")) continue;
+        const answer = await cache.match(request);
+        if (answer) saved.push(request.url, await answer.text());
       }
     }
     return saved.join("\\n");
