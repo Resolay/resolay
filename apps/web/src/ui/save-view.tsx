@@ -29,14 +29,19 @@ type ViewFormProps = Omit<Parameters<typeof DialogContent>[0], "children"> & {
   action: string;
   name?: string;
   canShare?: boolean;
+  sidebar?: boolean;
   alert: string | null;
   blocked?: boolean;
   saving: boolean;
-  onSubmit: (named: Named, nameChanged: () => boolean) => void;
+  onSubmit: (
+    named: Named,
+    nameChanged: () => boolean,
+    sidebar: boolean,
+  ) => void;
 };
 
 export function ViewForm(p: ViewFormProps) {
-  const { action, name, canShare, alert, onSubmit, ...rest } = p;
+  const { action, name, canShare, alert, onSubmit, sidebar, ...rest } = p;
   const { blocked, saving, children, ...dialog } = rest;
   return (
     <DialogContent {...dialog}>
@@ -53,7 +58,11 @@ export function ViewForm(p: ViewFormProps) {
           const input = form.querySelector("input");
           (input ?? stays)?.focus();
           const named = { name, shared: entered.get("shared") === "true" };
-          onSubmit(named, () => input !== null && input.value.trim() !== name);
+          onSubmit(
+            named,
+            () => input !== null && input.value.trim() !== name,
+            entered.has("sidebar"),
+          );
         }}
       >
         {name !== undefined && (
@@ -72,6 +81,12 @@ export function ViewForm(p: ViewFormProps) {
             <option value="false">Only me</option>
             <option value="true">Everyone who can open this team</option>
           </SelectField>
+        )}
+        {sidebar && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="sidebar" defaultChecked />
+            Show in my sidebar
+          </label>
         )}
         {alert && <FormAlert>{alert}</FormAlert>}
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -95,44 +110,90 @@ type Shown = TeamView & { filters: TaskFilters; display: Display };
 export const goneText = (gone: string[]) =>
   `Part of this filter no longer exists. Remove it first: ${gone.join(", ")}.`;
 
+type SaveDialogProps = {
+  label?: string;
+  ref?: React.Ref<HTMLButtonElement>;
+  sidebar?: boolean;
+  canShare?: boolean;
+  blocked?: string | undefined;
+  create: (
+    named: Named,
+    key: string,
+    sidebar: boolean,
+  ) => Promise<{ id: string }>;
+  openSaved: (id: string) => Promise<unknown>;
+  onSettled?: (error: Error | null) => Promise<unknown>;
+};
+
 export function SaveView(
-  p: Shown & { label?: string; ref?: React.Ref<HTMLButtonElement> },
+  p: (Shown & Pick<SaveDialogProps, "label" | "ref">) | SaveDialogProps,
 ) {
-  const { project, viewType, filters, display, label = "Save view" } = p;
+  return "create" in p ? <SaveDialog {...p} /> : <TeamSaveView {...p} />;
+}
+
+function TeamSaveView(p: Shown & Pick<SaveDialogProps, "label" | "ref">) {
+  const { project, viewType, filters, display } = p;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useSuspenseQuery(meQuery);
-  const { key: team } = project;
-  const { data: statuses } = useSuspenseQuery(statusesQuery(team));
-  const { goneIn } = useFilterWords(team, statuses, !!filters.project.length);
-  const gone = goneIn(filters);
-  const tooMany = filterKeys.some((key) => filters[key].length > 100);
+  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
+  const gone = useFilterWords(
+    project.key,
+    statuses,
+    !!filters.project.length,
+  ).goneIn(filters);
+  const blocked = filterKeys.some((key) => filters[key].length > 100)
+    ? "A condition holds at most 100 values."
+    : gone.length
+      ? goneText(gone)
+      : undefined;
+  return (
+    <SaveDialog
+      {...p}
+      blocked={blocked}
+      canShare={project.myRole !== null || me.workspaceRole === "owner"}
+      create={async (named, key) => {
+        const saved = await api.request(createViewRoute, {
+          headers: { "idempotency-key": key },
+          body: {
+            ...named,
+            teamId: project.id,
+            viewType,
+            filter: viewFilterOf(filters),
+            display: viewDisplay(viewType, display) as CreateView["display"],
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+        });
+        queryClient.setQueryData(viewQuery(saved.id).queryKey, saved);
+        return saved;
+      }}
+      openSaved={(id) =>
+        navigate({
+          to: "/teams/$key/views/{-$id}",
+          params: { key: project.key, id },
+        })
+      }
+      onSettled={(error) =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["views"] }),
+          isProblem(error, "validation") &&
+            queryClient.invalidateQueries({
+              queryKey: ["projects", project.key],
+            }),
+        ])
+      }
+    />
+  );
+}
+
+function SaveDialog({ label = "Save view", ...p }: SaveDialogProps) {
   const [isOpen, setOpen] = useState(false);
   const [key, setKey] = useState(idempotencyKey);
   const opener = useRef<Element>(null);
   const save = useMutation({
-    mutationFn: (named: Named) =>
-      api.request(createViewRoute, {
-        headers: { "idempotency-key": key },
-        body: {
-          ...named,
-          teamId: project.id,
-          viewType,
-          filter: viewFilterOf(filters),
-          display: viewDisplay(viewType, display) as CreateView["display"],
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-      }),
-    onSuccess: (view) =>
-      queryClient.setQueryData(viewQuery(view.id).queryKey, view),
-    onSettled: (_, error) =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["views"] }),
-        isProblem(error, "validation") &&
-          queryClient.invalidateQueries({
-            queryKey: ["projects", project.key],
-          }),
-      ]),
+    mutationFn: ({ named, sidebar }: { named: Named; sidebar: boolean }) =>
+      p.create(named, key, sidebar),
+    onSettled: (_, error) => p.onSettled?.(error),
   });
   const { error, isPending } = save;
   const reused = isProblem(error, "idempotency-key-reused");
@@ -145,8 +206,7 @@ export function SaveView(
   };
   const openSaved = async ({ id }: { id: string }) => {
     setOpen(false);
-    const params = { key: project.key, id };
-    await navigate({ to: "/teams/$key/views/{-$id}", params });
+    await p.openSaved(id);
     requestAnimationFrame(focusPageHeading);
   };
   usePageCommands("View", () => [
@@ -186,19 +246,19 @@ export function SaveView(
         title={label}
         action={label}
         name=""
-        canShare={project.myRole !== null || me.workspaceRole === "owner"}
+        {...(p.canShare && { canShare: true })}
+        {...(p.sidebar && { sidebar: true })}
         alert={
-          tooMany || gone.length > 0
-            ? tooMany
-              ? "A condition holds at most 100 values."
-              : goneText(gone)
-            : reused
-              ? "This view was saved the first time. You find it under Views."
-              : error && problemMessage(error)
+          p.blocked ??
+          (reused
+            ? "This view was saved the first time. You find it under Views."
+            : error && problemMessage(error))
         }
-        blocked={tooMany || gone.length > 0}
+        blocked={!!p.blocked}
         saving={isPending}
-        onSubmit={(named) => save.mutate(named, { onSuccess: openSaved })}
+        onSubmit={(named, _, sidebar) =>
+          save.mutate({ named, sidebar }, { onSuccess: openSaved })
+        }
         onCloseAutoFocus={back}
       />
     </Dialog>

@@ -732,10 +732,17 @@ const clientFor = (understands: (answer: unknown) => boolean, live = false) =>
   });
 
 export const workspaceReads = clientFor(() => true, true);
-export const workspaceTaskReads = clientFor((answer) => {
-  const page = TaskListPage.safeParse(answer);
-  return page.success && page.data.view === undefined;
-}, true);
+export const workspaceTaskClient = (view?: { id: string; version: number }) =>
+  clientFor((answer) => {
+    const page = TaskListPage.safeParse(answer);
+    return (
+      page.success &&
+      page.data.view?.id === view?.id &&
+      page.data.view?.version === view?.version
+    );
+  }, true);
+
+export const workspaceTaskReads = workspaceTaskClient();
 
 const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
   queryFn: async (context: QueryFunctionContext) => {

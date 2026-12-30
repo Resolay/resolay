@@ -1,16 +1,24 @@
-import { SavedView, ViewCondition } from "@resolay/schema";
+import {
+  ProjectId,
+  SavedView,
+  ViewCondition,
+  type WorkspaceViewFilter,
+} from "@resolay/schema";
 import {
   defaultParseSearch,
   defaultStringifySearch,
 } from "@tanstack/react-router";
 import { describe, expect, test } from "vitest";
 import {
+  applyWorkspacePatch,
   displayOf,
   filtersOfView,
   isChanged,
   isKnownDraft,
   isKnownList,
   isKnownView,
+  patchWorkspaceFilter,
+  readWorkspaceDraft,
   type ViewDraft,
   viewFilterOf,
   workspaceFilterControls,
@@ -293,4 +301,55 @@ test("a workspace link distinguishes invalid conditions from no filter", () => {
     [condition, condition],
   ])
     expect(workspaceFilterFromAddress(input)).toBeNull();
+});
+
+test("a workspace view draft survives a copied address and rejects invalid patches", () => {
+  const draft = {
+    version: 3,
+    filter: [{ field: "priority", operator: "isNot", values: ["2"] }],
+    removeFields: ["statusType"],
+  };
+  const link = defaultStringifySearch({ draft });
+  const parsed = defaultParseSearch(link) as { draft?: unknown };
+  expect(readWorkspaceDraft(parsed.draft)).toMatchObject({
+    success: true,
+    data: draft,
+  });
+  expect(readWorkspaceDraft(undefined)).toMatchObject({ success: true });
+  for (const value of [
+    { ...draft, version: 0 },
+    { ...draft, filter: [{ field: "unknown", operator: "is", values: ["2"] }] },
+    { ...draft, removeFields: ["unknown"] },
+  ]) {
+    expect(readWorkspaceDraft(value)).toMatchObject({ success: false });
+  }
+});
+
+test("saving a workspace view changes only the edited fields of its newest version", () => {
+  const redacted = {
+    field: "team",
+    operator: "is",
+    values: [ProjectId.parse(id)],
+  } satisfies WorkspaceViewFilter[number];
+  const known: WorkspaceViewFilter = [
+    redacted,
+    { field: "statusType", operator: "is", values: ["unstarted"] },
+  ];
+  const next: WorkspaceViewFilter = [
+    redacted,
+    { field: "priority", operator: "is", values: ["2"] },
+  ];
+  const patch = patchWorkspaceFilter(known, next);
+  expect(patch).toEqual({ filter: [next[1]], removeFields: ["statusType"] });
+  const latest: WorkspaceViewFilter = [
+    { ...redacted, values: [ProjectId.parse(id), ProjectId.parse(other)] },
+    { field: "statusType", operator: "is", values: ["started"] },
+    { field: "priority", operator: "is", values: ["3"] },
+    { field: "text", operator: "is", values: ["Harbor"] },
+  ];
+  expect(applyWorkspacePatch(latest, patch)).toEqual([
+    latest[0],
+    latest[3],
+    next[1],
+  ]);
 });

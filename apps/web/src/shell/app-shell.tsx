@@ -449,8 +449,10 @@ function WorkspaceSidebar({
           <MyTasksLink />
           <h2 className={sidebarHeading}>Workspace</h2>
           <Link
-            to="/views"
+            to="/views/{-$id}"
+            params={{ id: undefined }}
             search={{}}
+            activeOptions={{ exact: true, includeSearch: false }}
             className={`${sidebarItem} [&>svg]:mx-px`}
           >
             <ViewsIcon />

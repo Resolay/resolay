@@ -751,10 +751,13 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
     await trackLayoutShift(page);
     const releaseFavorites = Promise.withResolvers<void>();
     const projectsAnswered = Promise.withResolvers<void>();
-    await page.route("**/api/v1/favorites", async (route) => {
-      await releaseFavorites.promise;
-      await route.fallback();
-    });
+    await page.route(
+      (url: URL) => url.pathname === "/api/v1/favorites",
+      async (route) => {
+        await releaseFavorites.promise;
+        await route.fallback();
+      },
+    );
     page.on("response", (response) => {
       if (new URL(response.url()).pathname === "/api/v1/projects") {
         projectsAnswered.resolve();
@@ -850,12 +853,15 @@ test("Agents, My tasks, and sidebar favorites load without layout shift and show
         status: 503,
       }),
     };
-    await page.route("**/api/v1/favorites", async (route) => {
-      favTries += 1;
-      if (favTries === 1) return route.fulfill(unavailable);
-      await retryHeld.promise;
-      await route.fallback();
-    });
+    await page.route(
+      (url: URL) => url.pathname === "/api/v1/favorites",
+      async (route) => {
+        favTries += 1;
+        if (favTries === 1) return route.fulfill(unavailable);
+        await retryHeld.promise;
+        await route.fallback();
+      },
+    );
     await page.route("**/api/v1/labels?*", async (route) => {
       const key = new URL(route.request().url()).searchParams.get("project");
       if (key === other.key) {

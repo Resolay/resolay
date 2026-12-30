@@ -1,22 +1,34 @@
 import {
+  createFavoriteRoute,
+  createWorkspaceViewRoute,
+  deleteWorkspaceViewRoute,
+  getWorkspaceViewRoute,
   listLabelsRoute,
   listOutcomesRoute,
   listProjectsRoute,
   listTasksRoute,
+  listWorkspaceViewsRoute,
   type Project,
   type ProjectKey,
   previewWorkspaceViewRoute,
   type StatusType,
-  type WorkspaceViewFilter,
+  type UpdateWorkspaceView,
+  updateWorkspaceViewRoute,
+  ViewId,
+  type WorkspaceView,
+  WorkspaceViewFilter,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
   type UseQueryResult,
   useInfiniteQuery,
+  useMutation,
   useQueries,
   useQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import {
   useContext,
@@ -27,16 +39,25 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  api,
   everyActorQuery,
   meQuery,
   networkFailures,
   ReloadNeeded,
   workspaceReads,
   workspaceStatusesQuery,
+  workspaceTaskClient,
   workspaceTaskReads,
 } from "../api.ts";
 import { displayViews } from "../display-options.ts";
+import { favoritesQuery, useFavoriteChange } from "../favorites.ts";
+import { problemMessage } from "../problem-message.ts";
 import {
+  applyWorkspacePatch,
+  patchWorkspaceFilter,
+  readWorkspaceDraft,
+  type WorkspaceDraft,
+  workspaceFieldEditable,
   workspaceFields,
   workspaceFilterControls,
   workspaceFilterFromAddress,
@@ -47,29 +68,49 @@ import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import type { FilterKey, TaskFilters } from "../task-filters.ts";
 import { statusTypeGroups, taskRows, uniqueById } from "../task-list.ts";
 import { Button } from "../ui/button.tsx";
+import { Chevron } from "../ui/chevron.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { isClosed } from "../ui/elapsed.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { useFavorite } from "../ui/favorite-button.tsx";
 import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuTrigger,
+} from "../ui/menu.tsx";
+import { SaveView, ViewForm } from "../ui/save-view.tsx";
 import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { onConnectivityChange } from "../ui/use-online.ts";
 import { UndoNotice } from "./inbox.tsx";
 
 export type WorkspaceSearch = {
-  layout?: "list" | undefined;
-  group?: "team" | undefined;
+  layout?: "list" | "board" | undefined;
+  group?: "team" | "statusType" | undefined;
   filter?: unknown;
+  draft?: unknown;
 };
 
 const viewChoices =
   "flex min-w-0 items-center gap-1 rounded-md border border-line bg-surface p-0.5";
 
-function viewLink(label: string, search: WorkspaceSearch) {
+const viewsPath = "/views/{-$id}" as const;
+const allTeams = { to: viewsPath, params: { id: undefined }, search: {} };
+const workspaceViewKey = (id: string | undefined) =>
+  ["views", "workspace", id] as const;
+const workspaceListKey = ["views", "workspace-list"] as const;
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function viewLink(label: string, search: WorkspaceSearch, id?: string) {
   return (
     <Link
-      to="/views"
+      to={viewsPath}
+      params={{ id }}
       className={headerLink}
       search={search}
       activeOptions={{ exact: true }}
@@ -79,7 +120,8 @@ function viewLink(label: string, search: WorkspaceSearch) {
   );
 }
 
-export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
+type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
+export function WorkspaceViews({ search, id }: WorkspaceLocation) {
   const online = useSyncExternalStore(
     onConnectivityChange,
     () => navigator.onLine,
@@ -88,10 +130,13 @@ export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
   return (
     <div className="min-w-0 px-2 py-6 md:px-4">
       {online ? (
-        <ReadableTasks search={search} />
+        <ReadableTasks search={search} id={id} />
       ) : (
         <>
-          <WorkspaceHeader search={search} />
+          <WorkspaceHeader
+            search={search}
+            title={id ? "Workspace view" : undefined}
+          />
           <EmptyState title="Connect to use workspace views." />
         </>
       )}
@@ -102,20 +147,45 @@ export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
 function WorkspaceHeader({
   search,
   controls,
+  view,
+  title = view?.name ?? "All teams",
+  titleControl,
 }: {
   search: WorkspaceSearch;
+  view?: WorkspaceView;
+  title?: string | undefined;
   controls?: ReactNode;
+  titleControl?: ReactNode;
 }) {
+  const savedLayout = view?.display.layout === "list" ? "list" : "board";
+  const savedGroup =
+    view?.display.taskGrouping === "team" ? "team" : "statusType";
+  const id = view?.id;
   return (
     <ListHeader
-      title="All teams"
+      title={title}
+      titleControl={titleControl}
       note={null}
       controls={controls}
       links={
         <>
           <fieldset aria-label="Layout" className={viewChoices}>
-            {viewLink("List", { ...search, layout: "list" })}
-            {viewLink("Board", { ...search, layout: undefined })}
+            {viewLink(
+              "List",
+              {
+                ...search,
+                layout: savedLayout === "list" ? undefined : "list",
+              },
+              id,
+            )}
+            {viewLink(
+              "Board",
+              {
+                ...search,
+                layout: savedLayout === "board" ? undefined : "board",
+              },
+              id,
+            )}
           </fieldset>
           <fieldset aria-label="Group by" className={viewChoices}>
             <span
@@ -124,8 +194,19 @@ function WorkspaceHeader({
             >
               Group by
             </span>
-            {viewLink("Status type", { ...search, group: undefined })}
-            {viewLink("Team", { ...search, group: "team" })}
+            {viewLink(
+              "Status type",
+              {
+                ...search,
+                group: savedGroup === "statusType" ? undefined : "statusType",
+              },
+              id,
+            )}
+            {viewLink(
+              "Team",
+              { ...search, group: savedGroup === "team" ? undefined : "team" },
+              id,
+            )}
           </fieldset>
         </>
       }
@@ -152,7 +233,8 @@ function blocksRead({
   return refusedReads.get(data) === dataUpdatedAt;
 }
 
-function ReadableTasks({ search }: { search: WorkspaceSearch }) {
+function ReadableTasks(at: WorkspaceLocation) {
+  const { search, id } = at;
   const teams = useQuery({
     queryKey: ["projects", "workspace-views"],
     gcTime: 0,
@@ -171,7 +253,10 @@ function ReadableTasks({ search }: { search: WorkspaceSearch }) {
   if (blocked || !teams.data || !teams.isFetchedAfterMount)
     return (
       <>
-        <WorkspaceHeader search={search} />
+        <WorkspaceHeader
+          search={search}
+          title={id ? "Workspace view" : undefined}
+        />
         {blocked ? (
           <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
         ) : (
@@ -185,20 +270,154 @@ function ReadableTasks({ search }: { search: WorkspaceSearch }) {
         `${id}:${key}:${myRole}:${visibility}`,
     )
     .join(",");
-  return <WorkspaceFilters key={access} teams={teams.data} search={search} />;
+  return (
+    <OpenWorkspaceView
+      key={JSON.stringify([access, id])}
+      teams={teams.data}
+      {...at}
+    />
+  );
+}
+
+function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
+  const id = ViewId.safeParse(at.id).data;
+  const view = useQuery({
+    queryKey: workspaceViewKey(id),
+    enabled: !!id,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 30_000,
+    refetchOnMount: "always",
+    queryFn: ({ signal }) =>
+      workspaceReads.request(getWorkspaceViewRoute, {
+        params: { id: ViewId.parse(id) },
+        signal,
+      }),
+  });
+  const found = view.data;
+  if (
+    at.id &&
+    (!id ||
+      isProblem(view.error, "not-found") ||
+      isProblem(view.error, "forbidden"))
+  )
+    return (
+      <>
+        <WorkspaceHeader search={at.search} title="Workspace view" />
+        <EmptyState
+          title="This view does not exist, or you cannot open it."
+          action={<Link {...allTeams}>All teams</Link>}
+        />
+      </>
+    );
+  const base = WorkspaceViewFilter.safeParse(found?.filter ?? []);
+  const draft = readWorkspaceDraft(at.search.draft);
+  if (!base.success || !draft.success || (found && found.id !== id))
+    return (
+      <EmptyState
+        title="Reload to use this view."
+        action={<Link {...allTeams}>All teams</Link>}
+      />
+    );
+  if (id && (blocksRead(view) || !found || !view.isFetchedAfterMount))
+    return (
+      <>
+        <WorkspaceHeader search={at.search} title="Workspace view" />
+        {view.error ? (
+          <LoadError error={view.error} onRetry={() => void view.refetch()} />
+        ) : (
+          <LoadingRows />
+        )}
+      </>
+    );
+  return (
+    <WorkspaceFilters
+      {...at}
+      {...{ view: found, base: base.data, draft: draft.data }}
+    />
+  );
+}
+
+function useWorkspaceWrite(id: ViewId | undefined) {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      body,
+      version,
+    }: {
+      body?: UpdateWorkspaceView;
+      version: number;
+    }) => {
+      const params = { id: ViewId.parse(id) };
+      const headers = { "if-match": `"${version}"` };
+      return body
+        ? api.request(updateWorkspaceViewRoute, { params, headers, body })
+        : api.request(deleteWorkspaceViewRoute, { params, headers });
+    },
+    onSuccess: async (saved) => {
+      if (saved) {
+        await cache.cancelQueries({ queryKey: workspaceViewKey(id) });
+        cache.setQueryData(workspaceViewKey(id), saved);
+      }
+      void cache.invalidateQueries({ queryKey: workspaceListKey });
+      void cache.invalidateQueries(favoritesQuery);
+    },
+    onError: (error) =>
+      isProblem(error, "precondition-failed") || isProblem(error, "not-found")
+        ? cache.invalidateQueries({ queryKey: workspaceViewKey(id) })
+        : undefined,
+  });
 }
 
 function WorkspaceFilters({
   teams,
   search,
-}: {
+  view,
+  base,
+  draft,
+}: WorkspaceLocation & {
   teams: Project[];
-  search: WorkspaceSearch;
+  view: WorkspaceView | undefined;
+  base: WorkspaceViewFilter;
+  draft: WorkspaceDraft | undefined;
 }) {
   const scope = useId();
   const navigate = useNavigate();
-  const filter = workspaceFilterFromAddress(search.filter);
-  const filters = workspaceFilterControls(filter ?? []);
+  const cache = useQueryClient();
+  const id = view?.id;
+  const go = (search: WorkspaceSearch, replace = false) =>
+    navigate({
+      to: viewsPath,
+      params: { id },
+      search,
+      replace,
+      resetScroll: false,
+    });
+  const { data: me } = useQuery(meQuery);
+  const write = useWorkspaceWrite(id);
+  const favorite = useFavoriteChange("new-workspace-view");
+  const refused =
+    isProblem(write.error, "forbidden") && !!write.variables?.body?.filter;
+  const { announce } = useCommandHost();
+  const plain = workspaceFilterFromAddress(search.filter);
+  const shown = view
+    ? draft
+      ? applyWorkspacePatch(base, draft)
+      : base
+    : (plain ?? []);
+  const fixed = shown.filter(
+    (condition) =>
+      !condition.values.length || !workspaceFieldEditable(condition),
+  );
+  const filters = workspaceFilterControls(
+    shown.filter((condition) => !fixed.includes(condition)),
+  );
+  const layout =
+    search.layout ?? (view?.display.layout === "list" ? "list" : "board");
+  const group =
+    search.group ??
+    (view?.display.taskGrouping === "team" ? "team" : "statusType");
+  const timeZone = view?.timeZone ?? browserZone();
   const [labelTeams, setLabelTeams] = useState<ProjectKey[]>();
   const [readProjects, setReadProjects] = useState(false);
   const picked = filters.team ?? [];
@@ -261,12 +480,19 @@ function WorkspaceFilters({
         : [],
     ),
   };
-  const onChange = (next: TaskFilters) => {
-    const filter = workspaceFilterOf(next);
-    void navigate({
-      to: "/views",
-      search: { ...search, filter: filter.length ? filter : undefined },
-      resetScroll: false,
+  const edit = (next: WorkspaceViewFilter) => {
+    if (write.isPending) return;
+    if (!view) {
+      void go({ ...search, filter: next.length ? next : undefined });
+      return;
+    }
+    const patch = patchWorkspaceFilter(base, next);
+    void go({
+      ...search,
+      draft:
+        patch.filter.length || patch.removeFields.length
+          ? { ...patch, version: view.version }
+          : undefined,
     });
   };
   const onFieldOpen = (field: FilterKey) => {
@@ -277,47 +503,314 @@ function WorkspaceFilters({
   const props = {
     filters,
     choices,
-    onChange,
-    availableFields: workspaceFields,
+    onChange: (next: TaskFilters) =>
+      edit([...workspaceFilterOf(next), ...fixed]),
+    availableFields: workspaceFields.filter(
+      (field) => !fixed.some((condition) => condition.field === field),
+    ),
   };
+  const save = (
+    <SaveView
+      label={view ? "Save as new view" : "Save view"}
+      sidebar
+      create={async ({ name }, key, sidebar) => {
+        const saved = await api.request(createWorkspaceViewRoute, {
+          headers: { "idempotency-key": key },
+          body: {
+            name,
+            filter: shown,
+            timeZone,
+            display: { layout, taskGrouping: group },
+          },
+        });
+        if (sidebar) {
+          try {
+            await favorite.mutateAsync(() =>
+              api.request(createFavoriteRoute, {
+                body: { type: "view", id: saved.id },
+              }),
+            );
+          } catch {
+            announce(
+              "The view was saved. It could not be added to Favorites.",
+              true,
+            );
+          }
+        }
+        void cache.invalidateQueries({ queryKey: workspaceListKey });
+        return saved;
+      }}
+      openSaved={(id) =>
+        navigate({ to: viewsPath, params: { id }, search: {} })
+      }
+    />
+  );
+  const preview = !view || draft ? shown : undefined;
   return (
     <>
       <WorkspaceHeader
         search={search}
+        {...(view && { view })}
+        titleControl={<WorkspaceViewMenu view={view} />}
         controls={
-          <TaskFilterMenu
-            {...props}
-            choices={
-              picked.length
-                ? choices
-                : {
-                    ...choices,
-                    label: labelLists[0]?.isSuccess ? labelLists[0].data : [],
-                  }
-            }
-            members={people ?? []}
-            onFieldOpen={onFieldOpen}
-            saved
-          />
+          <>
+            {save}
+            {view && (
+              <WorkspaceActions
+                view={view}
+                write={write}
+                admin={
+                  me?.workspaceRole === "admin" || me?.workspaceRole === "owner"
+                }
+                owns={view.ownerId === me?.id}
+              />
+            )}
+            <TaskFilterMenu
+              {...props}
+              choices={
+                picked.length
+                  ? choices
+                  : {
+                      ...choices,
+                      label: labelLists[0]?.isSuccess ? labelLists[0].data : [],
+                    }
+              }
+              members={people ?? []}
+              onFieldOpen={onFieldOpen}
+              allowText={!fixed.some(({ field }) => field === "text")}
+              saved
+            />
+          </>
         }
       />
       <TaskFilterChips
         {...props}
         count={undefined}
+        fixed={fixed}
+        clear={() => edit([])}
+        removeFixed={(field) => edit(shown.filter((c) => c.field !== field))}
         pendingNames={{
           label: labelLists.some((query) => !query.isSuccess),
           project: projectLists.some((query) => !query.isSuccess),
         }}
-      />
-      {!filter && (
+      >
+        {view && draft && (
+          <div className="flex gap-2">
+            {!refused && (
+              <Button
+                disabled={write.isPending}
+                onClick={() => {
+                  const done = () => go({ ...search, draft: undefined }, true);
+                  const changes = patchWorkspaceFilter(base, shown);
+                  if (!changes.filter.length && !changes.removeFields.length)
+                    return void done();
+                  const { filter, removeFields } = draft;
+                  write.mutate(
+                    { body: { filter, removeFields }, version: view.version },
+                    { onSuccess: done },
+                  );
+                }}
+              >
+                Save
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              disabled={write.isPending}
+              onClick={() => void go({ ...search, draft: undefined })}
+            >
+              Reset
+            </Button>
+          </div>
+        )}
+      </TaskFilterChips>
+      {view && draft && draft.version !== view.version && (
+        <FormAlert>
+          This view changed meanwhile. Your changes are shown on top of the
+          newest version.
+        </FormAlert>
+      )}
+      {draft &&
+        write.error &&
+        (write.variables?.body?.filter ||
+          write.variables?.body?.removeFields) &&
+        !isProblem(write.error, "precondition-failed") && (
+          <FormAlert>{problemMessage(write.error)}</FormAlert>
+        )}
+      {!view && !plain && (
         <FormAlert>This link has a filter that does not work here.</FormAlert>
       )}
       <WorkspaceTasks
-        key={JSON.stringify(filter ?? [])}
+        key={JSON.stringify([id, view?.version, preview])}
         teams={teams}
-        search={search}
-        filter={filter ?? []}
+        search={{ layout, group }}
+        preview={preview}
+        view={view}
+        timeZone={timeZone}
       />
+    </>
+  );
+}
+
+function WorkspaceViewMenu({ view }: { view: WorkspaceView | undefined }) {
+  const listing = useQuery({
+    queryKey: workspaceListKey,
+    queryFn: ({ signal }) =>
+      workspaceReads.requestAll(listWorkspaceViewsRoute, {
+        query: { limit: 200 },
+        signal,
+      }),
+    refetchInterval: 30_000,
+  });
+  const listed = listing.isSuccess ? listing.data : [];
+  const views = view
+    ? [...listed.filter(({ id }) => id !== view.id), view]
+    : listed;
+  const title = view?.name ?? "All teams";
+  return (
+    <Menu modal={false}>
+      <MenuTrigger
+        title={title}
+        className="flex max-w-full min-w-0 items-center gap-1 rounded"
+      >
+        <span className="truncate">{title}</span>
+        <Chevron className="shrink-0" />
+      </MenuTrigger>
+      <MenuContent align="start">
+        <MenuItem asChild current={!view}>
+          <Link
+            {...allTeams}
+            activeOptions={{ exact: true, includeSearch: false }}
+          >
+            All teams
+          </Link>
+        </MenuItem>
+        {[true, false].map((shared) => {
+          const group = views
+            .filter((item) => item.shared === shared)
+            .sort((a, b) => a.name.localeCompare(b.name));
+          return (
+            !!group.length && (
+              <DropdownMenu.Group key={String(shared)}>
+                <MenuLabel>{shared ? "Shared" : "Personal"}</MenuLabel>
+                {group.map(({ id, name }) => (
+                  <MenuItem key={id} asChild current={id === view?.id}>
+                    <Link
+                      to={viewsPath}
+                      params={{ id }}
+                      search={{}}
+                      title={name}
+                    >
+                      <span className="truncate">{name}</span>
+                    </Link>
+                  </MenuItem>
+                ))}
+              </DropdownMenu.Group>
+            )
+          );
+        })}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function WorkspaceActions({
+  view,
+  write,
+  owns,
+  admin,
+}: {
+  view: WorkspaceView;
+  write: ReturnType<typeof useWorkspaceWrite>;
+  owns: boolean;
+  admin: boolean;
+}) {
+  const navigate = useNavigate();
+  const favorite = useFavorite("view", view.id);
+  const [action, choose] = useState<
+    "Rename" | "Share" | "Stop sharing" | "Delete view"
+  >();
+  const actions = [
+    "Rename",
+    ...(owns ? [view.shared ? "Stop sharing" : "Share"] : []),
+    ...(owns || admin ? ["Delete view"] : []),
+  ] as NonNullable<typeof action>[];
+  return (
+    <>
+      <Menu modal={false}>
+        <MenuTrigger
+          aria-label="View options"
+          className="rounded px-2 hover:bg-hover"
+        >
+          ⋯
+        </MenuTrigger>
+        <MenuContent align="end">
+          {favorite.available && (
+            <MenuItem
+              disabled={favorite.isPending}
+              onSelect={() => void favorite.toggle()}
+            >
+              {favorite.label}
+            </MenuItem>
+          )}
+          {actions.map((name) => (
+            <MenuItem
+              key={name}
+              disabled={write.isPending}
+              onSelect={() => {
+                write.reset();
+                choose(name);
+              }}
+            >
+              {name}
+              {name === "Stop sharing" ? "" : "…"}
+            </MenuItem>
+          ))}
+        </MenuContent>
+      </Menu>
+      {favorite.alert}
+      <Dialog
+        open={!!action}
+        onOpenChange={() => !write.isPending && choose(undefined)}
+      >
+        {action && (
+          <ViewForm
+            title={action}
+            action={action}
+            saving={write.isPending}
+            {...(action === "Rename"
+              ? { name: view.name }
+              : {
+                  description:
+                    action === "Share"
+                      ? "Everyone in this workspace, including agents, can read the name and search text. Results depend on which teams you can see."
+                      : action === "Delete view"
+                        ? `Delete “${view.name}”? Its tasks stay.`
+                        : "Only you will be able to open this view.",
+                })}
+            alert={write.error && problemMessage(write.error)}
+            onSubmit={({ name }) =>
+              write.mutate(
+                {
+                  version: view.version,
+                  ...(action !== "Delete view" && {
+                    body:
+                      action === "Rename"
+                        ? { name }
+                        : { shared: action === "Share" },
+                  }),
+                },
+                {
+                  onSuccess: () => {
+                    choose(undefined);
+                    if (action === "Delete view") void navigate(allTeams);
+                  },
+                },
+              )
+            }
+          />
+        )}
+      </Dialog>
     </>
   );
 }
@@ -329,7 +822,11 @@ const unknownAnswer = (error: unknown) =>
 
 function useColumn(
   scope: string,
-  filter: WorkspaceViewFilter,
+  read: {
+    preview?: WorkspaceViewFilter | undefined;
+    view?: WorkspaceView | undefined;
+    timeZone: string;
+  },
   enabled: boolean,
   statusType?: StatusType,
 ) {
@@ -345,17 +842,25 @@ function useColumn(
         cursor,
         sort: statusType && isClosed(statusType) ? "-finishedAt" : "priority",
       } as const;
-      const read = filter.length
-        ? workspaceTaskReads.request(previewWorkspaceViewRoute, {
-            body: {
-              ...query,
-              filter,
-              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            },
-            signal,
-          })
-        : workspaceTaskReads.request(listTasksRoute, { query, signal });
-      return read.catch((error: unknown) => {
+      const { view, preview, timeZone } = read;
+      const sent =
+        preview && (view || preview.length)
+          ? workspaceTaskReads.request(previewWorkspaceViewRoute, {
+              body: {
+                ...query,
+                filter: preview,
+                timeZone,
+              },
+              signal,
+            })
+          : (view ? workspaceTaskClient(view) : workspaceTaskReads).request(
+              listTasksRoute,
+              {
+                query: { ...query, view: view?.id },
+                signal,
+              },
+            );
+      return sent.catch((error: unknown) => {
         if (
           cursor &&
           isProblem(error) &&
@@ -376,23 +881,25 @@ function useColumn(
 function WorkspaceTasks({
   search,
   teams,
-  filter,
+  ...read
 }: {
   search: WorkspaceSearch;
   teams: Project[];
-  filter: WorkspaceViewFilter;
+  preview?: WorkspaceViewFilter | undefined;
+  view?: WorkspaceView | undefined;
+  timeZone: string;
 }) {
   const scope = useId();
   const byTeam = search.group === "team";
   const columns = {
-    triage: useColumn(scope, filter, !byTeam, "triage"),
-    backlog: useColumn(scope, filter, !byTeam, "backlog"),
-    unstarted: useColumn(scope, filter, !byTeam, "unstarted"),
-    started: useColumn(scope, filter, !byTeam, "started"),
-    completed: useColumn(scope, filter, !byTeam, "completed"),
-    canceled: useColumn(scope, filter, !byTeam, "canceled"),
+    triage: useColumn(scope, read, !byTeam, "triage"),
+    backlog: useColumn(scope, read, !byTeam, "backlog"),
+    unstarted: useColumn(scope, read, !byTeam, "unstarted"),
+    started: useColumn(scope, read, !byTeam, "started"),
+    completed: useColumn(scope, read, !byTeam, "completed"),
+    canceled: useColumn(scope, read, !byTeam, "canceled"),
   };
-  const teamStream = useColumn(scope, filter, byTeam);
+  const teamStream = useColumn(scope, read, byTeam);
   const streams = byTeam ? [teamStream] : Object.values(columns);
   const { data: me } = useQuery(meQuery);
   const tasks = uniqueById(
