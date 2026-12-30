@@ -994,7 +994,7 @@ async function fanOutSubscription(
       .limit(fanOutBatch);
     const [first] = events;
     if (!first) return fannedOut(0, 0);
-    const matchable = await matchableOf(tx, subscription, first.seq);
+    const matchable = await matchableOf(tx, subscription);
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;
     let lastMatched = skippedPrunedEvents ? null : subscription.lastMatchedSeq;
     let lastRead = first.seq;

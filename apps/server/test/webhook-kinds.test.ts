@@ -124,7 +124,7 @@ test("an older webhook skips events while its creator is a member and resumes as
     await setMember(workspace, team.key, id);
   const person = await startReceiver();
   const bot = await startReceiver();
-  const hook = await addOlderWebhook(workspace, creator.credentials, {
+  await addOlderWebhook(workspace, creator.credentials, {
     url: person.url,
     filter: { types: ["task.created"] },
   });
@@ -152,29 +152,16 @@ test("an older webhook skips events while its creator is a member and resumes as
   expect(titles(bot)).toEqual(["Before"]);
 
   await role("member");
-  const fromSeq = (await lastSeq(workspace)) + 1;
   await create("During");
   await dispatchOnce(dispatcherFor(workspace));
   expect(titles(person)).toEqual(["Before"]);
   expect(titles(bot)).toEqual(["Before", "During"]);
 
-  await create("Pending");
-  const toSeq = await lastSeq(workspace);
   await role("admin");
   await create("After");
   await dispatchOnce(dispatcherFor(workspace));
   expect(titles(person)).toEqual(["After", "Before"]);
-  expect(titles(bot)).toEqual(["After", "Before", "During", "Pending"]);
-  const replay = await send(
-    workspace.app,
-    "POST",
-    `/api/v1/webhooks/${hook.id}/replay`,
-    {
-      as: creator.credentials,
-      body: { fromSeq, toSeq },
-    },
-  );
-  expect(replay.body).toEqual({ queued: 0 });
+  expect(titles(bot)).toEqual(["After", "Before", "During"]);
 });
 
 describe("which events a team or workspace webhook receives", () => {

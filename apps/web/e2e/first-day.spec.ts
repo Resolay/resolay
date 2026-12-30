@@ -275,7 +275,7 @@ for (const choice of ["public", "private", "revoked"] as const) {
         );
         roster.resolve();
         expect((await members).status()).toBe(404);
-        await expect(propertyChip(dialog, "Assignee")).toBeDisabled();
+        await expect(dialog.getByText("Choose a team again.")).toBeVisible();
         await field.press("Enter");
         await expect(field).toHaveValue(title);
         expect(writes).toHaveLength(0);

@@ -1,6 +1,6 @@
 # Upgrade
 
-Workspace owners now need to join a private team to open its pages or read its tasks through an `admin` token. Until they join, its work no longer appears in search, the event log, older webhooks they created, inbox notifications, push or email. Select **Teams > Teams you can join** and confirm **Join** to regain access. Members will see that you joined. Older webhooks created by people now skip events while their creators are members and resume when they become workspace owners or admins again, with no change to queued deliveries. The upgrade adds no memberships and changes no stored data for this rule. You can put the previous server version back without changing the database.
+Workspace owners now need to join a private team to open its pages or read its tasks through an `admin` token. Until they join, its work no longer appears in search, the event log, older webhooks they created, inbox notifications, push or email. Select **Teams > Teams you can join** and confirm **Join** to regain access. Members will see that you joined. An older webhook created by a person sends events only while its creator is a workspace owner or admin. The upgrade adds no memberships and changes no stored data for this rule. You can put the previous server version back without changing the database.
 
 An upgrade replaces the image. The server migrates the database when the new version starts.
 
