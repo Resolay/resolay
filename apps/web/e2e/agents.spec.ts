@@ -436,7 +436,7 @@ test("at 390 pixels wide an agent's access token table exposes its rows and cell
   ).toBe(true);
 });
 
-test("an admin who is not an owner opens an agent that is in a private team they have not joined, revokes its token, renames and deactivates it, and is told who can use the webhook and the secret, while any other refusal of the webhook stays an error", async ({
+test("an admin can revoke a token, rename and suspend an agent, but must join its private team for the webhook and secret even after becoming an owner", async ({
   page,
 }) => {
   const { api, agent } = await agentWithToken("Closed");
@@ -465,14 +465,14 @@ test("an admin who is not an owner opens an agent that is in a private team they
 
   const webhook = page.getByRole("region", { name: "Webhook" });
   await expect(webhook).toContainText(
-    "Only a workspace owner, or an admin who has joined every private team of this agent, can see or change its webhook.",
+    "Join every private team this agent belongs to before you see or change its webhook.",
   );
   await expect(webhook.getByRole("textbox")).toHaveCount(0);
   await expect(webhook.getByRole("button")).toHaveCount(0);
   const clientId = page.getByRole("region", { name: "Client ID" });
   await expect(clientId).toContainText(agent.clientId);
   await expect(clientId).toContainText(
-    "Only a workspace owner, or an admin who has joined every private team of this agent, can rotate its secret.",
+    "Join every private team this agent belongs to before you rotate its secret.",
   );
   await expect(
     clientId.getByRole("button", { name: "Rotate secret" }),
@@ -498,7 +498,7 @@ test("an admin who is not an owner opens an agent that is in a private team they
   await expect(
     page.getByRole("heading", { level: 1, name: displayName }),
   ).toBeVisible();
-  await expect(webhook).toContainText("Only a workspace owner,");
+  await expect(webhook).toContainText("Join every private team");
 
   await page.route(/\/webhook$/, (route) =>
     route.fulfill({
@@ -515,6 +515,17 @@ test("an admin who is not an owner opens an agent that is in a private team they
   await expect(
     page.getByRole("heading", { name: "Something went wrong" }),
   ).toBeVisible();
+  await page.unroute(/\/webhook$/);
+  await api.request(updateUserRoute, {
+    params: { id: reader.user.id },
+    body: { workspaceRole: "owner" },
+  });
+  await page.reload();
+  await expect(webhook).toContainText("Join every private team");
+  await expect(clientId).toContainText("Join every private team");
+  await expect(
+    clientId.getByRole("button", { name: "Rotate secret" }),
+  ).toHaveCount(0);
 });
 
 test("setting an agent's webhook URL shows its signing secret once", async ({

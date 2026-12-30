@@ -20,7 +20,7 @@ async function crossProject() {
   const bob = await person(workspace, "bob");
   const eng = await createProject(workspace, alice.credentials, "ENG");
   const sec = await createProject(workspace, bob.credentials, "SEC");
-  await setMember(workspace, "ENG", bob.id);
+  await setMember(workspace, "ENG", bob.id, "member", alice.credentials);
   const engTask = (title: string, body: Record<string, unknown> = {}) =>
     newTask(workspace, alice.credentials, {
       projectId: eng.id,
@@ -85,7 +85,12 @@ describe("tasks the reader cannot read", () => {
     const from = await lastSeq(workspace);
     written(
       await patchTask(workspace, bob.credentials, blocker.id, {
-        statusId: await statusIdOf(workspace, "SEC", "completed"),
+        statusId: await statusIdOf(
+          workspace,
+          "SEC",
+          "completed",
+          bob.credentials,
+        ),
       }),
     );
     const [forAlice] = eventsOfType(
@@ -116,7 +121,12 @@ describe("tasks the reader cannot read", () => {
     const from = await lastSeq(workspace);
     written(
       await patchTask(workspace, bob.credentials, child.id, {
-        statusId: await statusIdOf(workspace, "SEC", "canceled"),
+        statusId: await statusIdOf(
+          workspace,
+          "SEC",
+          "canceled",
+          bob.credentials,
+        ),
       }),
     );
     const [resolved] = eventsOfType(

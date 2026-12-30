@@ -240,10 +240,9 @@ test("joined and all teams follow task list access for sessions, keys, agents an
   const limited = await personalToken(w, w.admin, ["read"]);
   const read = await personalToken(w, member.credentials, ["read"]);
   const expected = ["ENG-2", "VIS-2"];
-  const all = ["ENG-2", "HID-2", "VIS-2"];
   for (const [as, keys] of [
-    [w.admin, all],
-    [elevated, all],
+    [w.admin, expected],
+    [elevated, expected],
     [manager.credentials, expected],
     [adminKey, expected],
     [member.credentials, expected],
@@ -262,9 +261,7 @@ test("joined and all teams follow task list access for sessions, keys, agents an
     expect(actual).toEqual(keys);
     for (const suffix of ["", "&after=0"]) {
       const snapshot = await changes(w, as, `&joined=false${suffix}`);
-      const expectedKeys = suffix
-        ? keys.filter((k) => k !== "VIS-2" || as === w.admin || as === elevated)
-        : keys;
+      const expectedKeys = suffix ? keys.filter((k) => k !== "VIS-2") : keys;
       expect(
         snapshot.rows
           .map((r) => r.task.identifier)

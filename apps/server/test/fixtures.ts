@@ -229,6 +229,13 @@ export function changeVisibility(
   });
 }
 
+export async function joinAsOwner({ app, admin }: Workspace, key: string) {
+  const sent = await send(app, "POST", `/api/v1/teams/${key}/join`, {
+    as: admin,
+  });
+  expect(sent.status, sent.text).toBe(204);
+}
+
 export async function setMember(
   { app, admin }: Workspace,
   key: string,

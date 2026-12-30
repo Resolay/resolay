@@ -61,7 +61,7 @@ async function setStatus(target: Task, statusId: string): Promise<void> {
 }
 
 async function since(from: number, types = "task.*,dependency.*") {
-  return eventsAfter(workspace, from, types);
+  return eventsAfter(workspace, from, types, alice);
 }
 
 function unblockedOf(events: readonly Event[], target: Task) {
@@ -223,7 +223,7 @@ describe("dependencies", () => {
     const ui = await addAgent(workspace, "dep-ui-agent");
     const planner = bob;
     for (const member of [coder.id, ui.id, planner.id]) {
-      await setMember(workspace, key, member);
+      await setMember(workspace, key, member, "member", alice);
     }
     const ship = await task(id, "Ship CSV export", {
       delegateId: planner.id,

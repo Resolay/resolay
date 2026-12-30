@@ -11,7 +11,7 @@ export const visibilities: Record<
   },
   private: {
     label: "Private",
-    hint: "Only its members and workspace owners can open this team. Workspace admins can see its name and join it.",
+    hint: "Only its members can open this team. Workspace owners and admins can see its name and join it.",
   },
 };
 

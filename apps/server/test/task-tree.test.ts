@@ -187,7 +187,7 @@ describe("the task tree", () => {
     const from = await lastSeq(workspace);
     const resolvedEvents = async () =>
       eventsOfType(
-        await eventsAfter(workspace, from, "task.children_resolved"),
+        await eventsAfter(workspace, from, "task.children_resolved", alice),
         "task.children_resolved",
       ).filter((event) => event.taskId === parent.id);
 
@@ -256,7 +256,7 @@ describe("the task tree", () => {
       }),
     );
     expect(
-      await eventsAfter(workspace, from, "task.children_resolved"),
+      await eventsAfter(workspace, from, "task.children_resolved", alice),
     ).toEqual([]);
   });
 

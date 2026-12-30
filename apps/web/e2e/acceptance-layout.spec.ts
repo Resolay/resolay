@@ -21,7 +21,11 @@ import {
   sizes,
   zoomedWindows,
 } from "./acceptance/screens.ts";
-import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
+import {
+  personas,
+  seedAcceptanceWorld,
+  type World,
+} from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
@@ -903,7 +907,7 @@ function uncoveredWhole(element: Element): string | null {
 test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enough to scroll shows each focused field and the title error whole and uncovered, and the footer stays in view and in place", async ({
   browser,
 }) => {
-  const { api } = await workspace();
+  const api = await signedInApi(personas.viewer);
   const team = await api.request(getProjectRoute, {
     params: { key: world.project.key },
   });

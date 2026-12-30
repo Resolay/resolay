@@ -10,6 +10,7 @@ import {
   adminId,
   agentToken,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -38,6 +39,8 @@ async function setup() {
   const lead = await createProject(workspace, owner.credentials, "LEAD");
   const other = await createProject(workspace, owner.credentials, "OTHER");
   const extra = await createProject(workspace, owner.credentials, "EXTRA");
+  for (const team of [lead, other, extra])
+    await joinAsOwner(workspace, team.key);
   await setMember(workspace, other.key, member.id);
   await setMember(workspace, lead.key, agent.id);
   const full = outcomes(workspace, admin);
@@ -50,6 +53,17 @@ async function setup() {
   ]);
   return {
     workspace,
+    async leave() {
+      for (const team of [lead, other]) {
+        const removed = await send(
+          workspace.app,
+          "DELETE",
+          `/api/v1/teams/${team.key}/members/${await adminId(workspace)}`,
+          { as: admin },
+        );
+        expect(removed.status).toBe(204);
+      }
+    },
     owner,
     member,
     agent,
@@ -67,7 +81,7 @@ async function setup() {
   };
 }
 
-test("members see only their teams, outsiders get the same answer as for a missing project, and admins see all teams", async () => {
+test("members and owners see only their teams and outsiders get the same answer as for a missing project", async () => {
   const {
     workspace,
     lead,
@@ -79,6 +93,7 @@ test("members see only their teams, outsiders get the same answer as for a missi
     editor,
     worker,
     mcp,
+    leave,
   } = await setup();
   const outsider = await person(workspace, "outsider");
   await setMember(workspace, extra.key, outsider.id);
@@ -98,6 +113,7 @@ test("members see only their teams, outsiders get the same answer as for a missi
   expect(result(await worker.get(item.id)).leadTeamId).toBe(lead.id);
   for (const admin of [full, personal])
     expect(result(await admin.get(item.id))).toEqual(item);
+  await leave();
   refused(await mcp.get(item.id), "not-found");
   refused(await mcp.edit(item.id, { name: "No override" }), "not-found");
   refused(await mcp.archive(item.id), "not-found");
@@ -239,16 +255,23 @@ test("creation and adding a team require membership in every named team, includi
     worker,
     personal,
     mcp,
+    leave,
   } = await setup();
   refused(await editor.create(input), "not-found");
   refused(await worker.create(input), "not-found");
+  await leave();
   refused(await mcp.create(input), "not-found");
+  await joinAsOwner(workspace, lead.key);
+  await joinAsOwner(workspace, other.key);
   result(await worker.create({ ...input, teamIds: [] }), 201);
   result(await editor.create({ ...input, leadTeamId: other.id }), 201);
   const original = result(await personal.create(input, "shared"), 201);
   result(await personal.edit(original.id, { teamIds: [lead.id] }));
   expect(result(await personal.create(input, "shared"), 201)).toEqual(original);
+  await leave();
   refused(await mcp.create(input, "shared"), "not-found");
+  await joinAsOwner(workspace, lead.key);
+  await joinAsOwner(workspace, other.key);
   refused(
     await worker.edit(item.id, { teamIds: [lead.id, other.id] }),
     "not-found",
@@ -341,6 +364,7 @@ test("changing the lead requires both teams and archiving or restoring requires 
     full,
     personal,
     mcp,
+    leave,
   } = await setup();
   const { id } = item;
   for (const api of [worker, editor])
@@ -354,16 +378,17 @@ test("changing the lead requires both teams and archiving or restoring requires 
   result(await editor.archive(id));
   result(await personal.restore(id));
   result(await full.edit(id, { leadTeamId: lead.id }));
-  await setMember(workspace, other.key, await adminId(workspace));
+  await leave();
+  await joinAsOwner(workspace, other.key);
   expect(result(await mcp.edit(id, { name: "Member" })).leadTeamId).toBeNull();
   refused(await mcp.archive(id), "forbidden");
-  await setMember(workspace, lead.key, await adminId(workspace));
+  await joinAsOwner(workspace, lead.key);
   result(await mcp.archive(id));
   result(await mcp.restore(id));
 }, 30000);
 
 test("an administrator using MCP filters linked tasks and checks new links through team membership", async () => {
-  const { workspace, item, lead, other, full } = await setup();
+  const { workspace, item, lead, other, full, leave } = await setup();
   const { admin } = workspace;
   const as = await personalToken(workspace, admin, ["read", "tasks:write"]);
   const headers = { "Resolay-Client": "mcp" };
@@ -390,11 +415,12 @@ test("an administrator using MCP filters linked tasks and checks new links throu
     });
   const link = (outcomeId: string, projectId?: string) =>
     patchTask(workspace, as, unlinked.id, { outcomeId, projectId }, headers);
+  await leave();
   refused(await list(), "not-found");
   expect(refused(await link(item.id), "team-not-in-outcome")).toEqual(
     refused(await link(randomUUID()), "team-not-in-outcome"),
   );
-  await setMember(workspace, other.key, await adminId(workspace));
+  await joinAsOwner(workspace, other.key);
   const filtered = await list();
   expect(filtered.status).toBe(200);
   expect(filtered.body).toMatchObject({ data: [visible], nextCursor: null });

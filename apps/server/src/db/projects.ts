@@ -30,11 +30,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import {
-  actsAsWorkspaceAdmin,
-  actsAsWorkspaceOwner,
-  type Reader,
-} from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import {
@@ -49,7 +45,7 @@ import {
   task,
   teamPullRequestStatus,
 } from "./schema.ts";
-import { holdsAdminRole, holdsOwnerFlag } from "./users.ts";
+import { holdsAdminRole } from "./users.ts";
 
 export const defaultStatuses = [
   { name: "Backlog", type: "backlog", color: defaultStatusColors.backlog },
@@ -143,17 +139,11 @@ export function accountOf(reader: TeamReader): string | SQL {
   return "account" in reader ? reader.account : reader.actor.id;
 }
 
-export function reachesEveryTeam(reader: TeamReader): SQL<boolean> | undefined {
-  return "account" in reader || actsAsWorkspaceOwner(reader)
-    ? holdsOwnerFlag(accountOf(reader))
-    : undefined;
-}
-
 export async function visitsPublicTeams(
   db: Queryable,
   reader: Reader,
 ): Promise<boolean> {
-  if (reader.authority !== "full" || reader.owner) return false;
+  if (reader.authority !== "full") return false;
   const [open] = await db
     .select({ id: project.id })
     .from(project)
@@ -170,25 +160,16 @@ export function readsTeam(
 ): SQL {
   const joined = memberships(reader, held);
   const reads = mode === "read";
-  const owner = reads ? reachesEveryTeam(reader) : undefined;
   if (teamId === task.projectId) {
     const scope = or(
       sql`${project.id} in (${joined})`,
       reads && reader.visits ? eq(project.visibility, "public") : undefined,
     );
-    return or(
-      owner &&
-        and(
-          owner,
-          sql`${teamId} <> all(array(select ${project.id} from ${project} where ${isNotNull(project.deletedAt)}))`,
-        ),
-      sql`${teamId} = any(array(select ${project.id} from ${project} where ${and(activeProject(), scope)}))`,
-    ) as SQL;
+    return sql`${teamId} = any(array(select ${project.id} from ${project} where ${and(activeProject(), scope)}))`;
   }
   return and(
     activeTeam(teamId),
     or(
-      owner,
       sql`${teamId} in (${joined})`,
       reads && reader.visits
         ? teamId === project.id
@@ -213,10 +194,7 @@ export function reachesStoredPrivateTeam(
   teamId: SQLWrapper,
   held?: ProjectId[],
 ): SQL {
-  return or(
-    reachesEveryTeam(reader),
-    sql`${teamId} in (${memberships(reader, held)})`,
-  ) as SQL;
+  return sql`${teamId} in (${memberships(reader, held)})`;
 }
 
 export function joinsTeam(reader: Reader): SQL<boolean> {
@@ -275,7 +253,6 @@ export function managesTeam(reader: Reader) {
     ? holdsAdminRole(reader.actor.id)
     : undefined;
   const manages = or(
-    reachesEveryTeam(reader),
     eq(projectMember.role, "admin"),
     admin && and(isNotNull(projectMember.actorId), admin),
   );

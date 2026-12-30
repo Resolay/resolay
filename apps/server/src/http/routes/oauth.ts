@@ -454,7 +454,7 @@ const pageTexts = {
   "agent-not-available":
     "Only a workspace admin can connect an app as an agent, and only as an active one. Nothing was connected. Start connecting again from the app.",
   "agent-in-private-team":
-    "This agent has joined a private team that you have not joined, so only a workspace owner can connect an app as it. Nothing was connected. Start connecting again from the app.",
+    "This agent has joined a private team that you have not joined. Join that team before connecting the app as this agent. Nothing was connected.",
   "client-not-allowed":
     "A workspace admin decides which apps may connect to Resolay. Ask an admin to allow this one.",
 } as const;

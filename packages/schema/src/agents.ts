@@ -67,7 +67,7 @@ const adminSessionOnlyResponse = problemResponse(
 );
 
 const privateTeamOfAgent =
-  " `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.";
+  " If the agent belongs to a private team the caller has not joined, a workspace owner gets `forbidden` and an admin gets `workspace-owner-required`.";
 
 const credentialsResponse = problemResponse(
   `The caller is not a workspace admin, lacks the \`admin\` scope, or the origin does not match.${privateTeamOfAgent}`,
@@ -150,7 +150,7 @@ export const updateAgentRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      `The caller is not a workspace admin, lacks the \`admin\` scope, or the origin does not match. When the request restores a suspended agent:${privateTeamOfAgent}`,
+      `The caller is not a workspace admin, lacks the \`admin\` scope, or the origin does not match. The following restriction applies when restoring a suspended agent.${privateTeamOfAgent}`,
     ),
     404: noAgentResponse,
   },

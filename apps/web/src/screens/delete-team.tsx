@@ -82,7 +82,7 @@ function Blockers({ blockers }: { blockers: TeamDeletionPreview["blockers"] }) {
       ))}
       {more > 0 && <li>and {more} more</li>}
       {requiresWorkspaceOwnerReview && (
-        <li>A workspace owner must review hidden links.</li>
+        <li>Ask someone who belongs to both teams to review hidden links.</li>
       )}
     </ul>
   );

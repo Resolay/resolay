@@ -8,7 +8,7 @@ import { requestDuringChange } from "./during-lock.ts";
 import { addUser, createProject, setUpWorkspace } from "./fixtures.ts";
 import { consentRequest, registered } from "./oauth-flow.ts";
 import { addOlderWebhook } from "./older-webhooks.ts";
-import { commentOn, newTask, person } from "./task-fixtures.ts";
+import { act, commentOn, newTask, person } from "./task-fixtures.ts";
 
 async function setup() {
   const workspace = await setUpWorkspace();
@@ -16,12 +16,19 @@ async function setup() {
   const owner = await person(workspace, "owner");
   const eve = await addUser(workspace, "eve", "admin");
   const team = await createProject(workspace, owner.credentials, "LEAD");
+  await act(workspace, eve.credentials, "POST", "/api/v1/teams/LEAD/join");
   const task = await newTask(workspace, eve.credentials, {
     projectId: team.id,
     title: "Export",
   });
   await commentOn(workspace, owner.credentials, task.id, "Noted");
   await fanOut(database(workspace.pool));
+  await act(
+    workspace,
+    eve.credentials,
+    "DELETE",
+    `/api/v1/teams/LEAD/members/${eve.id}`,
+  );
   const read = (path: string, as = eve.credentials) =>
     send(app, "GET", path, { as });
   const readWhileRoleChanges = (
@@ -59,7 +66,7 @@ test.each([
     const demoted = answer(await readWhileRoleChanges(table, path));
     const asMember = answer(await read(path));
     expect(demoted).toEqual(asMember);
-    expect(demoted).not.toEqual(asAdmin);
+    expect(demoted).toEqual(asAdmin);
   },
   30000,
 );
@@ -73,7 +80,7 @@ test("the task list answers a person who became a workspace admin after the requ
     await readWhileRoleChanges("task", path, mia, "admin"),
   );
   expect(promoted).toEqual(asMember);
-  expect(answer(await read(path, mia.credentials))).not.toEqual(asMember);
+  expect(answer(await read(path, mia.credentials))).toEqual(asMember);
 }, 30000);
 
 test("the webhook list shows a person who stopped being a workspace admin after the request began no webhook", async () => {
@@ -86,9 +93,9 @@ test("the webhook list shows a person who stopped being a workspace admin after 
   };
   const ids = ({ body }: Sent) =>
     (body as { data: { id: string }[] }).data.map(({ id }) => id).sort();
-  const others = await subscribe();
+  await subscribe();
   const own = await subscribe(eve.credentials);
-  expect(ids(await read("/api/v1/webhooks"))).toEqual([others, own].sort());
+  expect(ids(await read("/api/v1/webhooks"))).toEqual([own]);
   const demoted = await readWhileRoleChanges(
     "webhook_subscription",
     "/api/v1/webhooks",

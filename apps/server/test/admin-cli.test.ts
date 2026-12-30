@@ -385,7 +385,7 @@ describe("resolay-server admin", () => {
     const alice = await person(workspace, "alice");
     const bob = await person(workspace, "bob");
     const project = await createProject(workspace, alice.credentials, "ENG");
-    await setMember(workspace, "ENG", bob.id);
+    await setMember(workspace, "ENG", bob.id, "member", alice.credentials);
     const delegated = await newTask(workspace, alice.credentials, {
       projectId: project.id,
       title: "Review",

@@ -10,7 +10,9 @@ import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
   addUser,
+  changeVisibility,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -77,11 +79,18 @@ async function moveEntries(
 
 const byId = (a: Task, b: Task) => (a.id < b.id ? -1 : 1);
 
-async function twoProjects() {
+async function twoProjects(target: "public" | "private" = "private") {
   const workspace = await setUpWorkspace();
   const alice = await person(workspace, "alice");
   const eng = await createProject(workspace, alice.credentials, "ENG");
   const ops = await createProject(workspace, alice.credentials, "OPS");
+  await joinAsOwner(workspace, "ENG");
+  if (target === "public") {
+    expect(
+      (await changeVisibility(workspace, alice.credentials, "OPS", target))
+        .status,
+    ).toBe(200);
+  } else await joinAsOwner(workspace, "OPS");
   return { workspace, alice, eng, ops };
 }
 
@@ -315,9 +324,15 @@ describe("moving a task to another project", () => {
   });
 
   test("an open task moved in by someone outside the target project lands in the target's triage status", async () => {
-    const { workspace, alice, eng, ops } = await twoProjects();
-    const inbox = await addStatus(workspace, "OPS", "Inbox", "triage");
-    await addStatus(workspace, "OPS", "Screening", "triage");
+    const { workspace, alice, eng, ops } = await twoProjects("public");
+    const inbox = await addStatus(
+      workspace,
+      "OPS",
+      "Inbox",
+      "triage",
+      alice.credentials,
+    );
+    await addStatus(workspace, "OPS", "Screening", "triage", alice.credentials);
     const started = await statusIdOf(workspace, "ENG", "started");
     const task = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
@@ -366,8 +381,8 @@ describe("moving a task to another project", () => {
   });
 
   test("a closed task moved in by someone outside the target project stays closed", async () => {
-    const { workspace, alice, eng, ops } = await twoProjects();
-    await addStatus(workspace, "OPS", "Inbox", "triage");
+    const { workspace, alice, eng, ops } = await twoProjects("public");
+    await addStatus(workspace, "OPS", "Inbox", "triage", alice.credentials);
     for (const type of ["completed", "canceled"] as const) {
       const task = await newTask(workspace, alice.credentials, {
         projectId: eng.id,
@@ -386,6 +401,7 @@ describe("moving a task to another project", () => {
   test("a member's move ignores the target's triage status", async () => {
     const { workspace, alice, eng, ops } = await twoProjects();
     const dana = await addUser(workspace, "dana", "admin", "dana@example.test");
+    await setMember(workspace, "ENG", dana.id);
     await setMember(workspace, "OPS", dana.id);
     await addStatus(workspace, "OPS", "Inbox", "triage");
     const opsStarted = await statusIdOf(workspace, "OPS", "started");
@@ -881,7 +897,7 @@ describe("moving a task to another project", () => {
     ).toMatchObject({ identifier: "OPS-3", isBlocked: false });
   });
 
-  test("the mover must be a member of the target project, or a workspace admin", async () => {
+  test("the mover must be a member of the private target team", async () => {
     const { workspace, alice, eng } = await twoProjects();
     const secret = await createProject(workspace, workspace.admin, "SEC");
     const task = await newTask(workspace, alice.credentials, {

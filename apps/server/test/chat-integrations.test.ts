@@ -40,6 +40,7 @@ import {
   addAgent,
   agentToken,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -287,7 +288,8 @@ async function teamWithProject(): Promise<Team> {
   const ada = await person(workspace, "ada");
   const project = await projectWithStatuses(workspace, ada.credentials, "ENG");
   const mia = await person(workspace, "mia");
-  await setMember(workspace, "ENG", mia.id);
+  await setMember(workspace, "ENG", mia.id, "member", ada.credentials);
+  await joinAsOwner(workspace, "ENG");
   return { workspace, project, ada, mia };
 }
 
@@ -638,6 +640,7 @@ describe("what a project channel posts", () => {
     expect(sent.status, JSON.stringify(sent.body)).toBe(201);
     const label = (sent.body as { id: string }).id;
     await connectProjectChannel(workspace, "ENG", engineering.url);
+    await joinAsOwner(workspace, other.key);
     await connectProjectChannel(workspace, "OPS", operations.url);
     written(
       await patchTask(workspace, ada.credentials, task.id, {

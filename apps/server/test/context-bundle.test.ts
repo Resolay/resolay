@@ -11,6 +11,7 @@ import {
   addAgent,
   agentToken,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -38,6 +39,7 @@ beforeAll(async () => {
   const agent = await addAgent(workspace, "coder");
   coder = { id: agent.id, credentials: await agentToken(workspace, agent) };
   projectId = (await createProject(workspace, alice.credentials, "ENG")).id;
+  await joinAsOwner(workspace, "ENG");
   await setMember(workspace, "ENG", coder.id);
 });
 

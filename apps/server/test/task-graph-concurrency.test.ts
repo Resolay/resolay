@@ -177,7 +177,7 @@ describe("graph writes under concurrency", () => {
           }),
         ),
       );
-      const events = await eventsAfter(workspace, from, "task.*");
+      const events = await eventsAfter(workspace, from, "task.*", alice);
       expect(unblockedCount(events, waiting.id), `round ${round}`).toBe(1);
     }
   });
@@ -194,7 +194,12 @@ describe("graph writes under concurrency", () => {
         () => link(workspace, alice, waiting.id, blocker.id),
         () => resolve(blocker, statuses.done),
       );
-      const events = await eventsAfter(workspace, from, "task.*,dependency.*");
+      const events = await eventsAfter(
+        workspace,
+        from,
+        "task.*,dependency.*",
+        alice,
+      );
       const { edge, resolved } = commitOrder(events, blocker, waiting);
       expect(
         unblockedCount(events, waiting.id),
@@ -224,7 +229,12 @@ describe("graph writes under concurrency", () => {
         () => unlink(workspace, alice, waiting.id, removed.id),
         () => resolve(resolving, statuses.done),
       );
-      const events = await eventsAfter(workspace, from, "task.*,dependency.*");
+      const events = await eventsAfter(
+        workspace,
+        from,
+        "task.*,dependency.*",
+        alice,
+      );
       expect(unblockedCount(events, waiting.id), `round ${round}`).toBe(1);
     }
   });
@@ -248,7 +258,12 @@ describe("graph writes under concurrency", () => {
         () => link(workspace, alice, waiting.id, newcomer.id),
         () => resolve(blocker, statuses.done),
       );
-      const events = await eventsAfter(workspace, from, "task.*,dependency.*");
+      const events = await eventsAfter(
+        workspace,
+        from,
+        "task.*,dependency.*",
+        alice,
+      );
       const { edge, resolved } = commitOrder(events, blocker, waiting);
       expect(
         unblockedCount(events, waiting.id),

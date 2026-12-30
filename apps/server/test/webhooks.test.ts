@@ -249,7 +249,7 @@ describe("webhook delivery", () => {
       const set = (undone: boolean) =>
         change === "it is paused"
           ? send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
-              as: workspace.admin,
+              as: ada.credentials,
               body: { disabledReason: undone ? null : "paused" },
             })
           : send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
@@ -259,16 +259,25 @@ describe("webhook delivery", () => {
       await expectNoRequestAfterReceiverChange(workspace, receiver, async () =>
         expect((await set(false)).status).toBe(200),
       );
-      expect(await deliveries(workspace, hook.id)).toMatchObject([
-        { state: "pending", attempt: 0, lastError: null },
-      ]);
+      const firstDelivery = async () =>
+        (
+          await workspace.pool.query(
+            "SELECT state, attempt, last_error FROM webhook_delivery WHERE subscription_id = $1 ORDER BY event_seq LIMIT 1",
+            [hook.id],
+          )
+        ).rows[0];
+      expect(await firstDelivery()).toMatchObject({
+        state: "pending",
+        attempt: 0,
+        last_error: null,
+      });
       expect((await set(true)).status).toBe(200);
       await makeDue(workspace);
       await dispatchOnce(dispatcherFor(workspace));
-      const [claimedFirst] = (await deliveries(workspace, hook.id)).sort(
-        (earlier, later) => earlier.eventSeq - later.eventSeq,
-      );
-      expect(claimedFirst).toMatchObject({ state: "succeeded", attempt: 1 });
+      expect(await firstDelivery()).toMatchObject({
+        state: "succeeded",
+        attempt: 1,
+      });
     },
   );
 

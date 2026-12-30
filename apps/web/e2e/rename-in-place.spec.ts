@@ -4,6 +4,7 @@ import {
   createTaskRoute,
   createTeamRoute,
   deleteLabelRoute,
+  joinTeamRoute,
   listLabelsRoute,
   listStatusesRoute,
   setProjectMemberRoute,
@@ -213,6 +214,7 @@ test("a workspace label is plain text for a team owner and renamed by a workspac
       page.getByRole("button", { name: new RegExp(name) }),
     ).toHaveCount(0);
 
+    await api.request(joinTeamRoute, { params: { key: team.key } });
     const asAdmin = await elsewhere.newPage();
     await openSignedIn(asAdmin, api, `/teams/${team.key}/settings/labels`);
     await nameOf(asAdmin, name).click();

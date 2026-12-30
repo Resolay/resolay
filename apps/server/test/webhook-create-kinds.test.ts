@@ -121,7 +121,7 @@ async function publish({ pool }: Workspace, teamId: string) {
   ]);
 }
 
-test("a workspace owner creates a team webhook for a team they have not joined and manages it on every route, by a session and by a key with read, webhooks:manage and admin", async () => {
+test("a workspace owner creates a team webhook only after joining and manages it on every route, by a session and by a key with read, webhooks:manage and admin", async () => {
   const workspace = await setUpWorkspace();
   const { admin: owner } = workspace;
   const mia = await addUser(workspace, "mia");
@@ -133,6 +133,13 @@ test("a workspace owner creates a team webhook for a team they have not joined a
   ]);
   stubAccessDns();
 
+  for (const as of [owner, key])
+    expectProblem(
+      await create(workspace, as, { resource: "team", teamId: ops.id }),
+      404,
+      "not-found",
+    );
+  await act(workspace, owner, "POST", "/api/v1/teams/OPS/join");
   for (const as of [owner, key]) {
     const webhook = await created(workspace, as, {
       resource: "team",
@@ -545,6 +552,7 @@ test("a team owner manages their own team's webhooks on every route by session a
   await setMember(workspace, "ENG", coder.id, "admin", mia.credentials);
   stubAccessDns();
 
+  await act(workspace, owner, "POST", "/api/v1/teams/ENG/join");
   const ofEngByOwner = await created(workspace, owner, {
     resource: "team",
     teamId: eng.id,

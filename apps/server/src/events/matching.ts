@@ -33,7 +33,6 @@ export type Viewer = {
   id: string;
   active: boolean;
   isAdmin: boolean;
-  isOwner: boolean;
   isAgent: boolean;
   projectIds: ReadonlySet<string>;
   publicProjectIds: ReadonlySet<string>;
@@ -134,7 +133,7 @@ export async function shownWithNeighbours<Result>(
 }
 
 export function shownTo(
-  viewer: Pick<Viewer, "isOwner" | "projectIds">,
+  viewer: Pick<Viewer, "projectIds">,
   event: Event,
   visibleOutcome: OutcomeVisibility,
   locate: LocateNeighbour = () => undefined,
@@ -180,8 +179,7 @@ export function shownTo(
     if ("hidden" in task) return task;
     const location = locate(task.id, task.projectId);
     return location !== "hidden" &&
-      (viewer.isOwner ||
-        viewer.projectIds.has(task.projectId) ||
+      (viewer.projectIds.has(task.projectId) ||
         (task.projectId === event.projectId && location === "sameTeam"))
       ? showTaskOutcome(task, visibleOutcome)
       : { id: task.id, hidden: true };
@@ -258,7 +256,7 @@ export function shownToOwnTeam(
 ): Event {
   const teamId = event.projectId;
   const shown = shownTo(
-    { isOwner: false, projectIds: new Set(teamId ? [teamId] : []) },
+    { projectIds: new Set(teamId ? [teamId] : []) },
     event,
     visibleOutcome,
     locate,
@@ -345,8 +343,7 @@ export function typePatternCondition(
 export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
   return (
     viewer.active &&
-    (viewer.isOwner ||
-      (viewer.isAdmin && event.projectId === null) ||
+    ((viewer.isAdmin && event.projectId === null) ||
       (event.subject.type === "actor" && event.subject.id === viewer.id) ||
       removesViewer(viewer, event) ||
       (event.projectId !== null &&
@@ -420,9 +417,6 @@ export function visibleCondition(
   const outside = viewer.hiddenProjectIds.length
     ? outsideDeletedTeams(sql`${sql.param(viewer.hiddenProjectIds)}::uuid[]`)
     : undefined;
-  if (viewer.isOwner) {
-    return outside && or(outside, inArray(event.type, projectLifecycleEvents));
-  }
   const ownSubject = and(
     eq(event.subjectType, "actor"),
     eq(event.subjectId, viewer.id),
@@ -489,6 +483,12 @@ export function subscriptionMatches(
   event: MatchableEvent,
 ): boolean {
   if (projectLifecycleEvents.includes(event.type)) return false;
+  if (
+    subscription.resource === "legacy" &&
+    !subscription.owner.isAgent &&
+    !subscription.owner.isAdmin
+  )
+    return false;
   if (event.type === "webhook.ping") {
     return (
       event.subject.id === subscription.id &&

@@ -35,6 +35,7 @@ import {
   agentToken,
   basicAuthorization,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -335,6 +336,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         })
       ).status,
     ).toBe(201);
+    await joinAsOwner(workspace, project.key);
     expect(
       (
         await send(app, "PATCH", `/api/v1/labels/${id}`, {
@@ -492,6 +494,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const reader = await addUser(workspace, "reader");
     const project = await createProject(workspace, reader.credentials, "ENG");
     const key = await personalToken(workspace, reader.credentials, ["read"]);
+    await joinAsOwner(workspace, project.key);
     const statusId = await statusIdOf(workspace, "ENG", "completed");
     const task = await newTask(workspace, reader.credentials, {
       title: "Published",
@@ -915,7 +918,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const hidden = await createProject(workspace, mia.credentials, "OPS");
     await setMember(workspace, project.key, await adminId(workspace));
     const shared = result(
-      await outcomes(workspace, workspace.admin).create({
+      await outcomes(workspace, mia.credentials).create({
         name: "Shared",
         leadTeamId: hidden.id,
         teamIds: [project.id],
@@ -928,11 +931,16 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       title: "Visible",
       statusId: await statusIdOf(workspace, project.key, "started"),
     });
-    await newTask(workspace, workspace.admin, {
+    await newTask(workspace, mia.credentials, {
       projectId: hidden.id,
       outcomeId: shared.id,
       title: "Hidden",
-      statusId: await statusIdOf(workspace, hidden.key, "completed"),
+      statusId: await statusIdOf(
+        workspace,
+        hidden.key,
+        "completed",
+        mia.credentials,
+      ),
     });
     const token = await personalToken(workspace, workspace.admin, [
       ...scopesHeldBy("admin"),

@@ -64,7 +64,7 @@ async function linked(blocked: Task, blocker: Task): Promise<void> {
 }
 
 function since(from: number) {
-  return eventsAfter(workspace, from, "task.*,dependency.*");
+  return eventsAfter(workspace, from, "task.*,dependency.*", alice);
 }
 
 function neighbors(target: Task) {
@@ -357,7 +357,7 @@ describe("dependencies in PATCH /tasks/{ref}", () => {
 
   test("a task the caller cannot read answers 404 and writes nothing, and a cycle through one shows it as a hidden placeholder", async () => {
     const { id, key } = await project();
-    await setMember(workspace, key, bob.id);
+    await setMember(workspace, key, bob.id, "member", alice);
     const first = await task(id, "First");
     const second = await task(id, "Second");
     const middle = await secretTask("Middle");

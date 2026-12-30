@@ -54,7 +54,7 @@ async function team() {
   const bob = await person(workspace, "bob");
   const eng = await createProject(workspace, alice.credentials, "ENG");
   const ops = await createProject(workspace, alice.credentials, "OPS");
-  await setMember(workspace, "ENG", bob.id);
+  await setMember(workspace, "ENG", bob.id, "member", alice.credentials);
   const task = await newTask(workspace, alice.credentials, {
     projectId: eng.id,
     title: "Coil the rope",
@@ -94,11 +94,9 @@ test("a state that the task already has answers changed false and records nothin
   expect(
     answered(await setState(workspace, as, task.id, false, 2)),
   ).toMatchObject({ changed: true, task: { version: 3, archivedAt: null } });
-  expect((await eventsOf(workspace, task.id)).map(({ type }) => type)).toEqual([
-    "task.created",
-    "task.archived",
-    "task.restored",
-  ]);
+  expect(
+    (await eventsOf(workspace, task.id, as)).map(({ type }) => type),
+  ).toEqual(["task.created", "task.archived", "task.restored"]);
   expect(await storedRows(workspace, "task_change", task.id)).toBe(3);
 });
 

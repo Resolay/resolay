@@ -1,6 +1,7 @@
 import { Event, EventsPage, type Project } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { dispatchOnce, fanOut, sendDue } from "../src/events/dispatcher.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
@@ -125,27 +126,21 @@ describe("GET /events for project members", () => {
   });
 });
 
-async function memberWithWebhook(
+async function adminWithWebhook(
   workspace: Workspace,
   receiver: Receiver,
   types: string[],
 ) {
-  const member = await addUser(workspace, "mia", "admin");
+  const member = await adminWhoIsNotAnOwner(workspace, "mia");
   await subscribe(workspace, member.credentials, receiver.url, { types });
-  await send(workspace.app, "PATCH", `/api/v1/users/${member.id}`, {
-    as: workspace.admin,
-    body: { role: "member" },
-  });
   return member;
 }
 
-describe("webhook payloads for a member", () => {
+describe("older webhook payloads for team members", () => {
   test("a webhook's task.unblocked names a blocker its owner cannot read only as a hidden placeholder", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    const mia = await memberWithWebhook(workspace, receiver, [
-      "task.unblocked",
-    ]);
+    const mia = await adminWithWebhook(workspace, receiver, ["task.unblocked"]);
     const eng = await createProject(workspace, workspace.admin, "ENG");
     const sec = await createProject(workspace, workspace.admin, "SEC");
     await setMember(workspace, "ENG", mia.id);
@@ -177,7 +172,7 @@ describe("webhook payloads for a member", () => {
   test("a delivery queued before its owner left the Team is not sent and ends dead as not-visible", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    const mia = await memberWithWebhook(workspace, receiver, ["task.created"]);
+    const mia = await adminWithWebhook(workspace, receiver, ["task.created"]);
     const eng = await createProject(workspace, workspace.admin, "ENG");
     await setMember(workspace, "ENG", mia.id);
     await newTask(workspace, workspace.admin, {
@@ -211,15 +206,20 @@ describe("webhook payloads for a member", () => {
   test("a ping reaches a webhook whose owner is a member of no Team", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    await memberWithWebhook(workspace, receiver, ["task.created"]);
-    const { rows } = await workspace.pool.query<{ id: string }>(
-      "SELECT id FROM webhook_subscription",
+    const creator = await addUser(workspace, "mia", "admin");
+    const { id } = await subscribe(
+      workspace,
+      creator.credentials,
+      receiver.url,
+      {
+        types: ["task.created"],
+      },
     );
     const pinged = await send(
       workspace.app,
       "POST",
-      `/api/v1/webhooks/${rows[0]?.id}/ping`,
-      { as: workspace.admin },
+      `/api/v1/webhooks/${id}/ping`,
+      { as: creator.credentials },
     );
     expect(pinged.status).toBe(202);
     expect(
@@ -230,7 +230,7 @@ describe("webhook payloads for a member", () => {
   test("a removed member's webhook receives the event about their own removal", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    const mia = await memberWithWebhook(workspace, receiver, [
+    const mia = await adminWithWebhook(workspace, receiver, [
       "project.member_removed",
     ]);
     await createProject(workspace, workspace.admin, "ENG");
@@ -251,7 +251,11 @@ describe("webhook payloads for a member", () => {
     const memberReceiver = await startReceiver();
     const adminReceiver = await startReceiver();
     const types = ["agent.project_access_changed"];
-    const mia = await memberWithWebhook(workspace, memberReceiver, types);
+    const mia = await adminWithWebhook(workspace, memberReceiver, types);
+    await send(workspace.app, "PATCH", `/api/v1/users/${mia.id}`, {
+      as: workspace.admin,
+      body: { role: "member" },
+    });
     await subscribe(workspace, workspace.admin, adminReceiver.url, { types });
     const eng = await createProject(workspace, workspace.admin, "ENG");
     await setMember(workspace, "ENG", mia.id);
@@ -270,7 +274,7 @@ describe("webhook payloads for a member", () => {
 });
 
 describe("webhook project visibility and filter", () => {
-  test("a subscription whose owner is a member gets that owner's projects only", async () => {
+  test("an owner who becomes an admin still receives events only from joined teams and outside teams", async () => {
     const workspace = await setUpWorkspace();
     const ada = await addUser(workspace, "ada", "admin");
     const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -279,7 +283,7 @@ describe("webhook project visibility and filter", () => {
     await subscribe(workspace, ada.credentials, receiver.url);
     await send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
       as: workspace.admin,
-      body: { role: "member" },
+      body: { workspaceRole: "admin" },
     });
     await setMember(workspace, "ENG", ada.id);
     await addStatus(workspace, "ENG", "Review");

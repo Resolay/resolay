@@ -14,7 +14,7 @@ Choose **Create project**, enter a name, and choose a lead team. Add other parti
 
 After you save a change, you can add and remove teams again when the page has read the Project from the server. If that read fails, choose **Try again**. The other properties stay editable.
 
-A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Members of the lead team can archive or restore a Project. In the web app or with an `admin` key, so can everyone when the lead team is public, and workspace owners always.
+A team cannot be removed while any of its tasks are linked to the Project, including archived tasks. Move those tasks out of the Project first. Members of the lead team can archive or restore a Project. In the web app or with an `admin` key, so can everyone when the lead team is public.
 
 ## Work on a Project
 
@@ -34,4 +34,4 @@ The Project page shows linked tasks, progress, overdue and blocked open task cou
 
 The task rows and progress refresh as teammates change tasks. While offline, the current tab can show the rows and progress it already loaded.
 
-You can see a Project when you belong to at least one participating team, when one participating team is public and you use the web app or an `admin` key, or when you are a workspace owner in the web app or with an `admin` key. You can edit every Project that you can see, unless it is archived. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.
+You can see a Project when you belong to at least one participating team or when one participating team is public and you use the web app or an `admin` key. You can edit every Project that you can see, unless it is archived. Team names, tasks, and counts are limited to the teams visible to you, so another person may see different totals for the same Project.

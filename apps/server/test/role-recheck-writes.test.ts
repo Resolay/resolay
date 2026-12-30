@@ -8,6 +8,7 @@ import { requestDuringChange } from "./during-lock.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
 import {
   addUser,
+  adminId,
   agentToken,
   createProject,
   personalToken,
@@ -61,12 +62,13 @@ const writtenTables = [
   "event",
 ];
 
-async function setup() {
+async function setup(joining = false) {
   const workspace = await setUpWorkspace();
   const owner = await person(workspace, "owner");
   const eve = await addUser(workspace, "eve", "admin");
   const team = await createProject(workspace, owner.credentials, "LEAD");
   const as = eve.credentials;
+  await act(workspace, as, "POST", "/api/v1/teams/LEAD/join");
   const created = async (path: string, body: unknown) => {
     const sent = await send(workspace.app, "POST", path, { as, body });
     expect(sent.status, JSON.stringify(sent.body)).toBe(201);
@@ -83,14 +85,14 @@ async function setup() {
   const color = "#eb5757";
   const fixtures = {
     owner: owner.id,
-    eve: eve.id,
+    newMember: await adminId(workspace),
     team: team.id,
     blocked: blocked.id,
     blocker: blocker.id,
     spare: spare.id,
     comment: comment.id,
-    status: (await addStatus(workspace, "LEAD", "Review", "started")).id,
-    backlog: await statusIdOf(workspace, "LEAD", "backlog"),
+    status: (await addStatus(workspace, "LEAD", "Review", "started", as)).id,
+    backlog: await statusIdOf(workspace, "LEAD", "backlog", as),
     teamGroup: LabelGroup.parse(
       await created("/api/v1/label-groups", { name: "Area", teamId: team.id }),
     ).id,
@@ -138,6 +140,8 @@ async function setup() {
   await act(workspace, workspace.admin, "PATCH", "/api/v1/workspace", {
     teamCreation: "admins",
   });
+  if (joining)
+    await act(workspace, as, "DELETE", `/api/v1/teams/LEAD/members/${eve.id}`);
   const stored = async () => {
     const { rows } = await workspace.pool.query(
       writtenTables
@@ -406,7 +410,7 @@ const writes: Write[] = [
     "adding a Team member",
     404,
     "PUT",
-    ({ eve }) => `teams/LEAD/members/${eve}`,
+    ({ newMember }) => `teams/LEAD/members/${newMember}`,
     () => ({ role: "member" }),
   ],
   ["joining a Team", 404, "POST", () => "teams/LEAD/join"],
@@ -494,7 +498,7 @@ const teamWrites: Write[] = [
 test.each(teamWrites)(
   "%s and deleting the team commit in lock order",
   async (...write) => {
-    const context = await setup();
+    const context = await setup(write[0] === "joining a Team");
     await raceDeletion(
       context.workspace,
       context.fixtures.team,
@@ -508,7 +512,7 @@ test.each(teamWrites)(
   30000,
 );
 
-test("a workspace admin outside the Team may make each write", async () => {
+test("a joined workspace owner may make each write", async () => {
   const context = await setup();
   for (const write of writes) {
     const sent = await requestOf(context, write)();
@@ -517,9 +521,9 @@ test("a workspace admin outside the Team may make each write", async () => {
 }, 60000);
 
 test.each(writes)(
-  "%s waits for a role change of its caller and then answers %i and stores nothing",
+  "%s waits for the caller to lose access and then answers %i and stores nothing",
   async (...write) => {
-    const context = await setup();
+    const context = await setup(write[0] === "joining a Team");
     const { workspace, eve, stored } = context;
     const before = await stored();
     const sent = await requestDuringChange(workspace, {
@@ -527,6 +531,17 @@ test.each(writes)(
         tx.execute(
           sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
         ),
+      beforeCommit: async (tx) => {
+        if (write[1] === 404 && write[0] !== "joining a Team") {
+          await tx.execute(
+            sql`DELETE FROM project_member WHERE actor_id=${eve.id} AND project_id=${context.fixtures.team}`,
+          );
+          const members = before.find((row) => row.name === "project_member");
+          members.rows = members.rows.filter(
+            (row: { actor_id: string }) => row.actor_id !== eve.id,
+          );
+        }
+      },
       request: requestOf(context, write),
     });
     expect(sent.status, sent.text).toBe(write[1]);
@@ -540,11 +555,10 @@ test.each(
     ([name, refusal]) => refusal === 404 && name !== "joining a Team",
   ),
 )(
-  "%s waits until its caller, an owner outside the Team, is made an admin, and then answers %i and stores nothing",
+  "%s still succeeds when its caller changes from a joined owner to a joined admin",
   async (...write) => {
-    const context = await setup();
-    const { workspace, eve, stored } = context;
-    const before = await stored();
+    const context = await setup(write[0] === "joining a Team");
+    const { workspace, eve } = context;
     const sent = await requestDuringChange(workspace, {
       lock: (tx) =>
         tx.execute(
@@ -552,14 +566,13 @@ test.each(
         ),
       request: requestOf(context, write),
     });
-    expect(sent.status, sent.text).toBe(404);
-    expect(await stored()).toEqual(before);
+    expect(sent.status, sent.text).toBeLessThan(300);
   },
   30000,
 );
 
 test.each(["member", "admin"] as const)(
-  "a write that holds the role of its caller, an owner outside the Team, commits before a change to %s that began later",
+  "a write that holds the role of its caller, a joined owner, commits before a change to %s that began later",
   async (workspaceRole) => {
     const { workspace, eve, fixtures } = await setup();
     const gate = await heldTransaction(workspace);
@@ -1029,9 +1042,9 @@ const administrativeWrites: AdministrativeWrite[] = [
     },
   ],
   [
-    "changing an older webhook of another person with a token",
+    "changing an older webhook of its creator with a token",
     async ({ workspace, eve }) => {
-      const { id } = await addOlderWebhook(workspace, workspace.admin, hook);
+      const { id } = await addOlderWebhook(workspace, eve.credentials, hook);
       const as = await personalToken(workspace, eve.credentials, webhookScopes);
       expect(
         (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
@@ -1245,8 +1258,9 @@ const heldFirst: [
   ],
   [
     "adding a team webhook",
-    async ({ workspace }) => {
+    async ({ workspace, eve }) => {
       const team = await createProject(workspace, workspace.admin, "OPS");
+      await setMember(workspace, team.key, eve.id);
       return {
         sent: {
           method: "POST",
@@ -1265,6 +1279,7 @@ const heldFirst: [
       const agent = await made(administrator, "POST", "agents", bot);
       const team = await createProject(workspace, workspace.admin, "ENG");
       await setMember(workspace, "ENG", agent.id);
+      await setMember(workspace, team.key, administrator.eve.id);
       const path = `agents/${agent.id}`;
       await made(administrator, "PATCH", path, { deactivated: true });
       return {
@@ -1278,6 +1293,7 @@ const heldFirst: [
     "changing a team webhook and repeating its team",
     async (administrator) => {
       const { team, added } = await teamWebhook(administrator);
+      await setMember(administrator.workspace, team.key, administrator.eve.id);
       return {
         sent: {
           method: "PATCH",

@@ -7,6 +7,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
+  joinTeamRoute,
   listStatusesRoute,
   meRoute,
   restoreTaskRoute,
@@ -47,10 +48,10 @@ async function team() {
     }
     return tasks;
   };
-  const stored = (tasks: Task[]) =>
+  const stored = (tasks: Task[], reader = api) =>
     Promise.all(
       tasks.map(({ id }) =>
-        api.request(getTaskRoute, { params: { ref: id }, query: {} }),
+        reader.request(getTaskRoute, { params: { ref: id }, query: {} }),
       ),
     );
   return { api, project, me, newTasks, stored };
@@ -630,7 +631,7 @@ test("A assigns every selected task, and with two teams offers only people who c
   await person(mate.user.displayName).click();
   await expect
     .poll(async () =>
-      (await stored([...near, far])).map((task) => task.assigneeId),
+      (await stored([...near, far], me.api)).map((task) => task.assigneeId),
     )
     .toEqual([mate.user.id, mate.user.id, me.user.id]);
   await expectSelected(page, near);
@@ -1239,13 +1240,13 @@ async function twoTeams() {
   });
   const leader = await api.request(meRoute);
   const projectWith = (name: string, shared = false) =>
-    api.request(createOutcomeRoute, {
+    me.api.request(createOutcomeRoute, {
       body: { name, leadTeamId: project.id, teamIds: shared ? [other.id] : [] },
     });
   const shared = await projectWith("Shared chart", true);
   const create = async (projectId: Task["projectId"], title: string) =>
     (
-      await api.request(createTaskRoute, {
+      await me.api.request(createTaskRoute, {
         body: { projectId, title, outcomeId: shared.id },
       })
     ).task;
@@ -1257,6 +1258,7 @@ async function twoTeams() {
     project,
     shared,
     leader,
+    join: () => api.request(joinTeamRoute, { params: { key: other.key } }),
     projectWith,
     first,
     second,
@@ -1265,12 +1267,15 @@ async function twoTeams() {
   };
 }
 
-test("I assigns the selection in one step and names the task from a team you have not joined", async ({
+test("I assigns the selection across private teams after the workspace owner joins both", async ({
   page,
 }) => {
-  const { api, project, shared, leader, first, second, third, stored } =
+  const { api, project, shared, leader, join, first, second, third, stored } =
     await twoTeams();
   await installApiSession(page, api);
+  await openTeam(page, `/project/${shared.id}`, 2);
+  await expect(linkOf(page, third)).toHaveCount(0);
+  await join();
   await openTeam(page, `/project/${shared.id}`, 3);
   await selectAll(page);
   await page.keyboard.press("Control+k");
@@ -1284,11 +1289,10 @@ test("I assigns the selection in one step and names the task from a team you hav
   ).toHaveAccessibleDescription("I");
   await page.keyboard.press("Escape");
   await linkOf(page, first).press("i");
-  await expect(page.getByRole("alert")).toContainText(third.identifier);
-  await expectSelected(page, [third]);
+  await expectSelected(page, [first, second, third]);
   const people = async () =>
     (await stored([first, second, third])).map(({ assigneeId }) => assigneeId);
-  await expect.poll(people).toEqual([leader.id, leader.id, null]);
+  await expect.poll(people).toEqual([leader.id, leader.id, leader.id]);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(people).toEqual([null, null, null]);
 
@@ -1311,8 +1315,18 @@ test("I assigns the selection in one step and names the task from a team you hav
 test("Change project offers the shared projects for a selection and opens on a row and on the task page", async ({
   page,
 }) => {
-  const { api, project, shared, projectWith, first, second, third, stored } =
-    await twoTeams();
+  const {
+    api,
+    project,
+    shared,
+    projectWith,
+    join,
+    first,
+    second,
+    third,
+    stored,
+  } = await twoTeams();
+  await join();
   const sharedTarget = await projectWith("Shared destination", true);
   const singleTarget = await projectWith("One team only");
   await installApiSession(page, api);

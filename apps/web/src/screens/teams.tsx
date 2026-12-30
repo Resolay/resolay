@@ -18,6 +18,7 @@ import {
   deletedTeamsQuery,
   joinableTeamsQuery,
   membersQuery,
+  meQuery,
   offlineMessage,
   projectsQuery,
 } from "../api.ts";
@@ -325,7 +326,11 @@ export function TeamsScreen() {
   const { data: joinable } = useSuspenseQuery(joinableTeamsQuery);
   const { canCreateTeam, openTeamCreate } = useCommandHost();
   const joined = teams.filter((team) => team.myRole !== null);
-  const hint = "Ask a team owner to add you to their private team.";
+  const { data: me } = useSuspenseQuery(meQuery);
+  const hint =
+    me.role === "admin"
+      ? "You can join any private team. Members will see that you joined."
+      : "Ask a team owner to add you to their private team.";
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <h1 className="text-xl font-semibold tracking-tight">Teams</h1>

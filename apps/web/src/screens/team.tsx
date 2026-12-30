@@ -620,9 +620,7 @@ function ProjectTaskResults({
           presentation={presentation}
           empty={empty}
           move={
-            manual &&
-            !updating &&
-            (project.myRole !== null || me.workspaceRole === "owner")
+            manual && !updating && project.myRole !== null
               ? order.move
               : undefined
           }

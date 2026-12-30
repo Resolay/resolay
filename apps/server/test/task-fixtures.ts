@@ -260,12 +260,13 @@ export async function dependencyNeighbors(
 export async function projectStatuses(
   workspace: Workspace,
   key: string,
+  as = workspace.admin,
 ): Promise<Status[]> {
   const sent = await send(
     workspace.app,
     "GET",
     `/api/v1/projects/${key}/statuses`,
-    { as: workspace.admin },
+    { as },
   );
   expect(sent.status).toBe(200);
   return (sent.body as { data: unknown[] }).data
@@ -277,8 +278,9 @@ export async function statusIdOf(
   workspace: Workspace,
   key: string,
   type: StatusType,
+  as = workspace.admin,
 ): Promise<string> {
-  const statuses = await projectStatuses(workspace, key);
+  const statuses = await projectStatuses(workspace, key, as);
   const found = statuses.find((status) => status.type === type);
   if (!found) throw new Error(`${key} has no ${type} status`);
   return found.id;
@@ -289,12 +291,13 @@ export async function addStatus(
   key: string,
   name: string,
   type: StatusType,
+  as: Credentials = workspace.admin,
 ): Promise<Status> {
   const sent = await send(
     workspace.app,
     "POST",
     `/api/v1/projects/${key}/statuses`,
-    { as: workspace.admin, body: { name, type, color: "#f2994a" } },
+    { as, body: { name, type, color: "#f2994a" } },
   );
   expect(sent.status, JSON.stringify(sent.body)).toBe(201);
   return Status.parse(sent.body);
@@ -325,9 +328,9 @@ export async function projectWithStatuses(
     id: created.id,
     key,
     statuses: {
-      started: await statusIdOf(workspace, key, "started"),
-      done: await statusIdOf(workspace, key, "completed"),
-      canceled: await statusIdOf(workspace, key, "canceled"),
+      started: await statusIdOf(workspace, key, "started", as),
+      done: await statusIdOf(workspace, key, "completed", as),
+      canceled: await statusIdOf(workspace, key, "canceled", as),
     },
   };
 }
@@ -400,12 +403,13 @@ export async function oneNotificationPerCategory({
 export async function eventsOf(
   workspace: Workspace,
   taskId: string,
+  as: Credentials = workspace.admin,
 ): Promise<Event[]> {
   const sent = await send(
     workspace.app,
     "GET",
     "/api/v1/events?types=task.*,comment.*&limit=500",
-    { as: workspace.admin },
+    { as },
   );
   expect(sent.status).toBe(200);
   return EventsPage.parse(sent.body).data.filter(
@@ -417,6 +421,7 @@ export async function eventsAfter(
   workspace: Workspace,
   after: number,
   types: string,
+  as: Credentials = workspace.admin,
 ): Promise<Event[]> {
   const events: Event[] = [];
   let cursor = after;
@@ -425,7 +430,7 @@ export async function eventsAfter(
       workspace.app,
       "GET",
       `/api/v1/events?after=${cursor}&types=${types}&limit=500`,
-      { as: workspace.admin },
+      { as },
     );
     expect(sent.status).toBe(200);
     const page = EventsPage.parse(sent.body);

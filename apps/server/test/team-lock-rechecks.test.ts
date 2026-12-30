@@ -10,6 +10,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -730,6 +731,7 @@ test.each(teamChanges)(
     const bob = await person(workspace, "bob");
     const eng = await createProject(workspace, alice.credentials, "ENG");
     await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
+    await joinAsOwner(workspace, eng.key);
     const [method, path, body] = await changeIn(workspace, eng.id);
     const before = await storedTeam(workspace);
     const request = () =>

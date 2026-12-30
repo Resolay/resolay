@@ -200,7 +200,7 @@ describe("GET /events", () => {
     expect(page.lastSeq).toBe((await pull(workspace, "after=0")).lastSeq);
   });
 
-  test("a workspace admin's token reads events about other people and unjoined projects only with the admin scope", async () => {
+  test("an owner's admin scope opens events about other people but leaves out unjoined private teams", async () => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
     const mia = await addUser(workspace, "mia", "member", "mia@example.test");
@@ -224,7 +224,7 @@ describe("GET /events", () => {
     const full = await personalToken(workspace, admin, ["read", "admin"]);
     for (const as of [full, admin]) {
       const seen = await read(as);
-      expect(seen).toContain(ops.id);
+      expect(seen).not.toContain(ops.id);
       expect(seen).toContain("mia@example.test");
     }
   });
@@ -613,7 +613,7 @@ describe("GET /connection-events", () => {
     }
   });
 
-  test("an admin who is not an owner lists only the events of tasks they can read, and an owner lists every event", async () => {
+  test("workspace owners and admins list only connection events of tasks they can read", async () => {
     const { workspace, project, mia, grant } = await connectedTeam();
     const ada = await adminWhoIsNotAnOwner(workspace, "ada");
     await setMember(workspace, "ENG", ada.id);
@@ -640,8 +640,6 @@ describe("GET /connection-events", () => {
     const tasksOf = ({ data }: Awaited<ReturnType<typeof list>>) =>
       data.map(({ type, taskId }) => [type, taskId]);
     expect(tasksOf(await list(workspace.admin))).toEqual([
-      ["label.created", null],
-      ["task.created", hidden.id],
       ["task.created", readable.id],
     ]);
     expect(tasksOf(await list(ada.credentials))).toEqual([
@@ -650,7 +648,18 @@ describe("GET /connection-events", () => {
     expect(tasksOf(await list(ada.credentials, `taskId=${hidden.id}`))).toEqual(
       [],
     );
-    const { nextCursor } = await list(workspace.admin, "limit=2");
+    await setMember(
+      workspace,
+      "OPS",
+      await adminId(workspace),
+      "member",
+      mia.credentials,
+    );
+    expect(tasksOf(await list(workspace.admin))).toEqual([
+      ["task.created", hidden.id],
+      ["task.created", readable.id],
+    ]);
+    const { nextCursor } = await list(workspace.admin, "limit=1");
     expect(
       tasksOf(await list(workspace.admin, `cursor=${nextCursor}`)),
     ).toEqual([["task.created", readable.id]]);

@@ -102,14 +102,13 @@ async function projectManagementBoundary({
   allowed: () => Promise<Sent>;
   refusal?: { status: 403 | 404; type: "forbidden" | "not-found" };
 }) {
-  const visible = await send(
+  const hidden = await send(
     workspace.app,
     "GET",
     `/api/v1/projects/${projectKey}`,
     { as: workspaceAdminKey },
   );
-  expectSuccess(visible, `${context}: workspace admin reads the project`);
-  expect(visible.body, context).toMatchObject({ myRole: null });
+  expectProblem(hidden, 404, "not-found", context);
   const join = (role: "member" | "admin") =>
     setMember(workspace, projectKey, workspaceAdminId, role, projectAdmin);
   const leave = async () => {
@@ -134,7 +133,6 @@ async function projectManagementBoundary({
     refusal.type,
     `${context}: forwarded MCP as a project member`,
   );
-  await leave();
   expectSuccess(await rest(), `${context}: REST`);
   await join("admin");
   expectSuccess(await allowed(), `${context}: project admin through MCP`);
@@ -1221,7 +1219,7 @@ async function unjoinedProject() {
   };
 }
 
-test("managing a project outside the admin's memberships requires the admin scope", async () => {
+test("managing a team as a workspace owner requires membership and the admin scope", async () => {
   const { workspace, app, admin, mia, project, workspaceAdminId, ...tokens } =
     await unjoinedProject();
   const { limited, full, member } = tokens;
@@ -1254,8 +1252,8 @@ test("managing a project outside the admin's memberships requires the admin scop
   };
   for (const [name, request] of Object.entries(requests)) {
     expectProblem(await request(limited), 404, "not-found", name);
-    expectSuccess(await request(full), `${name}: token with admin`);
-    expectSuccess(await request(admin), `${name}: session`);
+    expectProblem(await request(full), 404, "not-found", name);
+    expectProblem(await request(admin), 404, "not-found", name);
     expectSuccess(await request(member), `${name}: project admin's token`);
   }
   await setMember(
@@ -1267,6 +1265,8 @@ test("managing a project outside the admin's memberships requires the admin scop
   );
   for (const [name, request] of Object.entries(requests)) {
     expectProblem(await request(limited), 403, "forbidden", name);
+    expectSuccess(await request(full), `${name}: token with admin`);
+    expectSuccess(await request(admin), `${name}: session`);
   }
   await setMember(
     workspace,
