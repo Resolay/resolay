@@ -685,8 +685,9 @@ test("a late missing project answer does not cancel a task being opened", async 
 test("a missing project keeps its draft after its display changes", async ({
   page,
 }) => {
-  const { project, path, api } = await projectPage();
-  await openSignedIn(page, api, path);
+  const { project, team, path, api } = await projectPage();
+  const reader = await newReader(api, team);
+  await openSignedIn(page, reader.api, path);
   await expect(page.getByLabel("Project name")).toBeVisible();
   const held = await heldMissingProject(page, project.id);
   held.releaseSave();

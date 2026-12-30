@@ -7,7 +7,7 @@ import {
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -89,7 +89,8 @@ test.describe("when two display changes are waiting to be saved together", () =>
     const team = await api.request(createProjectRoute, {
       body: { key: `D${uniqueSuffix().toUpperCase()}`, name: "Workshop" },
     });
-    await openSignedIn(page, api, `/teams/${team.key}`);
+    const reader = await newReader(api, team);
+    await openSignedIn(page, reader.api, `/teams/${team.key}`);
     await page.context().unrouteAll();
     await page.getByRole("button", { name: "Display options" }).click();
     const fields = page.getByRole("group", { name: "Display properties" });
@@ -97,7 +98,7 @@ test.describe("when two display changes are waiting to be saved together", () =>
     await page.clock.install({ time: clock });
     await page.clock.pauseAt(clock + 60_000);
     const stored = async () => {
-      const { data } = await api.request(listViewPreferencesRoute, {
+      const { data } = await reader.api.request(listViewPreferencesRoute, {
         query: { viewType: "allTasks", project: team.key },
       });
       return data.find(({ type }) => type === "user")?.preferences;
