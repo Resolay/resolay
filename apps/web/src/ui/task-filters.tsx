@@ -26,7 +26,9 @@ import {
   clearFilter,
   type FilterKey,
   filtersFromSearch,
+  filterValues,
   flipFilter,
+  hasCondition,
   hasFilters,
   isFilterKey,
   type TaskFilters,
@@ -80,10 +82,21 @@ const fields: readonly [FilterKey, string][] = [
   ["updated", "Updated"],
   ["pullRequest", "Pull request"],
 ];
+const chipFields: readonly [FilterKey, string][] = [
+  ["team", "Team"],
+  ["statusType", "Status type"],
+  ...fields,
+];
+type Choices = Partial<
+  Record<FilterKey, readonly (readonly [string, string])[]>
+>;
+type PendingNames = Partial<Record<FilterKey, boolean>>;
 type Props = {
   projectKey?: ProjectKey;
   availableFields?: readonly FilterKey[];
   members?: readonly EligibleActor[];
+  choices?: Choices;
+  onFieldOpen?: (key: FilterKey) => void;
   filters: TaskFilters;
   statuses?: readonly Status[];
   onChange: (next: TaskFilters) => void;
@@ -136,13 +149,14 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const shownFields = projectKey
     ? fields
     : availableFields
-      ? fields.filter(([k]) => availableFields.includes(k))
+      ? chipFields.filter(([k]) => availableFields.includes(k))
       : [];
   const needActors = Boolean(
     projectKey ||
       availableFields?.some((k) => k === "assignee" || k === "holder"),
   );
-  const full = (k: FilterKey) => p.saved === true && filters[k].length >= 100;
+  const full = (k: FilterKey) =>
+    p.saved === true && filterValues(filters, k).length >= 100;
   const { data: me } = useSuspenseQuery(meQuery);
   const members =
     useSuspenseQueries({
@@ -201,7 +215,8 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     id,
     actors ? actorLabel(byId.get(id), dupes) : "…",
   ]);
-  const choices: Record<FilterKey, [string, string][]> = {
+  const choices: Choices = {
+    ...p.choices,
     status: [...statuses]
       .sort((a, b) => a.position - b.position)
       .map((s) => [s.id, s.name]),
@@ -210,11 +225,15 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     priority: priorities.map((x) => [String(x.value), x.label]),
     label: [
       ["none", "No label"],
-      ...(labels ?? []).map((l): [string, string] => [l.id, l.name]),
+      ...(p.choices?.label ??
+        labels?.map(({ id, name }) => [id, name] as const) ??
+        []),
     ],
     project: [
       ["none", "No project"],
-      ...(projects ?? []).map(({ id, name }): [string, string] => [id, name]),
+      ...(p.choices?.project ??
+        projects?.map(({ id, name }) => [id, name] as const) ??
+        []),
     ],
     due: Object.entries(dueText),
     updated: Object.entries(updatedText),
@@ -225,7 +244,11 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       <Dialog open={editing} onOpenChange={edit}>
         <DialogContent
           title="Text"
-          description="List links include this text. Readers of a shared view can see its text filter."
+          description={
+            p.choices
+              ? "List links include this text."
+              : "List links include this text. Readers of a shared view can see its text filter."
+          }
           onCloseAutoFocus={focusFilterButton}
         >
           <form
@@ -296,7 +319,10 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
         }}
       >
         {shownFields.map(([k, label]) => (
-          <DropdownMenu.Sub key={k}>
+          <DropdownMenu.Sub
+            key={k}
+            onOpenChange={(open) => open && p.onFieldOpen?.(k)}
+          >
             <DropdownMenu.SubTrigger
               className={menuItem}
               onPointerLeave={ignoreStillLeave}
@@ -319,11 +345,11 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
                     A condition holds at most 100 values.
                   </p>
                 )}
-                {choices[k].map(([v, text]) => (
+                {choices[k]?.map(([v, text]) => (
                   <MenuCheckboxItem
                     key={v}
-                    checked={filters[k].includes(v)}
-                    disabled={full(k) && !filters[k].includes(v)}
+                    checked={filterValues(filters, k).includes(v)}
+                    disabled={full(k) && !filterValues(filters, k).includes(v)}
                     className={
                       k === "updated"
                         ? "max-md:h-auto max-md:min-h-8 max-md:py-1"
@@ -358,6 +384,8 @@ export function useFilterWords(
   statuses: readonly Status[] = [],
   withProjects?: boolean,
   needActors = false,
+  choices?: Choices,
+  pendingNames?: PendingNames,
 ) {
   const labels = useLabels(key);
   const projects = useFilterProjects(withProjects ? key : undefined);
@@ -370,18 +398,16 @@ export function useFilterWords(
   ) =>
     v === "none" ? none : items ? items.find(({ id }) => id === v)?.name : "…";
   const nameOf: Record<FilterKey, (v: string) => string | undefined> = {
+    team: () => undefined,
+    statusType: () => undefined,
     status: (v) => statuses.find((s) => s.id === v)?.name,
-    assignee: (v) =>
-      v === "me"
-        ? "Me"
-        : v === "none"
-          ? "Unassigned"
-          : !actors
-            ? "…"
-            : actorLabel(
-                actors.find((x) => x.id === v),
-                dupes,
-              ),
+    assignee: (v) => {
+      if (v === "me") return "Me";
+      if (v === "none") return "Unassigned";
+      if (!actors) return "…";
+      const actor = actors.find((x) => x.id === v);
+      return actor || !choices ? actorLabel(actor, dupes) : undefined;
+    },
     holder: (v) => nameOf.assignee(v),
     priority: (v) => priorityOf(Number(v)).label,
     label: (v) => named(v, labels, "No label"),
@@ -391,10 +417,22 @@ export function useFilterWords(
     pullRequest: (v) => pullRequestText[v],
   };
   const valuesOf = (f: TaskFilters, k: FilterKey) =>
-    f[k].map((v) => nameOf[k](v) ?? `Unknown ${k}`).join(", ");
+    filterValues(f, k)
+      .map((v) => {
+        const options = choices?.[k];
+        const name =
+          options && v !== "none"
+            ? options.find(([id]) => id === v)?.[1]
+            : nameOf[k](v);
+        return (
+          name ??
+          (pendingNames?.[k] ? "…" : choices ? "Unavailable" : `Unknown ${k}`)
+        );
+      })
+      .join(", ");
   const conditionsOf = (f: TaskFilters) =>
     fields
-      .filter(([k]) => f[k].length > 0)
+      .filter(([k]) => filterValues(f, k).length > 0)
       .map(
         ([k, label]) =>
           `${label} ${f.not.includes(k) ? "is not" : "is"} ${valuesOf(f, k)}`,
@@ -402,18 +440,24 @@ export function useFilterWords(
       .concat(f.q ? [`Text is ${f.q}`] : []);
   const goneIn = (f: TaskFilters) =>
     fields.flatMap(([k]) =>
-      f[k].some((v) => nameOf[k](v) === undefined) ? `Unknown ${k}` : [],
+      filterValues(f, k).some((v) => nameOf[k](v) === undefined)
+        ? `Unknown ${k}`
+        : [],
     );
   return { valuesOf, conditionsOf, goneIn };
 }
 
-export function TaskFilterChips(p: Props & { count: number | undefined }) {
+export function TaskFilterChips(
+  p: Props & { count: number | undefined; pendingNames?: PendingNames },
+) {
   const { projectKey, availableFields, filters, statuses, count, onChange } = p;
   const { valuesOf } = useFilterWords(
     projectKey,
     statuses,
     !!filters.project.length,
     Boolean(availableFields?.some((k) => k === "assignee" || k === "holder")),
+    p.choices,
+    p.pendingNames,
   );
   if (!hasFilters(filters) && !p.start && !p.children) return null;
   const update = (next: TaskFilters) => {
@@ -429,7 +473,9 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
       {p.start}
       {filters.q && (
         <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-ink">
-          <span className="shrink-0 text-ink-muted">Text</span>
+          <span className="shrink-0 text-ink-muted">
+            {p.choices ? "Text is " : "Text"}
+          </span>
           <span className="min-w-0 wrap-anywhere">{filters.q}</span>
           <button
             type="button"
@@ -441,8 +487,8 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
           </button>
         </span>
       )}
-      {fields
-        .filter(([k]) => filters[k].length > 0)
+      {(p.choices ? chipFields : fields)
+        .filter(([k]) => hasCondition(filters, k))
         .map(([k, label]) => (
           <span
             key={k}

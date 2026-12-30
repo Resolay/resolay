@@ -79,6 +79,7 @@ import {
   TaskField,
   type TaskId,
   type TaskIdentifier,
+  TaskListPage,
   type TaskSort,
   type TaskSpan,
   type TeamViewType,
@@ -701,6 +702,10 @@ const clientFor = (understands: (answer: unknown) => boolean, live = false) =>
   });
 
 export const workspaceReads = clientFor(() => true, true);
+export const workspaceTaskReads = clientFor((answer) => {
+  const page = TaskListPage.safeParse(answer);
+  return page.success && page.data.view === undefined;
+}, true);
 
 const readAgain = <T>(read: (context: QueryFunctionContext) => Promise<T>) => ({
   queryFn: async (context: QueryFunctionContext) => {

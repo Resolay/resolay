@@ -5,11 +5,14 @@ import {
   type ViewCondition,
   ViewDisplay,
   ViewFilter,
+  WorkspaceViewFilter,
 } from "@resolay/schema";
 import { type Display, displayViews, shownLayout } from "./display-options.ts";
 import {
   filterKeys,
   filtersFromSearch,
+  filterValues,
+  hasCondition,
   type TaskFilters,
 } from "./task-filters.ts";
 
@@ -103,3 +106,59 @@ export const sameFilter = (a: SavedView, b: SavedView | ViewDraft) =>
 export const isChanged = (view: SavedView, draft: ViewDraft) =>
   !sameFilter(view, draft) ||
   !sameDisplay(displayOf(view), displayOf({ ...view, ...draft }));
+
+export const workspaceFields = [
+  "team",
+  "statusType",
+  "assignee",
+  "holder",
+  "priority",
+  "label",
+  "project",
+  "due",
+  "updated",
+] as const;
+
+export function workspaceFilterFromAddress(input: unknown) {
+  const parsed = WorkspaceViewFilter.safeParse(
+    input === undefined ? [] : input,
+  );
+  return parsed.success &&
+    parsed.data.every(
+      ({ field, operator, values }) =>
+        values.length > 0 &&
+        (field === "text"
+          ? operator === "is"
+          : workspaceFields.some((key) => key === field)),
+    )
+    ? parsed.data
+    : null;
+}
+
+export function workspaceFilterControls(
+  filter: WorkspaceViewFilter,
+): TaskFilters {
+  const controls: TaskFilters = filtersFromSearch({});
+  for (const { field, values, operator } of filter) {
+    if (field === "text") controls.q = values[0];
+    else {
+      controls[field] = values;
+      if (operator === "isNot") controls.not.push(field);
+    }
+  }
+  return controls;
+}
+
+export const workspaceFilterOf = (filters: TaskFilters) =>
+  WorkspaceViewFilter.parse([
+    ...workspaceFields
+      .filter((field) => hasCondition(filters, field))
+      .map((field) => ({
+        field,
+        operator: filters.not.includes(field) ? "isNot" : "is",
+        values: filterValues(filters, field),
+      })),
+    ...(filters.q
+      ? [{ field: "text", operator: "is", values: [filters.q] }]
+      : []),
+  ]);
