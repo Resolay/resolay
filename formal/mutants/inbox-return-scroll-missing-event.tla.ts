@@ -1,0 +1,1 @@
+export default { captureOnOpen: false };
