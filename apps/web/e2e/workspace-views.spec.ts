@@ -6,6 +6,7 @@ import {
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  listLabelsRoute,
   listStatusesRoute,
   listTasksRoute,
   previewWorkspaceViewRoute,
@@ -455,7 +456,7 @@ for (const width of [1280, 390]) {
       add("Write the harbor notes", todo),
     ]);
     const reported = `Reported ${uniqueSuffix()}`;
-    await Promise.all([
+    const [, , studioBug] = await Promise.all([
       api.request(createLabelRoute, {
         body: { name: reported, color: "#8050b0", projectId: null },
       }),
@@ -575,6 +576,65 @@ for (const width of [1280, 390]) {
       [harbor.key, studio.key, "workspace"].sort(),
     );
     await closeMenu();
+
+    const harborBugName = `${harbor.key} / Bug`;
+    const studioBugName = `${studio.key} / Bug`;
+    await openField("Team");
+    await choice("Studio").click();
+    await closeMenu();
+    await expect(filters).toContainText("Team is Harbor");
+    await openField("Labels");
+    await choice(harborBugName).click();
+    await closeMenu();
+    await page.reload();
+    await expect(filters).toContainText(`Labels is ${harborBugName}`);
+
+    const removeTeam = filters.getByRole("button", {
+      name: "Remove Team filter",
+    });
+    await removeTeam.click();
+    await expect(removeTeam).toHaveCount(0);
+    const releaseLabel = Promise.withResolvers<void>();
+    let labelHeld = false;
+    await page.route(
+      (url) =>
+        url.pathname === listLabelsRoute.path &&
+        url.searchParams.get("project") === harbor.key,
+      async (route) => {
+        if (route.request().headers()[liveOnlyHeader] !== "true")
+          return route.fallback();
+        labelHeld = true;
+        await releaseLabel.promise;
+        await route.fallback();
+      },
+    );
+    try {
+      await page.reload();
+      await expect.poll(() => labelHeld).toBe(true);
+      await expect(filters).toContainText("Labels is …");
+    } finally {
+      releaseLabel.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await expect(filters).toContainText(`Labels is ${harborBugName}`);
+    await openField("Labels");
+    await expect(choice(reported)).toBeVisible();
+    await expect(choice(harborBugName)).toHaveCount(0);
+    await closeMenu();
+
+    await openField("Team");
+    await choice("Studio").click();
+    await closeMenu();
+    await filters
+      .getByRole("button", { name: "Team is, switch to is not" })
+      .click();
+    await expect(filters).toContainText("Team is not Studio");
+    await openField("Labels");
+    await expect(choice(harborBugName)).toBeVisible();
+    await expect(choice(studioBugName)).toHaveCount(0);
+    await closeMenu();
+    await page.goto(copiedLink);
+
     await filters
       .getByRole("button", { name: "Priority is, switch to is not" })
       .click();
@@ -603,6 +663,25 @@ for (const width of [1280, 390]) {
         0,
       );
       await expect(other.locator("main")).not.toContainText(studio.id);
+
+      const studioLabelLink = new URL(copiedLink);
+      const linkFilter = JSON.parse(
+        studioLabelLink.searchParams.get("filter") ?? "[]",
+      );
+      studioLabelLink.searchParams.set(
+        "filter",
+        JSON.stringify([
+          ...linkFilter,
+          { field: "label", operator: "is", values: [studioBug.id] },
+        ]),
+      );
+      await other.goto(studioLabelLink.href);
+      await expect(otherFilters).toContainText("Labels is Unavailable");
+      await expect(otherFilters).not.toContainText(studioBugName);
+      await expect(otherFilters).not.toContainText(studioBug.id);
+      await expect(
+        otherFilters.locator(`[title*="${studioBug.id}"]`),
+      ).toHaveCount(0);
     } finally {
       await other.close();
     }

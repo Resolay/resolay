@@ -90,6 +90,7 @@ const chipFields: readonly [FilterKey, string][] = [
 type Choices = Partial<
   Record<FilterKey, readonly (readonly [string, string])[]>
 >;
+type PendingNames = Partial<Record<FilterKey, boolean>>;
 type Props = {
   projectKey?: ProjectKey;
   availableFields?: readonly FilterKey[];
@@ -384,6 +385,7 @@ export function useFilterWords(
   withProjects?: boolean,
   needActors = false,
   choices?: Choices,
+  pendingNames?: PendingNames,
 ) {
   const labels = useLabels(key);
   const projects = useFilterProjects(withProjects ? key : undefined);
@@ -422,7 +424,10 @@ export function useFilterWords(
           options && v !== "none"
             ? options.find(([id]) => id === v)?.[1]
             : nameOf[k](v);
-        return name ?? (choices ? "Unavailable" : `Unknown ${k}`);
+        return (
+          name ??
+          (pendingNames?.[k] ? "…" : choices ? "Unavailable" : `Unknown ${k}`)
+        );
       })
       .join(", ");
   const conditionsOf = (f: TaskFilters) =>
@@ -442,7 +447,9 @@ export function useFilterWords(
   return { valuesOf, conditionsOf, goneIn };
 }
 
-export function TaskFilterChips(p: Props & { count: number | undefined }) {
+export function TaskFilterChips(
+  p: Props & { count: number | undefined; pendingNames?: PendingNames },
+) {
   const { projectKey, availableFields, filters, statuses, count, onChange } = p;
   const { valuesOf } = useFilterWords(
     projectKey,
@@ -450,6 +457,7 @@ export function TaskFilterChips(p: Props & { count: number | undefined }) {
     !!filters.project.length,
     Boolean(availableFields?.some((k) => k === "assignee" || k === "holder")),
     p.choices,
+    p.pendingNames,
   );
   if (!hasFilters(filters) && !p.start && !p.children) return null;
   const update = (next: TaskFilters) => {

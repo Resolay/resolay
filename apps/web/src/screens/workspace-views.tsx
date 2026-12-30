@@ -198,7 +198,12 @@ function WorkspaceFilters({
   const filters = workspaceFilterControls(filter ?? []);
   const [labelTeams, setLabelTeams] = useState<ProjectKey[]>();
   const [readProjects, setReadProjects] = useState(false);
-  const chosen = teams.filter(({ id }) => filters.team?.includes(id));
+  const picked = filters.team ?? [];
+  const excluded = filters.not.includes("team");
+  const allowed = teams.filter(
+    ({ id }) => !picked.length || picked.includes(id) !== excluded,
+  );
+  const resolveLabels = filters.label.some((id) => id !== "none");
   const { data: people } = useQuery(everyActorQuery);
   const projectLists = useQueries({
     queries: [false, true].map((archived) => ({
@@ -214,10 +219,13 @@ function WorkspaceFilters({
   const labelLists = useQueries({
     queries: [
       undefined,
-      ...chosen.filter(({ key }) => labelTeams?.includes(key)),
+      ...allowed.filter(
+        ({ key }) =>
+          resolveLabels || (picked.length > 0 && labelTeams?.includes(key)),
+      ),
     ].map((team) => ({
       queryKey: ["labels", "workspace-views", scope, team?.key],
-      enabled: !!labelTeams,
+      enabled: resolveLabels || !!labelTeams,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         workspaceReads
           .requestAll(listLabelsRoute, {
@@ -241,15 +249,13 @@ function WorkspaceFilters({
     ),
     label: [
       ...new Map(
-        labelLists.flatMap((query) =>
-          blocksRead(query) ? [] : (query.data ?? []),
-        ),
+        labelLists.flatMap((query) => (query.isSuccess ? query.data : [])),
       ),
     ],
     project: projectLists.flatMap((query) =>
-      (blocksRead(query) ? [] : (query.data ?? [])).map(
-        ({ id, name }) => [id, name] as const,
-      ),
+      query.isSuccess
+        ? query.data.map(({ id, name }) => [id, name] as const)
+        : [],
     ),
   };
   const onChange = (next: TaskFilters) => {
@@ -261,7 +267,8 @@ function WorkspaceFilters({
     });
   };
   const onFieldOpen = (field: FilterKey) => {
-    if (field === "label") setLabelTeams(chosen.map(({ key }) => key));
+    if (field === "label")
+      setLabelTeams(picked.length ? allowed.map(({ key }) => key) : []);
     if (field === "project") setReadProjects(true);
   };
   const props = {
@@ -277,13 +284,28 @@ function WorkspaceFilters({
         controls={
           <TaskFilterMenu
             {...props}
+            choices={
+              picked.length
+                ? choices
+                : {
+                    ...choices,
+                    label: labelLists[0]?.isSuccess ? labelLists[0].data : [],
+                  }
+            }
             members={people ?? []}
             onFieldOpen={onFieldOpen}
             saved
           />
         }
       />
-      <TaskFilterChips {...props} count={undefined} />
+      <TaskFilterChips
+        {...props}
+        count={undefined}
+        pendingNames={{
+          label: labelLists.some((query) => !query.isSuccess),
+          project: projectLists.some((query) => !query.isSuccess),
+        }}
+      />
       {!filter && (
         <FormAlert>This link has a filter that does not work here.</FormAlert>
       )}
