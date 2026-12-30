@@ -157,7 +157,12 @@ function rowsNear(container: HTMLElement | null, path: string) {
   return order.sort((a, b) => rank(a) - rank(b)).map((row) => row.pathname);
 }
 
-function focusTheTask(root: HTMLElement, order: string[], reveal = true) {
+function focusTheTask(
+  root: HTMLElement,
+  order: string[],
+  reveal = true,
+  control?: string,
+) {
   const links = new Map(taskLinks(root).map((row) => [row.pathname, row]));
   const path = order.find((each) => links.has(each));
   const tab = root
@@ -165,6 +170,11 @@ function focusTheTask(root: HTMLElement, order: string[], reveal = true) {
     ?.querySelector<HTMLElement>('[aria-current="page"]');
   const target = (path && links.get(path)) || tab || pageHeading();
   if (!target) return;
+  if (control && path === order[0] && !target.dataset.revealMoved) {
+    const button = target.closest("li")?.querySelector<HTMLElement>(control);
+    button?.focus({ preventScroll: true });
+    if (button === document.activeElement) return;
+  }
   if (!path && !tab) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   if (path === order[0] ? target.dataset.revealMoved : reveal) showRow(target);
@@ -209,14 +219,22 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
         });
     };
   }, [region]);
-  const row = document.activeElement?.closest("li") ?? null;
+  const active = document.activeElement;
+  const row = active?.closest("li") ?? null;
   const focused =
     region.current?.contains(row) &&
     row?.querySelector("a[data-row]")?.getAttribute("href");
   const order = focused ? rowsNear(region.current, focused) : [];
+  const picker = active?.getAttribute("data-row-picker");
+  const label = active?.matches("button") && active.getAttribute("aria-label");
+  const control = picker
+    ? `button[data-row-picker=${CSS.escape(picker)}]`
+    : label
+      ? `button[aria-label=${CSS.escape(label)}]`
+      : undefined;
   useLayoutEffect(() => {
     if (focused && region.current && focusIsLost())
-      focusTheTask(region.current, order, false);
+      focusTheTask(region.current, order, false, control);
   });
 }
 
@@ -461,6 +479,7 @@ function RowPicker({ id, kind, row, write }: PickerProps) {
     <span id={id} className="contents">
       <button
         type="button"
+        data-row-picker={kind}
         {...write.offline}
         disabled={
           !write.offline["aria-disabled"] &&

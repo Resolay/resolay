@@ -219,7 +219,7 @@ export function TaskDescription({
       />
       {conflict ? (
         <NewerVersion
-          key={conflict.version}
+          followChanges
           of="description"
           source={conflict.description}
           onUse={sync.takeNewer}
