@@ -351,6 +351,9 @@ test("shared workspace filter edits create a version for visible readers", async
     createdAt: updatedHidden.createdAt,
     updatedAt: updatedHidden.updatedAt,
   });
+  expect(
+    view(await editor.edit(withHidden.id, { removeFields: ["priority"] }, 2)),
+  ).toEqual(updatedHidden);
 });
 
 test("team routes and default stars stay separate through deletion, restore and purge", async () => {
