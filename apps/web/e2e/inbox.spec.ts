@@ -440,9 +440,11 @@ test.describe("on a touch screen", () => {
       }
       await expect(editor).toBeFocused();
       await expect(editor).toBeInViewport();
+      const bar = page.getByRole("group", { name: "Inbox navigation" });
+      await expect(bar).toBeInViewport();
       await expect(
-        page.getByRole("group", { name: "Notification actions" }),
-      ).toBeVisible();
+        bar.getByRole("button", { name: "Archive notification" }),
+      ).toBeInViewport();
       await page.goBack();
       await expect(page).toHaveURL("/inbox");
     });
