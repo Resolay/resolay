@@ -50,6 +50,7 @@ import {
   focusPageHeading,
   pageHeading,
   useCommandHost,
+  watchFocus,
 } from "../shell/command-host.tsx";
 import type { Axis } from "../task-axis.ts";
 import type {
@@ -173,7 +174,9 @@ function focusAfterTheListMoves(
   region: RefObject<HTMLElement | null>,
   order: string[],
   heading: Element | null,
+  focusStayed: () => boolean,
 ): MutationObserver | null {
+  if (!focusStayed()) return null;
   const container = region.current;
   if (container === null) {
     if (heading?.isConnected && focusIsLost()) focusPageHeading();
@@ -182,7 +185,9 @@ function focusAfterTheListMoves(
   if (focusIsLost()) focusTheTask(container, order);
   const focusedAtSettle = document.activeElement;
   const listUpdated = new MutationObserver(() => {
-    if (focusIsLost()) {
+    if (!focusStayed()) {
+      listUpdated.disconnect();
+    } else if (focusIsLost()) {
       listUpdated.disconnect();
       focusTheTask(container, order);
     } else if (document.activeElement !== focusedAtSettle) {
@@ -262,9 +267,18 @@ function useTaskWrite(
   const revealMoved = (t: ListedTask) =>
     revealed.current.get(t.id) === t.version;
   const followingFocus = useRef<MutationObserver | null>(null);
-  const restoreFocus = (order: string[], heading = pageHeading()) => {
+  const restoreFocus = (
+    order: string[],
+    heading = pageHeading(),
+    focusStayed = watchFocus(),
+  ) => {
     followingFocus.current?.disconnect();
-    followingFocus.current = focusAfterTheListMoves(region, order, heading);
+    followingFocus.current = focusAfterTheListMoves(
+      region,
+      order,
+      heading,
+      focusStayed,
+    );
   };
   const lastOrder = useRef<string[]>([]);
   const orderOf = ({ identifier }: ListedTask) => {
@@ -304,6 +318,7 @@ function useTaskWrite(
     const session = captureSession(queryClient);
     const signedIn = currentSession();
     const heading = pageHeading();
+    const focusStayed = watchFocus();
     const order = tasks[0] && orderOf(tasks[0]);
     const byTouch = board && tasks.length === 1 && input.current === "touch";
     const target = typeof body === "object" ? body.projectId : undefined;
@@ -406,8 +421,8 @@ function useTaskWrite(
     }
     await queryClient.invalidateQueries({ queryKey: ["tasks"] });
     release();
-    if (!order || !session.isCurrent()) return changed;
-    restoreFocus(order, heading);
+    if (!order || !session.isCurrent() || !focusStayed()) return changed;
+    restoreFocus(order, heading, focusStayed);
     const rows = taskLinks(region.current);
     const next = rows.find((row) => row === document.activeElement);
     const near = next && order.includes(next.pathname);

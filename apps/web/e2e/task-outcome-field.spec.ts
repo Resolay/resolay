@@ -150,12 +150,22 @@ async function holdRequest(
   return { requested: requested.promise, release: release.resolve };
 }
 
-async function projectRead(page: Page, project: Outcome): Promise<Outcome> {
-  const response = await page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname === `/api/v1/outcomes/${project.id}`,
-  );
+async function projectRead(
+  page: Page,
+  project: Outcome,
+  backlog?: number,
+): Promise<Outcome> {
+  const response = await page.waitForResponse(async (response) => {
+    if (
+      response.request().method() !== "GET" ||
+      new URL(response.url()).pathname !== `/api/v1/outcomes/${project.id}`
+    )
+      return false;
+    return (
+      backlog === undefined ||
+      (response.ok() && (await response.json()).taskCounts.backlog === backlog)
+    );
+  });
   expect(response.status()).toBe(200);
   return response.json();
 }
@@ -1154,7 +1164,7 @@ test.describe("Requests held during task edits", () => {
     const nextTask = await holdRequest(page, (url) =>
       url.pathname.startsWith(`/api/v1/tasks/${other.key}-`),
     );
-    const cleared = projectRead(page, first);
+    const cleared = projectRead(page, first, 0);
     const moved = answered(page, "PATCH", /\/api\/v1\/tasks\//);
     try {
       await move.getByRole("button", { name: "Move" }).click();
