@@ -1,4 +1,10 @@
-import type { ActorId, ListedTask, ProjectKey, Status } from "@resolay/schema";
+import type {
+  ActorId,
+  ListedTask,
+  ProjectKey,
+  Status,
+  ViewCondition,
+} from "@resolay/schema";
 import {
   useQueries,
   useSuspenseQueries,
@@ -97,6 +103,7 @@ type Props = {
   members?: readonly EligibleActor[];
   choices?: Choices;
   onFieldOpen?: (key: FilterKey) => void;
+  allowText?: boolean;
   filters: TaskFilters;
   statuses?: readonly Status[];
   onChange: (next: TaskFilters) => void;
@@ -429,7 +436,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
             ),
           )
         )}
-        {!field && (
+        {!field && p.allowText !== false && (
           <MenuItem
             onPointerLeave={ignoreStillLeave}
             onSelect={() => edit(true)}
@@ -511,7 +518,13 @@ export function useFilterWords(
 }
 
 export function TaskFilterChips(
-  p: Props & { count: number | undefined; pendingNames?: PendingNames },
+  p: Props & {
+    count: number | undefined;
+    pendingNames?: PendingNames;
+    fixed?: readonly ViewCondition[];
+    removeFixed?: (field: string) => void;
+    clear?: () => void;
+  },
 ) {
   const { projectKey, availableFields, filters, statuses, count, onChange } = p;
   const { valuesOf } = useFilterWords(
@@ -522,7 +535,8 @@ export function TaskFilterChips(
     p.choices,
     p.pendingNames,
   );
-  if (!hasFilters(filters) && !p.start && !p.children) return null;
+  const active = hasFilters(filters) || !!p.fixed?.length;
+  if (!active && !p.start && !p.children) return null;
   const update = (next: TaskFilters) => {
     onChange(next);
     focusFilterButton();
@@ -534,6 +548,38 @@ export function TaskFilterChips(
       className="mx-auto mt-3 flex max-w-248 flex-wrap items-center gap-1.5 px-2 text-xs"
     >
       {p.start}
+      {p.fixed?.map(({ field, operator, values }) => {
+        const name =
+          field === "text"
+            ? "Text"
+            : chipFields.find(([key]) => key === field)?.[1];
+        return (
+          <span
+            key={field}
+            className="inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2"
+          >
+            <span className="wrap-anywhere">
+              {name} {operator === "isNot" ? "is not" : "is"}{" "}
+              {values.length
+                ? field === "text"
+                  ? values[0]
+                  : "set in this view"
+                : "unavailable to you"}
+            </span>
+            <button
+              type="button"
+              aria-label={`Remove ${name} filter`}
+              className="grid size-6 shrink-0 place-items-center rounded hover:bg-hover"
+              onClick={() => {
+                p.removeFixed?.(field);
+                focusFilterButton();
+              }}
+            >
+              ×
+            </button>
+          </span>
+        );
+      })}
       {filters.q && (
         <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-surface py-0.5 pr-1 pl-2 text-ink">
           <span className="shrink-0 text-ink-muted">
@@ -581,9 +627,14 @@ export function TaskFilterChips(
         variant="ghost"
         className="h-7 px-2 text-xs"
         hidden={
-          !(projectKey || availableFields?.length) || !hasFilters(filters)
+          !(projectKey || availableFields?.length || p.fixed?.length) || !active
         }
-        onClick={() => update(filtersFromSearch({}))}
+        onClick={() => {
+          if (p.clear) {
+            p.clear();
+            focusFilterButton();
+          } else update(filtersFromSearch({}));
+        }}
       >
         Clear filters
       </Button>

@@ -2,9 +2,11 @@ import {
   type CreateView,
   page,
   SavedView,
+  updateWorkspaceViewRoute,
   type ViewCondition,
   ViewDisplay,
   ViewFilter,
+  WorkspaceView,
   WorkspaceViewFilter,
 } from "@resolay/schema";
 import { type Display, displayViews, shownLayout } from "./display-options.ts";
@@ -126,10 +128,7 @@ export function workspaceFilterFromAddress(input: unknown) {
   return parsed.success &&
     parsed.data.every(
       ({ field, operator, values }) =>
-        values.length > 0 &&
-        (field === "text"
-          ? operator === "is"
-          : workspaceFields.some((key) => key === field)),
+        values.length > 0 && workspaceFieldEditable({ field, operator }),
     )
     ? parsed.data
     : null;
@@ -162,3 +161,48 @@ export const workspaceFilterOf = (filters: TaskFilters) =>
       ? [{ field: "text", operator: "is", values: [filters.q] }]
       : []),
   ]);
+
+export const workspaceFieldEditable = ({
+  field,
+  operator,
+}: Pick<ViewCondition, "field" | "operator">) =>
+  field === "text"
+    ? operator === "is"
+    : workspaceFields.some((key) => key === field);
+
+const workspaceDraft = updateWorkspaceViewRoute.request.body.content[
+  "application/json"
+].schema
+  .pick({ filter: true, removeFields: true })
+  .required()
+  .extend({ version: WorkspaceView.shape.version })
+  .optional();
+export const readWorkspaceDraft = (draft: unknown) =>
+  workspaceDraft.safeParse(draft);
+export type WorkspaceDraft = NonNullable<
+  ReturnType<typeof workspaceDraft.parse>
+>;
+
+export const patchWorkspaceFilter = (
+  base: WorkspaceViewFilter,
+  next: WorkspaceViewFilter,
+) => ({
+  filter: next.filter(
+    (condition) =>
+      !base.some((old) => comparable([old]) === comparable([condition])),
+  ),
+  removeFields: base
+    .filter(({ field }) => !next.some((condition) => condition.field === field))
+    .map(({ field }) => field),
+});
+
+export const applyWorkspacePatch = (
+  base: WorkspaceViewFilter,
+  { filter, removeFields }: Omit<WorkspaceDraft, "version">,
+) =>
+  base
+    .filter(
+      ({ field }) =>
+        !removeFields.includes(field) && !filter.some((c) => c.field === field),
+    )
+    .concat(filter);

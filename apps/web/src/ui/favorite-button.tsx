@@ -40,5 +40,12 @@ export function useFavorite(type: CreateFavorite["type"], id: string) {
       <StarIcon filled={favorite !== undefined} />
     </button>
   );
-  return { star, alert: <ErrorAlert error={error} /> };
+  return {
+    star,
+    label,
+    toggle,
+    isPending,
+    available: !!favorites,
+    alert: <ErrorAlert error={error} />,
+  };
 }

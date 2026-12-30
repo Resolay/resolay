@@ -354,13 +354,23 @@ const activityRoute = createRoute({
 
 const workspaceViewsRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "/views",
+  path: "/views/{-$id}",
   validateSearch: (search): WorkspaceSearch => ({
-    ...(search.layout === "list" && { layout: "list" }),
-    ...(search.group === "team" && { group: "team" }),
+    ...(search.layout === "list" || search.layout === "board"
+      ? { layout: search.layout }
+      : {}),
+    ...(search.group === "team" || search.group === "statusType"
+      ? { group: search.group }
+      : {}),
     ...(search.filter !== undefined && { filter: search.filter }),
+    ...(search.draft !== undefined && { draft: search.draft }),
   }),
-  component: () => <WorkspaceViews search={workspaceViewsRoute.useSearch()} />,
+  component: () => (
+    <WorkspaceViews
+      search={workspaceViewsRoute.useSearch()}
+      id={workspaceViewsRoute.useParams().id}
+    />
+  ),
 });
 
 const outcomesRoute = createRoute({
