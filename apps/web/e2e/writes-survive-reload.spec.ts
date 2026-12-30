@@ -89,8 +89,8 @@ test.describe("when two display changes are waiting to be saved together", () =>
     const team = await api.request(createProjectRoute, {
       body: { key: `D${uniqueSuffix().toUpperCase()}`, name: "Workshop" },
     });
-    await stopFollowingChanges(page);
     await openSignedIn(page, api, `/teams/${team.key}`);
+    await page.context().unrouteAll();
     await page.getByRole("button", { name: "Display options" }).click();
     const fields = page.getByRole("group", { name: "Display properties" });
     const clock = Date.now();
