@@ -41,7 +41,6 @@ import { Button, buttonStyles } from "./button.tsx";
 import { Chevron } from "./chevron.tsx";
 import { Dialog, DialogContent } from "./dialog.tsx";
 import {
-  focusMenuStart,
   Menu,
   MenuCheckboxItem,
   MenuContent,
@@ -105,6 +104,10 @@ type Props = {
   start?: ReactNode;
   children?: ReactNode;
 };
+
+function focusFilterEntry(entry: HTMLElement | null) {
+  entry?.focus({ preventScroll: true });
+}
 
 export function focusFilterButton() {
   const button = document.querySelector<HTMLElement>(
@@ -372,7 +375,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
         {field ? (
           <>
             <MenuItem
-              ref={focusMenuStart}
+              ref={focusFilterEntry}
               className="sticky top-0 z-10 bg-surface"
               onSelect={(event) => {
                 event.preventDefault();
@@ -389,7 +392,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
             narrow ? (
               <MenuItem
                 key={k}
-                ref={step?.key === k ? focusMenuStart : undefined}
+                ref={step?.key === k ? focusFilterEntry : undefined}
                 onSelect={(event) => {
                   event.preventDefault();
                   setStep({ key: k, values: true });
