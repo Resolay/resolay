@@ -180,6 +180,18 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "undo-after-archive-focus": {
+    actions: ["startUndo", "finishArchive", "finishUndo"],
+    invariants: ["undoRestoresFocus"],
+  },
+  "inbox-return-scroll": {
+    actions: ["scrollInbox", "noticeScroll", "openTask", "returnToInbox"],
+    invariants: ["restoresInboxPosition"],
+  },
+  "peek-departure": {
+    actions: ["removeRow", "answerOpeningRead", "answerDepartureRead"],
+    invariants: ["departureUsesItsOwnAnswer"],
+  },
   "comment-visit": {
     actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
     invariants: ["onlyCurrentVisitFocuses"],
@@ -1041,6 +1053,21 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/undo-after-archive-focus.tla.ts": {
+    inventory: inventory["undo-after-archive-focus"],
+    minimumStates: 5,
+    singleWorker: true,
+  },
+  "formal/inbox-return-scroll.tla.ts": {
+    inventory: inventory["inbox-return-scroll"],
+    minimumStates: 6,
+    singleWorker: true,
+  },
+  "formal/peek-departure.tla.ts": {
+    inventory: inventory["peek-departure"],
+    minimumStates: 6,
+    singleWorker: true,
+  },
   "formal/comment-visit.tla.ts": {
     inventory: inventory["comment-visit"],
     minimumStates: 7,
@@ -1842,6 +1869,24 @@ export const checks = {
     "focusFollowsTheLatestAction",
     "focusTitle",
     valueIs("focus", "target"),
+  ),
+  "formal/mutants/undo-after-archive-focus-late-archive.tla.ts": mutant(
+    "undo-after-archive-focus",
+    "undoRestoresFocus",
+    "startUndo finishArchive finishUndo",
+    valueIs("focus", "listTab"),
+  ),
+  "formal/mutants/inbox-return-scroll-missing-event.tla.ts": mutant(
+    "inbox-return-scroll",
+    "restoresInboxPosition",
+    "scrollInbox openTask returnToInbox",
+    valueIs("position", 0),
+  ),
+  "formal/mutants/peek-departure-shared-read.tla.ts": mutant(
+    "peek-departure",
+    "departureUsesItsOwnAnswer",
+    "removeRow answerOpeningRead",
+    valueIs("shown", "opening"),
   ),
   "formal/mutants/comment-visit-stale-answer.tla.ts": mutant(
     "comment-visit",

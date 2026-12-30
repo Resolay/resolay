@@ -429,7 +429,23 @@ for (const [layout, input] of [
       await page.keyboard.press("j");
       await page.keyboard.press("j");
       await expect(target).toBeFocused();
-    } else await target.hover();
+    } else {
+      await page.mouse.move(0, 0);
+      const pointer = await target.evaluateHandle((link) => ({
+        moved: new Promise<void>((resolve) => {
+          const row = link.closest("li");
+          document.addEventListener("pointermove", function moved(event) {
+            if (event.target instanceof Node && row?.contains(event.target)) {
+              document.removeEventListener("pointermove", moved);
+              resolve();
+            }
+          });
+        }),
+      }));
+      await target.hover();
+      await pointer.evaluate(({ moved }) => moved);
+      await pointer.dispose();
+    }
     release();
     await expect(taskCount(page)).toContainText(/3$/);
     await expect(linkOf(page, arrived)).toHaveCount(0);
@@ -576,6 +592,24 @@ for (const change of ["canceled", "delegated"])
     await expect(peekAt(page, task)).not.toContainText("Completed");
   });
 
+async function holdPeekRead(page: Page, task: Task) {
+  const read = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) =>
+      url.pathname === `/api/v1/tasks/${task.identifier}` &&
+      url.searchParams.get("include") === "comments",
+    async (route) => {
+      const response = await route.fetch();
+      read.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  return { read: read.promise, release: release.resolve };
+}
+
 test("Peek keeps a returned task and continues through the same agent's work", async ({
   page,
 }) => {
@@ -589,26 +623,38 @@ test("Peek keeps a returned task and continues through the same agent's work", a
   const done = data.find((status) => status.type === "completed");
   await page.clock.install();
   await openSignedIn(page, me.api, `/agents?agent=${agent.id}`);
+  const returnedRead = await holdPeekRead(page, second);
   await linkOf(page, second).press("Space");
   await expect(headingOf(page, second)).toBeFocused();
-  await bot.request(updateTaskRoute, {
-    params: { ref: second.identifier },
-    body: { delegateId: null, handoffNote: "Ready for review" },
-  });
-  await page.clock.fastForward(5000);
-  await expect(page.locator("main a[data-row]")).toHaveCount(2);
-  await expect(peekAt(page, second)).toContainText(
-    `Handed back to ${me.user.displayName}`,
-  );
+  try {
+    await returnedRead.read;
+    await bot.request(updateTaskRoute, {
+      params: { ref: second.identifier },
+      body: { delegateId: null, handoffNote: "Ready for review" },
+    });
+    await page.clock.fastForward(5000);
+    await expect(linkOf(page, second)).toHaveCount(0);
+    await expect(peekAt(page, second)).toContainText(
+      `Handed back to ${me.user.displayName}`,
+    );
+  } finally {
+    returnedRead.release();
+  }
+  const completedRead = await holdPeekRead(page, third);
   await page.keyboard.press("j");
   await expect(headingOf(page, third)).toBeFocused();
-  await bot.request(updateTaskRoute, {
-    params: { ref: third.identifier },
-    body: { statusId: done?.id },
-  });
-  await page.clock.fastForward(5000);
-  await expect(page.locator("main a[data-row]")).toHaveCount(1);
-  await expect(peekAt(page, third)).toContainText("Completed");
+  try {
+    await completedRead.read;
+    await bot.request(updateTaskRoute, {
+      params: { ref: third.identifier },
+      body: { statusId: done?.id },
+    });
+    await page.clock.fastForward(5000);
+    await expect(linkOf(page, third)).toHaveCount(0);
+    await expect(peekAt(page, third)).toContainText("Completed");
+  } finally {
+    completedRead.release();
+  }
   await page.keyboard.press("k");
   await expect(headingOf(page, first)).toBeFocused();
   await page.keyboard.press("Escape");
@@ -624,12 +670,18 @@ test("closing Peek after an archive focuses the task at the old position", async
   const next = await newTask("Inspect the tile", { priority: 3 });
   await page.clock.install();
   await openSignedIn(page, me.api, `/teams/${project.key}`);
+  const beforeArchive = await holdPeekRead(page, task);
   await linkOf(page, task).press("Space");
   await expect(headingOf(page, task)).toBeFocused();
-  await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
-  await page.clock.fastForward(5000);
-  await expect(page.locator("main a[data-row]")).toHaveCount(2);
-  await expect(peekAt(page, task)).toContainText("Archived");
+  try {
+    await beforeArchive.read;
+    await api.request(archiveTaskRoute, { params: { ref: task.identifier } });
+    await page.clock.fastForward(5000);
+    await expect(linkOf(page, task)).toHaveCount(0);
+    await expect(peekAt(page, task)).toContainText("Archived");
+  } finally {
+    beforeArchive.release();
+  }
   await page.keyboard.press("Escape");
   await expect(linkOf(page, next)).toBeFocused();
 });
