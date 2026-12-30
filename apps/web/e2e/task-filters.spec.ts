@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
 import {
   createLabelRoute,
   createProjectRoute,
@@ -605,6 +606,16 @@ test.describe("at 390 pixels by touch", () => {
     await expect(rowsOf(page)).toHaveCount(1);
     await expectNoHorizontalScroll(page);
 
+    for (const name of [
+      "Priority is, switch to is not",
+      "Remove Priority filter",
+    ]) {
+      const button = activeFilters(page).getByRole("button", { name });
+      const box = await button.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(24);
+      expect(box?.height).toBeGreaterThanOrEqual(24);
+    }
+
     await activeFilters(page)
       .getByRole("button", { name: "Priority is, switch to is not" })
       .tap();
@@ -618,7 +629,123 @@ test.describe("at 390 pixels by touch", () => {
     await expect(activeFilters(page)).toHaveCount(0);
   });
 
-  test("Assignee submenu with a 60-letter name stays inside the viewport and selects by touch", async ({
+  test("sets two conditions by touch in one menu and returns focus to the condition", async ({
+    page,
+  }) => {
+    const { project, reader, tasks } = await seedTeam();
+    await installApiSession(page, reader.api);
+    await open(page, `/teams/${project.key}`);
+    const trigger = page.getByRole("button", { name: "Filter", exact: true });
+    const conditions = page.getByRole("menu", { name: "Filter", exact: true });
+    const status = conditions.getByRole("menuitem", { name: "Status" });
+
+    await trigger.tap();
+    const initial = await conditions.boundingBox();
+    await status.tap();
+    const statuses = page.getByRole("menu", { name: "Status", exact: true });
+    await expect(conditions).toBeHidden();
+    await expect(statuses).toBeInViewport({ ratio: 1 });
+    const current = await statuses.boundingBox();
+    expect(current?.x).toBe(initial?.x);
+    expect(current?.y).toBe(initial?.y);
+    const todo = statuses.getByRole("menuitemcheckbox", { name: "Todo" });
+    await todo.tap();
+    await expect(todo).toBeChecked();
+    await statuses.getByRole("menuitem", { name: "Status" }).tap();
+    await expect(status).toBeFocused();
+    await conditions.getByRole("menuitem", { name: "Priority" }).tap();
+    const priorities = page.getByRole("menu", {
+      name: "Priority",
+      exact: true,
+    });
+    const high = priorities.getByRole("menuitemcheckbox", { name: "High" });
+    await high.tap();
+    await expect(high).toBeChecked();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("status") === tasks.overdue.statusId &&
+        url.searchParams.get("priority") === "2",
+    );
+    await page.keyboard.press("Escape");
+    await expect(priorities).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test("full label names stay visible and the back entry stays in sight while scrolling", async ({
+    page,
+  }) => {
+    const { project, reader } = await seedTeam();
+    const { api } = await workspace();
+    const longLabels = [
+      "International Freight Reconciliation · Chilled",
+      "International Freight Reconciliation · Frozen",
+    ];
+    for (const name of [
+      ...longLabels,
+      ...Array.from({ length: 14 }, (_, i) => `Shipment label ${i + 1}`),
+    ]) {
+      await api.request(createLabelRoute, {
+        body: { name, color: "#8050b0", projectId: project.id },
+      });
+    }
+    await installApiSession(page, reader.api);
+    await open(page, `/teams/${project.key}`);
+    await page
+      .getByRole("button", { name: "Filter", exact: true })
+      .press("Enter");
+    await page.keyboard.press("l");
+    await expect(page.getByRole("menuitem", { name: "Labels" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "Labels", exact: true });
+    const back = menu.getByRole("menuitem", { name: "Labels" });
+    for (const name of longLabels) {
+      const row = menu.getByRole("menuitemcheckbox", { name, exact: true });
+      await expect(row).toBeInViewport({ ratio: 1 });
+      expect(
+        await row.getByText(name, { exact: true }).evaluate((label) => {
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const row = label.closest('[role="menuitemcheckbox"]');
+          const lines = [...range.getClientRects()];
+          return (
+            row !== null &&
+            lines.length > 0 &&
+            [label, row].every((element) => {
+              const box = element.getBoundingClientRect();
+              return lines.every(
+                (line) =>
+                  line.left >= box.left &&
+                  line.right <= box.right &&
+                  line.top >= box.top &&
+                  line.bottom <= box.bottom,
+              );
+            })
+          );
+        }),
+      ).toBe(true);
+    }
+    await expect(back).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(
+      menu.getByRole("menuitemcheckbox", { name: "No label" }),
+    ).toBeFocused();
+    const { violations } = await new AxeBuilder({ page })
+      .setLegacyMode()
+      .include('[role="menu"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    await page.keyboard.press("End");
+    await expect(menu.getByRole("menuitemcheckbox").last()).toBeFocused();
+    await expect
+      .poll(() => menu.evaluate((item) => item.scrollTop))
+      .toBeGreaterThan(0);
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await back.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Labels" })).toBeFocused();
+  });
+
+  test("Assignee values with a 60-letter name stay inside the viewport and select by touch", async ({
     page,
   }) => {
     const { project, reader } = await seedTeam();
