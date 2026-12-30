@@ -64,3 +64,42 @@ test("page assertions use at least the usual time to observe the result", () => 
   `).map((error) => Number.parseInt(error, 10)),
   ).toEqual([2, 3, 4, 5]);
 });
+
+test("request completion removes a request by identity", () => {
+  expect(
+    checkTestWaits(`let pending = 0;
+    page.on("request", (request) => {
+      if (isRead(request)) pending += 1;
+    });
+    const done = (request) => {
+      if (isRead(request)) pending -= 1;
+    };
+    page.on("requestfinished", done);
+    page.on("requestfailed", done);
+    context.on("requestfailed", done);
+    context.on("requestfailed", () => pending--);`),
+  ).toEqual(["6 Track in-flight requests with a Set or watchReads."]);
+  expect(
+    checkTestWaits(`let pending = 0;
+    context.on("request", () => ++pending);
+    context.on("requestfailed", () => pending--);`),
+  ).toEqual(["3 Track in-flight requests with a Set or watchReads."]);
+  expect(
+    checkTestWaits(`const pending = new Set();
+    page.on("request", (request) => pending.add(request));
+    const done = (request) => pending.delete(request);
+    page.on("requestfinished", done);
+    page.on("requestfailed", done);
+    let completed = 0;
+    let remaining = 2;
+    context.on("requestfinished", () => { completed++; remaining--; });`),
+  ).toEqual([]);
+});
+
+test("page readiness comes from a specific response or UI state", () => {
+  expect(
+    checkTestWaits(`await page.waitForLoadState("networkidle");
+    await page.waitForLoadState("domcontentloaded");
+    await expect(page.getByRole("heading")).toBeVisible();`),
+  ).toEqual(["1 Wait for a specific response or UI state."]);
+});

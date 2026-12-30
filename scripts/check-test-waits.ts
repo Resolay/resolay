@@ -78,6 +78,14 @@ export function checkTestWaits(source: string) {
           report(node, "Use setWorkerOffline for the page and its worker.");
         if (name === "waitForTimeout")
           report(node, "Wait for the event that allows the test to continue.");
+        const [state] = node.arguments;
+        if (
+          name === "waitForLoadState" &&
+          state &&
+          ts.isStringLiteralLike(state) &&
+          state.text === "networkidle"
+        )
+          report(node, "Wait for a specific response or UI state.");
         if (repeated && actions.has(name))
           report(node, "Keep actions outside toPass and poll.");
         if (name === "toPass" || name === "poll") repeated = true;
@@ -95,10 +103,18 @@ export function checkTestWaits(source: string) {
         report(node, "Wait for an event or hold the request.");
     }
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
+      const requestStarts = new Set<string>();
+      const requestEnds: [ts.Node, string][] = [];
+      const callbacks = new Map<string, ts.Expression>();
       let previous = false;
       let resized = false;
       let expired = false;
       for (const statement of node.statements) {
+        if (ts.isVariableStatement(statement))
+          for (const { name, initializer } of statement.declarationList
+            .declarations)
+            if (initializer && ts.isIdentifier(name))
+              callbacks.set(name.text, initializer);
         let reads = 0;
         let resize = false;
         let expire = false;
@@ -108,6 +124,44 @@ export function checkTestWaits(source: string) {
             const name = ts.isPropertyAccessExpression(part.expression)
               ? part.expression.name.text
               : part.expression.getText();
+            const [event, listener] = part.arguments;
+            if (
+              ts.isPropertyAccessExpression(part.expression) &&
+              name === "on" &&
+              event &&
+              ts.isStringLiteralLike(event) &&
+              listener &&
+              /^(request|requestfinished|requestfailed)$/.test(event.text)
+            ) {
+              const receiver = part.expression.expression.getText();
+              const callback = ts.isIdentifier(listener)
+                ? callbacks.get(listener.text)
+                : listener;
+              const start = event.text === "request";
+              function countUpdates(update: ts.Node) {
+                if (ts.isFunctionLike(update)) return;
+                const [counter, operator] = ts.isBinaryExpression(update)
+                  ? [update.left, update.operatorToken.getText()]
+                  : ts.isPrefixUnaryExpression(update) ||
+                      ts.isPostfixUnaryExpression(update)
+                    ? [update.operand, ts.tokenToString(update.operator)]
+                    : [];
+                if (counter && ts.isIdentifier(counter)) {
+                  const key = `${receiver}.${counter.text}`;
+                  if (start && (operator === "++" || operator === "+="))
+                    requestStarts.add(key);
+                  if (!start && (operator === "--" || operator === "-="))
+                    requestEnds.push([update, key]);
+                }
+                ts.forEachChild(update, countUpdates);
+              }
+              if (
+                callback &&
+                (ts.isArrowFunction(callback) ||
+                  ts.isFunctionExpression(callback))
+              )
+                countUpdates(callback.body);
+            }
             if (name === "boundingBox") reads++;
             if (name === "setViewportSize") resize = true;
             if (name === "clearCookies") expire = true;
@@ -128,6 +182,11 @@ export function checkTestWaits(source: string) {
         resized = resize;
         expired = expire;
       }
+      const decrements = requestEnds
+        .filter(([, key]) => requestStarts.has(key))
+        .map(([end]) => end);
+      for (const end of new Set(decrements))
+        report(end, "Track in-flight requests with a Set or watchReads.");
     }
     ts.forEachChild(node, (child) => inspect(child, repeated, named));
   }
