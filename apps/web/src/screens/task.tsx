@@ -55,9 +55,11 @@ import {
   captureSession,
   connectionEventsQuery,
   discardRefusedOutcome,
+  enqueueInbox,
   everyActorQuery,
   inboxScope,
   invalidateOutcomeProgress,
+  keepaliveApi,
   labelsQuery,
   managesProject,
   membersQuery,
@@ -438,10 +440,12 @@ function useReadTaskNotifications(
     mutationKey: readVisitKey,
     scope: inboxScope,
     mutationFn: (eventSeq: number) =>
-      api.request(readTaskNotificationsRoute, {
-        params: { ref: identifier },
-        body: { upToEventSeq: eventSeq },
-      }),
+      enqueueInbox(queryClient, `task:${identifier}`, () =>
+        keepaliveApi.request(readTaskNotificationsRoute, {
+          params: { ref: identifier },
+          body: { upToEventSeq: eventSeq },
+        }),
+      ),
     onMutate: () => captureSession(queryClient),
     onSuccess: (_, seq) => {
       confirmed.current = seq;

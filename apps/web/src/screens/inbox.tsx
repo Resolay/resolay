@@ -245,12 +245,12 @@ export function useInboxChanges(
   return {
     error,
     pending: change.isPending,
-    markRead: (id: NotificationId, read: boolean) =>
+    markRead: (id: NotificationId, read: boolean, identifier: string) =>
       send(
         () => update(id, { read }),
         setRead((i) => i.id === id, read ? new Date().toISOString() : null),
         undefined,
-        `task:${id}`,
+        `task:${identifier}`,
       ),
     markNoticeRead: (id: OutcomeNoticeId, read: boolean) =>
       sendWith(
@@ -284,7 +284,7 @@ export function useInboxChanges(
             item.id === id ? { ...item, snoozedUntilAt: until } : item,
           ),
         undo,
-        `task:${id}`,
+        `task:${task.identifier}`,
       );
     },
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
@@ -302,7 +302,7 @@ export function useInboxChanges(
           request: () =>
             api.request(restoreNotificationRoute, { params: { id } }),
         },
-        `task:${id}`,
+        `task:${task.identifier}`,
       ),
     archiveNotice: (item: OutcomeNotice) =>
       sendWith(
@@ -620,6 +620,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
         inbox.markRead(
           focused.entry.item.id,
           focused.entry.item.readAt === null,
+          focused.entry.item.task.identifier,
         );
       } else {
         inbox.markNoticeRead(

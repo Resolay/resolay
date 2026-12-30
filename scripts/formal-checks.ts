@@ -245,6 +245,10 @@ export const inventory = {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
   },
+  "inbox-task-write-order": {
+    actions: ["markRead", "markUnread", "settle"],
+    invariants: ["lastChoiceWins"],
+  },
   "inbox-write-burst": {
     actions: [
       "enqueue",
@@ -1057,6 +1061,11 @@ export const checks = {
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/inbox-task-write-order.tla.ts": {
+    inventory: inventory["inbox-task-write-order"],
+    minimumStates: 8,
     singleWorker: true,
   },
   "formal/inbox-write-burst.tla.ts": {
@@ -1873,6 +1882,13 @@ export const checks = {
     "pendingReadStays",
     "markRead refresh",
     valueIs("shownRead", false),
+  ),
+  "formal/mutants/inbox-task-write-order-unserialized.tla.ts": mutant(
+    "inbox-task-write-order",
+    "lastChoiceWins",
+    "markRead markUnread settle(1) settle(0)",
+    valueIs("storedRead", true),
+    valueIs("latestRead", false),
   ),
   "formal/mutants/inbox-write-burst-early-refresh.tla.ts": mutant(
     "inbox-write-burst",
