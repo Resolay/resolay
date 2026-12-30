@@ -3107,3 +3107,69 @@ test("workspace views keep team rows and indexes in place and accept team writes
     ).status,
   ).toBe(201);
 });
+
+test("workspace view migration lets reads through between lock attempts", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0080_task_status_priority"),
+  });
+  const migration = readFileSync(
+    join(migrationsFolder, "0081_workspace_views.sql"),
+    "utf8",
+  );
+  const blocker = await pool.connect();
+  const changing = await pool.connect();
+  let applying: Promise<unknown> | undefined;
+  let held = false;
+  let changingTransaction = false;
+  try {
+    await blocker.query("BEGIN");
+    held = true;
+    await blocker.query("SELECT * FROM saved_view");
+    await changing.query("BEGIN");
+    changingTransaction = true;
+    await changing.query("SET LOCAL lock_timeout = '4s'");
+    const { rows } = await changing.query<{ pid: number }>(
+      "SELECT pg_backend_pid() AS pid",
+    );
+    const pid = one(rows).pid;
+    applying = changing.query(migration);
+    await expect
+      .poll(async () => {
+        const { rows } = await pool.query<{ wait_event: string | null }>(
+          "SELECT wait_event FROM pg_stat_activity WHERE pid=$1",
+          [pid],
+        );
+        return rows[0]?.wait_event;
+      }, { timeout: 900 })
+      .toBe("PgSleep");
+    const read = pool.query("SELECT count(*)::int AS count FROM saved_view");
+    let readCompleted = false;
+    void read.then(
+      () => {
+        readCompleted = true;
+      },
+      () => {
+        readCompleted = true;
+      },
+    );
+    await expect.poll(() => readCompleted, { timeout: 750 }).toBe(true);
+    expect((await read).rows).toEqual([{ count: 0 }]);
+    await blocker.query("COMMIT");
+    held = false;
+    await applying;
+    expect((await changing.query("SHOW lock_timeout")).rows).toEqual([
+      { lock_timeout: "4s" },
+    ]);
+    await changing.query("COMMIT");
+    changingTransaction = false;
+  } finally {
+    if (held) await blocker.query("ROLLBACK").catch(() => {});
+    if (applying) await applying.catch(() => {});
+    if (changingTransaction)
+      await changing.query("ROLLBACK").catch(() => {});
+    blocker.release();
+    changing.release();
+  }
+});

@@ -301,6 +301,58 @@ test("two readers see their own teams on read, edit, task pages and create repla
   expect((await editor.tasks(saved.id, more)).status).toBe(400);
 });
 
+test("shared workspace filter edits create a version for visible readers", async () => {
+  const w = await setUpWorkspace();
+  const reader = await addUser(w, "reader");
+  const visible = await createProject(w, w.admin, "ENG");
+  const hidden = await createProject(w, w.admin, "OPS");
+  await setMember(w, visible.key, reader.id);
+  const owner = asReader(w, w.admin);
+  const editor = asReader(w, reader.credentials);
+  const withHidden = view(
+    await owner.create({
+      name: "With hidden team",
+      shared: true,
+      filter: [is("team", visible.id, hidden.id)],
+    }),
+    201,
+  );
+  const visibleOnly = view(
+    await owner.create({
+      name: "Visible team",
+      shared: true,
+      filter: [is("team", visible.id)],
+    }),
+    201,
+  );
+  await w.pool.query(
+    "UPDATE saved_view SET updated_at='2000-01-01T00:00:00Z' WHERE id=ANY($1::uuid[])",
+    [[withHidden.id, visibleOnly.id]],
+  );
+  const beforeHidden = view(await editor.get(`${path}/${withHidden.id}`));
+  const beforeVisible = view(await editor.get(`${path}/${visibleOnly.id}`));
+  const filter = [is("team", visible.id)];
+  const updatedHidden = view(
+    await editor.edit(withHidden.id, { filter }),
+  );
+  const updatedVisible = view(
+    await editor.edit(visibleOnly.id, { filter }),
+  );
+  expect(updatedHidden.version).toBe(2);
+  expect(updatedVisible.version).toBe(2);
+  expect(updatedHidden.updatedAt).not.toBe(beforeHidden.updatedAt);
+  expect(updatedVisible.updatedAt).not.toBe(beforeVisible.updatedAt);
+  expect(updatedHidden.updatedById).toBe(reader.id);
+  expect(updatedVisible.updatedById).toBe(reader.id);
+  expect(updatedHidden).toEqual({
+    ...updatedVisible,
+    id: updatedHidden.id,
+    name: updatedHidden.name,
+    createdAt: updatedHidden.createdAt,
+    updatedAt: updatedHidden.updatedAt,
+  });
+});
+
 test("team routes and default stars stay separate through deletion, restore and purge", async () => {
   const w = await setUpWorkspace();
   const owner = asReader(w, w.admin);
