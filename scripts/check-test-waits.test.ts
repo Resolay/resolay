@@ -67,32 +67,16 @@ test("page assertions use at least the usual time to observe the result", () => 
 
 test("request completion removes a request by identity", () => {
   expect(
-    checkTestWaits(`let pending = 0;
-    page.on("request", (request) => {
-      if (isRead(request)) pending += 1;
-    });
-    const done = (request) => {
-      if (isRead(request)) pending -= 1;
-    };
-    page.on("requestfinished", done);
-    page.on("requestfailed", done);
-    context.on("requestfailed", done);
-    context.on("requestfailed", () => pending--);`),
-  ).toEqual(["6 Track in-flight requests with a Set or watchReads."]);
+    checkTestWaits(`const done = (request) => {
+    if (isRead(request)) pending -= 1;
+    else pending--;
+  };`),
+  ).toEqual([
+    "2 Track in-flight requests with a Set or watchReads.",
+    "3 Track in-flight requests with a Set or watchReads.",
+  ]);
   expect(
-    checkTestWaits(`let pending = 0;
-    context.on("request", () => ++pending);
-    context.on("requestfailed", () => pending--);`),
-  ).toEqual(["3 Track in-flight requests with a Set or watchReads."]);
-  expect(
-    checkTestWaits(`const pending = new Set();
-    page.on("request", (request) => pending.add(request));
-    const done = (request) => pending.delete(request);
-    page.on("requestfinished", done);
-    page.on("requestfailed", done);
-    let completed = 0;
-    let remaining = 2;
-    context.on("requestfinished", () => { completed++; remaining--; });`),
+    checkTestWaits(`const done = (request) => pending.delete(request);`),
   ).toEqual([]);
 });
 

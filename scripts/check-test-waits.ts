@@ -53,6 +53,18 @@ export function checkTestWaits(source: string) {
       )
     )
       report(node, "Use uniqueSuffix or emptyWorkspace for team keys.");
+    const counter =
+      ts.isBinaryExpression(node) && node.operatorToken.getText() === "-="
+        ? node.left
+        : (ts.isPrefixUnaryExpression(node) ||
+            ts.isPostfixUnaryExpression(node)) &&
+          node.operator === ts.SyntaxKind.MinusMinusToken &&
+          node.operand;
+    if (counter && ts.isIdentifier(counter)) {
+      const fn = ts.findAncestor(node, ts.isFunctionLike);
+      if (fn?.parameters.some((arg) => arg.name.getText() === "request"))
+        report(node, "Track in-flight requests with a Set or watchReads.");
+    }
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       if (ts.isPropertyAccessExpression(callee)) {
@@ -103,18 +115,10 @@ export function checkTestWaits(source: string) {
         report(node, "Wait for an event or hold the request.");
     }
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
-      const requestStarts = new Set<string>();
-      const requestEnds: [ts.Node, string][] = [];
-      const callbacks = new Map<string, ts.Expression>();
       let previous = false;
       let resized = false;
       let expired = false;
       for (const statement of node.statements) {
-        if (ts.isVariableStatement(statement))
-          for (const { name, initializer } of statement.declarationList
-            .declarations)
-            if (initializer && ts.isIdentifier(name))
-              callbacks.set(name.text, initializer);
         let reads = 0;
         let resize = false;
         let expire = false;
@@ -124,44 +128,6 @@ export function checkTestWaits(source: string) {
             const name = ts.isPropertyAccessExpression(part.expression)
               ? part.expression.name.text
               : part.expression.getText();
-            const [event, listener] = part.arguments;
-            if (
-              ts.isPropertyAccessExpression(part.expression) &&
-              name === "on" &&
-              event &&
-              ts.isStringLiteralLike(event) &&
-              listener &&
-              /^(request|requestfinished|requestfailed)$/.test(event.text)
-            ) {
-              const receiver = part.expression.expression.getText();
-              const callback = ts.isIdentifier(listener)
-                ? callbacks.get(listener.text)
-                : listener;
-              const start = event.text === "request";
-              function countUpdates(update: ts.Node) {
-                if (ts.isFunctionLike(update)) return;
-                const [counter, operator] = ts.isBinaryExpression(update)
-                  ? [update.left, update.operatorToken.getText()]
-                  : ts.isPrefixUnaryExpression(update) ||
-                      ts.isPostfixUnaryExpression(update)
-                    ? [update.operand, ts.tokenToString(update.operator)]
-                    : [];
-                if (counter && ts.isIdentifier(counter)) {
-                  const key = `${receiver}.${counter.text}`;
-                  if (start && (operator === "++" || operator === "+="))
-                    requestStarts.add(key);
-                  if (!start && (operator === "--" || operator === "-="))
-                    requestEnds.push([update, key]);
-                }
-                ts.forEachChild(update, countUpdates);
-              }
-              if (
-                callback &&
-                (ts.isArrowFunction(callback) ||
-                  ts.isFunctionExpression(callback))
-              )
-                countUpdates(callback.body);
-            }
             if (name === "boundingBox") reads++;
             if (name === "setViewportSize") resize = true;
             if (name === "clearCookies") expire = true;
@@ -182,11 +148,6 @@ export function checkTestWaits(source: string) {
         resized = resize;
         expired = expire;
       }
-      const decrements = requestEnds
-        .filter(([, key]) => requestStarts.has(key))
-        .map(([end]) => end);
-      for (const end of new Set(decrements))
-        report(end, "Track in-flight requests with a Set or watchReads.");
     }
     ts.forEachChild(node, (child) => inspect(child, repeated, named));
   }
