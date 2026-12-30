@@ -582,17 +582,30 @@ test("a task that somebody hands over shows in Waiting for you within one readin
   const { lastSeq } = await reader.api.request(listEventsRoute, {
     query: { after: Number.MAX_SAFE_INTEGER, changesOnly: "true" },
   });
-  await page.route("**/api/v1/events?*", (route) =>
-    route.fulfill({ json: { data: [], lastSeq, changed: false } }),
-  );
+  const firstCheck = Promise.withResolvers<void>();
+  await page.route("**/api/v1/events?*", async (route) => {
+    await firstCheck.promise;
+    await route.fulfill({ json: { data: [], lastSeq, changed: false } });
+  });
   await page.clock.install();
   await openSignedIn(page, reader.api);
   await expect(
     page.getByText("No open tasks assigned or delegated to you"),
   ).toBeVisible();
-  const readOnceMore = page.waitForResponse(/\/tasks\?assignee=me/);
-  await page.clock.fastForward(5_000);
-  await readOnceMore;
+  const previousRead = Promise.all(
+    ["holder", "assignee", "delegate"].map(async (field) => {
+      const response = await page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/tasks" &&
+          url.searchParams.get(field) === "me"
+        );
+      });
+      expect(await response.finished()).toBeNull();
+    }),
+  );
+  firstCheck.resolve();
+  await previousRead;
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
     body: { assigneeId: reader.user.id },

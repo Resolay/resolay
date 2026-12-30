@@ -572,7 +572,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
   const view = inboxTabs.find((each) => each.tab === inboxTab) ?? wholeInbox;
   const listRef = useRowNavigation<HTMLUListElement>();
   const list = { ...events, ref: listRef };
-  const rememberOpened = useReturnFocus(listRef);
+  const rememberOpened = useReturnFocus(listRef, true);
   useRestoredRow(listRef);
   const inbox = useInboxChanges();
   useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
