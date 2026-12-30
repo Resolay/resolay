@@ -232,8 +232,8 @@ test("archiving a project while its start date is open returns focus to the head
     await other.getByRole("button", { name: "Project actions" }).click();
     await other.getByRole("menuitem", { name: "Archive", exact: true }).click();
     await expect(
-      other.getByRole("button", { name: /^Start date: / }),
-    ).toBeDisabled();
+      other.getByRole("textbox", { name: "Project name" }),
+    ).toHaveJSProperty("readOnly", true);
 
     await returnToWindow(page);
     await expect(input).toHaveCount(0);

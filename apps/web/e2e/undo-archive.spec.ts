@@ -163,21 +163,55 @@ test("at 390 pixels the notice fits, and Undo brings the rows back with the focu
   );
   const first = tasks.find(({ identifier }) => order[0]?.endsWith(identifier));
   const others = Promise.withResolvers<void>();
+  const archiveRead = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  const releaseRestore = Promise.withResolvers<void>();
   let answers = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/tasks",
+    async (route) => {
+      const response = await route.fetch();
+      archiveRead.resolve();
+      await releaseRead.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
   await page.route(archiveState, async (route) => {
     const isFirst = route.request().url().includes(`/${first?.id}/`);
+    if (!route.request().postDataJSON().archived) {
+      const response = await route.fetch();
+      await releaseRestore.promise;
+      await route.fulfill({ response });
+      return;
+    }
     if (isFirst) await others.promise;
     await route.fulfill({ response: await route.fetch() });
     if (!isFirst) answers += 1;
     if (answers === 2) others.resolve();
   });
-  await archiveButton(page).click();
-  await expect(notice(page)).toContainText("Archived 3 tasks");
-  await expect(links(page)).toHaveCount(0);
-  const box = await notice(page).boundingBox();
-  expect(box?.x).toBeGreaterThanOrEqual(0);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
-  await undoButton(page).click();
+  try {
+    await archiveButton(page).click();
+    await expect(notice(page)).toContainText("Archived 3 tasks");
+    await expect(links(page)).toHaveCount(0);
+    await archiveRead.promise;
+    const box = await notice(page).boundingBox();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+    await undoButton(page).click();
+    await expect(undoButton(page)).not.toBeFocused();
+    const refreshed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/v1/tasks",
+    );
+    releaseRead.resolve();
+    expect(await (await refreshed).finished()).toBeNull();
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    );
+  } finally {
+    releaseRead.resolve();
+    releaseRestore.resolve();
+  }
   await expect(links(page)).toHaveCount(3);
   await expect(page.locator(`main a[href="${order[0]}"]`)).toBeFocused();
   await expect(notice(page)).toHaveCount(0);

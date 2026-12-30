@@ -2355,40 +2355,69 @@ test.describe("while the test can hold a request", () => {
   });
 });
 
-test("Back to Inbox after J and K restores the last row and the list scroll", async ({
-  page,
-}) => {
-  const { reader, assign } = await setUp();
-  const titles = Array.from(
-    { length: 18 },
-    (_, index) => `Delivery ${index + 1}`,
-  );
-  for (const title of titles) await assign(title);
-  await page.setViewportSize({ width: 1200, height: 440 });
-  const row = await openInbox(page, reader);
-  const middle = row("Delivery 12");
-  const last = row("Delivery 11");
-  await middle.evaluate((element) =>
-    element.scrollIntoView({ block: "center" }),
-  );
-  await middle.focus();
-  const scroll = await page.evaluate(() => window.scrollY);
-  expect(scroll).toBeGreaterThan(0);
-  await page.keyboard.press("Enter");
-  for (const [key, title] of [
-    ["j", "Delivery 11"],
-    ["j", "Delivery 10"],
-    ["k", "Delivery 11"],
-  ] as const) {
-    await page.getByRole("heading", { name: /^Delivery /, level: 1 }).waitFor();
-    await page.keyboard.press(key);
-    await expect(
-      page.getByRole("heading", { name: title, exact: true, level: 1 }),
-    ).toBeVisible();
-  }
-  await page.getByRole("link", { name: "Back to Inbox" }).click();
-  await expect.soft(last).toBeFocused();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
+test.describe("returning to the Inbox while it refreshes", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("Back to Inbox after J and K restores the last row and the list scroll", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    const titles = Array.from(
+      { length: 18 },
+      (_, index) => `Delivery ${index + 1}`,
+    );
+    for (const title of titles) await assign(title);
+    await page.setViewportSize({ width: 1200, height: 440 });
+    const row = await openInbox(page, reader);
+    const middle = row("Delivery 12");
+    const last = row("Delivery 11");
+    const scroll = await middle.evaluate((element) => {
+      if (!(element instanceof HTMLAnchorElement))
+        throw new Error("Expected an Inbox link");
+      element.scrollIntoView({ block: "center" });
+      const y = window.scrollY;
+      element.click();
+      return y;
+    });
+    expect(scroll).toBeGreaterThan(0);
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let hold = false;
+    await page.route(
+      (url) =>
+        url.pathname === "/api/v1/notifications" &&
+        url.searchParams.get("includeSnoozed") === "true",
+      async (route) => {
+        if (hold) {
+          reading.resolve();
+          await release.promise;
+        }
+        await route.fallback();
+      },
+    );
+    for (const [key, title] of [
+      ["j", "Delivery 11"],
+      ["j", "Delivery 10"],
+      ["k", "Delivery 11"],
+    ] as const) {
+      await page
+        .getByRole("heading", { name: /^Delivery /, level: 1 })
+        .waitFor();
+      if (key === "k") hold = true;
+      await page.keyboard.press(key);
+      await expect(
+        page.getByRole("heading", { name: title, exact: true, level: 1 }),
+      ).toBeVisible();
+    }
+    try {
+      await reading.promise;
+      await page.getByRole("link", { name: "Back to Inbox" }).click();
+      await expect.soft(last).toBeFocused();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
+    } finally {
+      release.resolve();
+    }
+  });
 });
 
 test("bulk Inbox shortcuts send with rows shown even when their menu entries are disabled", async ({
