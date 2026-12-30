@@ -1,5 +1,5 @@
 import type { ActorId } from "@resolay/schema";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { hits } from "../people-search.ts";
 import { composing } from "../shell-keys.ts";
 import {
@@ -67,13 +67,15 @@ export function ActorChoices({
   groupAgents?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const startRef = useRef<HTMLDivElement>(null);
   const all = [...actors, ...others];
   const gone = current && !all.some(({ id }) => id === current);
-  const searchable = query !== "" || gone || all.length > limit;
+  const searchable =
+    query !== "" || gone || all.length > limit || searchFocused;
   const duplicates = duplicateNames([...actors, ...others]);
-  useEffect(
+  useLayoutEffect(
     () => focusMenuStart(searchable ? inputRef.current : startRef.current),
     [searchable],
   );
@@ -130,6 +132,8 @@ export function ActorChoices({
           placeholder="Filter people…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
           onKeyDown={(e) => {
             if (composing(e.nativeEvent)) return e.stopPropagation();
             if (e.key !== "ArrowDown")

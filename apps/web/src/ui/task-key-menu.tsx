@@ -529,19 +529,17 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             <MenuItem onSelect={() => choose({ outcomeId: null })}>
               No project
             </MenuItem>
-            {!outcomes.isFetching &&
-              !outcomes.isError &&
-              outcomes.data
-                ?.filter(({ teams }) =>
-                  rows.every(({ task }) =>
-                    teams.some(({ id }) => id === task.projectId),
-                  ),
-                )
-                .map(({ id, name }) => (
-                  <MenuItem key={id} onSelect={() => choose({ outcomeId: id })}>
-                    {name}
-                  </MenuItem>
-                ))}
+            {outcomes.data
+              ?.filter(({ teams }) =>
+                rows.every(({ task }) =>
+                  teams.some(({ id }) => id === task.projectId),
+                ),
+              )
+              .map(({ id, name }) => (
+                <MenuItem key={id} onSelect={() => choose({ outcomeId: id })}>
+                  {name}
+                </MenuItem>
+              ))}
           </>
         ) : key === "priority" ? (
           <PriorityChoices
