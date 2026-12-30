@@ -91,7 +91,22 @@ import {
 import { Banner } from "../ui/offline-banner.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { followUnsent } from "../unsent.ts";
-import { CommandHost, useCommandHost } from "./command-host.tsx";
+import {
+  CommandHost,
+  useCommandHost,
+  whenNothingHasFocus,
+} from "./command-host.tsx";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    settingsEntry?: true;
+  }
+}
+
+const accountSettingsEntry = {
+  to: "/settings/account/preferences",
+  state: { settingsEntry: true },
+} as const;
 
 const skipProps = {
   to: ".",
@@ -126,6 +141,28 @@ export function AppShell({ children }: { children?: ReactNode }) {
     }) ?? false;
   const backToApp = useLastPageOutsideSettings();
   const wide = useWideEnoughForTheSidebar();
+  const router = useRouter();
+  const locationKey = useLocation({
+    select: (location) => location.state.__TSR_key,
+  });
+  const [entryKey, setEntryKey] = useState<string>();
+  const showSettings = entryKey !== undefined && entryKey === locationKey;
+  useLayoutEffect(
+    () =>
+      router.history.subscribe(({ action, location }) => {
+        setEntryKey(
+          action.type === "PUSH" &&
+            location.state.settingsEntry &&
+            !wideEnoughForTheSidebar.matches
+            ? location.state.__TSR_key
+            : undefined,
+        );
+      }),
+    [router],
+  );
+  useLayoutEffect(() => {
+    if (inSettings && showSettings) setEntryKey(undefined);
+  }, [inSettings, showSettings]);
   return (
     <CommandHost>
       <FollowUnsent />
@@ -146,7 +183,9 @@ export function AppShell({ children }: { children?: ReactNode }) {
           <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
             {inSettings ? (
               <NavigationDrawer
+                key="settings"
                 title="Settings"
+                settingsEntry={showSettings}
                 trigger={
                   <button
                     type="button"
@@ -300,24 +339,31 @@ function useWideEnoughForTheSidebar(): boolean {
 }
 
 type Drawer =
-  | { state: "open" }
+  | { state: "open"; settingsEntry?: true }
   | { state: "closed"; focus: "trigger" | "page" };
 
 const DrawerClose = createContext<(() => void) | null>(null);
+const ReplaceSettingsEntry = createContext(false);
 
 function NavigationDrawer({
   title,
   trigger,
   children,
+  settingsEntry = false,
 }: {
   title: string;
   trigger: ReactNode;
   children: ReactNode;
+  settingsEntry?: boolean;
 }) {
-  const [drawer, setDrawer] = useState<Drawer>({
-    state: "closed",
-    focus: "trigger",
-  });
+  const [drawer, setDrawer] = useState<Drawer>(
+    settingsEntry
+      ? { state: "open", settingsEntry: true }
+      : { state: "closed", focus: "trigger" },
+  );
+  const router = useRouter();
+  const focusOnResolve = useRef<() => void>(undefined);
+  useEffect(() => () => focusOnResolve.current?.(), []);
   const open = drawer.state === "open";
   const closeForOverlay = () => setDrawer({ state: "closed", focus: "page" });
 
@@ -327,6 +373,17 @@ function NavigationDrawer({
       event.target.closest("a, [data-close-navigation]")
     ) {
       closeForOverlay();
+      if (
+        event.defaultPrevented &&
+        event.target.closest('nav[aria-label="Settings"] a')
+      ) {
+        focusOnResolve.current?.();
+        focusOnResolve.current = router.subscribe("onResolved", () => {
+          focusOnResolve.current?.();
+          focusOnResolve.current = undefined;
+          whenNothingHasFocus();
+        });
+      }
     }
   }
 
@@ -360,7 +417,11 @@ function NavigationDrawer({
           }
         }}
       >
-        <DrawerClose value={closeForOverlay}>{children}</DrawerClose>
+        <DrawerClose value={closeForOverlay}>
+          <ReplaceSettingsEntry value={open && drawer.settingsEntry === true}>
+            {children}
+          </ReplaceSettingsEntry>
+        </DrawerClose>
       </DrawerContent>
     </Dialog>
   );
@@ -387,7 +448,11 @@ function WorkspaceSidebar({
           <InboxLink />
           <MyTasksLink />
           <h2 className={sidebarHeading}>Workspace</h2>
-          <Link to="/views" search={{}} className={sidebarItem}>
+          <Link
+            to="/views"
+            search={{}}
+            className={`${sidebarItem} [&>svg]:mx-px`}
+          >
             <ViewsIcon />
             Views
           </Link>
@@ -418,7 +483,7 @@ function WorkspaceSidebar({
             </>
           )}
         </div>
-        <Link to="/settings/account/preferences" className={sidebarItem}>
+        <Link {...accountSettingsEntry} className={sidebarItem}>
           <SettingsIcon />
           Settings
         </Link>
@@ -683,7 +748,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   const managed = projects.filter((project) => managesProject(project, me));
   const owner = me.workspaceRole === "owner";
   const { canCreateTeam } = useCommandHost();
+  const replace = useContext(ReplaceSettingsEntry);
+  const pageLink = { className: sidebarItem, replace };
   const pathname = useLocation({ select: (location) => location.pathname });
+  const [, openTeam, openSection = "general"] =
+    /^\/teams\/([^/]+)\/settings(?:\/([^/]+))?/i.exec(pathname) ?? [];
   const list = useRef<HTMLDivElement>(null);
   const revealed = useRef("");
   useLayoutEffect(() => {
@@ -693,13 +762,15 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
     if (!scroll || !current) return;
     revealed.current = pathname;
     const bounds = scroll.getBoundingClientRect();
-    const link = current.getBoundingClientRect();
+    const section =
+      replace && openTeam ? current.closest("ul")?.parentElement : null;
+    const link = (section ?? current).getBoundingClientRect();
     if (link.top < bounds.top) scroll.scrollTop += link.top - bounds.top;
     else if (link.bottom > bounds.bottom)
-      scroll.scrollTop += link.bottom - bounds.bottom;
+      scroll.scrollTop += section
+        ? link.top - bounds.top
+        : link.bottom - bounds.bottom;
   });
-  const [, openTeam, openSection = "general"] =
-    /^\/teams\/([^/]+)\/settings(?:\/([^/]+))?/i.exec(pathname) ?? [];
   return (
     <nav
       aria-label="Settings"
@@ -718,22 +789,22 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
-            <Link to="/settings/account/preferences" className={sidebarItem}>
+            <Link to="/settings/account/preferences" {...pageLink}>
               Preferences
             </Link>
           </li>
           <li>
-            <Link to="/settings/account/notifications" className={sidebarItem}>
+            <Link to="/settings/account/notifications" {...pageLink}>
               Notifications
             </Link>
           </li>
           <li>
-            <Link to="/settings/account/security" className={sidebarItem}>
+            <Link to="/settings/account/security" {...pageLink}>
               Security &amp; access
             </Link>
           </li>
           <li>
-            <Link to="/settings/account/api-keys" className={sidebarItem}>
+            <Link to="/settings/account/api-keys" {...pageLink}>
               API keys
             </Link>
           </li>
@@ -741,49 +812,46 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
         {me.role === "admin" ? (
           <SettingsSection title="Administration">
             <li>
-              <Link to="/settings/admin/workspace" className={sidebarItem}>
+              <Link to="/settings/admin/workspace" {...pageLink}>
                 Workspace
               </Link>
             </li>
             <li>
-              <Link to="/settings/admin/members" className={sidebarItem}>
+              <Link to="/settings/admin/members" {...pageLink}>
                 Members
               </Link>
             </li>
             {owner ? (
               <li>
-                <Link to="/settings/admin/security" className={sidebarItem}>
+                <Link to="/settings/admin/security" {...pageLink}>
                   Security
                 </Link>
               </li>
             ) : null}
             <li>
-              <Link to="/settings/admin/agents" className={sidebarItem}>
+              <Link to="/settings/admin/agents" {...pageLink}>
                 Agents
               </Link>
             </li>
             <li>
-              <Link to="/settings/admin/webhooks" className={sidebarItem}>
+              <Link to="/settings/admin/webhooks" {...pageLink}>
                 Webhooks
               </Link>
             </li>
             <li>
-              <Link to="/settings/admin/github" className={sidebarItem}>
+              <Link to="/settings/admin/github" {...pageLink}>
                 GitHub
               </Link>
             </li>
             {owner ? (
               <>
                 <li>
-                  <Link
-                    to="/settings/admin/oauth-clients"
-                    className={sidebarItem}
-                  >
+                  <Link to="/settings/admin/oauth-clients" {...pageLink}>
                     OAuth clients
                   </Link>
                 </li>
                 <li>
-                  <Link to="/settings/admin/audit-log" className={sidebarItem}>
+                  <Link to="/settings/admin/audit-log" {...pageLink}>
                     Audit log
                   </Link>
                 </li>
@@ -802,7 +870,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
                   to="/teams/$key/settings/{-$section}"
                   params={{ key: project.key, section: "general" }}
                   title={privateTeamTitle(project)}
-                  className={sidebarItem}
+                  {...pageLink}
                 >
                   <ProjectName project={project} />
                 </TeamSettingsLink>
@@ -819,7 +887,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
                           aria-current={
                             section === openSection ? "page" : undefined
                           }
-                          className={sidebarItem}
+                          {...pageLink}
                         >
                           {title}
                         </Link>
@@ -910,7 +978,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
         <MenuItem asChild>
-          <Link to="/settings/account/preferences">Settings</Link>
+          <Link {...accountSettingsEntry}>Settings</Link>
         </MenuItem>
         <MenuItem
           onSelect={() => {

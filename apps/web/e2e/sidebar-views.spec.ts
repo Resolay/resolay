@@ -394,17 +394,45 @@ for (const width of [1280, 390]) {
     ).toBeVisible();
     await expect(settings).toBeInViewport({ ratio: 1 });
     expect(await boxesOf(settings, projects)).toEqual(positions);
+    const labelStarts = await Promise.all(
+      ["Inbox", "My tasks", "Views", "Projects", "Activity", "Settings"].map(
+        (name) =>
+          nav
+            .getByRole("link", { name, exact: name !== "Inbox" })
+            .evaluate((link) => {
+              const text = Array.from(link.childNodes).find(
+                (child) =>
+                  child.nodeType === Node.TEXT_NODE &&
+                  child.textContent?.trim(),
+              );
+              if (!text) throw new Error("Missing sidebar label");
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              return range.getBoundingClientRect().left;
+            }),
+      ),
+    );
+    expect([...new Set(labelStarts)]).toEqual([labelStarts[0]]);
+    const settingsDrawer = page.getByRole("dialog", { name: "Settings" });
     await moveFocusTo(page, width === 390 ? "Shift+Tab" : "Tab", settings);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL("/settings/account/preferences");
+    if (width === 390) {
+      const preferences = settingsDrawer.getByRole("link", {
+        name: "Preferences",
+      });
+      await expect(preferences).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
     await expect(
       page.getByRole("heading", { name: "Preferences", level: 1 }),
     ).toBeVisible();
+    await expect(settingsDrawer).toBeHidden();
     await expect(drawer).toBeHidden();
 
     await page.goto(taskPath);
     await openNavigation();
-    const actions = teamActionsOf(page, team.name);
+    const actions = teamActionsOf(page, last.name);
     await moveFocusTo(page, "Tab", actions);
     await page.keyboard.press("Enter");
     await expect(menu.getByRole("menuitem")).toHaveText([
@@ -420,13 +448,28 @@ for (const width of [1280, 390]) {
     const teamSettings = menu.getByRole("menuitem", { name: "Team settings" });
     await moveFocusTo(page, "ArrowDown", teamSettings);
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(`/teams/${team.key}/settings/general`);
+    await expect(page).toHaveURL(`/teams/${last.key}/settings/general`);
+    if (width === 390) {
+      const section = settingsDrawer.getByRole("list", {
+        name: last.name,
+        exact: true,
+      });
+      await expect(
+        section.getByRole("link", { name: "General" }),
+      ).toBeFocused();
+      await expect(
+        section.getByRole("link", { name: "Statuses" }),
+      ).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+    }
+    await expect(settingsDrawer).toBeHidden();
     await expect(page.getByRole("region", { name: "General" })).toBeVisible();
     await expect(drawer).toBeHidden();
 
     await openSignedIn(page, member.api, taskPath);
     await openNavigation();
-    await moveFocusTo(page, "Tab", actions);
+    const memberActions = teamActionsOf(page, team.name);
+    await moveFocusTo(page, "Tab", memberActions);
     await page.keyboard.press("Enter");
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Members",
@@ -434,7 +477,7 @@ for (const width of [1280, 390]) {
       "Leave team…",
     ]);
     await page.keyboard.press("Escape");
-    await expect(actions).toBeFocused();
+    await expect(memberActions).toBeFocused();
     await page.keyboard.press("Enter");
     const leave = menu.getByRole("menuitem", { name: "Leave team…" });
     await moveFocusTo(page, "ArrowDown", leave);
@@ -445,7 +488,7 @@ for (const width of [1280, 390]) {
     await expect(confirmation).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(confirmation).toBeHidden();
-    await expect(actions).toBeFocused();
+    await expect(memberActions).toBeFocused();
     await expect(page).toHaveURL(taskPath);
   });
 }
