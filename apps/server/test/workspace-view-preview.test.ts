@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { TaskListPage } from "@resolay/schema";
+import { TaskListPage, WorkspaceView } from "@resolay/schema";
 import { expect, test } from "vitest";
 import { appFor, type Credentials, type Sent, send } from "./client.ts";
 import {
@@ -55,6 +55,113 @@ async function label(w: Workspace, teamId?: string) {
   expect(sent.status, sent.text).toBe(201);
   return (sent.body as { id: string }).id;
 }
+
+test("joined task pages use the caller's memberships on lists and previews", async () => {
+  const w = await setUpWorkspace();
+  const member = await addUser(w, "member");
+  const lead = await addUser(w, "lead");
+  const agent = await addAgent(w, "bot");
+  const noTeams = await addUser(w, "no-teams");
+  const eng = await createProject(w, w.admin, "ENG");
+  const pub = await createProject(w, lead.credentials, "PUB");
+  const hid = await createProject(w, lead.credentials, "HID");
+  await changeVisibility(w, w.admin, pub.key, "public");
+  await setMember(w, eng.key, member.id);
+  await setMember(w, eng.key, agent.id);
+  for (const [team, title] of [
+    [eng, "First"],
+    [pub, "Public"],
+    [hid, "Private"],
+    [eng, "Last"],
+  ] as const) {
+    await newTask(w, w.admin, { title, projectId: team.id });
+  }
+  const saved = await send(w.app, "POST", "/api/v1/workspace-views", {
+    as: w.admin,
+    body: { name: "Overview", shared: true },
+  });
+  expect(saved.status, saved.text).toBe(201);
+  const { id: view, filter } = WorkspaceView.parse(saved.body);
+  expect(filter).toEqual([]);
+  const list = (as: Credentials, query: Record<string, string> = {}) =>
+    send(w.app, "GET", `/api/v1/tasks?${new URLSearchParams(query)}`, { as });
+  for (const [as, readable] of [
+    [w.admin, ["First", "Last", "Private", "Public"]],
+    [
+      await personalToken(w, w.admin, ["read", "admin"]),
+      ["First", "Last", "Private", "Public"],
+    ],
+    [await personalToken(w, w.admin, ["read"]), ["First", "Last"]],
+    [member.credentials, ["First", "Last", "Public"]],
+    [await agentToken(w, agent, ["read"]), ["First", "Last"]],
+    [noTeams.credentials, ["Public"]],
+  ] as const) {
+    const joined = as === noTeams.credentials ? [] : ["First", "Last"];
+    for (const context of [{}, { view }]) {
+      expect(
+        page(await list(as, { ...context, joined: "true" })).titles.sort(),
+      ).toEqual(joined);
+      expect(
+        page(await list(as, { ...context, joined: "false" })).titles.sort(),
+      ).toEqual(readable);
+    }
+    expect(
+      page(
+        await preview(w, as, { joined: true, sort: "priority" }),
+      ).titles.sort(),
+    ).toEqual(joined);
+    expect(page(await preview(w, as)).titles.sort()).toEqual(readable);
+  }
+  expect(
+    page(
+      await preview(w, w.admin, { joined: true, sort: "priority", limit: 2 }),
+    ),
+  ).toEqual({
+    titles: ["First", "Last"],
+    nextCursor: null,
+  });
+  const omitted = await list(w.admin, { limit: "1", sort: "priority" });
+  const explicit = await list(w.admin, {
+    limit: "1",
+    sort: "priority",
+    joined: "false",
+  });
+  expect(page(omitted)).toEqual(page(explicit));
+});
+
+test("task list and preview cursors keep the joined setting", async () => {
+  const w = await setUpWorkspace();
+  const eng = await createProject(w, w.admin, "ENG");
+  for (const title of ["First", "Second"])
+    await newTask(w, w.admin, { title, projectId: eng.id });
+
+  const list = (joined: boolean, cursor?: string) => {
+    const query = new URLSearchParams({
+      limit: "1",
+      sort: "priority",
+      joined: String(joined),
+    });
+    if (cursor) query.set("cursor", cursor);
+    return send(w.app, "GET", `/api/v1/tasks?${query}`, { as: w.admin });
+  };
+  const post = (joined: boolean, cursor?: string) =>
+    preview(w, w.admin, { joined, limit: 1, sort: "priority", cursor });
+  for (const read of [list, post]) {
+    for (const joined of [true, false]) {
+      const first = page(await read(joined));
+      expect(first.titles).toEqual(["First"]);
+      expect(first.nextCursor).toBeTypeOf("string");
+      const cursor = first.nextCursor ?? undefined;
+      expect(page(await read(joined, cursor))).toEqual({
+        titles: ["Second"],
+        nextCursor: null,
+      });
+      expect(refused(await read(!joined, cursor), "validation")).toMatchObject({
+        errors: [{ pointer: "/cursor" }],
+      });
+    }
+  }
+});
 
 test("each condition includes or excludes matches across teams with the same status and label names", async () => {
   const w = await setUpWorkspace();

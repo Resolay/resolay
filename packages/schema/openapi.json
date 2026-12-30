@@ -28845,6 +28845,20 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "With true, keep only tasks of teams the caller has joined."
+            },
+            "required": false,
+            "description": "With true, keep only tasks of teams the caller has joined.",
+            "name": "joined",
+            "in": "query"
+          },
+          {
+            "schema": {
               "allOf": [
                 {
                   "$ref": "#/components/schemas/ViewId"
@@ -34907,6 +34921,10 @@
                   "cursor": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "joined": {
+                    "type": "boolean",
+                    "description": "With true, keep only tasks of teams the caller has joined."
                   },
                   "filter": {
                     "$ref": "#/components/schemas/WorkspaceViewFilter"

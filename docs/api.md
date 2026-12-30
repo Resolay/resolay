@@ -217,6 +217,8 @@ Send `related` or `removeRelated` (up to 100 task references each) to `PATCH /ta
 
 `GET /tasks?rowContext=true` adds `parentIdentifier` with the readable parent's current identifier, including when the parent is archived. A null identifier with a non-null `parentId` means the parent is unavailable. List filters apply to the returned rows only.
 
+`GET /tasks?joined=true` keeps tasks from teams the caller has joined. It works with saved views and other filters. The default, `joined=false`, covers all readable teams. Keep the same value between pages.
+
 `GET /tasks?handoffLine=true` includes the current `statusName` and `statusType` and the latest assignment or delegation change as `lastHandoff`. Its `at` and `actorId` identify the change and its writer. Its `text` shows up to 120 plain characters from the first nonblank line of the current note, or is `null` when there is no readable note. A null `lastHandoff` means there has been no such change. An omitted field means the server did not supply it.
 
 `GET /tasks?holderActivity=true` adds `holderActedAt` to the open tasks that an agent holds: when that agent last changed the task, or wrote or edited a comment on it, since `holderSince`. It is `null` when the agent has done none of these. Deleting a comment does not change the time. What others or the server write does not count, and tasks that a person holds do not have the field. The parameter needs a `limit` of at most 50, and a larger one answers `400 validation` with the pointer `/limit`. An older server ignores the parameter.
@@ -271,7 +273,7 @@ For a task from before the upgrade that added these fields, the server takes the
 
 `GET /tasks` says how a task stands now, and `GET /task-spans?since={time}` how it stood since that time. It answers `{ taskId, spans }` for each task, with each span as `{ from, to, statusId, statusType, holderId, waiting }`. A new span starts when the status or the holder changes, and when archiving or restoring the task ends or resumes the waiting. The spans follow each other without a gap, from `since`, or from the creation of a younger task, until now. The last one still runs, so its `to` is `null`, and its `waiting` is the task's `isWaiting`.
 
-The filters, `sort`, `cursor`, access and errors are those of `GET /tasks`, with 50 tasks at most on a page. `GET /task-spans?since={time}&ids={id},{id}` answers up to 50 tasks that you name, archived ones too, on one page and in no fixed order. It takes no other filter, `sort`, `limit` or `cursor`, and leaves out every ID that is not a task you can read. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since, or that belongs to a team you cannot read, keeps its ID in `statusId`, and its spans have `statusType: null` and `waiting: false`. When the holder moved the task to another team, the waiting ends there in the earlier spans, because the history does not say whether the holder picked the status.
+The filters, `sort`, `cursor`, access and errors follow `GET /tasks`, with up to 50 tasks on a page. The `joined` filter is available on task lists and workspace-view previews. `GET /task-spans?since={time}&ids={id},{id}` answers up to 50 tasks that you name, archived ones too, on one page and in no fixed order. It takes no other filter, `sort`, `limit` or `cursor`, and leaves out every ID that is not a task you can read. `since` is required and at most 90 days ago. The answer does not say when a task was blocked in the past, so an earlier span can have `waiting: true` while a blocker was open. A status that was deleted since, or that belongs to a team you cannot read, keeps its ID in `statusId`, and its spans have `statusType: null` and `waiting: false`. When the holder moved the task to another team, the waiting ends there in the earlier spans, because the history does not say whether the holder picked the status.
 
 ## Projects (outcomes)
 
@@ -403,11 +405,11 @@ Star a workspace view as a `view`. Only `GET /favorites?workspaceViews=true` inc
 
 ### Preview a workspace filter for the web app
 
-`POST /workspace-views/preview` requires `read` and returns a `GET /tasks` page without saving anything. Send `{"filter":[],"timeZone":"UTC"}` for unarchived tasks across all teams you can read. Add `statusType` for one board column, `sort` (default `-updatedAt`, no `manual`), `limit` or `cursor`.
+`POST /workspace-views/preview` requires `read` and returns a `GET /tasks` page without saving anything. Send `{"filter":[],"timeZone":"UTC"}` for unarchived tasks across all teams you can read. Add `"joined":true` to keep tasks from teams you have joined. Add `statusType` for one board column, `sort` (default `-updatedAt`, no `manual`), `limit` or `cursor`.
 
 The filter adds `team` IDs and `statusType` to the conditions above. Both operators work with every field. An empty `is` matches nothing and an empty `isNot` excludes nothing. Status and label IDs match exactly, even when names repeat across teams.
 
-Keep the same caller, filter, time zone, sort and column between pages. Restart without a cursor on `400 validation` at `/cursor`.
+Keep the same caller, filter, time zone, sort, column and `joined` value between pages. Restart without a cursor on `400 validation` at `/cursor`.
 
 ## Favorites
 

@@ -101,7 +101,7 @@ const viewChoices =
   "flex min-w-0 items-center gap-1 rounded-md border border-line bg-surface p-0.5";
 
 const viewsPath = "/views/{-$id}" as const;
-const allTeams = { to: viewsPath, params: { id: undefined }, search: {} };
+const yourTeams = { to: viewsPath, params: { id: undefined }, search: {} };
 const workspaceViewKey = (id: string | undefined) =>
   ["views", "workspace", id] as const;
 const workspaceListKey = ["views", "workspace-list"] as const;
@@ -150,7 +150,7 @@ function WorkspaceHeader({
   search,
   controls,
   view,
-  title = view?.name ?? "All teams",
+  title = view?.name ?? "Your teams",
   titleControl,
 }: {
   search: WorkspaceSearch;
@@ -308,7 +308,7 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
         <WorkspaceHeader search={at.search} title="Workspace view" />
         <EmptyState
           title="This view does not exist, or you cannot open it."
-          action={<Link {...allTeams}>All teams</Link>}
+          action={<Link {...yourTeams}>Your teams</Link>}
         />
       </>
     );
@@ -318,7 +318,7 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
     return (
       <EmptyState
         title="Reload to use this view."
-        action={<Link {...allTeams}>All teams</Link>}
+        action={<Link {...yourTeams}>Your teams</Link>}
       />
     );
   if (id && (blocksRead(view) || !found || !view.isFetchedAfterMount))
@@ -657,6 +657,11 @@ function WorkspaceFilters({
         teams={teams}
         search={{ layout, group }}
         preview={preview}
+        joined={
+          !shown.some(
+            ({ field, operator }) => field === "team" && operator === "is",
+          )
+        }
         view={view}
         timeZone={timeZone}
       />
@@ -678,7 +683,7 @@ function WorkspaceViewMenu({ view }: { view: WorkspaceView | undefined }) {
   const views = view
     ? [...listed.filter(({ id }) => id !== view.id), view]
     : listed;
-  const title = view?.name ?? "All teams";
+  const title = view?.name ?? "Your teams";
   return (
     <Menu modal={false}>
       <MenuTrigger
@@ -691,10 +696,10 @@ function WorkspaceViewMenu({ view }: { view: WorkspaceView | undefined }) {
       <MenuContent align="start">
         <MenuItem asChild current={!view}>
           <Link
-            {...allTeams}
+            {...yourTeams}
             activeOptions={{ exact: true, includeSearch: false }}
           >
-            All teams
+            Your teams
           </Link>
         </MenuItem>
         {[true, false].map((shared) => {
@@ -815,7 +820,7 @@ function WorkspaceActions({
                 {
                   onSuccess: () => {
                     choose(undefined);
-                    if (action === "Delete view") void navigate(allTeams);
+                    if (action === "Delete view") void navigate(yourTeams);
                   },
                 },
               )
@@ -838,6 +843,7 @@ function useColumn(
     preview?: WorkspaceViewFilter | undefined;
     view?: WorkspaceView | undefined;
     timeZone: string;
+    joined: boolean;
   },
   enabled: boolean,
   statusType?: StatusType,
@@ -854,7 +860,7 @@ function useColumn(
         cursor,
         sort: statusType && isClosed(statusType) ? "-finishedAt" : "priority",
       } as const;
-      const { view, preview, timeZone } = read;
+      const { view, preview, timeZone, joined } = read;
       const sent =
         preview && (view || preview.length)
           ? workspaceTaskReads.request(previewWorkspaceViewRoute, {
@@ -862,13 +868,18 @@ function useColumn(
                 ...query,
                 filter: preview,
                 timeZone,
+                joined: joined || undefined,
               },
               signal,
             })
           : (view ? workspaceTaskClient(view) : workspaceTaskReads).request(
               listTasksRoute,
               {
-                query: { ...query, view: view?.id },
+                query: {
+                  ...query,
+                  view: view?.id,
+                  joined: joined ? "true" : undefined,
+                },
                 signal,
               },
             );
@@ -900,6 +911,7 @@ function WorkspaceTasks({
   preview?: WorkspaceViewFilter | undefined;
   view?: WorkspaceView | undefined;
   timeZone: string;
+  joined: boolean;
 }) {
   const scope = useId();
   const byTeam = search.group === "team";

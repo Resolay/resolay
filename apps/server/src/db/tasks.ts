@@ -2197,6 +2197,7 @@ function sortOf(sort: TaskSort, activity: MyActivity | null, held: boolean) {
 }
 
 const TaskCursor = z.object({
+  joined: z.literal(true).optional(),
   teamId: ProjectId.optional(),
   sort: z.string(),
   key: z.union([z.string(), z.number()]),
@@ -2214,7 +2215,7 @@ type CursorStart =
   | { valid: false; errors: ValidationIssue[] };
 
 function decodeTaskCursor(
-  { cursor, sort, q, comments }: TaskListQuery,
+  { cursor, sort, q, comments, joined }: TaskListQuery,
   key: SortKey,
   view: z.infer<typeof TaskCursor>["view"],
   teamId?: ProjectId,
@@ -2240,6 +2241,7 @@ function decodeTaskCursor(
   const parsed = TaskCursor.safeParse(decoded);
   if (!parsed.success || parsed.data.sort !== sort) return invalid;
   if (parsed.data.teamId !== teamId) return invalid;
+  if (parsed.data.joined !== (joined || undefined)) return invalid;
   if (!isDeepStrictEqual(parsed.data.view, view)) return invalid;
   if ((parsed.data.rank !== undefined) !== Boolean(comments && q !== undefined))
     return invalid;
@@ -2253,9 +2255,10 @@ function taskCursor(
   view: z.infer<typeof TaskCursor>["view"],
   teamId?: ProjectId,
   rank?: number,
+  joined?: true,
 ) {
   return Buffer.from(
-    JSON.stringify({ sort, key, id, view, teamId, rank }),
+    JSON.stringify({ sort, key, id, view, teamId, rank, joined }),
   ).toString("base64url");
 }
 
@@ -2881,6 +2884,7 @@ export async function taskPage(
   const matches = and(...(match?.conditions ?? []));
   const order = [direction(key.expression), direction(task.id)];
   const limit = query.limit + 1;
+  const teamScope = query.joined ? "joined" : "read";
   const byStatus =
     preview?.filter.length === 0 &&
     (query.sort === "priority" || query.sort === "-priority")
@@ -2888,7 +2892,7 @@ export async function taskPage(
         select ${task.id}, ${key.expression} as sort_key from ${task}
         where ${and(eq(task.statusId, status.id), unarchivedTasks, afterKey)}
         order by ${sql.join(order, sql`, `)} limit ${limit}
-      ) hit where ${and(visibleTo(caller, status.projectId), column)}
+      ) hit where ${and(readsTeam(caller, status.projectId, teamScope), column)}
       order by ${direction(sql`hit.sort_key`)}, ${direction(sql`hit.id`)} limit ${limit})`
       : undefined;
   const candidates = db
@@ -2911,7 +2915,7 @@ export async function taskPage(
   )
     .where(
       and(
-        visibleTo(caller),
+        readsTeam(caller, task.projectId, teamScope),
         view?.matching,
         byStatus ? inArray(task.id, byStatus) : matches,
         projectId === undefined ? undefined : eq(task.projectId, projectId),
@@ -3090,6 +3094,7 @@ export async function taskPage(
             paged,
             teamId,
             commentMatch ? last.matchRank : undefined,
+            query.joined || undefined,
           )
         : null,
     ...(view && { view: view.shown }),

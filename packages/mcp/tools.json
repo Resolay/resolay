@@ -464,6 +464,9 @@
             "type": "string",
             "minLength": 1
           },
+          "joined": {
+            "type": "boolean"
+          },
           "view": {
             "type": "string",
             "format": "uuid",

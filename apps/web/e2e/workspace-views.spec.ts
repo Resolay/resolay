@@ -13,6 +13,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
   listWorkspaceViewsRoute,
+  meRoute,
   previewWorkspaceViewRoute,
   removeProjectMemberRoute,
   type Status,
@@ -36,6 +37,92 @@ import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
+
+test("workspace views start with teams the owner has joined", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const { id: actorId } = await api.request(meRoute);
+  const makeTeam = (label: string) => {
+    const suffix = uniqueSuffix().toUpperCase();
+    return api.request(createProjectRoute, {
+      body: {
+        name: `${label} ${suffix}`,
+        key: `V${suffix}`,
+        visibility: "private",
+      },
+    });
+  };
+  const [joined, other] = await Promise.all([
+    makeTeam("Joined"),
+    makeTeam("Other"),
+  ]);
+  const makeTask = async (projectId: typeof joined.id, title: string) =>
+    (await api.request(createTaskRoute, { body: { projectId, title } })).task;
+  const [visible, hidden] = await Promise.all([
+    makeTask(joined.id, "Review the notes"),
+    makeTask(other.id, "Confirm the delivery"),
+  ]);
+  await api.request(removeProjectMemberRoute, {
+    params: { key: other.key, actorId },
+  });
+
+  const taskLink = ({ identifier, title }: typeof visible) =>
+    page.getByRole("link", { name: `${identifier} ${title}`, exact: true });
+  const expectJoined = async () => {
+    await expect(taskLink(visible)).toBeVisible();
+    await expect(taskLink(hidden)).toHaveCount(0);
+  };
+  const chooseOtherTeam = async () => {
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Team", exact: true }).hover();
+    await page
+      .getByRole("menuitemcheckbox", { name: other.name, exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(taskLink(hidden)).toBeVisible();
+    await expect(taskLink(visible)).toHaveCount(0);
+  };
+
+  await openSignedIn(page, api, "/views");
+  await expectJoined();
+  await page.reload();
+  await expectJoined();
+  await chooseOtherTeam();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expectJoined();
+
+  await page
+    .getByRole("group", { name: "Group by" })
+    .getByRole("link", { name: "Team", exact: true })
+    .click();
+  const teamHeading = page.getByRole("heading", {
+    name: `${joined.key} · ${joined.name}`,
+  });
+  await expect(teamHeading).toBeVisible();
+  await expectJoined();
+  await page.reload();
+  await expect(teamHeading).toBeVisible();
+  await expectJoined();
+
+  const name = `Team overview ${joined.key}`;
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Save view", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+  await dialog.getByRole("button", { name: "Save view", exact: true }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  const id = ViewId.parse(new URL(page.url()).pathname.split("/").at(-1));
+  expect(
+    (await api.request(getWorkspaceViewRoute, { params: { id } })).filter,
+  ).toEqual([]);
+  await page.reload();
+  await expectJoined();
+  await chooseOtherTeam();
+  await page.reload();
+  await expect(taskLink(hidden)).toBeVisible();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expectJoined();
+});
 
 for (const width of [1280, 390]) {
   test(`workspace views show readable tasks and follow changes at ${width}px`, async ({
@@ -67,7 +154,9 @@ for (const width of [1280, 390]) {
       });
     await joinTeam(second);
     const existing = (type: StatusType) =>
-      reader.api.requestAll(listTasksRoute, { query: { statusType: type } });
+      reader.api.requestAll(listTasksRoute, {
+        query: { statusType: type, joined: "true" },
+      });
     const [alreadyDone, alreadyTodo] = await Promise.all([
       existing("completed"),
       existing("unstarted"),
@@ -140,7 +229,7 @@ for (const width of [1280, 390]) {
       board.getByRole("listitem").filter({ has: taskLink(task) });
     const done = column("Done");
     await expect(
-      page.getByRole("heading", { name: "All teams" }),
+      page.getByRole("heading", { name: "Your teams" }),
     ).toBeVisible();
     await expect(done.getByRole("heading")).toHaveText("Done50+");
     await expect(column("Todo").getByRole("heading")).toHaveText(
@@ -1140,7 +1229,7 @@ for (const width of [1280, 390]) {
     await expect(favorite).toHaveAttribute("aria-current", "page");
     await capture("star");
     await page.getByRole("link", { name: "Views", exact: true }).click();
-    await expect(heading("All teams")).toBeVisible();
+    await expect(heading("Your teams")).toBeVisible();
     if (width === 390) await showSidebar.click();
     await favorite.click();
     await expect(page).toHaveURL(open);
@@ -1187,7 +1276,7 @@ for (const width of [1280, 390]) {
     await expect(current).toHaveAttribute("title", longer);
     await expect(current).toHaveAttribute("aria-current", /^(true|page)$/);
     const firstItem = page.getByRole("menuitem", {
-      name: "All teams",
+      name: "Your teams",
       exact: true,
     });
     await expect(firstItem).toBeVisible();
@@ -1508,9 +1597,9 @@ for (const width of [1280, 390]) {
       ).toBeVisible();
       await expect(heading(renamed, restricted)).toHaveCount(0);
       await restricted
-        .getByRole("link", { name: "All teams", exact: true })
+        .getByRole("link", { name: "Your teams", exact: true })
         .click();
-      await expect(heading("All teams", restricted)).toBeVisible();
+      await expect(heading("Your teams", restricted)).toBeVisible();
     } finally {
       await restrictedContext.close();
     }
@@ -1530,13 +1619,13 @@ for (const width of [1280, 390]) {
     await dialog
       .getByRole("button", { name: "Delete view", exact: true })
       .click();
-    await expect(heading("All teams")).toBeVisible();
+    await expect(heading("Your teams")).toBeVisible();
     await page.goto(open);
     await expect(heading("Workspace view")).toBeVisible();
     await expect(
       page.getByText("This view does not exist, or you cannot open it."),
     ).toBeVisible();
-    await page.getByRole("link", { name: "All teams", exact: true }).click();
+    await page.getByRole("link", { name: "Your teams", exact: true }).click();
 
     await page.route(
       (url) => url.pathname === createFavoriteRoute.path,

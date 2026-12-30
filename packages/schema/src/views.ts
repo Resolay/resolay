@@ -13,7 +13,12 @@ import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId } from "./status-id.ts";
 import { StatusType } from "./statuses.ts";
-import { IdempotencyKey, listTasksRoute, TaskListQuery } from "./tasks.ts";
+import {
+  IdempotencyKey,
+  JoinedTasks,
+  listTasksRoute,
+  TaskListQuery,
+} from "./tasks.ts";
 import { ViewId } from "./view-id.ts";
 import { TeamViewType, viewPreferencesOf } from "./view-preferences.ts";
 
@@ -250,6 +255,7 @@ const writeErrors = {
 const teamNotFound = problemResponse("No such team is visible to the caller.");
 
 const preview = PageQuery.extend({
+  joined: JoinedTasks,
   filter: WorkspaceViewFilter,
   timeZone: TimeZone,
   statusType: TaskListQuery.shape.statusType,

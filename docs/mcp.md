@@ -44,6 +44,8 @@ Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-
 
 Workspace views show only IDs and tasks from teams you have joined, even with an admin key. To work through either kind of saved view, find its ID with `list_views` and pass it to `list_tasks` as `view`. `me` in the view's filter is the caller. Check that `view` in the answer names the view you asked for. An older MCP server drops `view` with a warning in a text block and returns an ordinary page of tasks, so update the MCP server first and look for `view` in the input of `list_tasks`. See [Tasks of a view](api.md#tasks-of-a-view).
 
+Pass `"joined": true` in `list_tasks` to keep tasks from teams you have joined.
+
 Pass `"rowContext": true` in `list_tasks` to add `parentIdentifier` to full and compact rows. Pass `"holderActivity": true`, with a `limit` of at most 50, to add [`holderActedAt`](api.md#task-list-relationships), when the agent that holds an open task last wrote on it. In full rows and in `get_task`, `childCounts` counts the direct sub-tasks that the caller can read by status type, including archived ones.
 
 To catch up on work assigned to you, call `list_tasks` with `{"handoffLine":true,"compact":true,"assignee":"me","open":true}`. Substitute `holder` for `assignee` to find work currently with you. With `handoffLine`, compact rows also carry `id`, `version`, `holderId` and `assigneeId`, and both formats include `statusName`, `statusType` and [`lastHandoff`](api.md#task-list-relationships). Follow `nextCursor` to see all matches.

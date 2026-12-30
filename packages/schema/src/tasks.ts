@@ -670,7 +670,20 @@ export const TaskSort = z
   });
 export type TaskSort = z.infer<typeof TaskSort>;
 
+const joinedTasksDescription =
+  "With true, keep only tasks of teams the caller has joined.";
+
+export const JoinedTasks = z
+  .boolean()
+  .optional()
+  .describe(joinedTasksDescription);
+
 export const TaskListQuery = PageQuery.extend({
+  joined: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: joinedTasksDescription,
+  }),
   view: ViewId.optional().openapi({
     description:
       "Keeps the tasks of this saved view. Other filters narrow them further. The order is that of `sort`, also when the view shows another one. Check that `view` in the answer names the view, because an older server ignores this parameter.",
@@ -792,6 +805,7 @@ export const TaskListQuery = PageQuery.extend({
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
 export const TaskListInput = TaskListQuery.extend({
+  joined: JoinedTasks,
   team: ProjectKey.optional(),
   statusType: z
     .union([StatusType, z.array(StatusType).min(1)])
@@ -1175,6 +1189,7 @@ export const taskSpanDays = 90;
 const maxSpannedTasks = 50;
 
 export const TaskSpansQuery = TaskListQuery.omit({
+  joined: true,
   rowContext: true,
   holderActivity: true,
   handoffLine: true,
