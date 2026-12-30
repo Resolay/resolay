@@ -318,11 +318,14 @@ test("the app opens with the favorites in place, and opens without them when the
   });
   const asked = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
-  await page.route("**/api/v1/favorites", async (route) => {
-    asked.resolve();
-    await held.promise;
-    await route.fallback();
-  });
+  await page.route(
+    (url: URL) => url.pathname === "/api/v1/favorites",
+    async (route) => {
+      asked.resolve();
+      await held.promise;
+      await route.fallback();
+    },
+  );
   const now = Date.now();
   await page.clock.install({ time: now });
   await page.clock.pauseAt(now + 60_000);
@@ -335,8 +338,9 @@ test("the app opens with the favorites in place, and opens without them when the
   await expect(links(page)).toHaveText([title as string]);
   await page.clock.resume();
 
-  await page.route("**/api/v1/favorites", (route) =>
-    route.fulfill({ status: 503 }),
+  await page.route(
+    (url: URL) => url.pathname === "/api/v1/favorites",
+    (route) => route.fulfill({ status: 503 }),
   );
   await page.reload();
   await expect(titleOf(page)).toBeVisible();
@@ -359,12 +363,15 @@ test("a team's tasks accept focus while favorites are still loading", async ({
   const asked = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   let reads = 0;
-  await page.route("**/api/v1/favorites", async (route) => {
-    reads++;
-    asked.resolve();
-    await release.promise;
-    await route.fallback();
-  });
+  await page.route(
+    (url: URL) => url.pathname === "/api/v1/favorites",
+    async (route) => {
+      reads++;
+      asked.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
   const now = Date.now();
   await page.clock.install({ time: now });
   await page.clock.pauseAt(now + 60_000);

@@ -27,6 +27,7 @@ export function NewTask({
 
 export function ListHeader({
   title,
+  titleControl,
   star,
   prefix,
   note,
@@ -35,6 +36,7 @@ export function ListHeader({
   newTask,
 }: {
   title: string;
+  titleControl?: ReactNode;
   star?: ReactNode;
   prefix?: ReactNode;
   note: ReactNode;
@@ -49,9 +51,9 @@ export function ListHeader({
           {prefix}
           <h1
             title={title}
-            className="text-base font-semibold text-ink md:max-lg:truncate"
+            className="min-w-0 max-w-full text-base font-semibold text-ink md:max-lg:truncate"
           >
-            {title}
+            {titleControl ?? title}
           </h1>
           {note}
         </div>

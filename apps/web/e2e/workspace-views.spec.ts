@@ -2,20 +2,29 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import {
+  createFavoriteRoute,
   createLabelRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  createWorkspaceViewRoute,
+  getWorkspaceViewRoute,
   listLabelsRoute,
   listStatusesRoute,
   listTasksRoute,
+  listWorkspaceViewsRoute,
   previewWorkspaceViewRoute,
   removeProjectMemberRoute,
   type Status,
   type StatusType,
   setProjectMemberRoute,
   updateTaskRoute,
+  updateUserRoute,
+  updateWorkspaceViewRoute,
+  ViewId,
+  type WorkspaceViewFilter,
 } from "@resolay/schema";
+import type { AnyRouter } from "@tanstack/react-router";
 import { liveOnlyHeader, savedAnswerHeader } from "../src/offline.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { stopFollowingChanges } from "./api.ts";
@@ -976,3 +985,582 @@ test.describe("with a service worker", () => {
     }
   });
 });
+
+for (const width of [1280, 390]) {
+  test(`people save and open workspace views at ${width}px`, async ({
+    page,
+    context,
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize({ width, height: 900 });
+    const { api } = await workspace();
+    const makeTeam = (name: string) =>
+      api.request(createProjectRoute, {
+        body: {
+          name,
+          key: `V${uniqueSuffix().toUpperCase()}`,
+          visibility: "private",
+        },
+      });
+    const [harbor, studio] = await Promise.all([
+      makeTeam("Harbor"),
+      makeTeam("Studio"),
+    ]);
+    const writer = await newReader(api, harbor, "Sasha Reed");
+    const reader = await newReader(api, harbor, "Avery Clark");
+    await api.request(setProjectMemberRoute, {
+      params: { key: studio.key, actorId: writer.user.id },
+      body: { role: "member" },
+    });
+    await api.request(updateUserRoute, {
+      params: { id: reader.user.id },
+      body: { role: "admin" },
+    });
+    const todo = async (team: typeof harbor) => {
+      const { data } = await api.request(listStatusesRoute, {
+        params: { key: team.key },
+      });
+      const status = data.find(({ type }) => type === "unstarted");
+      if (!status) throw new Error(`Missing Todo in ${team.name}`);
+      return status;
+    };
+    const [atHarbor, atStudio] = await Promise.all([
+      todo(harbor),
+      todo(studio),
+    ]);
+    const makeTask = async (status: Status, title: string, priority: 2 | 3) =>
+      (
+        await api.request(createTaskRoute, {
+          body: {
+            projectId: status.projectId,
+            statusId: status.id,
+            title,
+            priority,
+          },
+        })
+      ).task;
+    const [lantern, inventory, shipment] = await Promise.all([
+      makeTask(atHarbor, "Harbor lantern", 2),
+      makeTask(atHarbor, "Harbor inventory", 3),
+      makeTask(atStudio, "Studio shipment", 2),
+    ]);
+    const teams: WorkspaceViewFilter = [
+      { field: "team", operator: "is", values: [harbor.id, studio.id] },
+    ];
+    const priority: WorkspaceViewFilter = [
+      { field: "priority", operator: "is", values: ["2"] },
+    ];
+    const taskLink = (task: typeof lantern, at = page) =>
+      at.getByRole("link", {
+        name: `${task.identifier} ${task.title}`,
+        exact: true,
+      });
+    const heading = (name: string, at = page) =>
+      at.getByRole("heading", { name, exact: true });
+    const titleButton = (name: string) => heading(name).getByRole("button");
+    const choose = async (field: string, names: string[], at = page) => {
+      const touch = width === 390 && at !== page;
+      const trigger = at.getByRole("button", { name: "Filter", exact: true });
+      const entry = at.getByRole("menuitem", { name: field, exact: true });
+      if (touch) {
+        await trigger.tap();
+        await entry.tap();
+      } else {
+        await trigger.click();
+        await entry.hover();
+      }
+      for (const name of names) {
+        const value = at.getByRole("menuitemcheckbox", { name, exact: true });
+        if (touch) await value.tap();
+        else await value.click();
+      }
+      await at.keyboard.press("Escape");
+    };
+    const capture = async (state: string) => {
+      const path = process.env.RESOLAY_CAPTURES_DIR;
+      if (!path || process.env.E2E_DELAY_SEED) return;
+      await mkdir(path, { recursive: true });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({
+          path: join(
+            path,
+            `workspace-saving-${state}-${width}-${colorScheme}.png`,
+          ),
+        });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+    };
+    const viewAction = async (name: string) => {
+      await page.getByRole("button", { name: "View options" }).click();
+      await page.getByRole("menuitem", { name, exact: true }).click();
+    };
+    const dialog = page.getByRole("dialog");
+    const name = "Harbor and Studio";
+    const longer =
+      "The schedule of work across Harbor and Studio for the autumn handoff";
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const showSidebar = page.getByRole("button", { name: "Open navigation" });
+    const favorites = page.getByRole("list", { name: "Favorites" });
+    const list = page
+      .getByRole("group", { name: "Layout" })
+      .getByRole("link", { name: "List" });
+
+    await openSignedIn(page, writer.api, "/views");
+    await choose("Team", ["Harbor", "Studio"]);
+    await list.click();
+    await page.keyboard.press("Alt+v");
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("checkbox", { name: "Show in my sidebar" }),
+    ).toBeChecked();
+    await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+    await capture("dialog");
+    const created = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === createWorkspaceViewRoute.path &&
+        response.request().method() === "POST" &&
+        response.status() === 201,
+    );
+    await dialog
+      .getByRole("button", { name: "Save view", exact: true })
+      .click();
+    const id = ViewId.parse((await (await created).json()).id);
+    const open = `/views/${id}`;
+    const read = () =>
+      writer.api.request(getWorkspaceViewRoute, { params: { id } });
+    await expect(heading(name)).toBeVisible();
+    await expect(page).toHaveURL(open);
+    await expect(list).toHaveAttribute("aria-current", "page");
+    await expect(taskLink(shipment)).toBeVisible();
+    if (width === 390) await showSidebar.click();
+    const favorite = favorites.getByRole("link", { name, exact: true });
+    await expect(favorite).toHaveAttribute("href", open);
+    await expect(favorite).toHaveAttribute("aria-current", "page");
+    await capture("star");
+    await page.getByRole("link", { name: "Views", exact: true }).click();
+    await expect(heading("All teams")).toBeVisible();
+    if (width === 390) await showSidebar.click();
+    await favorite.click();
+    await expect(page).toHaveURL(open);
+    await expect(heading(name)).toBeVisible();
+
+    await choose("Priority", ["High"]);
+    await expect(taskLink(inventory)).toHaveCount(0);
+    const draft = page.url();
+    await page.reload();
+    await expect(save).toBeVisible();
+    await expect(taskLink(lantern)).toBeVisible();
+    await expect(taskLink(inventory)).toHaveCount(0);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(taskLink(inventory)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(draft);
+    await expect(save).toBeVisible();
+    await expect(taskLink(shipment)).toBeVisible();
+    await capture("draft");
+
+    const byTeam = page
+      .getByRole("group", { name: "Group by" })
+      .getByRole("link", { name: "Team", exact: true });
+    await byTeam.click();
+    await page.getByRole("button", { name: "Save as new view" }).click();
+    await dialog.getByRole("textbox", { name: "Name" }).fill(longer);
+    await dialog
+      .getByRole("checkbox", { name: "Show in my sidebar" })
+      .uncheck();
+    await dialog.getByRole("button", { name: "Save as new view" }).click();
+    await expect(titleButton(longer)).toHaveAttribute("title", longer);
+    await expect(byTeam).toHaveAttribute("aria-current", "page");
+    const copy = page.url();
+    if (width === 390) await showSidebar.click();
+    await expect(
+      favorites.getByRole("link", { name: longer, exact: true }),
+    ).toHaveCount(0);
+    if (width === 390) await page.keyboard.press("Escape");
+    const catalog = (url: URL) => url.pathname === listWorkspaceViewsRoute.path;
+    await page.route(catalog, (route) => route.fulfill({ status: 503 }));
+    await page.reload();
+    await titleButton(longer).press("Enter");
+    const current = page.getByRole("menuitem", { name: longer });
+    await expect(current).toHaveAttribute("title", longer);
+    await expect(current).toHaveAttribute("aria-current", /^(true|page)$/);
+    const firstItem = page.getByRole("menuitem", {
+      name: "All teams",
+      exact: true,
+    });
+    await expect(firstItem).toBeVisible();
+    await expect(firstItem).not.toHaveAttribute("aria-current");
+    await expect(page.getByText("Personal", { exact: true })).toBeVisible();
+    await expect(page.getByText("Shared", { exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.unroute(catalog);
+    await page.reload();
+    await expect(titleButton(longer)).toBeVisible();
+    await moveFocusTo(page, "Tab", titleButton(longer));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Home");
+    await expect(firstItem).toBeFocused();
+    const originalItem = page.getByRole("menuitem", { name, exact: true });
+    await expect(originalItem).toBeVisible();
+    await moveFocusTo(page, "ArrowDown", originalItem);
+    await page.keyboard.press("Enter");
+    await expect(heading(name)).toBeVisible();
+
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
+    const previousTasks = (url: URL) =>
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.get("view") === id &&
+      url.searchParams.get("statusType") === "unstarted";
+    await page.route(
+      previousTasks,
+      async (route) => {
+        try {
+          const response = await fetchFromItsOwnAddress(route, context);
+          held.resolve();
+          await release.promise;
+          await route.fulfill({ response });
+        } finally {
+          delivered.resolve();
+        }
+      },
+      { times: 1 },
+    );
+    try {
+      await page.reload();
+      await held.promise;
+      await titleButton(name).press("Enter");
+      await expect(current).toBeVisible();
+      await page.keyboard.press("Home");
+      await moveFocusTo(page, "ArrowDown", current);
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(copy);
+      await expect(taskLink(lantern)).toBeVisible();
+    } finally {
+      release.resolve();
+    }
+    await delivered.promise;
+    await expect(taskLink(inventory)).toHaveCount(0);
+
+    await page.goto(draft);
+    await expect(save).toBeVisible();
+    await expect(taskLink(shipment)).toBeVisible();
+    const updatePath = updateWorkspaceViewRoute.path.replace("{id}", id);
+    const latest = [
+      { field: "text", operator: "is", values: ["Harbor"] },
+      { field: "priority", operator: "is", values: ["3"] },
+    ] satisfies WorkspaceViewFilter;
+    const old = await read();
+    const updateRequest = (url: URL) => url.pathname === updatePath;
+    await page.route(updateRequest, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      await writer.api.request(updateWorkspaceViewRoute, {
+        params: { id },
+        headers: { "if-match": `"${old.version}"` },
+        body: { filter: latest },
+      });
+      await route.fallback();
+    });
+    await save.click();
+    await expect(
+      page.getByText(
+        "This view changed meanwhile. Your changes are shown on top of the newest version.",
+      ),
+    ).toBeVisible();
+    await expect(page).toHaveURL(draft);
+    const chips = page.getByRole("region", { name: "Active filters" });
+    await expect(chips).toContainText("Text is Harbor");
+    await expect(chips).toContainText("Priority is High");
+    await expect(taskLink(lantern)).toBeVisible();
+    await expect(taskLink(inventory)).toHaveCount(0);
+    await expect(taskLink(shipment)).toHaveCount(0);
+    await page.unroute(updateRequest);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(taskLink(inventory)).toBeVisible();
+    await expect(taskLink(lantern)).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(draft);
+    await expect(taskLink(lantern)).toBeVisible();
+    const updated = page.waitForRequest(
+      (request) =>
+        request.method() === "PATCH" &&
+        new URL(request.url()).pathname === updatePath,
+    );
+    await save.click();
+    const patch = await updated;
+    expect(patch.postDataJSON()).toEqual({
+      filter: priority,
+      removeFields: [],
+    });
+    expect(patch.headers()["if-match"]).toBe(`"${old.version + 1}"`);
+    await expect(page).toHaveURL(open);
+    await expect(taskLink(lantern)).toBeVisible();
+
+    await chips.getByRole("button", { name: "Remove Priority filter" }).click();
+    await expect(save).toBeVisible();
+    const beforeRemoval = await read();
+    const removed = await writer.api.request(updateWorkspaceViewRoute, {
+      params: { id },
+      headers: { "if-match": `"${beforeRemoval.version}"` },
+      body: { removeFields: ["priority"] },
+    });
+    await page.reload();
+    await expect(save).toBeVisible();
+    await expect(taskLink(inventory)).toBeVisible();
+    await save.click();
+    await expect(page).toHaveURL(open);
+    expect((await read()).version).toBe(removed.version);
+
+    await viewAction("Rename…");
+    const renamed = "Harbor review";
+    await dialog.getByRole("textbox", { name: "Name" }).fill(renamed);
+    await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+    await expect(heading(renamed)).toBeVisible();
+    await viewAction("Share…");
+    await expect(
+      dialog.getByText(
+        "Everyone in this workspace, including agents, can read the name and search text.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText("Results depend on which teams you can see.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await titleButton(renamed).press("Enter");
+    await expect(page.getByText("Shared", { exact: true })).toBeVisible();
+    await capture("menu");
+    await page.keyboard.press("Escape");
+    await viewAction("Stop sharing");
+    await dialog
+      .getByRole("button", { name: "Stop sharing", exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
+    await viewAction("Remove from favorites");
+    await viewAction("Add to favorites");
+
+    const shared = await writer.api.request(createWorkspaceViewRoute, {
+      body: { name: "Shared delivery", shared: true, filter: teams },
+    });
+    const restrictedContext = await browser.newContext({
+      viewport: { width, height: 900 },
+      hasTouch: width === 390,
+      isMobile: width === 390,
+      serviceWorkers: "block",
+    });
+    try {
+      const restricted = await restrictedContext.newPage();
+      await stopFollowingChanges(restricted);
+      await openSignedIn(restricted, reader.api, `/views/${shared.id}`);
+      await expect(heading(shared.name, restricted)).toBeVisible();
+      await expect(taskLink(lantern, restricted)).toBeVisible();
+      await expect(taskLink(inventory, restricted)).toBeVisible();
+      const board = restricted.getByRole("region", {
+        name: "Board",
+        exact: true,
+      });
+      await expect(
+        board
+          .getByRole("region", { name: "Todo", exact: true })
+          .getByRole("heading"),
+      ).toHaveText("Todo2");
+      await expect(taskLink(shipment, restricted)).toHaveCount(0);
+      await expect(restricted.locator("body")).not.toContainText("Studio");
+      await expect(restricted.locator("body")).not.toContainText(studio.id);
+      await choose("Priority", ["High"], restricted);
+      await expect(taskLink(lantern, restricted)).toBeVisible();
+      await expect(taskLink(inventory, restricted)).toHaveCount(0);
+      const saveTransition = await restricted.evaluateHandle(() => {
+        const router = (window as Window & { __TSR_ROUTER__?: AnyRouter })
+          .__TSR_ROUTER__;
+        if (!router) throw new Error("The app router is not ready");
+        const replacing = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<boolean>();
+        const unblock = router.history.block({
+          enableBeforeUnload: false,
+          blockerFn: () => {
+            replacing.resolve();
+            return resume.promise;
+          },
+        });
+        let alerted = false;
+        const observer = new MutationObserver((records) => {
+          alerted ||= records.some(({ addedNodes }) =>
+            Array.from(addedNodes).some((node) =>
+              node.textContent?.includes("This view changed meanwhile."),
+            ),
+          );
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        return {
+          replacing: replacing.promise,
+          release: () => {
+            unblock();
+            resume.resolve(false);
+          },
+          sawAlert: () => {
+            observer.disconnect();
+            return alerted;
+          },
+        };
+      });
+      const todoReads: string[] = [];
+      const firstRead = Promise.withResolvers<void>();
+      restricted.on("request", (request) => {
+        const url = new URL(request.url());
+        if (
+          url.pathname === previewWorkspaceViewRoute.path &&
+          request.postDataJSON()?.statusType === "unstarted"
+        )
+          todoReads.push("preview");
+        else if (
+          url.pathname === listTasksRoute.path &&
+          url.searchParams.get("view") === shared.id &&
+          url.searchParams.get("statusType") === "unstarted"
+        )
+          todoReads.push("saved");
+        else return;
+        firstRead.resolve();
+      });
+      try {
+        await restricted
+          .getByRole("button", { name: "Save", exact: true })
+          .click();
+        await saveTransition.evaluate(({ replacing }) => replacing);
+        await firstRead.promise;
+      } finally {
+        await saveTransition.evaluate(({ release }) => release());
+      }
+      await expect(restricted).toHaveURL(`/views/${shared.id}`);
+      await expect(taskLink(lantern, restricted)).toBeVisible();
+      const alerted = await saveTransition.evaluate(({ sawAlert }) =>
+        sawAlert(),
+      );
+      expect({ alerted, todoReads }).toEqual({
+        alerted: false,
+        todoReads: ["saved"],
+      });
+      const answer = await writer.api.request(getWorkspaceViewRoute, {
+        params: { id: shared.id },
+      });
+      expect(
+        answer.filter.find(({ field }) => field === "team")?.values,
+      ).toEqual(expect.arrayContaining([harbor.id, studio.id]));
+
+      await writer.api.request(updateWorkspaceViewRoute, {
+        params: { id: shared.id },
+        headers: { "if-match": `"${answer.version}"` },
+        body: {
+          filter: [
+            { field: "team", operator: "is", values: [studio.id] },
+            { field: "text", operator: "isNot", values: ["draft"] },
+          ],
+        },
+      });
+      await restricted.reload();
+      const restrictedChips = restricted.getByRole("region", {
+        name: "Active filters",
+      });
+      await expect(restrictedChips).toContainText("Team is unavailable to you");
+      await expect(restrictedChips).toContainText("Text is not draft");
+      await expect(restrictedChips).not.toContainText(studio.id);
+      await expect(taskLink(lantern, restricted)).toHaveCount(0);
+      const removeTeam = restrictedChips.getByRole("button", {
+        name: "Remove Team filter",
+      });
+      if (width === 390) {
+        await restricted
+          .getByRole("button", { name: "Filter", exact: true })
+          .tap();
+        const menu = restricted.getByRole("menu", {
+          name: "Filter",
+          exact: true,
+        });
+        await expect(
+          menu.getByRole("menuitem", { name: /^(Team|Text)$/ }),
+        ).toHaveCount(0);
+        await menu
+          .getByRole("menuitem", { name: "Priority", exact: true })
+          .tap();
+        await expect(
+          restricted.getByRole("menu", { name: "Priority", exact: true }),
+        ).toBeVisible();
+        await restricted.keyboard.press("Escape");
+        const size = await removeTeam.boundingBox();
+        expect(size?.width).toBeGreaterThanOrEqual(24);
+        expect(size?.height).toBeGreaterThanOrEqual(24);
+      }
+      await removeTeam.click();
+      await expect(taskLink(lantern, restricted)).toBeVisible();
+
+      await restricted.goto(open);
+      await expect(heading("Workspace view", restricted)).toBeVisible();
+      await expect(
+        restricted.getByText(
+          "This view does not exist, or you cannot open it.",
+        ),
+      ).toBeVisible();
+      await expect(heading(renamed, restricted)).toHaveCount(0);
+      await restricted
+        .getByRole("link", { name: "All teams", exact: true })
+        .click();
+      await expect(heading("All teams", restricted)).toBeVisible();
+    } finally {
+      await restrictedContext.close();
+    }
+
+    const violations = (
+      await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze()
+    ).violations;
+    expect(violations).toEqual([]);
+    await expectNoHorizontalScroll(page);
+
+    await viewAction("Delete view…");
+    await expect(
+      dialog.getByText(`Delete “${renamed}”? Its tasks stay.`),
+    ).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Delete view", exact: true })
+      .click();
+    await expect(heading("All teams")).toBeVisible();
+    await page.goto(open);
+    await expect(heading("Workspace view")).toBeVisible();
+    await expect(
+      page.getByText("This view does not exist, or you cannot open it."),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "All teams", exact: true }).click();
+
+    await page.route(
+      (url) => url.pathname === createFavoriteRoute.path,
+      (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ status: 500 })
+          : route.fallback(),
+    );
+    await page.getByRole("button", { name: "Save view", exact: true }).click();
+    await dialog
+      .getByRole("textbox", { name: "Name" })
+      .fill("Workspace overview");
+    await dialog
+      .getByRole("button", { name: "Save view", exact: true })
+      .click();
+    await expect(heading("Workspace overview")).toBeVisible();
+    await expect(
+      page.getByText("The view was saved. It could not be added to Favorites."),
+    ).toBeVisible();
+    await setWorkerOffline(context, true);
+    await expect(
+      page.getByText("Connect to use workspace views."),
+    ).toBeVisible();
+    await expect(taskLink(lantern)).toHaveCount(0);
+    await setWorkerOffline(context, false);
+  });
+}

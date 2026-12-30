@@ -282,7 +282,7 @@ test("the first mention appears after a response restores the connection", async
   await say(task, "@me Check the list first.");
   await stopFollowingChanges(page);
   await page.clock.install();
-  const favorites = "**/api/v1/favorites";
+  const favorites = (url: URL) => url.pathname === "/api/v1/favorites";
   const answerFavorites = Promise.withResolvers<void>();
   await page.route(
     favorites,
@@ -297,7 +297,7 @@ test("the first mention appears after a response restores the connection", async
     const url = request.url();
     if (
       new URL(url).pathname.startsWith("/api/v1/") &&
-      !url.endsWith("/api/v1/favorites") &&
+      new URL(url).pathname !== "/api/v1/favorites" &&
       !mentionsRequest.test(url)
     )
       pending.add(request);

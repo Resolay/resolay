@@ -277,11 +277,14 @@ test("a private team that the person has left disappears with its actions, and c
   await page.getByRole("menuitem", { name: "Leave team…" }).click();
   const refreshing = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await page.route("**/api/v1/favorites", async (route) => {
-    refreshing.resolve();
-    await release.promise;
-    await route.fallback();
-  });
+  await page.route(
+    (url: URL) => url.pathname === "/api/v1/favorites",
+    async (route) => {
+      refreshing.resolve();
+      await release.promise;
+      await route.fallback();
+    },
+  );
   await page
     .getByRole("dialog", { name: `Leave ${first.name}?` })
     .getByRole("button", { name: "Leave team" })
@@ -346,7 +349,7 @@ for (const width of [1280, 390]) {
     });
     const taskPath = `/tasks/${task.identifier}`;
     const release = Promise.withResolvers<void>();
-    const favoritesPath = "**/api/v1/favorites";
+    const favoritesPath = (url: URL) => url.pathname === "/api/v1/favorites";
     await page.route(favoritesPath, async (route) => {
       await release.promise;
       await route.fallback();

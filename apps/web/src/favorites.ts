@@ -10,7 +10,12 @@ import { api } from "./api.ts";
 export const favoritesQuery = queryOptions({
   queryKey: ["favorites"],
   queryFn: async ({ signal }) =>
-    (await api.request(listFavoritesRoute, { signal })).data,
+    (
+      await api.request(listFavoritesRoute, {
+        query: { workspaceViews: "true" },
+        signal,
+      })
+    ).data,
   refetchInterval: 30_000,
 });
 
