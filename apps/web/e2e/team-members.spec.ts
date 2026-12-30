@@ -1,7 +1,11 @@
 import type { Page } from "@playwright/test";
 import {
   createAgentRoute,
+  createStatusRoute,
   createTeamRoute,
+  deleteStatusRoute,
+  listProjectMembersRoute,
+  listStatusesRoute,
   setProjectMemberRoute,
   type TeamVisibility,
   updateAgentRoute,
@@ -241,4 +245,256 @@ test("at 390 pixels the list opens from the team's page, and long names wrap bes
       .toBe(true);
   }
   await expectNoHorizontalScroll(page);
+});
+
+async function memberPicker() {
+  const { api, project } = await workspace();
+  const key = `P${uniqueSuffix(8).toUpperCase()}`;
+  const team = await api.request(createTeamRoute, {
+    body: { key, name: `Orchard ${key}`, visibility: "private" },
+  });
+  const reader = (region: string) =>
+    newReader(api, project, `Dispatch phone support for the ${region} region`);
+  const people = await Promise.all([
+    reader("North"),
+    reader("South"),
+    reader("West"),
+  ]);
+  const members = () =>
+    api.requestAll(listProjectMembersRoute, { params: { key: team.key } });
+  const memberWrite = (url: URL) =>
+    url.pathname.startsWith(`/api/v1/projects/${team.key}/members/`);
+  return {
+    api,
+    team,
+    people,
+    members,
+    memberWrite,
+    path: `/teams/${team.key}/settings/members`,
+  };
+}
+
+function memberFields(page: Page) {
+  const section = page.getByRole("region", { name: "Members", exact: true });
+  return {
+    section,
+    person: section.getByLabel("Add member"),
+    role: section.getByLabel("Role", { exact: true }),
+    add: section.getByRole("button", { name: "Add", exact: true }),
+  };
+}
+
+for (const width of [1280, 390]) {
+  test.describe(`adding a team member at ${width} pixels`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test("Add clears the person and role, and pressing it again sends no membership write", async ({
+      page,
+    }) => {
+      const { api, people, members, memberWrite, path } = await memberPicker();
+      const [chosen, ...others] = people;
+      const before = await members();
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (request.method() === "PUT" && memberWrite(url))
+          writes.push(url.pathname.split("/").at(-1) ?? "");
+      });
+      await openSignedIn(page, api, path);
+      const { section, person, role, add } = memberFields(page);
+      for (const { user } of others)
+        await expect(
+          person.locator(`option[value="${user.id}"]`),
+        ).toBeAttached();
+      await person.selectOption(chosen.user.id);
+      await role.selectOption("admin");
+      await add.click();
+      await expect(
+        section.getByLabel(`Role of ${chosen.user.displayName}`),
+      ).toHaveValue("admin");
+      await expect(
+        person.locator(`option[value="${chosen.user.id}"]`),
+      ).toHaveCount(0);
+      await add.evaluate((button: HTMLButtonElement) => button.click());
+      const after = await members();
+      expect(writes).toEqual([chosen.user.id]);
+      expect(after.map(({ actor }) => actor.id).sort()).toEqual(
+        [...before.map(({ actor }) => actor.id), chosen.user.id].sort(),
+      );
+      await expect(person).toHaveValue("");
+      await expect(role).toHaveValue("member");
+      await expect(person).toBeFocused();
+      await expect(add).toBeDisabled();
+    });
+
+    test("a failed Add keeps the chosen person and role", async ({ page }) => {
+      const { api, people, members, memberWrite, path } = await memberPicker();
+      const [chosen] = people;
+      await page.route(memberWrite, (route) => route.fulfill({ status: 500 }));
+      await openSignedIn(page, api, path);
+      const { section, person, role, add } = memberFields(page);
+      await person.selectOption(chosen.user.id);
+      await role.selectOption("admin");
+      await add.click();
+      await expect(section.getByRole("alert")).toHaveText(
+        "Internal Server Error",
+      );
+      await expect(person).toHaveValue(chosen.user.id);
+      await expect(role).toHaveValue("admin");
+      await expect(add).toBeEnabled();
+      expect((await members()).map(({ actor }) => actor.id)).not.toContain(
+        chosen.user.id,
+      );
+    });
+
+    test("adding a person in another session clears that choice", async ({
+      page,
+    }) => {
+      const { api, team, people, path } = await memberPicker();
+      const [chosen, other, owner] = people;
+      await api.request(setProjectMemberRoute, {
+        params: { key: team.key, actorId: owner.user.id },
+        body: { role: "admin" },
+      });
+      await openSignedIn(page, api, path);
+      const { section, person, add } = memberFields(page);
+      await person.selectOption(chosen.user.id);
+      await owner.api.request(setProjectMemberRoute, {
+        params: { key: team.key, actorId: chosen.user.id },
+        body: { role: "member" },
+      });
+      await page.clock.setFixedTime(Date.now() + 31_000);
+      await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+      );
+      await expect(
+        section.getByLabel(`Role of ${chosen.user.displayName}`),
+      ).toBeVisible();
+      await expect(
+        person.locator(`option[value="${other.user.id}"]`),
+      ).toBeAttached();
+      await expect(person).toHaveValue("");
+      await expect(add).toBeDisabled();
+    });
+
+    test("a choice made while Add is pending stays after it succeeds", async ({
+      page,
+    }) => {
+      const { api, people, memberWrite, path } = await memberPicker();
+      const [first, next] = people;
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(memberWrite, async (route) => {
+        started.resolve();
+        await release.promise;
+        await route.fallback();
+      });
+      await openSignedIn(page, api, path);
+      const { section, person, role, add } = memberFields(page);
+      await person.selectOption(first.user.id);
+      await role.selectOption("admin");
+      await add.click();
+      try {
+        await started.promise;
+        await person.selectOption(next.user.id);
+      } finally {
+        release.resolve();
+      }
+      await expect(
+        section.getByLabel(`Role of ${first.user.displayName}`),
+      ).toHaveValue("admin");
+      await expect(add).toBeEnabled();
+      await expect(person).toHaveValue(next.user.id);
+      await expect(role).toHaveValue("member");
+    });
+  });
+}
+
+test("at 390 pixels team settings show both long names and handles in full", async ({
+  page,
+}) => {
+  const { api, team, people, path } = await memberPicker();
+  const [first, second] = people;
+  for (const { user } of [first, second])
+    await api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: user.id },
+      body: { role: "member" },
+    });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSignedIn(page, api, path);
+  const { section } = memberFields(page);
+  for (const { user } of [first, second]) {
+    const row = section.getByRole("listitem").filter({
+      has: page.getByRole("button", { name: `Remove ${user.displayName}` }),
+    });
+    const handle = row.getByText(`@${user.handle}`, { exact: true });
+    await handle.scrollIntoViewIfNeeded();
+    await expect(row).toContainText(`${user.displayName} @${user.handle}`);
+    await expect
+      .poll(() =>
+        handle.evaluate((element) => {
+          const name = element.parentElement;
+          if (!name) return false;
+          const bounds = name.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(name);
+          return [...text.getClientRects()].every(
+            (line) =>
+              line.left >= bounds.left - 1 &&
+              line.right <= bounds.right + 1 &&
+              line.top >= bounds.top - 1 &&
+              line.bottom <= bounds.bottom + 1,
+          );
+        }),
+      )
+      .toBe(true);
+  }
+  await expectNoHorizontalScroll(page);
+});
+
+test("deleting a status requires another choice when the selected destination is gone", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const suffix = uniqueSuffix();
+  const project = await api.request(createTeamRoute, {
+    body: { key: `P${suffix.toUpperCase()}`, name: `Orchard ${suffix}` },
+  });
+  const params = { key: project.key };
+  const source = await api.request(createStatusRoute, {
+    params,
+    body: { type: "started", name: `Review ${suffix}`, color: "#64748b" },
+  });
+  const destination = await api.request(createStatusRoute, {
+    params,
+    body: { type: "started", name: `Ready ${suffix}`, color: "#64748b" },
+  });
+  const { data: statuses } = await api.request(listStatusesRoute, { params });
+  const other = statuses.find(
+    ({ id }) => id !== source.id && id !== destination.id,
+  );
+  if (!other) throw new Error("Another status is available");
+  await openSignedIn(page, api, `/teams/${project.key}/settings/statuses`);
+  await page.getByRole("button", { name: `Delete ${source.name}` }).click();
+  const dialog = page.getByRole("dialog", { name: `Delete ${source.name}` });
+  const moveTo = dialog.getByLabel("Move tasks to");
+  await moveTo.selectOption(destination.id);
+  await api.request(deleteStatusRoute, {
+    params: { id: destination.id },
+    query: { moveTo: other.id },
+  });
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(moveTo.locator(`option[value="${destination.id}"]`)).toHaveCount(
+    0,
+  );
+  await expect(moveTo).toHaveValue("");
+  await dialog.getByRole("button", { name: "Delete status" }).click();
+  await expect(dialog).toBeVisible();
+  const { data: after } = await api.request(listStatusesRoute, { params });
+  expect(after).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: source.id })]),
+  );
 });
