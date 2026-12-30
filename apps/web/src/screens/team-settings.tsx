@@ -303,9 +303,9 @@ function Members({ project }: { project: Project }) {
     <>
       <ul className={rows}>
         {members.map(({ actor, role, workspaceRole }) => (
-          <li key={actor.id} className={row}>
-            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="min-w-0 truncate">
+          <li key={actor.id} className={`${row} max-md:flex-wrap`}>
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 max-md:basis-full">
+              <span className="min-w-0 max-md:wrap-anywhere md:truncate">
                 {actor.displayName}{" "}
                 <span className="text-ink-muted">@{actor.handle}</span>
               </span>
@@ -365,16 +365,19 @@ function AddMember({
   project: Project;
   candidates: { id: ActorId; displayName: string; handle: string }[];
 }) {
-  const add = useSettingsWrite(project, (form: FormData) => {
-    const actorId = candidates.find(
-      (actor) => actor.id === textOf(form, "actorId"),
-    )?.id;
-    if (actorId === undefined) throw new Error("Choose someone to add.");
-    return api.request(setProjectMemberRoute, {
-      params: { key: project.key, actorId },
-      body: { role: textOf(form, "role") === "admin" ? "admin" : "member" },
-    });
-  });
+  const [picked, setPicked] = useState("");
+  const [role, setRole] = useState<ProjectRole>("member");
+  const person = useRef<HTMLSelectElement>(null);
+  const actorId = candidates.find((actor) => actor.id === picked)?.id;
+  if (picked && !actorId) setPicked("");
+  const add = useSettingsWrite(
+    project,
+    ({ actorId, role }: { actorId: ActorId; role: ProjectRole }) =>
+      api.request(setProjectMemberRoute, {
+        params: { key: project.key, actorId },
+        body: { role },
+      }),
+  );
   if (candidates.length === 0) {
     return (
       <p className="text-[13px] text-ink-muted">
@@ -387,10 +390,27 @@ function AddMember({
       className="grid grid-cols-1 items-end md:grid-cols-[minmax(0,1fr)_10rem_auto] gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        add.mutate(new FormData(event.currentTarget));
+        if (!actorId || add.isPending) return;
+        add.mutate(
+          { actorId, role },
+          {
+            onSuccess: () => {
+              setPicked((current) => (current === actorId ? "" : current));
+              setRole("member");
+              person.current?.focus();
+            },
+          },
+        );
       }}
     >
-      <SelectField label="Add member" name="actorId" required defaultValue="">
+      <SelectField
+        ref={person}
+        label="Add member"
+        name="actorId"
+        required
+        value={actorId ?? ""}
+        onChange={(event) => setPicked(event.currentTarget.value)}
+      >
         <option value="" disabled>
           Choose someone
         </option>
@@ -400,14 +420,25 @@ function AddMember({
           </option>
         ))}
       </SelectField>
-      <SelectField label="Role" name="role" defaultValue="member">
+      <SelectField
+        label="Role"
+        name="role"
+        value={role}
+        onChange={(event) =>
+          setRole(event.currentTarget.value === "admin" ? "admin" : "member")
+        }
+      >
         {Object.entries(roleLabels).map(([value, label]) => (
           <option key={value} value={value}>
             {label}
           </option>
         ))}
       </SelectField>
-      <Button type="submit" variant="primary" disabled={add.isPending}>
+      <Button
+        type="submit"
+        variant="primary"
+        disabled={!actorId || add.isPending}
+      >
         Add
       </Button>
       <div className="md:col-span-3">
@@ -751,16 +782,24 @@ function DeleteStatus({
   others: Status[];
 }) {
   const [open, setOpen] = useState(false);
-  const remove = useSettingsWrite(project, (form: FormData) => {
-    const moveTo = others.find((each) => each.id === textOf(form, "moveTo"));
-    if (moveTo === undefined) throw new Error("Choose a status for its tasks.");
-    return api.request(deleteStatusRoute, {
+  const [picked, setPicked] = useState("");
+  const choices = others.filter((each) => each.id !== status.id);
+  const moveTo = choices.find((each) => each.id === picked)?.id;
+  if (picked && !moveTo) setPicked("");
+  const remove = useSettingsWrite(project, (moveTo: Status["id"]) =>
+    api.request(deleteStatusRoute, {
       params: { id: status.id },
-      query: { moveTo: moveTo.id },
-    });
-  });
+      query: { moveTo },
+    }),
+  );
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(open) => {
+        if (open) setPicked(choices[0]?.id ?? "");
+        setOpen(open);
+      }}
+    >
       <DialogTrigger asChild>
         <Button variant="ghost" aria-label={`Delete ${status.name}`}>
           Delete
@@ -775,19 +814,25 @@ function DeleteStatus({
             className="grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              remove.mutate(new FormData(event.currentTarget), {
-                onSuccess: () => setOpen(false),
-              });
+              if (moveTo)
+                remove.mutate(moveTo, { onSuccess: () => setOpen(false) });
             }}
           >
-            <SelectField label="Move tasks to" name="moveTo" required>
-              {others
-                .filter((each) => each.id !== status.id)
-                .map((each) => (
-                  <option key={each.id} value={each.id}>
-                    {each.name}
-                  </option>
-                ))}
+            <SelectField
+              label="Move tasks to"
+              name="moveTo"
+              required
+              value={moveTo ?? ""}
+              onChange={(event) => setPicked(event.currentTarget.value)}
+            >
+              <option value="" disabled>
+                Choose a status
+              </option>
+              {choices.map((each) => (
+                <option key={each.id} value={each.id}>
+                  {each.name}
+                </option>
+              ))}
             </SelectField>
             <ErrorAlert error={remove.error} />
             <Button type="submit" variant="primary" disabled={remove.isPending}>

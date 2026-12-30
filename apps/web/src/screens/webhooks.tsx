@@ -484,6 +484,9 @@ function KindFields({
   errors: ReadonlyMap<string, string>;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
+  const [picked, setPicked] = useState<string>(projects[0]?.id ?? "");
+  const teamId = projects.find(({ id }) => id === picked)?.id;
+  if (picked && !teamId) setPicked("");
   const id = useId();
   return (
     <fieldset className="grid gap-2">
@@ -515,8 +518,13 @@ function KindFields({
                 name="teamId"
                 required
                 disabled={chosen !== "team"}
+                value={teamId ?? ""}
+                onChange={(event) => setPicked(event.currentTarget.value)}
                 error={errors.get("/teamId")}
               >
+                <option value="" disabled>
+                  Choose a team
+                </option>
                 {projects.map(({ id, name, key }) => (
                   <option key={id} value={id}>
                     {name} ({key})

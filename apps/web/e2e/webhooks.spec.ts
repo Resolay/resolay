@@ -7,6 +7,8 @@ import {
   createAgentRoute,
   createProjectRoute,
   createWebhookRoute,
+  deleteTeamRoute,
+  getTeamDeletionPreviewRoute,
   getWebhookRoute,
   problemType,
   setAgentWebhookRoute,
@@ -27,6 +29,40 @@ import { openSettings } from "./workspace-menu.ts";
 test.use({
   ...unrecorded,
   permissions: ["clipboard-read", "clipboard-write"],
+});
+
+test("a webhook needs another team choice when the selected team is deleted", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const suffix = uniqueSuffix();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `H${suffix.toUpperCase()}`, name: `Relay ${suffix}` },
+  });
+  const params = { key: team.key };
+  await openSignedIn(page, api, "/settings/admin/webhooks");
+  await page.getByRole("button", { name: "New webhook" }).click();
+  const form = page.getByRole("form", { name: "New webhook" });
+  const teamField = form.getByRole("combobox", { name: "Team" });
+  await teamField.selectOption(team.id);
+  await form.getByLabel("URL").fill("https://example.test/webhook");
+  const { token } = await api.request(getTeamDeletionPreviewRoute, { params });
+  await api.request(deleteTeamRoute, {
+    params,
+    body: { key: team.key, token },
+    headers: { "idempotency-key": randomUUID() },
+  });
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(teamField.locator(`option[value="${team.id}"]`)).toHaveCount(0);
+  await expect(
+    teamField.locator(`option[value="${project.id}"]`),
+  ).toBeAttached();
+  await expect(teamField).toHaveValue("");
+  await form.getByRole("button", { name: "Create webhook" }).click();
+  await expect(teamField).toBeFocused();
 });
 
 async function startReceiver() {
