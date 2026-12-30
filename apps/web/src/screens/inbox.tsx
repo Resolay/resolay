@@ -41,15 +41,17 @@ import {
   useState,
 } from "react";
 import {
-  api,
+  keepaliveApi as api,
   editInbox,
   editOutcomeNotices,
+  enqueueInbox,
   type InboxEdit,
   inboxQuery,
   inboxScope,
   offlineMessage,
   outcomeNoticesQuery,
   refreshInbox,
+  trackInboxWrite,
 } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
@@ -160,32 +162,60 @@ export function useInboxChanges(
       advance,
     ) => {
       const changed = error === null && answer !== null;
-      if (undo) undo.waiting = changed ? undefined : "refused";
       settle?.(changed);
       if (error) setError(undo?.failure ? new Error(undo.failure) : error);
-      const refreshed = refreshInbox(queryClient);
+      trackInboxWrite(queryClient, -1);
+      const refreshed = refreshInbox(queryClient, true);
       if (advance) await refreshed;
       if (undo) notice?.show(undo, changed);
       if (undo && changed && !undo.sent) await advance?.(undo, focusStayed);
     },
-    scope: inboxScope,
   });
   const sendWith = (
     request: Change["send"],
     settle?: ReturnType<typeof editInbox>,
     undo?: Undo,
+    target?: string,
   ) => {
-    setError(null);
-    if (undo) notice?.start(undo);
+    if (trackInboxWrite(queryClient, 1)) setError(null);
+    const run = () =>
+      enqueueInbox(queryClient, target, async () => {
+        let ok = false;
+        try {
+          const answer = await request();
+          ok = answer !== null;
+          return answer;
+        } finally {
+          if (undo) undo.waiting = ok ? undefined : "refused";
+        }
+      });
+    if (undo) {
+      const takeBack = undo.request;
+      undo.request = () =>
+        enqueueInbox(queryClient, target, () =>
+          undo.waiting === "refused" ? Promise.resolve() : takeBack(),
+        );
+      notice?.start(undo);
+    }
     change.mutate({
-      send: request,
+      send: run,
       ...(undo && { undo }),
       ...(settle && { settle }),
       focusStayed: watchFocus(),
     });
   };
-  const send = (request: Change["send"], edit: InboxEdit, undo?: Undo) =>
-    sendWith(request, onDone ? undefined : editInbox(queryClient, edit), undo);
+  const send = (
+    request: Change["send"],
+    edit: InboxEdit,
+    undo?: Undo,
+    target?: string,
+  ) =>
+    sendWith(
+      request,
+      onDone ? undefined : editInbox(queryClient, edit),
+      undo,
+      target,
+    );
   const update = (id: NotificationId, body: UpdateNotification) =>
     api.request(updateNotificationRoute, { params: { id }, body });
   const updateNotice = (
@@ -216,10 +246,12 @@ export function useInboxChanges(
   return {
     error,
     pending: change.isPending,
-    markRead: (id: NotificationId, read: boolean) =>
+    markRead: (id: NotificationId, read: boolean, identifier: string) =>
       send(
         () => update(id, { read }),
         setRead((i) => i.id === id, read ? new Date().toISOString() : null),
+        undefined,
+        `task:${identifier}`,
       ),
     markNoticeRead: (id: OutcomeNoticeId, read: boolean) =>
       sendWith(
@@ -233,6 +265,8 @@ export function useInboxChanges(
                 read ? new Date().toISOString() : null,
               ),
             ),
+        undefined,
+        `notice:${id}`,
       ),
     snooze: (
       { id, task, snoozedUntilAt }: Notification,
@@ -251,6 +285,7 @@ export function useInboxChanges(
             item.id === id ? { ...item, snoozedUntilAt: until } : item,
           ),
         undo,
+        `task:${task.identifier}`,
       );
     },
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
@@ -268,6 +303,7 @@ export function useInboxChanges(
           request: () =>
             api.request(restoreNotificationRoute, { params: { id } }),
         },
+        `task:${task.identifier}`,
       ),
     archiveNotice: (item: OutcomeNotice) =>
       sendWith(
@@ -283,6 +319,7 @@ export function useInboxChanges(
           paths: ["/inbox"],
           request: () => updateNotice(item.id, { archived: false }),
         },
+        `notice:${item.id}`,
       ),
     readAll: (
       upToId: NotificationId | null,
@@ -584,6 +621,7 @@ export function InboxScreen({ tab }: { tab: InboxTab }) {
         inbox.markRead(
           focused.entry.item.id,
           focused.entry.item.readAt === null,
+          focused.entry.item.task.identifier,
         );
       } else {
         inbox.markNoticeRead(

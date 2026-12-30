@@ -16,7 +16,7 @@ export function useAgentMentions(enabled = true) {
   const inbox = useInboxChanges();
   const mentions = ((enabled && list.data) || [])
     .flatMap(({ id, task, holderMention }): AgentMention[] => {
-      const markRead = () => inbox.markRead(id, true);
+      const markRead = () => inbox.markRead(id, true, task.identifier);
       return holderMention ? [{ ...holderMention, task, markRead }] : [];
     })
     .sort((a, b) => a.at.localeCompare(b.at));

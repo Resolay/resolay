@@ -245,9 +245,24 @@ export const inventory = {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
   },
+  "inbox-task-write-order": {
+    actions: ["markRead", "markUnread", "settle"],
+    invariants: ["lastChoiceWins"],
+  },
   "inbox-write-burst": {
-    actions: ["enqueue", "settle", "startRead", "answerRead"],
-    invariants: ["visibleRowsMatchWrites", "oneRefreshPerDrain"],
+    actions: [
+      "enqueue",
+      "settle",
+      "requestUndo",
+      "finishUndo",
+      "startRead",
+      "answerRead",
+    ],
+    invariants: [
+      "visibleRowsMatchWrites",
+      "oneRefreshPerDrain",
+      "undoWaitsForArchive",
+    ],
   },
   "notification-poll": {
     actions: ["publish", "fanOut", "look", "read"],
@@ -1050,6 +1065,11 @@ export const checks = {
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/inbox-task-write-order.tla.ts": {
+    inventory: inventory["inbox-task-write-order"],
+    minimumStates: 8,
     singleWorker: true,
   },
   "formal/inbox-write-burst.tla.ts": {
@@ -1872,17 +1892,30 @@ export const checks = {
     "markRead refresh",
     valueIs("shownRead", false),
   ),
+  "formal/mutants/inbox-task-write-order-unserialized.tla.ts": mutant(
+    "inbox-task-write-order",
+    "lastChoiceWins",
+    "markRead markUnread settle(1) settle(0)",
+    valueIs("storedRead", true),
+    valueIs("latestRead", false),
+  ),
   "formal/mutants/inbox-write-burst-early-refresh.tla.ts": mutant(
     "inbox-write-burst",
     "oneRefreshPerDrain",
-    "enqueue enqueue settle(*)",
+    "enqueue(*) enqueue(*) settle(*,*)",
     valueIs("refreshes", 1),
   ),
   "formal/mutants/inbox-write-burst-stale-answer.tla.ts": mutant(
     "inbox-write-burst",
     "visibleRowsMatchWrites",
-    "startRead settle(true) answerRead",
+    "startRead settle(*,true) answerRead",
     valueIs("shown", 3),
+  ),
+  "formal/mutants/inbox-write-burst-undo-races-archive.tla.ts": mutant(
+    "inbox-write-burst",
+    "undoWaitsForArchive",
+    "enqueue(*) requestUndo(*)",
+    valueIs("undoRaced", true),
   ),
   "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
     "notification-poll",
