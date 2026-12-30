@@ -804,8 +804,7 @@ export const TaskListQuery = PageQuery.extend({
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
-export const TaskListInput = TaskListQuery.extend({
-  joined: JoinedTasks,
+export const TaskListInput = TaskListQuery.omit({ joined: true }).extend({
   team: ProjectKey.optional(),
   statusType: z
     .union([StatusType, z.array(StatusType).min(1)])
