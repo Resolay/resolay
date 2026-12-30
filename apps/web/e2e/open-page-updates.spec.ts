@@ -22,6 +22,8 @@ import {
   changeCheckAnswered,
   nextChangeCheck,
   returnToWindow,
+  stopFollowingChanges,
+  watchReads,
 } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
@@ -76,6 +78,7 @@ test("a project keeps its keyboard focus when renamed and clears focus when remo
   const list = (url: URL) =>
     url.pathname === "/api/v1/outcomes" &&
     url.searchParams.get("team") === team.key;
+  const reads = watchReads(page, (request) => list(new URL(request.url())));
   const holdList = async () => {
     const requested = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -129,7 +132,9 @@ test("a project keeps its keyboard focus when renamed and clears focus when remo
   expect((await stored()).outcomeId).toBe(second.id);
   expect(focusedDuringRefresh).toBe(second.name);
 
+  const reopened = reads.next();
   await picker.press("Enter");
+  await reads.settled(reopened);
   await expect(option(first.name)).toBeVisible();
   await page.keyboard.press("f");
   await expect(option(first.name)).toBeFocused();
@@ -150,7 +155,7 @@ test("a project keeps its keyboard focus when renamed and clears focus when remo
     (response) => list(new URL(response.url())) && response.status() === 429,
   );
   await returnToWindow(page);
-  await (await refused).finished();
+  await reads.settled(refused);
   await expect(option(first.name)).toBeFocused();
   await api.request(archiveOutcomeRoute, { params: { id: first.id } });
   await returnToWindow(page);
@@ -169,6 +174,22 @@ test("removing a focused teammate leaves the assignee in place", async ({
   const task = await newTask("Install the lights", {
     assigneeId: reader.user.id,
   });
+  const reads = [
+    `/api/v1/projects/${team.key}/members`,
+    `/api/v1/tasks/${task.identifier}`,
+  ].map((path) =>
+    watchReads(page, (request) => new URL(request.url()).pathname === path),
+  );
+  const directoryAnswered = () =>
+    page.waitForResponse(
+      async (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/v1/actors" &&
+        response.ok() &&
+        (await response.json()).nextCursor === null,
+    );
+  await stopFollowingChanges(page);
+  const initialDirectory = directoryAnswered();
   await openSignedIn(page, reader.api, taskUrl(task));
   const picker = page.getByRole("button", { name: /^Assignee: / });
   const menu = page.getByRole("menu");
@@ -178,12 +199,16 @@ test("removing a focused teammate leaves the assignee in place", async ({
   const refresh = async () => {
     const now = await page.evaluate(() => Date.now());
     await page.clock.setFixedTime(now + 31_000);
+    const directory = directoryAnswered();
+    const pending = reads.map((read) => read.settled(read.next()));
     await returnToWindow(page);
+    await Promise.all([directory, ...pending]);
   };
   await picker.press("Enter");
   await expect(option).toBeVisible();
   await page.keyboard.press("t");
   await expect(option).toBeFocused();
+  await Promise.all([initialDirectory, ...reads.map((read) => read.settled())]);
 
   await api.request(removeProjectMemberRoute, {
     params: { key: team.key, actorId: teammate.user.id },
