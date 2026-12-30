@@ -332,12 +332,8 @@ test("shared workspace filter edits create a version for visible readers", async
   const beforeHidden = view(await editor.get(`${path}/${withHidden.id}`));
   const beforeVisible = view(await editor.get(`${path}/${visibleOnly.id}`));
   const filter = [is("team", visible.id)];
-  const updatedHidden = view(
-    await editor.edit(withHidden.id, { filter }),
-  );
-  const updatedVisible = view(
-    await editor.edit(visibleOnly.id, { filter }),
-  );
+  const updatedHidden = view(await editor.edit(withHidden.id, { filter }));
+  const updatedVisible = view(await editor.edit(visibleOnly.id, { filter }));
   expect(updatedHidden.version).toBe(2);
   expect(updatedVisible.version).toBe(2);
   expect(updatedHidden.updatedAt).not.toBe(beforeHidden.updatedAt);

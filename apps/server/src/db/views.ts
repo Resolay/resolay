@@ -453,6 +453,7 @@ export async function updateView(
   if (unknown.length)
     return { refusal: { problem: "validation", errors: unknown } };
   const before = one(await shown(tx, [row], caller));
+  const alwaysChange = !row.projectId && patch.filter !== undefined;
   if (!row.projectId && (patch.filter || removeFields)) {
     const next = new Map(row.filter.map((c) => [c.field, c]));
     for (const field of removeFields ?? []) next.delete(field);
@@ -476,13 +477,15 @@ export async function updateView(
     if (Object.keys(preferences).length)
       await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });
   }
-  const changed = Object.entries(patch).some(
-    ([key, value]) =>
-      !isDeepStrictEqual(
-        value,
-        key === "filter" ? row.filter : before[key as keyof View],
-      ),
-  );
+  const changed =
+    alwaysChange ||
+    Object.entries(patch).some(
+      ([key, value]) =>
+        !isDeepStrictEqual(
+          value,
+          key === "filter" ? row.filter : before[key as keyof View],
+        ),
+    );
   if (!changed)
     return { result: await forReader(tx, caller, before), events: [] };
   const updated = await tx
