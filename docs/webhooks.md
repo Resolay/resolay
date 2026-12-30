@@ -42,7 +42,7 @@ From 0.8.0 the server refuses these requests, which earlier versions accepted:
 | `POST /api/v1/webhooks` without `resource`                                                                                                 | `400`                                                       | `resource: "team"` with `teamId`, or `resource: "workspace"`                                                          |
 | `POST /api/v1/webhooks` with a `filter.projectIds` or `filter.teamIds` that is not empty                                                   | `400`                                                       | One Team webhook for each Team                                                                                        |
 
-The scopes of an existing key cannot be changed, so create a new one. An older webhook keeps its filter. Its creator can change or delete it while they are a workspace owner or admin.
+The scopes of an existing key cannot be changed, so create a new one. An older webhook keeps its filter. Its creator can change or delete it while they are a workspace owner or admin. If the creator becomes a member, deliveries already queued continue, but the webhook skips events from that period even after the creator becomes an owner or admin again.
 
 ## Custom headers
 

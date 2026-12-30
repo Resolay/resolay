@@ -1,10 +1,11 @@
-import { and, eq, isNotNull, or } from "drizzle-orm";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { actsAsWorkspaceAdmin } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import {
   activeProject,
   actor,
   appUser,
+  event,
   project,
   projectMember,
   type webhookSubscription,
@@ -81,12 +82,22 @@ export async function matchableOf(
     typeof webhookSubscription.$inferSelect,
     "id" | "ownerId" | "filter" | "resource" | "teamId"
   >,
+  after: number,
 ): Promise<MatchableSubscription> {
   const { id, filter, resource, teamId } = subscription;
   if (resource === "legacy") {
     const owner = await viewerOf(db, subscription.ownerId);
     const projectIds = filter.projectIds.map((team) => team.toLowerCase());
-    return { id, filter: { ...filter, projectIds }, resource, owner };
+    const previous = sql<string>`${event.data}->'previous'->>'role'`;
+    const roles = owner.isAdmin
+      ? await db
+          .select({ seq: event.seq, previous })
+          .from(event)
+          .where(sql`seq > ${after} AND type = 'actor.updated'
+            AND subject_id = ${owner.id} AND ${previous} IS NOT NULL`)
+          .orderBy(event.seq)
+      : [];
+    return { id, filter: { ...filter, projectIds }, resource, owner, roles };
   }
   return teamId
     ? { id, filter, resource: "team", teamId }

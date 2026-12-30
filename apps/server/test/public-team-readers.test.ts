@@ -191,7 +191,7 @@ async function smtpSink() {
   };
 }
 
-test("GET /events follows public periods and current visibility, preserves own removal, and keeps tokens, MCP, agents and legacy webhooks unchanged", async () => {
+test("GET /events follows public periods and current visibility, preserves own removal, and keeps public visits out of tokens without admin, MCP, agents and older webhooks", async () => {
   const workspace = await setUpWorkspace();
   const lead = await addUser(workspace, "lead");
   const noah = await addUser(workspace, "noah");
@@ -309,7 +309,7 @@ test("GET /events follows public periods and current visibility, preserves own r
       .filter((row) => subscriptionMatches(hook, row))
       .map((row) => row.seq);
   };
-  expect(await legacyOf(noah.id)).toEqual([noahRemoval]);
+  expect(await legacyOf(noah.id)).toEqual([]);
   expect(await legacyOf(ada.id)).toEqual([]);
 
   const close1 = await setVisibility(workspace, ops.id, lead.id, "private");
@@ -354,7 +354,7 @@ test("GET /events follows public periods and current visibility, preserves own r
     noahRemoval,
   ]);
   expect(await teamEventSeqs(workspace, botAccess, ops.id)).toEqual([]);
-  expect(await legacyOf(noah.id)).toEqual([noahRemoval]);
+  expect(await legacyOf(noah.id)).toEqual([]);
   expect(await legacyOf(ada.id)).toEqual([]);
 
   await assertVisibleParity(

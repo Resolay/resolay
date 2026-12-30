@@ -477,7 +477,11 @@ export function registerWebhookRoutes(
     if (oldest?.seq == null || fromSeq < oldest.seq) {
       return problem(c, "events-pruned", { oldestSeq: oldest?.seq ?? null });
     }
-    const matchable = await matchableOf(db, subscription);
+    const through =
+      subscription.resource === "legacy" && subscription.ownerKind === "human"
+        ? lte(event.seq, await headSeq(db))
+        : undefined;
+    const matchable = await matchableOf(db, subscription, fromSeq);
     let queued = 0;
     let after = fromSeq - 1;
     for (;;) {
@@ -487,6 +491,7 @@ export function registerWebhookRoutes(
         .where(
           and(
             gt(event.seq, after),
+            through,
             toSeq === undefined ? undefined : lte(event.seq, toSeq),
             deliverable,
           ),

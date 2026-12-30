@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
@@ -112,6 +113,69 @@ async function twoTeams(workspace: Workspace) {
   const ops = await projectWithStatuses(workspace, workspace.admin, "OPS");
   return { eng, ops };
 }
+
+test("an older webhook skips events while its creator is a member and resumes as admin, while an agent keeps receiving assignments", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin } = workspace;
+  const team = await projectWithStatuses(workspace, admin, "ENG");
+  const creator = await adminWhoIsNotAnOwner(workspace, "creator");
+  const agent = await addAgent(workspace, "planner");
+  for (const { id } of [creator, agent])
+    await setMember(workspace, team.key, id);
+  const person = await startReceiver();
+  const bot = await startReceiver();
+  const hook = await addOlderWebhook(workspace, creator.credentials, {
+    url: person.url,
+    filter: { types: ["task.created"] },
+  });
+  await act(workspace, admin, "PUT", `/api/v1/agents/${agent.id}/webhook`, {
+    url: bot.url,
+  });
+  const role = (workspaceRole: "member" | "admin") =>
+    act(workspace, admin, "PATCH", `/api/v1/users/${creator.id}`, {
+      workspaceRole,
+    });
+  const create = (title: string) =>
+    newTask(workspace, admin, {
+      projectId: team.id,
+      title,
+      assigneeId: agent.id,
+    });
+  const titles = (receiver: Receiver) =>
+    receiver.received
+      .map(({ body }) => (JSON.parse(body) as Payload).data.object.title)
+      .sort();
+
+  await create("Before");
+  await dispatchOnce(dispatcherFor(workspace));
+  expect(titles(person)).toEqual(["Before"]);
+  expect(titles(bot)).toEqual(["Before"]);
+
+  await role("member");
+  const fromSeq = (await lastSeq(workspace)) + 1;
+  await create("During");
+  await dispatchOnce(dispatcherFor(workspace));
+  expect(titles(person)).toEqual(["Before"]);
+  expect(titles(bot)).toEqual(["Before", "During"]);
+
+  await create("Pending");
+  const toSeq = await lastSeq(workspace);
+  await role("admin");
+  await create("After");
+  await dispatchOnce(dispatcherFor(workspace));
+  expect(titles(person)).toEqual(["After", "Before"]);
+  expect(titles(bot)).toEqual(["After", "Before", "During", "Pending"]);
+  const replay = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/webhooks/${hook.id}/replay`,
+    {
+      as: creator.credentials,
+      body: { fromSeq, toSeq },
+    },
+  );
+  expect(replay.body).toEqual({ queued: 0 });
+});
 
 describe("which events a team or workspace webhook receives", () => {
   test("a team webhook receives every event of its private team, and none of another team, of the workspace, or about an agent's access", async () => {

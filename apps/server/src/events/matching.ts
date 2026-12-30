@@ -64,6 +64,7 @@ export type VisibleEvent = {
 };
 
 export type MatchableEvent = VisibleEvent & {
+  seq: number;
   involvedActorIds: readonly string[];
 };
 
@@ -450,6 +451,7 @@ export function projectMatches(
 
 export type MatchableSubscription = {
   id: string;
+  roles?: { seq: number; previous: string }[];
   filter: { types: readonly string[]; projectIds: readonly string[] };
 } & (
   | { resource: "legacy"; owner: Viewer }
@@ -483,6 +485,11 @@ export function subscriptionMatches(
   event: MatchableEvent,
 ): boolean {
   if (projectLifecycleEvents.includes(event.type)) return false;
+  if (subscription.resource === "legacy" && !subscription.owner.isAgent) {
+    if (!subscription.owner.isAdmin) return false;
+    const next = subscription.roles?.find((change) => change.seq > event.seq);
+    if (next?.previous === "member") return false;
+  }
   if (event.type === "webhook.ping") {
     return (
       event.subject.id === subscription.id &&
