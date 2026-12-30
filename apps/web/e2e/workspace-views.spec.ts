@@ -24,6 +24,7 @@ import {
   ViewId,
   type WorkspaceViewFilter,
 } from "@resolay/schema";
+import type { AnyRouter } from "@tanstack/react-router";
 import { liveOnlyHeader, savedAnswerHeader } from "../src/offline.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { stopFollowingChanges } from "./api.ts";
@@ -1059,10 +1060,20 @@ for (const width of [1280, 390]) {
       at.getByRole("heading", { name, exact: true });
     const titleButton = (name: string) => heading(name).getByRole("button");
     const choose = async (field: string, names: string[], at = page) => {
-      await at.getByRole("button", { name: "Filter", exact: true }).click();
-      await at.getByRole("menuitem", { name: field, exact: true }).hover();
+      const touch = width === 390 && at !== page;
+      const trigger = at.getByRole("button", { name: "Filter", exact: true });
+      const entry = at.getByRole("menuitem", { name: field, exact: true });
+      if (touch) {
+        await trigger.tap();
+        await entry.tap();
+      } else {
+        await trigger.click();
+        await entry.hover();
+      }
       for (const name of names) {
-        await at.getByRole("menuitemcheckbox", { name, exact: true }).click();
+        const value = at.getByRole("menuitemcheckbox", { name, exact: true });
+        if (touch) await value.tap();
+        else await value.click();
       }
       await at.keyboard.press("Escape");
     };
@@ -1339,10 +1350,13 @@ for (const width of [1280, 390]) {
     });
     const restrictedContext = await browser.newContext({
       viewport: { width, height: 900 },
+      hasTouch: width === 390,
+      isMobile: width === 390,
       serviceWorkers: "block",
     });
     try {
       const restricted = await restrictedContext.newPage();
+      await stopFollowingChanges(restricted);
       await openSignedIn(restricted, reader.api, `/views/${shared.id}`);
       await expect(heading(shared.name, restricted)).toBeVisible();
       await expect(taskLink(lantern, restricted)).toBeVisible();
@@ -1360,10 +1374,78 @@ for (const width of [1280, 390]) {
       await expect(restricted.locator("body")).not.toContainText("Studio");
       await expect(restricted.locator("body")).not.toContainText(studio.id);
       await choose("Priority", ["High"], restricted);
-      await restricted
-        .getByRole("button", { name: "Save", exact: true })
-        .click();
+      await expect(taskLink(lantern, restricted)).toBeVisible();
+      await expect(taskLink(inventory, restricted)).toHaveCount(0);
+      const saveTransition = await restricted.evaluateHandle(() => {
+        const router = (window as Window & { __TSR_ROUTER__?: AnyRouter })
+          .__TSR_ROUTER__;
+        if (!router) throw new Error("The app router is not ready");
+        const replacing = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<boolean>();
+        const unblock = router.history.block({
+          enableBeforeUnload: false,
+          blockerFn: () => {
+            replacing.resolve();
+            return resume.promise;
+          },
+        });
+        let alerted = false;
+        const observer = new MutationObserver((records) => {
+          alerted ||= records.some(({ addedNodes }) =>
+            Array.from(addedNodes).some((node) =>
+              node.textContent?.includes("This view changed meanwhile."),
+            ),
+          );
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        return {
+          replacing: replacing.promise,
+          release: () => {
+            unblock();
+            resume.resolve(false);
+          },
+          sawAlert: () => {
+            observer.disconnect();
+            return alerted;
+          },
+        };
+      });
+      const todoReads: string[] = [];
+      const firstRead = Promise.withResolvers<void>();
+      restricted.on("request", (request) => {
+        const url = new URL(request.url());
+        if (
+          url.pathname === previewWorkspaceViewRoute.path &&
+          request.postDataJSON()?.statusType === "unstarted"
+        )
+          todoReads.push("preview");
+        else if (
+          url.pathname === listTasksRoute.path &&
+          url.searchParams.get("view") === shared.id &&
+          url.searchParams.get("statusType") === "unstarted"
+        )
+          todoReads.push("saved");
+        else return;
+        firstRead.resolve();
+      });
+      try {
+        await restricted
+          .getByRole("button", { name: "Save", exact: true })
+          .click();
+        await saveTransition.evaluate(({ replacing }) => replacing);
+        await firstRead.promise;
+      } finally {
+        await saveTransition.evaluate(({ release }) => release());
+      }
       await expect(restricted).toHaveURL(`/views/${shared.id}`);
+      await expect(taskLink(lantern, restricted)).toBeVisible();
+      const alerted = await saveTransition.evaluate(({ sawAlert }) =>
+        sawAlert(),
+      );
+      expect({ alerted, todoReads }).toEqual({
+        alerted: false,
+        todoReads: ["saved"],
+      });
       const answer = await writer.api.request(getWorkspaceViewRoute, {
         params: { id: shared.id },
       });
@@ -1389,9 +1471,32 @@ for (const width of [1280, 390]) {
       await expect(restrictedChips).toContainText("Text is not draft");
       await expect(restrictedChips).not.toContainText(studio.id);
       await expect(taskLink(lantern, restricted)).toHaveCount(0);
-      await restrictedChips
-        .getByRole("button", { name: "Remove Team filter" })
-        .click();
+      const removeTeam = restrictedChips.getByRole("button", {
+        name: "Remove Team filter",
+      });
+      if (width === 390) {
+        await restricted
+          .getByRole("button", { name: "Filter", exact: true })
+          .tap();
+        const menu = restricted.getByRole("menu", {
+          name: "Filter",
+          exact: true,
+        });
+        await expect(
+          menu.getByRole("menuitem", { name: /^(Team|Text)$/ }),
+        ).toHaveCount(0);
+        await menu
+          .getByRole("menuitem", { name: "Priority", exact: true })
+          .tap();
+        await expect(
+          restricted.getByRole("menu", { name: "Priority", exact: true }),
+        ).toBeVisible();
+        await restricted.keyboard.press("Escape");
+        const size = await removeTeam.boundingBox();
+        expect(size?.width).toBeGreaterThanOrEqual(24);
+        expect(size?.height).toBeGreaterThanOrEqual(24);
+      }
+      await removeTeam.click();
       await expect(taskLink(lantern, restricted)).toBeVisible();
 
       await restricted.goto(open);

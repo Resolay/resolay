@@ -281,7 +281,7 @@ function ReadableTasks(at: WorkspaceLocation) {
 
 function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
   const id = ViewId.safeParse(at.id).data;
-  const view = useQuery({
+  const view = useQuery<WorkspaceView & { savedDraft?: string }>({
     queryKey: workspaceViewKey(id),
     enabled: !!id,
     gcTime: 0,
@@ -330,10 +330,15 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
         )}
       </>
     );
+  const draftSaved = found?.savedDraft === JSON.stringify(draft.data);
   return (
     <WorkspaceFilters
       {...at}
-      {...{ view: found, base: base.data, draft: draft.data }}
+      {...{
+        view: found,
+        base: base.data,
+        draft: draftSaved ? undefined : draft.data,
+      }}
     />
   );
 }
@@ -347,6 +352,7 @@ function useWorkspaceWrite(id: ViewId | undefined) {
     }: {
       body?: UpdateWorkspaceView;
       version: number;
+      savedDraft?: string;
     }) => {
       const params = { id: ViewId.parse(id) };
       const headers = { "if-match": `"${version}"` };
@@ -354,10 +360,10 @@ function useWorkspaceWrite(id: ViewId | undefined) {
         ? api.request(updateWorkspaceViewRoute, { params, headers, body })
         : api.request(deleteWorkspaceViewRoute, { params, headers });
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, { savedDraft }) => {
       if (saved) {
         await cache.cancelQueries({ queryKey: workspaceViewKey(id) });
-        cache.setQueryData(workspaceViewKey(id), saved);
+        cache.setQueryData(workspaceViewKey(id), { ...saved, savedDraft });
       }
       void cache.invalidateQueries({ queryKey: workspaceListKey });
       void cache.invalidateQueries(favoritesQuery);
@@ -606,7 +612,11 @@ function WorkspaceFilters({
                     return void done();
                   const { filter, removeFields } = draft;
                   write.mutate(
-                    { body: { filter, removeFields }, version: view.version },
+                    {
+                      body: { filter, removeFields },
+                      version: view.version,
+                      savedDraft: JSON.stringify(draft),
+                    },
                     { onSuccess: done },
                   );
                 }}
