@@ -1,7 +1,25 @@
 import { describe, expect, test } from "vitest";
-import { classifyCheck } from "./formal.ts";
+import { classifyCheck, formalEntries } from "./formal.ts";
 import { checks, type Expected } from "./formal-checks.ts";
 import { valueIs } from "./formal-witness.ts";
+
+test("the three formal parts run every search and recording witness once", () => {
+  const all = formalEntries();
+  const parts = ["1", "2", "3"].map((part) => formalEntries(part));
+  const key = ([file, , path]: (typeof all)[number]) => file + (path ?? "");
+  const ordered = (entries: typeof all) =>
+    entries.toSorted((a, b) => key(a).localeCompare(key(b)));
+  expect(ordered(parts.flat())).toEqual(ordered(all));
+  for (const part of parts) expect(part.length).toBeGreaterThan(0);
+});
+
+test("an invalid formal part or a trace with a part fails", () => {
+  for (const part of ["", "0", "4", "1/3"])
+    expect(() => formalEntries(part)).toThrow("FORMAL_PART");
+  expect(() => formalEntries("1", "formal/graph.tla.ts")).toThrow(
+    "FORMAL_PART",
+  );
+});
 
 const inventory = {
   actions: ["beginWrite", "allocateSeq", "commitWrite"],
