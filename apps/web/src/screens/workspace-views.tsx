@@ -1,8 +1,13 @@
 import {
+  listLabelsRoute,
+  listOutcomesRoute,
   listProjectsRoute,
   listTasksRoute,
   type Project,
+  type ProjectKey,
+  previewWorkspaceViewRoute,
   type StatusType,
+  type WorkspaceViewFilter,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
@@ -11,7 +16,8 @@ import {
   useQueries,
   useQuery,
 } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import {
   useContext,
   useEffectEvent,
@@ -21,20 +27,32 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  everyActorQuery,
   meQuery,
   networkFailures,
+  ReloadNeeded,
   workspaceReads,
   workspaceStatusesQuery,
+  workspaceTaskReads,
 } from "../api.ts";
 import { displayViews } from "../display-options.ts";
+import {
+  workspaceFields,
+  workspaceFilterControls,
+  workspaceFilterFromAddress,
+  workspaceFilterOf,
+} from "../saved-view.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
+import type { FilterKey, TaskFilters } from "../task-filters.ts";
 import { statusTypeGroups, taskRows, uniqueById } from "../task-list.ts";
 import { Button } from "../ui/button.tsx";
 import { isClosed } from "../ui/elapsed.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { onConnectivityChange } from "../ui/use-online.ts";
 import { UndoNotice } from "./inbox.tsx";
@@ -42,6 +60,7 @@ import { UndoNotice } from "./inbox.tsx";
 export type WorkspaceSearch = {
   layout?: "list" | undefined;
   group?: "team" | undefined;
+  filter?: unknown;
 };
 
 const viewChoices =
@@ -68,35 +87,49 @@ export function WorkspaceViews({ search }: { search: WorkspaceSearch }) {
   useComposeProject(undefined, { chooseTeam: true });
   return (
     <div className="min-w-0 px-2 py-6 md:px-4">
-      <ListHeader
-        title="All teams"
-        note={null}
-        controls={null}
-        links={
-          <>
-            <fieldset aria-label="Layout" className={viewChoices}>
-              {viewLink("List", { ...search, layout: "list" })}
-              {viewLink("Board", { ...search, layout: undefined })}
-            </fieldset>
-            <fieldset aria-label="Group by" className={viewChoices}>
-              <span
-                aria-hidden="true"
-                className="px-1.5 text-[13px] text-ink-muted"
-              >
-                Group by
-              </span>
-              {viewLink("Status type", { ...search, group: undefined })}
-              {viewLink("Team", { ...search, group: "team" })}
-            </fieldset>
-          </>
-        }
-      />
       {online ? (
         <ReadableTasks search={search} />
       ) : (
-        <EmptyState title="Connect to use workspace views." />
+        <>
+          <WorkspaceHeader search={search} />
+          <EmptyState title="Connect to use workspace views." />
+        </>
       )}
     </div>
+  );
+}
+
+function WorkspaceHeader({
+  search,
+  controls,
+}: {
+  search: WorkspaceSearch;
+  controls?: ReactNode;
+}) {
+  return (
+    <ListHeader
+      title="All teams"
+      note={null}
+      controls={controls}
+      links={
+        <>
+          <fieldset aria-label="Layout" className={viewChoices}>
+            {viewLink("List", { ...search, layout: "list" })}
+            {viewLink("Board", { ...search, layout: undefined })}
+          </fieldset>
+          <fieldset aria-label="Group by" className={viewChoices}>
+            <span
+              aria-hidden="true"
+              className="px-1.5 text-[13px] text-ink-muted"
+            >
+              Group by
+            </span>
+            {viewLink("Status type", { ...search, group: undefined })}
+            {viewLink("Team", { ...search, group: "team" })}
+          </fieldset>
+        </>
+      }
+    />
   );
 }
 
@@ -131,36 +164,177 @@ function ReadableTasks({ search }: { search: WorkspaceSearch }) {
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
   });
-  if (blocksRead(teams))
+  const blocked = blocksRead(teams);
+  if (blocked || !teams.data || !teams.isFetchedAfterMount)
     return (
-      <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
+      <>
+        <WorkspaceHeader search={search} />
+        {blocked ? (
+          <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
+        ) : (
+          <LoadingRows />
+        )}
+      </>
     );
-  if (!teams.data || !teams.isFetchedAfterMount) return <LoadingRows />;
   const access = teams.data
     .map(
       ({ id, key, myRole, visibility }) =>
         `${id}:${key}:${myRole}:${visibility}`,
     )
     .join(",");
-  return <WorkspaceTasks key={access} teams={teams.data} search={search} />;
+  return <WorkspaceFilters key={access} teams={teams.data} search={search} />;
 }
 
-function useColumn(scope: string, enabled: boolean, statusType?: StatusType) {
+function WorkspaceFilters({
+  teams,
+  search,
+}: {
+  teams: Project[];
+  search: WorkspaceSearch;
+}) {
+  const scope = useId();
+  const navigate = useNavigate();
+  const filter = workspaceFilterFromAddress(search.filter);
+  const filters = workspaceFilterControls(filter ?? []);
+  const [labelTeams, setLabelTeams] = useState<ProjectKey[]>();
+  const [readProjects, setReadProjects] = useState(false);
+  const chosen = teams.filter(({ id }) => filters.team?.includes(id));
+  const { data: people } = useQuery(everyActorQuery);
+  const projectLists = useQueries({
+    queries: [false, true].map((archived) => ({
+      queryKey: ["outcomes", "workspace-views", scope, archived],
+      enabled: readProjects || !!filters.project.length,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        workspaceReads.requestAll(listOutcomesRoute, {
+          query: { limit: 200, archived: archived ? "true" : "false" },
+          signal,
+        }),
+    })),
+  });
+  const labelLists = useQueries({
+    queries: [
+      undefined,
+      ...chosen.filter(({ key }) => labelTeams?.includes(key)),
+    ].map((team) => ({
+      queryKey: ["labels", "workspace-views", scope, team?.key],
+      enabled: !!labelTeams,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        workspaceReads
+          .requestAll(listLabelsRoute, {
+            query: { project: team?.key, limit: 200 },
+            signal,
+          })
+          .then((labels) =>
+            labels
+              .filter(({ projectId }) => projectId === (team?.id ?? null))
+              .map(
+                ({ id, name }) =>
+                  [id, team ? `${team.key} / ${name}` : name] as const,
+              ),
+          ),
+    })),
+  });
+  const choices = {
+    team: teams.map(({ id, name }) => [id, name] as const),
+    statusType: statusTypeGroups.map(
+      ({ type, label }) => [type, label] as const,
+    ),
+    label: [
+      ...new Map(
+        labelLists.flatMap((query) =>
+          blocksRead(query) ? [] : (query.data ?? []),
+        ),
+      ),
+    ],
+    project: projectLists.flatMap((query) =>
+      (blocksRead(query) ? [] : (query.data ?? [])).map(
+        ({ id, name }) => [id, name] as const,
+      ),
+    ),
+  };
+  const onChange = (next: TaskFilters) => {
+    const filter = workspaceFilterOf(next);
+    void navigate({
+      to: "/views",
+      search: { ...search, filter: filter.length ? filter : undefined },
+      resetScroll: false,
+    });
+  };
+  const onFieldOpen = (field: FilterKey) => {
+    if (field === "label") setLabelTeams(chosen.map(({ key }) => key));
+    if (field === "project") setReadProjects(true);
+  };
+  const props = {
+    filters,
+    choices,
+    onChange,
+    availableFields: workspaceFields,
+  };
+  return (
+    <>
+      <WorkspaceHeader
+        search={search}
+        controls={
+          <TaskFilterMenu
+            {...props}
+            members={people ?? []}
+            onFieldOpen={onFieldOpen}
+            saved
+          />
+        }
+      />
+      <TaskFilterChips {...props} count={undefined} />
+      {!filter && (
+        <FormAlert>This link has a filter that does not work here.</FormAlert>
+      )}
+      <WorkspaceTasks
+        key={JSON.stringify(filter ?? [])}
+        teams={teams}
+        search={search}
+        filter={filter ?? []}
+      />
+    </>
+  );
+}
+
+const unknownAnswer = (error: unknown) =>
+  error instanceof ReloadNeeded ||
+  error instanceof SyntaxError ||
+  (isProblem(error) && error.status === 422);
+
+function useColumn(
+  scope: string,
+  filter: WorkspaceViewFilter,
+  enabled: boolean,
+  statusType?: StatusType,
+) {
   return useInfiniteQuery({
     queryKey: ["tasks", "workspace-views", scope, statusType],
     enabled,
     gcTime: 0,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam: cursor, signal }) =>
-      workspaceReads.request(listTasksRoute, {
-        query: {
-          statusType,
-          limit: 50,
-          cursor,
-          sort: statusType && isClosed(statusType) ? "-finishedAt" : "priority",
-        },
-        signal,
-      }),
+    queryFn: ({ pageParam: cursor, signal }) => {
+      const query = {
+        statusType,
+        limit: 50,
+        cursor,
+        sort: statusType && isClosed(statusType) ? "-finishedAt" : "priority",
+      } as const;
+      return filter.length
+        ? workspaceTaskReads.request(previewWorkspaceViewRoute, {
+            body: {
+              ...query,
+              filter,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            },
+            signal,
+          })
+        : workspaceTaskReads.request(listTasksRoute, { query, signal });
+    },
+    retry: (failures, error) =>
+      failures < 3 &&
+      !unknownAnswer(error) &&
+      !(isProblem(error) && error.status < 500),
     getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
   });
 }
@@ -168,21 +342,23 @@ function useColumn(scope: string, enabled: boolean, statusType?: StatusType) {
 function WorkspaceTasks({
   search,
   teams,
+  filter,
 }: {
   search: WorkspaceSearch;
   teams: Project[];
+  filter: WorkspaceViewFilter;
 }) {
   const scope = useId();
   const byTeam = search.group === "team";
   const columns = {
-    triage: useColumn(scope, !byTeam, "triage"),
-    backlog: useColumn(scope, !byTeam, "backlog"),
-    unstarted: useColumn(scope, !byTeam, "unstarted"),
-    started: useColumn(scope, !byTeam, "started"),
-    completed: useColumn(scope, !byTeam, "completed"),
-    canceled: useColumn(scope, !byTeam, "canceled"),
+    triage: useColumn(scope, filter, !byTeam, "triage"),
+    backlog: useColumn(scope, filter, !byTeam, "backlog"),
+    unstarted: useColumn(scope, filter, !byTeam, "unstarted"),
+    started: useColumn(scope, filter, !byTeam, "started"),
+    completed: useColumn(scope, filter, !byTeam, "completed"),
+    canceled: useColumn(scope, filter, !byTeam, "canceled"),
   };
-  const teamStream = useColumn(scope, byTeam);
+  const teamStream = useColumn(scope, filter, byTeam);
   const streams = byTeam ? [teamStream] : Object.values(columns);
   const { data: me } = useQuery(meQuery);
   const tasks = uniqueById(
@@ -238,7 +414,12 @@ function WorkspaceTasks({
   const [failure] = [...streams, ...statuses].filter(blocksRead);
   if (failure)
     return (
-      <LoadError error={failure.error} onRetry={() => void failure.refetch()} />
+      <LoadError
+        error={
+          unknownAnswer(failure.error) ? new ReloadNeeded() : failure.error
+        }
+        onRetry={() => void failure.refetch()}
+      />
     );
   if ([...streams, ...statuses].some(({ isPending }) => isPending))
     return <LoadingRows />;

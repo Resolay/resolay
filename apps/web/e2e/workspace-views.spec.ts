@@ -2,11 +2,13 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import {
+  createLabelRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
   listStatusesRoute,
   listTasksRoute,
+  previewWorkspaceViewRoute,
   removeProjectMemberRoute,
   type Status,
   type StatusType,
@@ -15,6 +17,7 @@ import {
 } from "@resolay/schema";
 import { liveOnlyHeader, savedAnswerHeader } from "../src/offline.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
+import { stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -385,6 +388,362 @@ for (const width of [1280, 390]) {
       page.getByRole("alert").filter({ hasText: "Something went wrong" }),
     ).toBeVisible({ timeout: 20_000 });
     await expect(board).toHaveCount(0);
+  });
+}
+
+for (const width of [1280, 390]) {
+  test(`workspace filters stay in the link and page matching tasks at ${width}px`, async ({
+    page,
+    context,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width, height: 900 });
+    const { api } = await workspace();
+    const team = (name: string) =>
+      api.request(createProjectRoute, {
+        body: {
+          name,
+          key: `V${uniqueSuffix().toUpperCase()}`,
+          visibility: "private",
+        },
+      });
+    const harbor = await team("Harbor");
+    const studio = await team("Studio");
+    const writer = await newReader(api, harbor, "Mina Park");
+    const reader = await newReader(api, harbor, "Owen Vale");
+    await api.request(setProjectMemberRoute, {
+      params: { key: studio.key, actorId: writer.user.id },
+      body: { role: "member" },
+    });
+    const statuses = (key: typeof harbor.key) =>
+      api.request(listStatusesRoute, { params: { key } });
+    const [harborStatuses, studioStatuses] = await Promise.all([
+      statuses(harbor.key),
+      statuses(studio.key),
+    ]);
+    const done = harborStatuses.data.find(({ type }) => type === "completed");
+    const todo = harborStatuses.data.find(({ type }) => type === "unstarted");
+    const studioDone = studioStatuses.data.find(
+      ({ type }) => type === "completed",
+    );
+    if (!done || !todo || !studioDone)
+      throw new Error("Each team has Todo and Done");
+    const add = async (title: string, status: Status, priority: 2 | 3 = 2) =>
+      (
+        await api.request(createTaskRoute, {
+          body: {
+            title,
+            projectId: status.projectId,
+            statusId: status.id,
+            priority,
+          },
+        })
+      ).task;
+    const oldest = await add("File the first harbor report", done);
+    for (let start = 0; start < 47; start += 6)
+      await Promise.all(
+        Array.from({ length: Math.min(6, 47 - start) }, (_, i) =>
+          add(`Harbor report ${start + i + 1}`, done),
+        ),
+      );
+    const [launch, supplies, entering, hidden, open] = await Promise.all([
+      add("Launch review", done),
+      add("Supplies review", done),
+      add("Supplies checklist", done, 3),
+      add("Review studio plans", studioDone),
+      add("Write the harbor notes", todo),
+    ]);
+    const reported = `Reported ${uniqueSuffix()}`;
+    await Promise.all([
+      api.request(createLabelRoute, {
+        body: { name: reported, color: "#8050b0", projectId: null },
+      }),
+      api.request(createLabelRoute, {
+        body: { name: "Bug", color: "#8050b0", projectId: harbor.id },
+      }),
+      api.request(createLabelRoute, {
+        body: { name: "Bug", color: "#8050b0", projectId: studio.id },
+      }),
+    ]);
+
+    const readPreviews = (url: URL) =>
+      url.pathname === previewWorkspaceViewRoute.path;
+    const labelReads = new Set<string>();
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (
+        url.pathname === "/api/v1/labels" &&
+        request.headers()[liveOnlyHeader] === "true"
+      )
+        labelReads.add(url.searchParams.get("project") ?? "workspace");
+    });
+    await openSignedIn(page, writer.api, "/views");
+    const filterButton = page.getByRole("button", {
+      name: "Filter",
+      exact: true,
+    });
+    const filters = page.getByRole("region", { name: "Active filters" });
+    const board = page.getByRole("region", { name: "Board", exact: true });
+    const doneColumn = board.getByRole("region", { name: "Done", exact: true });
+    const task = (item: typeof oldest, at = page) =>
+      at.getByRole("link", { name: new RegExp(`^${item.identifier} `) });
+    const openField = async (name: string) => {
+      await filterButton.click();
+      await page.getByRole("menuitem", { name, exact: true }).hover();
+    };
+    const choice = (name: string) =>
+      page.getByRole("menuitemcheckbox", { name, exact: true });
+    const closeMenu = () => page.keyboard.press("Escape");
+    const capture = async (name: string, color: string) => {
+      const path = process.env.RESOLAY_CAPTURES_DIR;
+      if (!path || process.env.E2E_DELAY_SEED) return;
+      await mkdir(path, { recursive: true });
+      await page.screenshot({
+        path: join(path, `workspace-filter-${name}-${width}-${color}.png`),
+      });
+    };
+    const colors = ["light", "dark"] as const;
+    await expect(task(launch)).toBeVisible();
+    await filterButton.click();
+    await expect(
+      page.getByRole("menuitem", { name: "Team", exact: true }),
+    ).toBeVisible();
+    for (const color of colors) {
+      await page.emulateMedia({ colorScheme: color });
+      await capture("menu", color);
+    }
+    await page.getByRole("menuitem", { name: "Team", exact: true }).hover();
+    await choice("Harbor").click();
+    await choice("Studio").click();
+    await closeMenu();
+    await openField("Status type");
+    await choice("Done").click();
+    await closeMenu();
+    await openField("Priority");
+    await choice("High").click();
+    await closeMenu();
+    await expect(filters).toContainText("Team is Harbor, Studio");
+    await expect(filters).toContainText("Status type is Done");
+    await expect(filters).toContainText("Priority is High");
+    await expect(task(supplies)).toBeVisible();
+    await expect(task(entering)).toHaveCount(0);
+    await expect(task(open)).toHaveCount(0);
+    await expect(task(oldest)).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+    await doneColumn.evaluate((column) => {
+      const board = column.closest('[aria-label="Board"]');
+      board?.scrollBy({
+        left:
+          column.getBoundingClientRect().left -
+          board.getBoundingClientRect().left,
+      });
+    });
+    for (const color of colors) {
+      await page.emulateMedia({ colorScheme: color });
+      await capture("board", color);
+      expect(
+        (
+          await new AxeBuilder({ page })
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+            .analyze()
+        ).violations,
+      ).toEqual([]);
+    }
+
+    const more = doneColumn.getByRole("button", { name: "Load more in Done" });
+    const nextPage = page.waitForRequest(
+      (request) =>
+        readPreviews(new URL(request.url())) &&
+        request.postDataJSON()?.statusType === "completed" &&
+        !!request.postDataJSON()?.cursor,
+    );
+    await more.click();
+    expect((await nextPage).postDataJSON().filter).toEqual(
+      JSON.parse(new URL(page.url()).searchParams.get("filter") ?? "null"),
+    );
+    await expect(task(oldest)).toBeFocused();
+    await expect(task(entering)).toHaveCount(0);
+    const copiedLink = page.url();
+
+    expect([...labelReads]).toEqual([]);
+    await openField("Labels");
+    await expect(choice(reported)).toBeVisible();
+    await expect(choice(`${harbor.key} / Bug`)).toBeVisible();
+    await expect(choice(`${studio.key} / Bug`)).toBeVisible();
+    expect([...labelReads].sort()).toEqual(
+      [harbor.key, studio.key, "workspace"].sort(),
+    );
+    await closeMenu();
+    await filters
+      .getByRole("button", { name: "Priority is, switch to is not" })
+      .click();
+    await expect(task(entering)).toBeVisible();
+    await expect(task(supplies)).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(copiedLink);
+    await page.reload();
+    await expect(task(supplies)).toBeVisible();
+    await expect(task(entering)).toHaveCount(0);
+
+    const other = await browser.newPage({
+      viewport: { width, height: 900 },
+      serviceWorkers: "block",
+    });
+    try {
+      await openSignedIn(other, reader.api, copiedLink);
+      await expect(task(supplies, other)).toBeVisible();
+      await expect(task(hidden, other)).toHaveCount(0);
+      const otherFilters = other.getByRole("region", {
+        name: "Active filters",
+      });
+      await expect(otherFilters).toContainText("Team is Harbor, Unavailable");
+      await expect(otherFilters).not.toContainText("Studio");
+      await expect(otherFilters.locator(`[title*="${studio.id}"]`)).toHaveCount(
+        0,
+      );
+      await expect(other.locator("main")).not.toContainText(studio.id);
+    } finally {
+      await other.close();
+    }
+
+    const applyTextByKeyboard = async (value: string) => {
+      await page.keyboard.press("f");
+      await expect(
+        page.getByRole("menuitem", { name: "Text", exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("End");
+      await expect(
+        page.getByRole("menuitem", { name: "Text", exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press("Enter");
+      const text = page.getByRole("textbox", { name: "Text" });
+      await expect(text).toBeFocused();
+      await page.keyboard.press("Control+a");
+      await page.keyboard.type(value);
+      await page.keyboard.press("Enter");
+      await expect(filters).toContainText(`Text is ${value}`);
+    };
+    await applyTextByKeyboard("Launch");
+    await expect(task(launch)).toBeVisible();
+    await expect(task(supplies)).toHaveCount(0);
+    const oldLink = page.url();
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const returned = Promise.withResolvers<void>();
+    let blocked = false;
+    await stopFollowingChanges(page);
+    await page.route(readPreviews, async (route) => {
+      const body = route.request().postDataJSON();
+      if (
+        blocked ||
+        body.statusType !== "completed" ||
+        !body.filter.some(
+          ({ field, values }: { field: string; values: string[] }) =>
+            field === "text" && values[0] === "Launch",
+        )
+      )
+        return route.fallback();
+      blocked = true;
+      const answer = await fetchFromItsOwnAddress(route, context);
+      expect((await answer.json()).data).toEqual([
+        expect.objectContaining({ id: launch.id }),
+      ]);
+      requested.resolve();
+      await release.promise;
+      try {
+        await route.fulfill({ response: answer });
+      } finally {
+        returned.resolve();
+      }
+    });
+    try {
+      await page.goto(oldLink);
+      await requested.promise;
+      await applyTextByKeyboard("Supplies");
+      release.resolve();
+      await returned.promise;
+      await expect(task(launch).or(task(supplies))).toBeVisible();
+      expect(await task(launch).count()).toBe(0);
+      await expect(task(supplies)).toBeVisible();
+    } finally {
+      release.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+
+    await page.reload();
+    await expect(task(supplies)).toBeVisible();
+    await Promise.all([
+      api.request(updateTaskRoute, {
+        params: { ref: entering.identifier },
+        body: { priority: 2 },
+      }),
+      api.request(updateTaskRoute, {
+        params: { ref: supplies.identifier },
+        body: { priority: 3 },
+      }),
+    ]);
+    await expect(task(entering)).toBeVisible({ timeout: 20_000 });
+    await expect(task(supplies)).toHaveCount(0);
+    await page
+      .getByRole("group", { name: "Layout" })
+      .getByRole("link", { name: "List" })
+      .click();
+    await expect(task(entering)).toBeVisible();
+    await expect(task(launch)).toHaveCount(0);
+    await page.getByRole("button", { name: "New task", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Team" })).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await setWorkerOffline(context, true);
+    await expect(
+      page.getByText("Connect to use workspace views."),
+    ).toBeVisible();
+    await expect(task(entering)).toHaveCount(0);
+    await setWorkerOffline(context, false);
+    await expect(task(entering)).toBeVisible();
+
+    const bad = new URL(copiedLink);
+    bad.searchParams.set("filter", "invalid");
+    await page.goto(bad.href);
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "This link has a filter that does not work here." }),
+    ).toBeVisible();
+    await expect(task(open)).toBeVisible();
+
+    for (const [status, title, body, wanted] of [
+      [
+        400,
+        "This filter value is unavailable.",
+        {},
+        "This filter value is unavailable.",
+      ],
+      [422, "This filter is unsupported.", {}, "Reload to use this view."],
+      [
+        200,
+        "",
+        { data: "unknown", nextCursor: null },
+        "Reload to use this view.",
+      ],
+    ] as const) {
+      await page.route(readPreviews, (route) =>
+        route.fulfill({
+          status,
+          contentType:
+            status === 200 ? "application/json" : "application/problem+json",
+          json: status === 200 ? body : { type: "about:blank", title, status },
+        }),
+      );
+      await page.goto(copiedLink);
+      await expect(
+        page.getByRole("alert").filter({ hasText: wanted }),
+      ).toBeVisible();
+      await expect(board).toHaveCount(0);
+      await filters.getByRole("button", { name: "Clear filters" }).click();
+      await expect(task(open)).toBeVisible();
+      await page.unroute(readPreviews);
+    }
   });
 }
 

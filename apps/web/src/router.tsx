@@ -358,6 +358,7 @@ const workspaceViewsRoute = createRoute({
   validateSearch: (search): WorkspaceSearch => ({
     ...(search.layout === "list" && { layout: "list" }),
     ...(search.group === "team" && { group: "team" }),
+    ...(search.filter !== undefined && { filter: search.filter }),
   }),
   component: () => <WorkspaceViews search={workspaceViewsRoute.useSearch()} />,
 });

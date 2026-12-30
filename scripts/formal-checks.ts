@@ -415,8 +415,8 @@ export const inventory = {
     invariants: ["deletedAnswersStayGone"],
   },
   "workspace-view-reads": {
-    actions: ["startPage", "loseTeam", "finishPage"],
-    invariants: ["onlyReadableTasksAppear"],
+    actions: ["startPage", "loseTeam", "changeConditions", "finishPage"],
+    invariants: ["onlyReadableTasksAppear", "onlyMatchingTasksAppear"],
   },
   "team-list-answers": {
     actions: [
@@ -2185,6 +2185,12 @@ export const checks = {
     "startRead learnAboutDeletion finishRead",
     valueIs("saved", 0),
     valueIs("showedLateAnswer", true),
+  ),
+  "formal/mutants/workspace-view-reads-accepts-old-conditions.tla.ts": mutant(
+    "workspace-view-reads",
+    "onlyMatchingTasksAppear",
+    "startPage changeConditions finishPage",
+    valueIs("shown", true),
   ),
   "formal/mutants/workspace-view-reads-accepts-old-page.tla.ts": mutant(
     "workspace-view-reads",
