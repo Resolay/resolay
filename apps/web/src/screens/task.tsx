@@ -1079,13 +1079,11 @@ function OutcomePicker({
           className="min-w-0! max-w-[min(16rem,var(--radix-dropdown-menu-content-available-width))]"
         >
           <MenuItem onSelect={() => choose(null)}>No project</MenuItem>
-          {options.isSuccess && !options.isFetching
-            ? options.data.map((outcome) => (
-                <MenuItem key={outcome.id} onSelect={() => choose(outcome.id)}>
-                  <span className="min-w-0 truncate">{outcome.name}</span>
-                </MenuItem>
-              ))
-            : null}
+          {options.data?.map((outcome) => (
+            <MenuItem key={outcome.id} onSelect={() => choose(outcome.id)}>
+              <span className="min-w-0 truncate">{outcome.name}</span>
+            </MenuItem>
+          ))}
         </MenuContent>
       </Menu>
     </div>
