@@ -157,7 +157,7 @@ if [ "${E2E_VOLUME:-}" = 1 ]; then
       pnpm build:e2e
     '
   launch start --attach --interactive "$builder" < <(git archive HEAD)
-  runtime=(--volumes-from "$builder" --user pwuser --workdir /home/pwuser/resolay/apps/web
+  runtime=(--env E2E_VOLUME --volumes-from "$builder" --user pwuser --workdir /home/pwuser/resolay/apps/web
     --env RESOLAY_CAPTURES_DIR=/home/pwuser/results/captures)
 else
   if [ -n "${CI:-}" ]; then
