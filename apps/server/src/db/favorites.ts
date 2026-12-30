@@ -19,12 +19,12 @@ import { readsView } from "./views.ts";
 const notFound = { refusal: { problem: "not-found" } } as const;
 type AddRefusal = { problem: "not-found" | "too-many-favorites" };
 
-async function favoritesOf(tx: Transaction, reader: Reader) {
+async function favoritesOf(tx: Transaction, reader: Reader, workspace = true) {
   const { rows } = await tx.execute(sql`
     SELECT favorite.id, coalesce(team_id, view_id, favorite.outcome_id, task_id) AS "targetId",
       CASE WHEN team_id IS NOT NULL THEN 'team' WHEN view_id IS NOT NULL THEN 'view' WHEN task_id IS NOT NULL THEN 'task' ELSE 'outcome' END AS type,
       coalesce(saved_view.name, outcome.name, task.title, project.name) AS name,
-      coalesce('/project/' || outcome.id, '/tasks/' || project.key || '-' || task.number, '/teams/' || project.key || coalesce('/views/' || view_id, '')) AS path,
+      coalesce('/project/' || outcome.id, '/tasks/' || project.key || '-' || task.number, '/teams/' || project.key || coalesce('/views/' || view_id, ''), '/views/' || view_id) AS path,
       CASE WHEN task_id IS NOT NULL THEN jsonb_build_object('type', status.type, 'color', status.color) END AS status,
       to_char(coalesce(outcome.archived_at, task.archived_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "archivedAt"
     FROM favorite
@@ -35,16 +35,20 @@ async function favoritesOf(tx: Transaction, reader: Reader) {
     LEFT JOIN project ON project.id = coalesce(team_id, saved_view.project_id, task.project_id)
     WHERE user_id = ${reader.actor.id} AND CASE
       WHEN favorite.outcome_id IS NOT NULL THEN EXISTS (SELECT FROM outcome_team WHERE outcome_team.outcome_id = outcome.id AND ${readsTeam(reader, outcomeTeam.teamId)})
-      WHEN view_id IS NOT NULL THEN ${readsView(reader)}
+      WHEN view_id IS NOT NULL THEN ${readsView(reader, workspace ? "both" : "team")}
       ELSE ${readsTeam(reader, project.id)} END
     ORDER BY favorite.position`);
   return rows.map((row) => Favorite.parse(row));
 }
 
-export function listFavorites(db: Database, authenticated: Reader) {
+export function listFavorites(
+  db: Database,
+  authenticated: Reader,
+  workspace = false,
+) {
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
-    return caller && favoritesOf(tx, caller);
+    return caller && favoritesOf(tx, caller, workspace);
   }, readSnapshot);
 }
 
@@ -68,13 +72,16 @@ async function holdFavoriteTeams(tx: Transaction, refs: SQL) {
   await tx.execute(
     sql`SELECT FROM task WHERE id IN (SELECT task_id FROM (${refs}) f) ORDER BY id FOR SHARE`,
   );
+  const workspace = await tx.execute(
+    sql`SELECT FROM saved_view WHERE project_id IS NULL AND id IN (SELECT view_id FROM (${refs}) f) ORDER BY id FOR SHARE`,
+  );
   const current = await tx
     .select({ id: project.id })
     .from(project)
     .where(and(where, activeProject()));
   const same = current.every(({ id }) => teams.has(id));
   if (!same || current.length !== teams.size) throw new TaskMoved();
-  return teams;
+  return teams.size || workspace.rowCount;
 }
 
 export async function addFavorite(
@@ -89,11 +96,11 @@ export async function addFavorite(
     ${type === "task" ? id : null}::uuid AS task_id,
     ${type === "view" ? id : null}::uuid AS view_id,
     ${type === "outcome" ? id : null}::uuid AS outcome_id`;
-  const teams = await retryTaskMove(tx, (on) => holdFavoriteTeams(on, refs));
-  if (!teams.size) return notFound;
+  if (!(await retryTaskMove(tx, (on) => holdFavoriteTeams(on, refs))))
+    return notFound;
   if (type === "view") {
     const held = await tx.execute(
-      sql`SELECT FROM saved_view WHERE id = ${id} FOR KEY SHARE`,
+      sql`SELECT FROM saved_view WHERE id = ${id} AND ${readsView(caller, "both")} FOR KEY SHARE`,
     );
     if (!held.rowCount) return notFound;
   }
@@ -139,11 +146,11 @@ export function removeFavorite(db: Database, me: string, id: FavoriteId) {
   return retryTaskMove(db, async (tx) => {
     await lockUserAccount(tx, me, "change");
     const where = sql`user_id = ${me} AND id = ${id}`;
-    const teams = await holdFavoriteTeams(
+    const held = await holdFavoriteTeams(
       tx,
       sql`SELECT * FROM favorite WHERE ${where}`,
     );
-    if (!teams.size) return (await tx.$count(favorite, where)) === 0;
+    if (!held) return (await tx.$count(favorite, where)) === 0;
     await tx.delete(favorite).where(where);
     return true;
   });

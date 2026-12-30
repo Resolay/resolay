@@ -355,3 +355,99 @@ export const deleteViewRoute = createRoute({
     412: stale,
   },
 });
+
+const workspaceDisplay = z
+  .strictObject({
+    ...display,
+    layout: options.layout.unwrap().default("board"),
+    taskGrouping: z
+      .enum(["statusType", "team", "priority", "assignee", "holder", "none"])
+      .default("statusType"),
+    showCompletedTasks: z.enum(["all", "none"]).default("all"),
+  })
+  .omit({ orderManually: true, showTimeline: true });
+const personal = personalDisplay
+  .omit({ orderManually: true, showTimeline: true })
+  .extend({
+    taskGrouping: workspaceDisplay.shape.taskGrouping.unwrap().optional(),
+    showCompletedTasks: workspaceDisplay.shape.showCompletedTasks
+      .unwrap()
+      .optional(),
+  });
+export const WorkspaceView = SavedView.omit({ teamId: true })
+  .extend({
+    viewType: z.literal("allTasks"),
+    shared: z.boolean(),
+    display: personal.strip(),
+    personalDisplay: personal.strip().optional(),
+    missing: z.array(z.string()).max(0),
+  })
+  .openapi("WorkspaceView");
+export type WorkspaceView = z.infer<typeof WorkspaceView>;
+
+const createWorkspace = CreateView.omit({ teamId: true })
+  .extend({
+    viewType: z.literal("allTasks").default("allTasks"),
+    filter: WorkspaceViewFilter.default([]),
+    display: workspaceDisplay.default(workspaceDisplay.parse({})),
+  })
+  .openapi("CreateWorkspaceView");
+export type CreateWorkspaceView = z.infer<typeof createWorkspace>;
+const updateWorkspace = writable
+  .partial()
+  .extend({
+    filter: WorkspaceViewFilter.optional(),
+    removeFields: z
+      .array(z.enum([...workspaceFields, "team", "statusType"]))
+      .optional(),
+    display: workspaceDisplay.optional(),
+    personalDisplay: personal.optional(),
+  })
+  .openapi("UpdateWorkspaceView");
+export type UpdateWorkspaceView = z.infer<typeof updateWorkspace>;
+
+const path = "/api/v1/workspace-views";
+const item = `${path}/{id}`;
+const workspaceAnswer = { ...answer, ...json(WorkspaceView) };
+export const listWorkspaceViewsRoute = createRoute({
+  ...listViewsRoute,
+  path,
+  operationId: "listWorkspaceViews",
+  request: { query: PageQuery.strict() },
+  responses: {
+    ...readErrors,
+    200: { ...listViewsRoute.responses[200], ...json(page(WorkspaceView)) },
+  },
+});
+export const createWorkspaceViewRoute = createRoute({
+  ...createViewRoute,
+  path,
+  operationId: "createWorkspaceView",
+  request: {
+    ...createViewRoute.request,
+    body: { required: true, ...json(createWorkspace) },
+  },
+  responses: { ...createViewRoute.responses, 201: workspaceAnswer },
+});
+export const getWorkspaceViewRoute = createRoute({
+  ...getViewRoute,
+  path: item,
+  operationId: "getWorkspaceView",
+  responses: { ...readErrors, 200: workspaceAnswer },
+});
+export const updateWorkspaceViewRoute = createRoute({
+  ...updateViewRoute,
+  path: item,
+  operationId: "updateWorkspaceView",
+  request: {
+    params,
+    headers: z.object({ "if-match": z.string().regex(/^"[0-9]+"$/) }),
+    body: { required: true, ...json(updateWorkspace) },
+  },
+  responses: { ...updateViewRoute.responses, 200: workspaceAnswer },
+});
+export const deleteWorkspaceViewRoute = createRoute({
+  ...deleteViewRoute,
+  path: item,
+  operationId: "deleteWorkspaceView",
+});

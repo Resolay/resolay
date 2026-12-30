@@ -36,6 +36,7 @@ import {
   User,
   ViewPreferences,
   WebhookWithSecret,
+  WorkspaceView,
 } from "@resolay/schema";
 import { afterAll, expect } from "vitest";
 import { z } from "zod";
@@ -546,6 +547,17 @@ export const accessContract = defineAccessContract({
   updateTemplate: operation("patch /api/v1/templates/{id}", writeTasks),
   deleteTemplate: operation("delete /api/v1/templates/{id}", writeTasks),
   previewWorkspaceView: operation("post /api/v1/workspace-views/preview", read),
+  listWorkspaceViews: operation("get /api/v1/workspace-views", read),
+  createWorkspaceView: operation("post /api/v1/workspace-views", writeTasks),
+  getWorkspaceView: operation("get /api/v1/workspace-views/{id}", read),
+  updateWorkspaceView: operation(
+    "patch /api/v1/workspace-views/{id}",
+    writeTasks,
+  ),
+  deleteWorkspaceView: operation(
+    "delete /api/v1/workspace-views/{id}",
+    writeTasks,
+  ),
   listViews: operation("get /api/v1/views", read),
   createView: operation("post /api/v1/views", writeTasks),
   getView: operation("get /api/v1/views/{id}", read),
@@ -962,6 +974,11 @@ async function seedAccessResources(
     { name: "Delete", teamId: project.id },
     TaskTemplate,
   );
+  const workspaceView = await create(
+    "/api/v1/workspace-views",
+    { name: "Personal" },
+    WorkspaceView,
+  );
   const savedView = await create(
     "/api/v1/views",
     { name: "Access", teamId: project.id, shared: true },
@@ -1344,6 +1361,7 @@ async function seedAccessResources(
     deleted,
     template,
     templateToDelete,
+    workspaceView,
     savedView,
     savedViewToDelete,
     outcome,
@@ -1952,6 +1970,15 @@ function requestFixtures(
     },
     deleteTemplate: { params: { id: r.templateToDelete.id }, headers: {} },
     previewWorkspaceView: { body: { filter: [], timeZone: "UTC" } },
+    listWorkspaceViews: { query: {} },
+    createWorkspaceView: { headers: {}, body: { name: "Probe" } },
+    getWorkspaceView: { params: { id: r.workspaceView.id } },
+    updateWorkspaceView: {
+      params: { id: r.workspaceView.id },
+      headers: { "if-match": '"1"' },
+      body: { name: "Renamed" },
+    },
+    deleteWorkspaceView: { params: { id: r.workspaceView.id }, headers: {} },
     listViews: { query: {} },
     createView: { headers: {}, body: { name: "Probe", teamId: projectId } },
     getView: { params: { id: r.savedView.id } },
@@ -1974,7 +2001,7 @@ function requestFixtures(
       body: { preferences: { taskGrouping: "none" } },
     },
     deleteViewPreferences: { params: { id: r.viewToDelete.id } },
-    listFavorites: {},
+    listFavorites: { query: {} },
     createFavorite: { body: { type: "view", id: r.savedView.id } },
     moveFavorite: {
       params: { id: r.favorite.id },

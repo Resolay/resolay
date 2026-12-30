@@ -23,7 +23,11 @@ export function registerFavoriteRoutes(
   app.openapi(listFavoritesRoute, async (c) => {
     const auth = visiting(authorizeHuman(c, "read"));
     if ("denied" in auth) return auth.denied;
-    const data = await listFavorites(db, auth.caller);
+    const data = await listFavorites(
+      db,
+      auth.caller,
+      c.req.valid("query").workspaceViews === "true",
+    );
     return data ? c.json({ data }, 200) : problem(c, "unauthenticated");
   });
 

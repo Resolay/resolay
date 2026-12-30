@@ -47,6 +47,7 @@ import {
   listTeamsRoute,
   listTemplatesRoute,
   listViewsRoute,
+  listWorkspaceViewsRoute,
   meRoute,
   OutcomeListQuery,
   OutcomeState,
@@ -1120,10 +1121,17 @@ export function createMcpServer(
     "list_views",
     {
       description:
-        "List saved views of the teams' tasks: the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
-      inputSchema: listViewsRoute.request.query.strict(),
+        "List team views by default. Set scope to workspace without a team for workspace views. Returns the shared ones you can see and your own. Names need not be unique, and `nextCursor` leads to more views. Pass a view's ID to list_tasks as `view` to get its tasks.",
+      inputSchema: listViewsRoute.request.query
+        .extend({ scope: z.literal("workspace").optional() })
+        .strict(),
     },
-    (query) => answer(() => list(listViewsRoute, { query })),
+    ({ scope, ...query }) =>
+      answer(() =>
+        scope
+          ? list(listWorkspaceViewsRoute, { query })
+          : list(listViewsRoute, { query }),
+      ),
   );
 
   const teamKey = listStatusesRoute.request.params.shape.key;

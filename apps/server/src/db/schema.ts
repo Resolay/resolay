@@ -54,6 +54,7 @@ import {
   ViewType,
   type WebhookFilter,
   WorkspaceRole,
+  type WorkspaceView,
 } from "@resolay/schema";
 import { isNull, type SQL, sql } from "drizzle-orm";
 import {
@@ -1934,7 +1935,6 @@ export const savedView = pgTable(
   {
     id: uuidv7().primaryKey().$type<ViewId>(),
     projectId: uuid()
-      .notNull()
       .references(() => project.id)
       .$type<ProjectId>(),
     ownerId: uuid()
@@ -1945,7 +1945,7 @@ export const savedView = pgTable(
     shared: boolean().notNull(),
     viewType: text().notNull().$type<TeamViewType>(),
     filter: jsonb().notNull().$type<ViewCondition[]>(),
-    display: jsonb().notNull().$type<ViewDisplay>(),
+    display: jsonb().notNull().$type<ViewDisplay | WorkspaceView["display"]>(),
     timeZone: text().notNull(),
     version: integer().notNull().default(1),
     createdAt: instant().notNull().defaultNow(),
@@ -1964,6 +1964,10 @@ export const savedView = pgTable(
       "saved_view_view_type",
       sql`${table.viewType} IN (${literalList(TeamViewType.options)})`,
     ),
+    check(
+      "saved_view_workspace_type",
+      sql`${table.projectId} IS NOT NULL OR ${table.viewType} = 'allTasks'`,
+    ),
     index("saved_view_project").on(table.projectId),
     index("saved_view_owner").on(table.ownerId),
   ],
@@ -1980,7 +1984,9 @@ export const viewDisplay = pgTable(
       .notNull()
       .references(() => appUser.actorId, { onDelete: "cascade" })
       .$type<ActorId>(),
-    preferences: jsonb().notNull().$type<ViewDisplay>(),
+    preferences: jsonb()
+      .notNull()
+      .$type<ViewDisplay | WorkspaceView["display"]>(),
   },
   (table) => [
     primaryKey({ columns: [table.viewId, table.userId] }),

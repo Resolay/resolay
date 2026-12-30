@@ -198,6 +198,16 @@ export const inventory = {
     ],
     invariants: ["filterSaveAccountsForOwnPublish"],
   },
+  "workspace-view-migration": {
+    actions: [
+      "requestExclusiveLock",
+      "timeoutLockAttempt",
+      "startReadAfterTimeout",
+      "retryExclusiveLock",
+      "releaseReader",
+    ],
+    invariants: ["readFinishesBeforeReaderRelease"],
+  },
   "command-highlight": {
     actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
     invariants: ["lostHighlightStaysCleared"],
@@ -519,6 +529,10 @@ export const inventory = {
   "archive-undo": {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
+  },
+  "workspace-views": {
+    actions: ["openView", "loseTeam", "editTeam", "saveName"],
+    invariants: ["untouchedTeamsStay"],
   },
   "favorite-moves": {
     actions: ["readList", "saveMove"],
@@ -1042,6 +1056,11 @@ export const checks = {
     minimumStates: 10,
     singleWorker: true,
   },
+  "formal/workspace-view-migration.tla.ts": {
+    inventory: inventory["workspace-view-migration"],
+    minimumStates: 6,
+    singleWorker: true,
+  },
   "formal/command-highlight.tla.ts": {
     inventory: inventory["command-highlight"],
     minimumStates: 12,
@@ -1235,6 +1254,10 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
+  },
+  "formal/workspace-views.tla.ts": {
+    inventory: inventory["workspace-views"],
+    minimumStates: 10,
   },
   "formal/favorite-moves.tla.ts": {
     inventory: inventory["favorite-moves"],
@@ -1838,6 +1861,12 @@ export const checks = {
     "publishDisplay saveFilter receiveDisplay writeFilter",
     valueIs("result", "conflict"),
   ),
+  "formal/mutants/workspace-view-migration-no-pause.tla.ts": mutant(
+    "workspace-view-migration",
+    "readFinishesBeforeReaderRelease",
+    "requestExclusiveLock timeoutLockAttempt startReadAfterTimeout",
+    valueIs("readFinished", false),
+  ),
   "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
     "command-highlight",
     "lostHighlightStaysCleared",
@@ -2341,6 +2370,12 @@ export const checks = {
     "othersChangesStay",
     "send(*) changeByOther(*) undo",
     valueIs("changeLost", true),
+  ),
+  "formal/mutants/workspace-views-replace.tla.ts": mutant(
+    "workspace-views",
+    "untouchedTeamsStay",
+    "loseTeam openView saveName",
+    valueIs("team", false),
   ),
   "formal/mutants/favorite-moves-no-lock.tla.ts": mutant(
     "favorite-moves",

@@ -62,6 +62,9 @@ export const listFavoritesRoute = createRoute({
   method: "get",
   path,
   operationId: "listFavorites",
+  request: {
+    query: z.object({ workspaceViews: z.enum(["true", "false"]).optional() }),
+  },
   security: authenticated,
   responses: {
     200: {
