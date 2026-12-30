@@ -324,6 +324,22 @@ describe("apiFetch", () => {
     expect(await request?.text()).toBe("{}");
   });
 
+  test("a file upload keeps its multipart body on the regular connection", async () => {
+    inABrowser();
+    const body = new FormData();
+    body.set("file", new File(["a map"], "map.txt"));
+    const send = vi.fn(async (request: Request) => {
+      expect(request.keepalive).toBe(false);
+      const file = (await request.formData()).get("file");
+      expect(file).toBeInstanceOf(File);
+      expect(await (file as File).text()).toBe("a map");
+      return new Response(null, { status: 201 });
+    });
+    vi.stubGlobal("fetch", send);
+    await apiFetch(tasksUrl, { method: "POST", body });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   test("a request that cannot be built, such as a GET with a body, fails before it is sent and is not a network failure", async () => {
     inABrowser();
     const send = answers(200);
