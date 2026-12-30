@@ -134,6 +134,7 @@ function WorkspaceHeader({
 }
 
 const refusedReads = new WeakMap<object, number>();
+const continuationErrors = new WeakSet<Error>();
 
 function blocksRead({
   data,
@@ -144,7 +145,9 @@ function blocksRead({
   if (!isError) return false;
   if (!data) return true;
   const temporary =
-    networkFailures.has(error) || (isProblem(error) && error.status >= 500);
+    networkFailures.has(error) ||
+    continuationErrors.has(error) ||
+    (isProblem(error) && error.status >= 500);
   if (!temporary) refusedReads.set(data, dataUpdatedAt);
   return refusedReads.get(data) === dataUpdatedAt;
 }
@@ -342,7 +345,7 @@ function useColumn(
         cursor,
         sort: statusType && isClosed(statusType) ? "-finishedAt" : "priority",
       } as const;
-      return filter.length
+      const read = filter.length
         ? workspaceTaskReads.request(previewWorkspaceViewRoute, {
             body: {
               ...query,
@@ -352,6 +355,15 @@ function useColumn(
             signal,
           })
         : workspaceTaskReads.request(listTasksRoute, { query, signal });
+      return read.catch((error: unknown) => {
+        if (
+          cursor &&
+          isProblem(error) &&
+          (error.status === 400 || error.status === 429)
+        )
+          continuationErrors.add(error);
+        throw error;
+      });
     },
     retry: (failures, error) =>
       failures < 3 &&
@@ -419,19 +431,32 @@ function WorkspaceTasks({
   });
   const more = (stream: typeof teamStream, label?: string) =>
     stream.hasNextPage && (
-      <Button
-        disabled={stream.isFetching}
-        onClick={async () => {
-          const { data } = await stream.fetchNextPage();
-          setAdded(
-            data?.pages[stream.data?.pages.length ?? 0]?.data.find(
-              ({ projectId }) => teams.some(({ id }) => id === projectId),
-            )?.id,
-          );
-        }}
-      >
-        Load more{label && ` in ${label}`}
-      </Button>
+      <>
+        <Button
+          aria-disabled={stream.isFetchingNextPage}
+          className="aria-disabled:opacity-50"
+          onClick={async () => {
+            if (stream.isFetchingNextPage) return;
+            const before = stream.data?.pages ?? [];
+            const result = await stream.fetchNextPage({ cancelRefetch: true });
+            if (!result.isSuccess) return;
+            setAdded(
+              result.data.pages[before.length]?.data.find(
+                ({ id, projectId }) =>
+                  teams.some(({ id }) => id === projectId) &&
+                  !before.some(({ data }) =>
+                    data.some((task) => task.id === id),
+                  ),
+              )?.id,
+            );
+          }}
+        >
+          Load more{label && ` in ${label}`}
+        </Button>
+        {stream.isFetchNextPageError && (
+          <FormAlert>Could not load more tasks.</FormAlert>
+        )}
+      </>
     );
   const [failure] = [...streams, ...statuses].filter(blocksRead);
   if (failure)

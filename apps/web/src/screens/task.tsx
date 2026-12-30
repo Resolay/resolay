@@ -2074,9 +2074,11 @@ function AppConnections({ task, names }: { task: TaskDetail; names: Names }) {
       )}
       {!list.isError && list.hasNextPage && (
         <Button
-          className="mt-3"
-          disabled={list.isFetching}
-          onClick={() => void list.fetchNextPage()}
+          className="mt-3 aria-disabled:opacity-50"
+          aria-disabled={list.isFetchingNextPage}
+          onClick={() => {
+            if (!list.isFetchingNextPage) void list.fetchNextPage();
+          }}
         >
           Load more
         </Button>

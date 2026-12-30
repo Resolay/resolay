@@ -181,12 +181,59 @@ for (const width of [1280, 390]) {
     await expect(load).toBeEnabled();
     await done.getByRole("link").last().focus();
     await moveFocusTo(page, "Tab", load);
-    await page.keyboard.press("Enter");
+    const doneRead = (url: URL) =>
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.get("statusType") === "completed";
+    const nextDonePage = (url: URL) =>
+      doneRead(url) && url.searchParams.has("cursor");
+    const releaseRefresh = Promise.withResolvers<void>();
+    let refreshing = false;
+    await page.route(
+      (url) => doneRead(url) && !nextDonePage(url),
+      async (route) => {
+        refreshing = true;
+        await releaseRefresh.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    try {
+      await api.request(updateTaskRoute, {
+        params: { ref: oldest.identifier },
+        body: { priority: 1 },
+      });
+      await expect.poll(() => refreshing, { timeout: 20_000 }).toBe(true);
+      await expect(load).toBeEnabled();
+      await expect(load).toBeFocused();
+      const next = page.waitForRequest((request) =>
+        nextDonePage(new URL(request.url())),
+      );
+      await page.keyboard.press("Enter");
+      await next;
+    } finally {
+      releaseRefresh.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+    }
     await expect(taskLink(oldest)).toBeFocused();
     await expect(done.getByRole("heading")).toHaveText(
       `Done${alreadyDone.length + 51}`,
     );
     expect(continuations).toContain("completed");
+
+    await page.reload();
+    await expect(load).toBeVisible();
+    await page.route(nextDonePage, (route) => route.fulfill({ status: 400 }), {
+      times: 1,
+    });
+    await load.focus();
+    await page.keyboard.press("Enter");
+    await expect(done.getByRole("alert")).toHaveText(
+      "Could not load more tasks.",
+    );
+    await expect(load).toBeFocused();
+    await expect(load).toBeEnabled();
+    await page.keyboard.press("Enter");
+    await expect(taskLink(oldest)).toBeFocused();
 
     const drop = async (task: typeof a, destination: string) => {
       const source = card(task);
