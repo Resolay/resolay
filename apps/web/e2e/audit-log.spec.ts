@@ -3,6 +3,7 @@ import {
   createTeamRoute,
   deleteTeamRoute,
   getTeamDeletionPreviewRoute,
+  joinTeamRoute,
   listDeletedTeamsRoute,
   type Project,
   restoreTeamRoute,
@@ -165,7 +166,7 @@ test.describe("without the service worker", () => {
     await remove();
     const restorable = await reader.api.requestAll(listDeletedTeamsRoute);
     expect(restorable).toEqual([]);
-    await signIn(page, admin);
+    await signIn(page, owner.credentials);
     const search = `?type=teamDelete%2CteamRestore&actor=${owner.user.id}`;
     const team = (table: Locator) =>
       cellOf(entriesIn(table), "Metadata").locator("span.wrap-anywhere", {
@@ -203,13 +204,8 @@ test.describe("without the service worker", () => {
     };
     const seen = await newTeam(`Q${suffix}`, `Quay ${suffix}`);
     const unseen = await newTeam(`W${suffix}`, `Wharf ${suffix}`);
+    await api.request(joinTeamRoute, { params: { key: seen.key } });
     await signIn(page, admin);
-    await page.route(/\/api\/v1\/projects\?/, async (route) => {
-      const response = await fetchFromItsOwnAddress(route, page.context());
-      const body = await response.json();
-      const data = body.data.filter(({ id }: Project) => id !== unseen.id);
-      await route.fulfill({ response, json: { ...body, data } });
-    });
     const table = await openAuditLog(
       page,
       `?type=teamVisibilityChange&actor=${owner.user.id}`,

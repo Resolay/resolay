@@ -4,6 +4,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
+  joinTeamRoute,
   listNotificationsRoute,
   listStatusesRoute,
   meRoute,
@@ -362,18 +363,25 @@ test("the dialog for several tasks counts only those of teams that accept the ag
   expect(unchanged).toMatchObject({ assigneeId: null, delegateId: null });
 });
 
-test("a person who may not be the assignee in a team delegates without becoming it", async ({
+test("a workspace owner can delegate private tasks only after joining and becomes their assignee", async ({
   page,
 }) => {
   const { api, project, agent, give, stored } = await setUp("reader");
   const first = await give("Check radar", "unstarted");
   const second = await give("Trim ballast", "unstarted");
-  await openSignedIn(page, api);
+  await openSignedIn(page, api, `/teams/${project.key}`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await page.goto(`/tasks/${second.identifier}`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await api.request(joinTeamRoute, { params: { key: project.key } });
+  const assigneeId = (await api.request(meRoute)).id;
   const dialog = dialogOf(page);
   const send = async () => {
     await expect(dialog.getByLabel("Hand-off note")).toBeVisible();
     await dialog.getByLabel("Delegate").selectOption(agent.id);
-    await expect(dialog.getByText(becomes)).toHaveCount(0);
+    await expect(
+      dialog.getByText(`${becomes}.`, { exact: true }),
+    ).toBeVisible();
     await dialog.getByRole("button", { name: "Delegate", exact: true }).click();
     await expect(dialog).toHaveCount(0);
   };
@@ -387,5 +395,5 @@ test("a person who may not be the assignee in a team delegates without becoming 
   for (const task of [first, second])
     await expect
       .poll(() => stored(task))
-      .toEqual({ assigneeId: null, delegateId: agent.id });
+      .toEqual({ assigneeId, delegateId: agent.id });
 });
