@@ -397,7 +397,7 @@ test("a phone keeps notification actions in sight when Inbox opens a mention", a
   browser,
 }) => {
   const { api, project } = await workspace();
-  const reader = await newReader(api, project, "Jules Reed");
+  const reader = await newReader(api, project);
   const { task: oldest } = await api.request(createTaskRoute, {
     body: {
       projectId: project.id,
