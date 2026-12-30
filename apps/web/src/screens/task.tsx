@@ -537,7 +537,7 @@ function TaskDetailView({
       {notification.bar && (
         <div
           data-notification-bar
-          className="sticky top-20 z-20 -mx-6 -mt-4 border-line border-b bg-surface px-6 py-1 sidebar:top-8"
+          className="sticky top-20 z-20 -mx-6 -mt-4 space-y-1 border-line border-b bg-surface px-6 py-1 sidebar:top-8"
         >
           {notification.bar}
         </div>
